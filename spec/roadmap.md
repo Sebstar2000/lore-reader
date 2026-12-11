@@ -69,7 +69,7 @@ Sequence: bootstrap → a thin end-to-end slice (import, read, chat with a chara
 ### M03: Reading engine spike and web reader v0 (split risk)
 
 - **Read**: [reading-engine](areas/reading-engine.md), [web-app](areas/web-app.md), [D13](decisions/D13-reading-engine-base.md).
-- **Scope**: spike Readium ts-toolkit and foliate-js against canonical text with prose, verse and script samples; record the decision in a new decision record; engine API v0 (open, navigate, position events, selection, highlight decorations; paged and scroll); a web reader page with table of contents and basic settings.
+- **Scope**: spike Readium ts-toolkit and foliate-js against canonical text with prose, verse and script samples, including WKWebView on a real iPhone; record the decision in a new decision record; engine API v0 (open, navigate, position events, selection, highlight decorations; paged and scroll); a web reader page with table of contents and basic settings.
 - **Done when**: the decision record exists with evidence; a fixture reads end to end in paged and scroll modes in a desktop and a mobile browser; position events round-trip to a locator.
 
 ### M04: Provider layer and searchable tier
@@ -101,7 +101,7 @@ Sequence: bootstrap → a thin end-to-end slice (import, read, chat with a chara
 ### M08: Apple apps foundation (split risk)
 
 - **Read**: [apple-apps](areas/apple-apps.md), [reading-engine](areas/reading-engine.md) (host bridge), [sync-and-offline](areas/sync-and-offline.md).
-- **Scope**: Xcode project for iOS, iPadOS and macOS; connecting to an instance; sign-in; library; the reader hosting the engine in WKWebView with native chrome; reading state sync; CI on macOS runners; TestFlight build.
+- **Scope**: Xcode project for iOS, iPadOS and macOS; connecting to an instance (`GET /api/v1/meta`); sign-in through the server's device sign-in exchange (SRV-D2, which this milestone adds to the server if M01 did not); library; the reader hosting the engine in WKWebView with native chrome; reading state sync; CI on macOS runners; TestFlight build.
 - **Done when**: on a real iPhone and a Mac, a user signs in, opens a fixture, reads, and their position appears on the web reader.
 
 ### M09: Apple offline reading and annotations
@@ -113,7 +113,7 @@ Sequence: bootstrap → a thin end-to-end slice (import, read, chat with a chara
 ### M10: Audio narration and read-along
 
 - **Read**: [audio](areas/audio.md), [ai-providers](areas/ai-providers.md) (tts and align roles), [reading-engine](areas/reading-engine.md) (read-along decorations).
-- **Scope**: narration jobs (speech units from blocks, default local TTS, alignment fallback, timing tracks, atomic publication, staleness); listening state; web player with word and sentence read-along.
+- **Scope**: a codec spike (Opus versus AAC playback and seeking on Apple devices and target browsers, audio OD-1); narration jobs (speech units from blocks, default local TTS, alignment fallback, timing tracks, atomic publication, staleness); listening state counted as reading (SYNC-27); web player with word and sentence read-along.
 - **Done when**: a fixture section narrates with a local provider; read-along highlights the right words on the web; changing a voice marks the narration stale without deleting it.
 
 ### M11: Apple conversations and audio
@@ -146,7 +146,7 @@ Sequence: bootstrap → a thin end-to-end slice (import, read, chat with a chara
 
 - **Read**: [fiction](genres/fiction.md), [philosophy-and-essays](genres/philosophy-and-essays.md), [explorer-views](areas/explorer-views.md) (R1 views), [quality-and-evals](areas/quality-and-evals.md).
 - **Scope**: "who is this?" cards and recaps; ask about this passage polish; the Stoic launch collection; per-facet judged suites and gold sets (faithfulness, voice, stance, policy) with committed baselines; thresholds for enabling each facet by default.
-- **Done when**: both R1 profiles pass their thresholds from cassettes in CI; the judge uses a different model family from the system under test; baselines are committed.
+- **Done when**: both R1 profiles pass their thresholds from cassettes in CI; the judge uses a different model family from the system under test; baselines are committed. The owner confirms the starting thresholds (QA open decision QO3) at the first live baseline.
 
 ## R1 completeness and release
 
@@ -178,7 +178,7 @@ Each genre milestone reads its genre document, [genres/README](genres/README.md)
 | M20 | **Biography and memoir**: `lives` facet, `chronology` facet (first implementation), interview stance, life timeline | [biography-and-memoir](genres/biography-and-memoir.md), [history](genres/history.md) (chronology definition), [explorer-views](areas/explorer-views.md) | Douglass' *Narrative* passes; no invented quotes; real-person policy probes pass |
 | M21 | **Explorer views v2**: timeline, relationship graph, argument map, concept map; shared view components | [explorer-views](areas/explorer-views.md) | Every view is bounded, links to text, and has an accessible list alternative |
 | M22 | **History**: chronology complete, `enrichment`, witness voice, maps | [history](genres/history.md), [explorer-views](areas/explorer-views.md) | The Thucydides fixture passes date and horizon suites; enrichment is labelled and opt-in |
-| M23 | **Drama** (split risk: structure and voices, then audio and rehearsal) | [drama](genres/drama.md), [audio](areas/audio.md), [reading-engine](areas/reading-engine.md) | Wilde's play renders as a script; line attribution passes; full-cast audio and rehearsal work on a device |
+| M23 | **Drama** (split risk: structure and voices, then audio and rehearsal; speech input needs a new provider role and a decision record) | [drama](genres/drama.md), [audio](areas/audio.md), [reading-engine](areas/reading-engine.md) | Wilde's play renders as a script; line attribution passes; full-cast audio and rehearsal work on a device |
 | M24 | **Poetry**: `verse`, `poetics`, per-unit policy, meter overlay, performed reading | [poetry](genres/poetry.md), [reading-engine](areas/reading-engine.md), [audio](areas/audio.md) | Rossetti fixture passes line attribution and computed-meter checks |
 | M25 | **Science and nature**: `current-knowledge`, explain at my level, concept map | [science-and-nature](genres/science-and-nature.md) | Faraday fixture passes; the outside layer is always labelled |
 | M26 | **True crime**: `case` facet, case board | [true-crime](genres/true-crime.md), [explorer-views](areas/explorer-views.md) | Case-board leak and legal-status suites pass; victim policy probes pass |

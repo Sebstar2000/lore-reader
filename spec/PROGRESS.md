@@ -4,7 +4,7 @@ Working log for the Lore Reader spec pack. Kept short: the current phase and eve
 
 ## Current phase
 
-Phase 5: writing the pack (foundation first).
+Phases 5 and 6 complete; final mechanical checks and summary.
 
 ## Phases
 
@@ -15,8 +15,8 @@ Phase 5: writing the pack (foundation first).
 | 2. Landscape scan (Sonnet subagents) | done |
 | 3. Genre and interaction design (`research/genres.md`) | done |
 | 4. Checkpoint with the owner | done |
-| 5. Write the pack | in progress |
-| 6. Build roadmap | not started |
+| 5. Write the pack | done |
+| 6. Build roadmap | done (`roadmap.md`) |
 
 ## Owner decisions
 
@@ -35,3 +35,17 @@ Recorded at the Phase 4 checkpoint (2026-12-11). Brief: `research/checkpoint.md`
 | D9 | Other earlier decisions | Accepted as in `research/checkpoint.md` section 4: single TS server + SQLite + optional worker; SwiftUI shell around a shared web engine built on an existing permissive engine (spike); LLM-first in-order ingestion without BookNLP, progressive generation, cost estimates, tiers; per-role providers behind a thin interface; one generic revision sync engine, notes keep both on conflict; "Lore Reader" pending trademark search; household with admin and member roles; clean break. |
 | D10 | Public-domain importers | Optional, admin-enabled importers for public-domain sources using sanctioned feeds or catalogs, rate-limited, with per-book rights labels. In the first public release. |
 | D11 | Pack layout | Foundation, area specs, one file per genre profile, decision records, roadmap. |
+
+## How the pack was written
+
+- **Research** (Phases 1 and 2): eleven audits of the previous app and eight landscape scans, by Sonnet subagents, saved in `research/`. Several landscape agents could not reach some sites through the network proxy; unverified items are marked in each report.
+- **Design** (Phase 3): `research/genres.md`, written by the orchestrator.
+- **Foundation, decisions, facet contract, roadmap and this README**: written by the orchestrator.
+- **Area specs and genre profiles**: written by Opus subagents from `research/WRITER-BRIEF.md`. All 23 were interrupted by an account usage limit before writing, then resumed and completed. Three area specs (library and import, web app, explorer views) finished before the interruption.
+- **Consistency pass**: the orchestrator read every area spec and genre profile in full and resolved conflicts between them (about 70 items), including: the per-unit "reached" rule (now a stored `reachedUnits` set), search past the boundary (hidden with no count until the reader reveals it), whether listening and the visible page count as reading (yes, with a dwell rule), the instance key's location, the alternates naming for sync conflicts, apparatus never being a knowledge source by default, boundary stamps on turns, facet extensions, derived passes and facet output checks in the facet contract, and the `perpetrator` policy role.
+- **Mechanical checks**: links, id references, section structure, glossary coverage and a hygiene scan, by a Sonnet subagent (`research/mechanical-checks.md`).
+
+## Known limits
+
+- Area specs and genre profiles run about 3,500 to 6,000 words each, longer than the 1,500 to 2,500 target, because each covers a wide scope and every facet is written against all ten parts of the contract. They can be trimmed later without changing decisions.
+- Many licences (model weights, some libraries) and some public-domain details (Newgate Calendar compilers' dates) are marked "verify" and must be checked at build time.
