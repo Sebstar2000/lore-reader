@@ -1,0 +1,331 @@
+# Library and import
+
+Area spec. It owns how books get into Lore, the canonical text every other area reads, content versions and anchor remapping, book metadata and visibility, collections as records, and library browsing. Requirement prefix: `LIB-`.
+
+## 1. Purpose and scope
+
+A reader or admin adds a book. Lore converts it into [canonical text](../foundation/data-model.md#2-canonical-text), detects its structure and a proposed profile, shows a preflight report, and on confirmation makes the book `readable`. No AI is needed for any of this (R1).
+
+In scope:
+
+- Upload and formats: EPUB (first-class), TXT, text-based PDF; MOBI, AZW3 and DOCX only through optional external converters.
+- Conversion to canonical text: sections, blocks, units, marks, notes, assets; normalisation, sanitisation, stable ids.
+- The structure-detection hook that runs structure facets; profile detection; the preflight report and confirmation.
+- Metadata, contributors, covers, series metadata, rights labels; visibility and ownership.
+- Content versions, re-import and the anchor remap contract.
+- The Canonical Text API.
+- Collections as records: create, edit, detect, membership, order. The collection boundary rules belong to [boundary-and-context](boundary-and-context.md).
+- Optional public-domain importers (D10); the portable book package; library browsing and search.
+
+Not in scope: extraction and embeddings ([ingestion](ingestion.md)), rendering ([reading-engine](reading-engine.md)), downloads for offline use ([sync-and-offline](sync-and-offline.md)), user-data export (P4, [server-and-admin](server-and-admin.md)).
+
+## 2. Dependencies
+
+**Foundation:** [data-model](../foundation/data-model.md) sections 1 to 3 and 7; [invariants](../foundation/invariants.md) B6, B12, P2, P3, C1 to C5, R1, R4, R6; decisions [D05](../decisions/D05-licence.md), [D06](../decisions/D06-canonical-format-and-disclosure.md), [D07](../decisions/D07-language-scope.md), [D10](../decisions/D10-public-domain-importers.md), [D12](../decisions/D12-facets-and-profiles.md).
+
+**Contracts provided**
+
+| Contract | Consumers |
+|---|---|
+| Canonical Text API (read, resolve, compare, display numbering, selectors) | every area |
+| Anchor remap contract | annotations-and-notebook, ingestion, audio, conversation, sync-and-offline |
+| Import API (upload, preflight, confirm, re-import) | web-app, apple-apps, server-and-admin |
+| Library API (books, metadata, covers, visibility, browse, search) | web-app, apple-apps, sync-and-offline |
+| Collections API (records, membership, order, suggestions) | boundary-and-context, conversation, web-app, apple-apps |
+| Importer adapter interface | server-and-admin (configuration) |
+| Book package format | server-and-admin |
+| Library events: `book.ready`, `book.contentVersionChanged`, `book.profileChanged`, `book.deleted`, `collection.changed` | ingestion, audio, sync-and-offline, boundary-and-context |
+
+**Contracts used**
+
+| Contract | Owner | Use |
+|---|---|---|
+| Facet contract, part 1 (Structure) and part 4 (unit semantics) | [genres/README](../genres/README.md) | structure detection |
+| Profile registry (profiles and their detection signals) | [genres/](../genres/README.md) | profile detection |
+| Job and lease protocol | [ingestion](ingestion.md) | conversion and importer jobs |
+| Provider layer, role `extract` | [ai-providers](ai-providers.md) | sample-based detection calls, under budgets (R3) |
+| Auth, roles, instance config, backups | [server-and-admin](server-and-admin.md) | permissions, converter paths, backup before destruction (R6) |
+| Sync protocol | [sync-and-offline](sync-and-offline.md) | user-owned collections; content version changes on devices |
+
+## 3. User stories
+
+1. As a member, I drop an EPUB on the library page, check a short preflight report and start reading in under a minute.
+2. As a reader, I import a plain-text file from a public-domain archive and get proper chapters, not one long page.
+3. As an admin, I enable a public-domain source, search its catalogue and add a Stoic collection to the household library.
+4. As a reader, I correct a section the importer took for a chapter when it is really a preface, so it never moves my progress.
+5. As a reader, I replace a book's file with a corrected edition and keep my highlights; the few that cannot be found are shown to me, not lost.
+6. As a reader, I keep a book private; nobody else in the household sees it or anything about it.
+7. As a reader, I see that three books form a series and accept a suggested series collection in reading order.
+8. As a reader of philosophy, I accept an "author works" collection so I can ask the author across their books.
+9. As an admin, I move a fully processed book to another instance without paying for extraction again.
+10. As a developer of another area, I resolve a locator to a point, compare two points and get the chapter number, without knowing any source format.
+
+## 4. Requirements
+
+### 4.1 Intake and formats
+
+- **LIB-1** MUST accept EPUB 2 and EPUB 3 (reflowable), parsed in-process with permissively licensed code.
+- **LIB-2** MUST accept TXT. It MUST detect encoding (BOM, then UTF-8 validity, then a single-byte fallback with a warning), join hard-wrapped lines into paragraphs and propose headings from layout patterns, all shown in the preflight report.
+- **LIB-3** MUST accept text-based PDF through pdf.js (Apache-2.0). It MUST remove repeated running headers, footers and page numbers, join lines into paragraphs, use the PDF outline for sections where present, and record each block's source page. A PDF with no usable text layer MUST be refused with a message that OCR is not supported.
+- **LIB-4** MOBI, AZW3 and DOCX MUST be accepted only if the admin has configured an external converter (for example Calibre `ebook-convert` or Pandoc). Converters MUST run as subprocesses with a timeout, output and size limits and a scratch directory, and MUST never be linked, bundled or shipped in the default image (D05). Without a converter the upload MUST be refused with a message naming the missing tool. Converter output is parsed as EPUB and the report names the converter and its version.
+- **LIB-5** MUST refuse DRM-protected files with a plain message; Lore never removes DRM. Font obfuscation alone is not DRM.
+- **LIB-6** MUST treat every upload as untrusted: configurable size limit (default 200 MB), archive limits (total uncompressed size, entry count, per-entry compression ratio), rejection of path traversal and links in archives, XML parsing with external entities and network access disabled, and no remote fetches during conversion.
+- **LIB-7** MUST store the original file unchanged under the content version it produced, and MUST detect duplicates by source hash, offering the existing accessible book before importing a second copy.
+- **LIB-8** SHOULD accept several files in one upload, each producing its own import record.
+
+### 4.2 Conversion to canonical text
+
+- **LIB-9** MUST produce sections, blocks and units exactly as defined in the [data model](../foundation/data-model.md#2-canonical-text). Nothing downstream may read source markup.
+- **LIB-10** MUST normalise block text: Unicode NFC, whitespace collapsed, soft hyphens and zero-width spaces removed. Joiners that carry meaning (ZWJ, ZWNJ) are kept. Quotation marks and spelling are kept as in the source (D07).
+- **LIB-11** MUST sanitise: only the canonical block types and marks survive; scripts, forms, embedded frames, event handlers, source CSS and embedded fonts are dropped. Images are decoded and re-encoded with metadata stripped; SVG is kept only after allowlist sanitisation (no scripts, no external references, no foreign objects), otherwise dropped with a warning.
+- **LIB-12** Section boundaries SHOULD follow the source navigation and headings, not file boundaries. Section roles MUST be proposed from explicit semantics (EPUB `epub:type`, landmarks, `linear="no"` spine items), then title and position heuristics, each with a confidence.
+- **LIB-13** Footnotes and endnotes MUST become `note` blocks in sections with role `notes`. Notes found inside a body section move to a generated `notes` section placed directly after it. Each note reference becomes a `noteref` mark targeting the note block; each note block lists its references.
+- **LIB-14** Figures MUST become `figure` blocks referencing an asset, with alt text and caption. The caption is the block's text so it can be cited. Missing alt text is a preflight warning; Lore never invents alt text in R1.
+- **LIB-15** MUST keep inline semantics as marks: emphasis, strong, small caps, links (internal links resolved to locators; external links kept as plain URLs, never fetched), note references, language (from `xml:lang`), and the two marks added by this spec: `linebreak` and `pagebreak` (see section 7).
+- **LIB-16** Ids MUST be deterministic: the same source, converter version and confirmed preflight choices produce the same section ids, block ids and content version (see decision LD1).
+- **LIB-17** Conversion of a 150,000-word EPUB SHOULD finish within 30 seconds on the reference hardware, excluding any model call.
+
+### 4.3 Structure and profile detection
+
+- **LIB-18** After base conversion MUST run the structure-detection hook: each registered structure facet runs its detector in the contract's order (explicit semantics, then markup heuristics with confidence, then an optional model tie-break on a sample). Below the facet's threshold the text stays prose and the report says so.
+- **LIB-19** The hook MUST be generic. It MUST NOT name genres or facets in its own logic; facets register detectors through the facet contract. R1 registers `prose` and `units`; `verse` and `script` register when their profiles ship.
+- **LIB-20** MUST propose a profile, facet set and boundary policy with a confidence, from: metadata (subjects, classification codes, series data), structure signals from the hook, and, if the `extract` role is bound and detection calls are enabled, one cheap model call over samples (the opening and one middle body section, capped in tokens). Profiles supply their own detection signals through the profile registry.
+- **LIB-21** With no provider, or below a confidence threshold, MUST propose no profile and default the boundary policy to `progressive` (the safest). The book is still readable.
+- **LIB-22** Every model call during import MUST go through the provider layer with budgets (R2, R3), be listed in the report, and send only the samples (C4).
+
+### 4.4 Preflight and confirmation
+
+- **LIB-23** MUST produce a preflight report (section 6.2) before any book becomes visible. The reader or admin MUST be able to: change section roles; merge or split sections at headings; exclude sections; accept or reject each detected structure and the unit boundaries; edit metadata, cover, rights label and visibility; choose profile, facets and policy; accept or reject proposed collection memberships.
+- **LIB-24** Exclusions MUST be explicit. Only high-confidence boilerplate (a source's own table-of-contents page, source licence text) MAY be preselected for exclusion, visibly. Excluded content stays in the stored source and can be restored by re-import.
+- **LIB-25** Confirmation MUST be atomic: canonical text, assets, book record and profile are written in one transaction; a failed or cancelled import leaves nothing visible (R6). On success the book is `readable` and `book.ready` is emitted.
+- **LIB-26** Admins MAY enable automatic confirmation for importer jobs when every confidence is above threshold and the report has no warnings.
+- **LIB-27** Unconfirmed imports MUST expire after a configurable period (default 7 days) and their files be removed.
+
+### 4.5 Metadata, contributors, covers, rights
+
+- **LIB-28** MUST read title, subtitle, contributors with roles, language, description (sanitised), publisher, identifiers, subjects, dates and series from OPF (Dublin Core, EPUB 3 `belongs-to-collection`, Calibre `calibre:series` and `calibre:series_index`), PDF info and DOCX core properties.
+- **LIB-29** MUST store original publication date separately from edition date and an edition note, because rights and author-works order depend on them.
+- **LIB-30** Contributors MUST be library records shared across books (section 7), matched by normalised name; admins MUST be able to merge and rename them.
+- **LIB-31** Every metadata field MUST record its provenance: `source`, `importer`, `detected` or `edited` (with user id).
+- **LIB-32** Covers MUST come from the source's declared cover, else an uploaded image, else a generated typographic cover (no AI). Covers are stored in standard sizes.
+- **LIB-33** Editing metadata or the cover MUST NOT create a content version.
+- **LIB-34** Every book MUST carry a rights label: `user-supplied` for uploads; `public-domain` with source, source id and note only from an importer or set by an admin.
+- **LIB-35** Lore MUST NOT fetch metadata or covers from online services by default (P6).
+
+### 4.6 Visibility and ownership
+
+- **LIB-36** Every book is `library` or `private`. A private book, its knowledge and everything anchored to it are visible only to its owner (P2). Admins see only its size and owner for storage management.
+- **LIB-37** Uploads default to `library` visibility for admins and, unless the instance restricts it, for members (open decision LO1). The owner of a private book MAY move it to the library if they may add library books.
+- **LIB-38** A library book MAY become private only by an admin, and only while no other user has reading state or user data on it.
+- **LIB-39** Deleting a book MUST take a backup first (R6), show the number of users with data on it (counts only), and keep user data, which becomes `orphaned` with its quote selectors and stays in user export (P3, P4).
+- **LIB-40** The owner or an admin MAY download the original source file.
+
+### 4.7 Content versions, re-import and remap
+
+- **LIB-41** A new content version MUST be created by re-import from a new file, re-conversion of the stored source (converter upgrade or changed preflight choices), or a structure change (adding or removing a structure facet, changing unit boundaries or section roles).
+- **LIB-42** Re-import MUST go through preflight with a diff summary: sections and blocks unchanged, changed, added and removed, and predicted anchor outcomes by status, as counts across all users (no user content, P2).
+- **LIB-43** Confirming a re-import MUST take a backup (R6), switch the book's current content version with compare-and-swap on the previous one, build the remap table, emit `book.contentVersionChanged`, and cancel running jobs for the old version. Facets with changed text become `stale` (ingestion decides what to re-run).
+- **LIB-44** The remap contract (section 6.4) MUST classify every anchor as `exact`, `moved`, `fuzzy` or `orphaned`, never attach an anchor to an ambiguous match, and never delete one (P3).
+- **LIB-45** Point remapping (frontier, position, snapshot `asOf`, `learnedAt`) MUST round down, never up.
+- **LIB-46** Superseded content versions MUST stay readable while anything references them or a device reports holding them, and for at least 90 days; remap tables are kept permanently, so an anchor pushed late from an offline device can still be remapped.
+
+### 4.8 Collections
+
+- **LIB-47** MUST support collections of kinds `series`, `author`, `list` and `comparison`, owned by a user or by the library (admins manage library collections).
+- **LIB-48** MUST propose series membership from metadata at import (normalised series name plus a shared author), into an existing series collection or a new one, and let the reader confirm. Order comes from the series index (decimals allowed) and is editable.
+- **LIB-49** MUST suggest an `author` collection for any contributor with the author role on two or more books the user can see; ordered by original publication date. Suggestions can be accepted or dismissed and are not re-offered after dismissal unless membership changes.
+- **LIB-50** MUST let users create, rename, describe, reorder and delete their own `list` collections and add or remove members. `comparison` collections MAY be created by the conversation area through this API.
+- **LIB-51** A library collection MUST contain only library books. A user's collection may contain library books and that user's private books; other users never see private members.
+- **LIB-52** User-owned collections MUST carry the sync envelope ([data model §11](../foundation/data-model.md#11-sync-envelope)).
+
+### 4.9 Public-domain importers (D10)
+
+- **LIB-53** Importers MUST be off by default, enabled per source by an admin, and use only each source's sanctioned catalogues, feeds or bulk downloads, never page crawling (C1, C3).
+- **LIB-54** Importers MUST rate-limit, cache catalogues and downloads, identify themselves with a generic client name, and allow catalogue refresh only on demand or on an admin schedule.
+- **LIB-55** Importers MUST strip source boilerplate and trademark references where the source's terms require it, either completely or not at all, and record provenance (source, source id, edition, retrieval date, what was removed).
+- **LIB-56** Imported books MUST carry the label "public domain in the US; check your country" with the source, and then use the normal pipeline.
+- **LIB-57** R1 SHOULD ship adapters for Standard Ebooks and Project Gutenberg. Adapter access rules MUST be checked against each source's current terms at build time (verify).
+
+### 4.10 Book package
+
+- **LIB-58** An admin (or a private book's owner) MUST be able to export a book as a book package and import it on another instance. The package never contains user data.
+- **LIB-59** Package import MUST verify format version and checksums, apply the same untrusted-input limits and sanitiser as uploads, and recompute the content version hash, refusing on mismatch.
+- **LIB-60** The set of book-scoped records in a package MUST come from schema declarations, not a hand-kept table list.
+
+### 4.11 Browsing and search
+
+- **LIB-61** MUST list the books a user can see, filterable by collection, contributor, profile, language, capability tier, visibility and reading status, and sortable by title, author, series order, date added and last read, with cursor pagination.
+- **LIB-62** MUST search case- and diacritic-insensitively across title, subtitle, contributor names and alternate names, series, collection titles and subjects. Full-text search inside books is not this API.
+
+## 5. Invariants
+
+This area enforces **B6** (through point derivation), **B12** (unknown content version or failed remap is an error, never a silent fallback), **P2**, **P3** (main test owner), **C1**, **C3** (main test owner), **C4**, **R1**, **R4** (one import conversion per book at a time) and **R6**.
+
+| Id | Invariant |
+|---|---|
+| LIB-I1 | Canonical text is the only text other areas read. No API returns source markup or source HTML. |
+| LIB-I2 | Ids are deterministic: same inputs, same ids and content version (LIB-16). |
+| LIB-I3 | Within a content version, `seq` is unique and dense, and every block belongs to exactly one section. |
+| LIB-I4 | A content version is immutable once confirmed. Changes create a new version. |
+| LIB-I5 | Remapping never moves a point later in the book and never picks between equal candidates. |
+| LIB-I6 | Nothing is excluded without an explicit, visible choice. |
+| LIB-I7 | External converters never run in-process and never without a timeout. |
+| LIB-I8 | A private book never appears in a library collection, a library listing or another user's search. |
+
+## 6. Interfaces and contracts
+
+### 6.1 Import API
+
+| Operation | Input | Output | Errors |
+|---|---|---|---|
+| `startImport` | file, or importer ref `{source, sourceId}`, or package; options: visibility, target book (for re-import), `allowDuplicate` | ImportRecord (`received`) | `too-large`, `unsupported-format`, `converter-missing`, `drm-protected`, `duplicate` (with book id), `forbidden` |
+| `getImport` | import id | status, progress, report when ready | `not-found` |
+| `updatePreflight` | import id, report revision, edits (section 4.4) | new report and revision; affected stages re-run | `stale-revision`, `invalid-edit` |
+| `confirmImport` | import id, report revision | book, content version; for re-import, remap summary | `stale-revision`, `conflict` (book changed), `job-failed` |
+| `cancelImport` | import id | cancelled | |
+| `reconvert` | book id, optional new preflight choices | ImportRecord against the stored source | `forbidden` |
+| `updateBookProfile` | book id, profile, facets, policy | BookProfile; `book.profileChanged`. A structure-facet change starts `reconvert` instead | `forbidden` |
+
+Import statuses: `received`, `converting`, `awaiting-confirmation`, `confirmed`, `failed`, `cancelled`, `expired`. Conversion runs as a server-local job through the job protocol; it is not leased to workers, because the server is the only writer and holds the converters.
+
+### 6.2 Preflight report
+
+| Part | Content |
+|---|---|
+| Source | format, size, hash, converter and version, duplicate matches |
+| Sections | ordinal, title, level, proposed role, confidence, reason, word count, preselected exclusion |
+| Structure | per structure facet: applied or not, confidence, evidence (semantic markup, heuristic, model), affected sections, units with titles and ranges |
+| Profile | proposed profile, facets, policy, confidence, signals used, whether a model call was made and its cost |
+| Metadata | fields with provenance; cover preview; proposed contributors and matches |
+| Collections | proposed series membership and order; author-works suggestion |
+| Rights | proposed label and note |
+| Warnings | missing alt text, dropped SVG, low PDF text quality, encoding fallback, empty sections, unresolved internal links, untested language for AI features (D07) |
+| Re-import only | diff summary and predicted anchor outcomes (LIB-42) |
+
+### 6.3 Canonical Text API
+
+All reads take a book id and a content version (default: current), check access (P2), and fail with `unknown-content-version` rather than falling back (B12). This API serves reading, offline download, ingestion and remap. It is **not** a reader-facing knowledge path: conversation, explorer, recaps and notebook drafts read text only through the [bounded data layer](boundary-and-context.md), which uses this API underneath (B3).
+
+| Operation | Semantics |
+|---|---|
+| `getManifest` | sections (id, ordinal, role, counts, title, level, first and last seq, unit ids), units, assets, stats (blocks, words, counting length), content version, converter version, current version |
+| `getSection`, `getBlocks(range of seq or ids)`, `getUnit` | blocks with type, text, marks, attrs, unit id |
+| `getAsset` | bytes, media type, dimensions, size variant |
+| `getBundle` | the canonical text bundle: one serialisation of a whole content version (JSON per section plus assets), reused by offline download and the book package |
+| `resolveLocator(locator)` | section, unit, point, `counts`; errors `unknown-block`, `offset-out-of-range` |
+| `toPoint(locator)` | `(seq, offset)`. In apparatus: a `note` block maps to the point of its earliest note reference; anything else maps to the end of the last counting block before it (B6) |
+| `compare(a, b)` | order of two points or locators |
+| `textOf(range)` | normalised text of the range |
+| `makeSelector(range)` | text-quote selector built the same way everywhere: `exact`, plus 32 UTF-16 units of `prefix` and `suffix` |
+| `findQuote(selector, scope)` | candidate ranges with scores |
+| `display(locator)` | section title, chapter number, part number, percentage, source page if known |
+
+Display rules: chapter numbers count `body` sections of the top level in reading order, separately from `part` dividers. Percentage is the UTF-16 length of counting text before the point over the total counting length. Apparatus shows its rounded-down percentage. None of these are stored as coordinates (D06).
+
+### 6.4 Anchor remap contract
+
+`remap(bookId, fromVersion, toVersion, anchors[])` returns, per anchor, a status, the new range (unless orphaned) and a score. `remapPoint(bookId, from, to, point)` returns a point. Versions more than one step apart are remapped by composing remap tables.
+
+| Status | Meaning |
+|---|---|
+| `exact` | The anchor's blocks exist unchanged in the new version; range unchanged. |
+| `moved` | The `exact` text was found once in the new version, at another block or offset. |
+| `fuzzy` | The text was not found exactly; one best match is above the similarity threshold (default 0.85) and clearly ahead of the runner-up. Shown for review. |
+| `orphaned` | No match above threshold, or tied candidates. Kept with its selector and shown, never dropped. |
+
+Search order: the block-id map, then the same section neighbourhood, then the whole book. `remapPoint` takes the last block at or before the point whose text survived, so points never move later (LIB-I5). Each area applies results to its own records: annotations and cards (annotations-and-notebook), fact citations and `learnedAt` (ingestion), timing tracks per changed section (audio), turn citations lazily on read (conversation), reading state (sync-and-offline).
+
+### 6.5 Library and collections API
+
+Books: `listBooks(filter, sort, cursor)`, `searchBooks(query)`, `getBook`, `updateMetadata`, `setCover`, `setVisibility`, `deleteBook`, `downloadSource`, `exportPackage(parts)`. Contributors: `listContributors`, `mergeContributors`, `updateContributor` (admin). Collections: `list`, `get`, `create`, `update`, `delete`, `addMember`, `removeMember`, `reorder`, `listSuggestions`, `acceptSuggestion`, `dismissSuggestion`. Every operation checks ownership and visibility on the server (P1, P2).
+
+### 6.6 Importer adapter
+
+An adapter declares: id, display name, terms reference, access method (bulk file, catalogue dump, feed), rate limit, boilerplate rules and rights note. It implements `refreshCatalog`, `search(query)` over the cached catalogue, and `fetch(sourceId)`, returning a file plus source metadata that then enters `startImport`. Fetches run as jobs.
+
+### 6.7 Book package
+
+A single archive: `manifest.json` (package format version, schema version, book metadata, contributors, rights label, profile, content version, converter version, file list with SHA-256), the source file, the canonical text bundle, the cover, and optional parts: knowledge (entities, facts, snapshots, passages, with facet ids and versions), embeddings (kept only if the target uses the same model id) and narration (audio and timing tracks). The book id is kept. On import: if the id is unknown, the book is created; if it exists with the same content version, missing parts are offered; otherwise the package is treated as a re-import (with remap preview) or imported as a new book with a new id. Knowledge for a facet version the target does not have is dropped and the facet marked `stale`. A package of a private book imports as private to the importing user.
+
+## 7. Data model sketch
+
+Refinements of the [foundation](../foundation/data-model.md). Fields marked **(extension)** add to foundation records.
+
+| Record | Fields |
+|---|---|
+| Book (extension) | subtitle, sortTitle, description, publisher, originalPublished, editionDate, editionNote, identifiers[], subjects[], seriesMeta {name, index}, coverAssetId, addedBy, addedAt, status (`ready`, `deleted`), provenance per metadata field |
+| Contributor (new) | id, name, sortName, altNames[], identifiers[] (as found in metadata, never fetched). Book contributors reference it with a role |
+| ContentVersion (new) | id (hash), bookId, previous version, converter id and version, source file hash, preflight choices, stats, structure results, status (`current`, `retained`, `pruned`), created |
+| Section (extension) | sourceRef (source document and fragment, for id derivation and diagnostics) |
+| Block marks (extension) | `noteref` {target block id}; `linebreak` (zero-length, a hard line break in prose); `pagebreak` {label} (print page boundary from an EPUB page list or PDF page) |
+| Block attrs (extension) | `note`: label, refs[]; `table`: cells with offsets into `text`; `sourcePage` |
+| Unit (extension) | id, kind (`poem`, `essay`, `story`, `letter`, `play`, `case`), title, ordinal, startSeq, endSeq, detection confidence |
+| Asset | id (content hash), bookId, media type, size, width, height, role (`figure`, `cover`), sourceRef |
+| ImportRecord | id, requestedBy, kind (`upload`, `importer`, `package`, `reconvert`), target book id, file name, source hash, format, converter, status, report and revision, choices, error, timestamps, expiry |
+| RemapTable | from version, to version, block map (old id → new id or none, status), section diff, summary counts |
+| Collection (extension) | description, coverAssetId, members {bookId, order (decimal), source (`metadata`, `author-match`, `manual`), addedBy}, seriesKey |
+| CollectionSuggestion | user id, kind, key, book ids, status (`pending`, `accepted`, `dismissed`) |
+| ImporterSource | adapter id, enabled, settings, catalogue cached at, last fetch, error |
+
+The content version hash covers sections (id, role, title, level), blocks (id, seq, type, text, marks, attrs), units, and asset hashes. It excludes metadata and covers (LIB-33).
+
+## 8. Decisions
+
+**Made in this spec**
+
+- **LD1. Section ids.** Options: derived from position and title; derived from the source reference; or carried forward by matching. Chosen: on first import a section id is a hash of the book id and its source reference (or role, ordinal and title where the format has none). On re-import, new sections matched to old ones (source reference, then title, then block overlap) reuse the old section id, so unchanged blocks keep their ids even when files are reorganised. Block ids then follow the data model. Trade-off: ids depend on the previous version, which is acceptable because they stay deterministic given it.
+- **LD2. Notes live in apparatus.** Footnotes move to a generated `notes` section after their body section (LIB-13), so reading a note never counts as reading, and a note's point is its reference's point. This refines B6 for endnotes at the back of a book.
+- **LD3. Roles and structure are part of the text.** Changing them creates a content version; this keeps points and the apparatus rule tied to one immutable version.
+- **LD4. Packages keep the book id** and may carry knowledge and narration, so a processed book moves without paying for extraction again.
+
+**Open, with recommendations**
+
+- **LO1. Who may add library books.** Options: admins only; members by default with an admin switch. Recommend members by default (the household vision is a shared library), with an instance setting to restrict.
+- **LO2. Model call in profile detection.** Recommend on by default when the `extract` role is bound, with an admin switch, because the cost is a few thousand tokens and it is shown in the report.
+- **LO3. In-process MOBI and DOCX.** foliate-js (MIT) can parse MOBI and Mammoth.js (BSD-2-Clause, verify) can read DOCX. Recommend evaluating after R1 to remove the converter dependency for common formats.
+- **LO4. Low-quality PDFs.** Recommend importing with a warning above a minimum text-quality score and refusing below it; the score is tuned on fixtures.
+
+## 9. Lessons from v1
+
+- Converting everything to one format was right; doing it only through an external tool made non-EPUB quality uncontrollable. Parse common formats in-process.
+- Storing plain text and regenerating display markup by heuristic made paragraph addresses brittle and lost emphasis, notes and tables. Store structured blocks with marks.
+- Two or three index spaces (chapter, section, paragraph) needed translation everywhere and placed readers wrongly. One coordinate system only (D06).
+- Section ids with title or position fallbacks broke on re-import; annotations stored several ids at once out of uncertainty. Derive ids deterministically and remap explicitly.
+- A user-supplied slug used as id, directory and key made renaming hard. Opaque ids; the slug is display only.
+- Human-reviewed section roles with confidence and suggest-only exclusion worked; an interactive command-line review did not scale. Keep the review, in the app.
+- A package with a manifest, checksums and versions made moves auditable; a hand-kept table list drifted. Declare portability in the schema.
+- Capabilities derived from real data kept the UI honest. Keep that, recorded per stage rather than recomputed per request.
+
+## 10. Acceptance criteria and evals
+
+Deterministic suites, no model calls (recorded responses replayed where detection uses a model):
+
+1. Every R1 fixture in `fixtures/` (prose fiction, a philosophy text, an essay collection with units) imports from EPUB with correct section roles, notes linked both ways and figures with captions.
+2. The same work as a hard-wrapped TXT and as a generated text PDF imports with chapters detected; a scanned PDF is refused with the OCR message.
+3. Importing the same file twice gives the same content version and ids; changing only metadata gives no new version.
+4. A synthetic edit suite (typo fixes, paragraph splits and merges, moved sections, deleted passages, duplicated sentences) remaps every seeded anchor to the expected status, with zero anchors attached to an ambiguous match and zero points moved later.
+5. A security corpus (archive bomb, path traversal, XXE, script and event-handler injection, malicious SVG, DRM-encrypted EPUB, converter that hangs) is refused, sanitised or timed out as specified, with no partial book left.
+6. Series detection works on an EPUB 3 collection fixture and a Calibre-metadata fixture; author-works suggestions appear at two books.
+7. Package round trip into a fresh instance yields identical content version, block ids and knowledge counts.
+8. Visibility: a private book never appears in another user's list, search, collection or API response (shared test with server-and-admin).
+9. The whole flow from upload to reading works with no provider configured (R1).
+10. Profile detection proposes the correct profile for each R1 fixture with recorded model responses, and `progressive` with no profile when the model is absent and metadata is silent.
+11. Structure detection precision and recall are measured by each structure facet's eval suite through this hook.
+12. A 150,000-word EPUB converts within LIB-17's target.
+
+## 11. Out of scope, or later
+
+- OCR for scanned PDFs, fixed-layout EPUB and comics (after R1).
+- In-place import of an existing Calibre library folder, and bulk folder watch (after R1).
+- Serving OPDS catalogues and a KOSync-compatible endpoint (after R1; see [sync-and-offline](sync-and-offline.md)).
+- Importing EPUB media overlays as narration (owned by [audio](audio.md), after R1).
+- MathML beyond its text alternative; right-to-left and non-Latin layout testing (after R1, D07).
+- AI-drafted alt text, metadata lookup from online services (later, opt-in only).
+
+## New terms for the glossary
+
+- **Preflight report**: the import summary the reader or admin confirms before a book becomes readable.
+- **Remap table**: the stored mapping of blocks from one content version to the next, used to remap anchors and points.
+- **Book package**: a portable archive of one book (source, canonical text, optional knowledge and narration, no user data) for moving between instances.
+- **Contributor**: a library-level record of a person credited on books (author, translator, editor, illustrator), distinct from an entity in a book.
+- **Canonical text bundle**: the single serialisation of a content version's canonical text and assets.

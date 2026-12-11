@@ -1,0 +1,270 @@
+# Web app
+
+Area spec. Licence of the code it describes: AGPL-3.0 (`web/`, decision [D05](../decisions/D05-licence.md)).
+
+## 1. Purpose and scope
+
+The web app is the browser client for a Lore instance. A reader uses it to sign in, browse and import books, read, talk with voices, keep a notebook and listen. An admin uses it to set up and run the instance. It is online-only in R1 ([D16](../decisions/D16-web-online-only.md)) and uses only the public, OpenAPI-described API. It never reads the database or calls server internals.
+
+In scope: first-run setup, sign-in and invite acceptance; library and import; the reader page that hosts the shared engine; conversation UI; notebook; the explorer host (in R1, "who is this?" cards and recaps); audio player with read-along; account settings; admin UI; responsive layouts; accessibility; performance; i18n readiness; framework criteria; testing.
+
+Not in scope: rendering book text (the [engine](reading-engine.md) does that), boundary computation (the server does, B1), offline storage (Apple apps, [sync-and-offline](sync-and-offline.md)).
+
+## 2. Dependencies
+
+**Foundation:** [product](../foundation/product.md), [architecture](../foundation/architecture.md) (sections 6 to 8), [glossary](../foundation/glossary.md), [data model](../foundation/data-model.md), [invariants](../foundation/invariants.md).
+
+**Contracts provided**
+
+| Contract | Consumers |
+|---|---|
+| **Web route map and deep links**: stable URLs for a book at a locator, a conversation, a notebook card, an invite, first-run setup (section 6.1) | [server-and-admin](server-and-admin.md) (invite and setup links), [explorer-views](explorer-views.md) (links back into text), [conversation](conversation.md) (citation links in exports) |
+| **Engine host (web)**: the browser implementation of the host side of the engine API: supplies canonical text and assets, preferences and decorations; receives events | [reading-engine](reading-engine.md) |
+| **Explorer view host**: a panel and a full-page slot that render view types from the explorer views API | [explorer-views](explorer-views.md) |
+
+**Contracts used**
+
+| Contract | Owner | Used for |
+|---|---|---|
+| Auth, users and admin API; config; backups | [server-and-admin](server-and-admin.md) | setup, sign-in, sessions, invites, users, policies, backups, health |
+| Canonical text API | [library-and-import](library-and-import.md) | sections, blocks, assets, TOC, in-book search, locator display |
+| Import API | library-and-import | upload, preflight report, profile confirmation, importers |
+| Job and lease protocol (status, cost estimates) | [ingestion](ingestion.md) | job lists, estimates, cancel |
+| Engine API | [reading-engine](reading-engine.md) | rendering, navigation, decorations, read-along |
+| Sync protocol | [sync-and-offline](sync-and-offline.md) | reading state, annotations, cards, preferences |
+| Conversation API | [conversation](conversation.md) | voice listing, turns (SSE), transcripts, export |
+| Notebook and annotation API | [annotations-and-notebook](annotations-and-notebook.md) | notebook views, export |
+| Explorer views API | [explorer-views](explorer-views.md) | "who is this?", recaps, later views |
+| Audio API | [audio](audio.md) | narrations, tracks, timings, generation |
+| Provider configuration, budgets, spend | [ai-providers](ai-providers.md) | bindings, test buttons, budgets |
+
+## 3. User stories
+
+1. As a new admin, I run the container, open the printed URL, create my account and read a sample book within ten minutes, with or without AI configured.
+2. As an invited member, I open an invite link, register a passkey and land in the shared library.
+3. As a reader on a phone, I read in paged mode with auto-hiding chrome, select a sentence and ask the book about it without losing my place.
+4. As a fiction reader, I talk with a character who has appeared, see "Grounded to chapter 7" in the header, and tap a citation to see the passage.
+5. As a reader who went back to reread, I see turns from later in the book collapsed, not quoted back to me.
+6. As a philosophy reader, I ask the author across a Stoic collection, compare two books on one question, and save the answer to my notebook.
+7. As a reader, I export my notebook as Markdown, review my signed-in devices and revoke one.
+8. As an admin, I bind the chat role to a local model, press "Test", set a monthly budget and see a cost estimate before extraction runs.
+9. As an admin, I disable a voice for one book and turn off "as portrayed" interviews library-wide.
+10. As a screen-reader or keyboard-only user, I can do every one of the above.
+
+## 4. Requirements
+
+### 4.1 General
+
+- **WEB-1** MUST use only the public API. Any data the app needs that the API lacks is added to the owning area's contract, not fetched another way.
+- **WEB-2** MUST be online-only in R1: no service worker, no offline cache of books or user data (D16).
+- **WEB-3** MUST create and change user-owned records (reading state, annotations, notebook cards, preferences, user collections) through the sync protocol with client-generated ids, holding unsent changes in memory only. A web offline mode can then be added later without server changes.
+- **WEB-4** MUST show, on every page, a "Source code" link to the exact running version (AGPL-3.0 section 13).
+- **WEB-5** MUST make no request to any origin other than the instance (no CDNs, web fonts, analytics or error reporters) (P6).
+- **WEB-6** MUST render model output and user text as a sanitised Markdown subset (paragraphs, emphasis, lists, quotations, citation markers). Raw HTML from any source is never inserted.
+- **WEB-7** MUST work with no AI provider configured (R1). AI entry points are hidden or disabled with a one-line reason ("AI isn't set up on this instance", "This book isn't processed for this yet").
+- **WEB-8** MUST show each refusal the server returns (budget R3, boundary fail-closed B12, voice unavailable B9, safety) as a visible, plain message, never as an empty reply or a spinner.
+
+### 4.2 First-run setup, sign-in and invites
+
+- **WEB-9** When the server reports that no admin exists, MUST offer only the setup flow: confirm the instance URL (with the server's check that origin, cookie flags and OIDC redirect agree), create the first admin with a passkey or password, optionally bind providers per role with a "Test" button or skip ("Reading works without AI"), optionally enable public-domain importers, optionally import a bundled sample book. It ends in the library.
+- **WEB-10** Sign-in MUST offer passkeys (with browser autofill where supported), password, and OIDC when configured (D08). Messages MUST NOT reveal whether an account exists.
+- **WEB-11** Invite acceptance MUST show the instance name and the role granted, let the invitee choose a sign-in method and display name, and handle expired or used invites with a clear message.
+
+### 4.3 Library and import
+
+- **WEB-12** MUST show the library as a grid or a list (remembered per user), with sort, filters (collection, profile, reading status, capability tier, private or shared) and search over titles, contributors and collections.
+- **WEB-13** Book cards MUST show cover, title, contributors, progress, a private marker and, for public-domain books, the rights label (C3). A book page adds profile, boundary policy, per-facet capability status, narration status, conversations and notebook.
+- **WEB-14** MUST show collections (series in reading order, author works, reading lists) and a "continue reading" row.
+- **WEB-15** Import MUST support multiple files, show upload progress, then present the preflight report: detected format and structure with confidence and warnings, proposed profile and facets, boundary policy, rights label and visibility. The reader confirms or edits the profile before the book becomes readable.
+- **WEB-16** Any AI processing offered after import (embedding, extraction, narration) MUST show its cost estimate and budget impact before it can be started (R3).
+- **WEB-17** When an admin has enabled importers, MUST offer catalogue browsing and search per source, show each book's rights label and source, and import with the same preflight review.
+
+### 4.4 Reader page
+
+- **WEB-18** MUST host the engine through the engine API only, in one reader component used by every route that shows book text.
+- **WEB-19** Reader chrome MUST include: back to library, book and section title, a progress scrubber with derived location (section, percentage, time left), and buttons for table of contents, search, settings, notebook, conversation and audio. On phones the chrome auto-hides and respects safe areas.
+- **WEB-20** The settings panel MUST offer named steps rather than free sliders: text size, font (including Atkinson Hyperlegible, Lexend and OpenDyslexic, each named in its own face, all self-hosted under OFL), weight, line, paragraph and letter spacing, alignment, width, paged or scroll mode, themes (light, dark, sepia, high contrast, true black, plus "follow system"), presets, and reset, with a live preview of the current book's text. Changing a setting keeps the reading position.
+- **WEB-21** The table of contents MUST mark apparatus sections and units, show the current section, and never show headings beyond what the book's structure makes public (titles are public; nothing extracted).
+- **WEB-22** Search in book MUST list results with context. Under a progressive or per-unit policy, results beyond the boundary are grouped under "Later in the book" with snippets hidden until the reader expands them.
+- **WEB-23** Selection MUST offer: highlight (several colours), note, bookmark, copy, save to notebook, and "Ask about this passage" when AI is available. Footnote references open popovers.
+- **WEB-24** When the engine reports a jump far past the frontier, MUST ask "Mark as read up to here?" and send the answer as the sync protocol defines; otherwise the frontier does not move (D03, B6).
+- **WEB-25** Keyboard shortcuts (page turn, size, TOC, search, dock) MUST never fire while focus is in an input or editable field, and MUST NOT override browser zoom.
+
+### 4.5 Conversation UI
+
+- **WEB-26** The conversation dock MUST open beside the text on desktop, as a resizable panel (with a non-drag alternative), and as a full-height sheet over the text on phones, with the reading position kept underneath.
+- **WEB-27** The voice picker MUST list only the voices the conversation API returns for the current scope and boundary, grouped by identity, with the stances valid for each. It MUST NOT show counts, placeholders or greyed entries for voices not yet available.
+- **WEB-28** Turns MUST stream as they arrive, with stop and retry. Screen readers get one announcement when a turn completes, not one per token.
+- **WEB-29** Citations MUST render as markers. Activating one opens a citation peek showing the cited text, with "Go to passage". Going there highlights the range briefly and offers "Back to where I was".
+- **WEB-30** The conversation header MUST show the persistent simulation label (S1), the active boundary in reader terms ("Grounded to chapter 7", "Whole book") and the boundary mode with its overrides (follow, use my furthest point, whole book, only up to here, as the book's policy allows) (B8). Choosing "whole book" asks for confirmation.
+- **WEB-31** Turns the server marks as beyond the current boundary MUST be collapsed into one row ("From later in the book"), expandable only after a warning (B5).
+- **WEB-32** MUST visibly label outside knowledge (G3), paraphrase relabelled by the quote check (G2), signposted forward references in open books, and safety replies with the instance's configured resources (S4).
+- **WEB-33** Any assistant turn MUST be savable to the notebook as an `answer` card with its citations.
+- **WEB-34** The compare view MUST show one question answered for two books side by side (stacked with tabs on phones), each column with its own boundary header and citations.
+- **WEB-35** MUST list conversations per book and per collection, with resume, rename, delete and export.
+
+### 4.6 Notebook, explorer and audio
+
+- **WEB-36** Notebook views MUST exist per book and across books, filterable by card kind, tag and book, with editing of idea and practice cards, and orphaned or moved anchors shown with their status (P3). Export offers the formats the notebook API provides (at least Markdown and JSON).
+- **WEB-37** In R1 the explorer host MUST show "who is this?" cards (from a name selection or a "people so far" list) and a recap ("Previously in this book") offered on resume. Both are refetched whenever the boundary changes. After R1 the host renders full explorer views from view definitions.
+- **WEB-38** The audio player MUST offer play and pause, skip back and forward by sentence or paragraph, speed, section navigation, a sleep timer, word-level read-along through the engine, a "follow along" toggle, and lock-screen controls through the browser media session. Listening state syncs.
+- **WEB-39** Where no narration exists, the player MUST say so and, if the reader may start one, show the cost estimate first.
+
+### 4.7 Account settings
+
+- **WEB-40** MUST let a user manage display name and sign-in methods (add or remove passkeys, change password, link OIDC), list sessions with device name and last seen, revoke one, and revoke all others.
+- **WEB-41** MUST offer data export (request, progress, download) and account deletion with re-authentication and a typed confirmation (P4).
+- **WEB-42** MUST show the user's own AI spend against their budget.
+
+### 4.8 Admin UI
+
+Visible only to admins; the server enforces every check, and the UI hides admin entry points from members.
+
+- **WEB-43 Users and invites**: create invite links with role and expiry, copy and revoke them, list users, change role, disable, reset sign-in methods.
+- **WEB-44 Library**: list all books with owner, visibility, profile, capability tiers and storage use; edit profile, facets and default boundary policy; re-import; delete. Private books show metadata and storage only, never content or user data (P2).
+- **WEB-45 Providers**: a binding per AI role with provider, model and settings; secret fields are write-only (never displayed after save, P5); a "Test" button per role that reports success, latency and model, or the error.
+- **WEB-46 Budgets and spend**: instance and per-user budgets by period, current spend, recent refusals, spend by role.
+- **WEB-47 Jobs**: queue and history with progress, cost estimate and actual cost, cancel and retry; connected workers.
+- **WEB-48 Content and voice policy** (D04, S6): disable voices, stances or profiles per book or library-wide; enable "as portrayed" interviews for living public figures and accused or convicted people per book; edit an entity's real-person classification; set crisis resources.
+- **WEB-49 Backups**: schedule and retention, list, run now, download, and restore instructions. Destructive actions show the backup they will take first (R6).
+- **WEB-50 Health**: version, schema status, data directory writability, configuration checks, provider reachability, disk use, worker status.
+
+### 4.9 Responsive layout, accessibility, performance and i18n
+
+- **WEB-51** Layouts MUST be built mobile-first for three window classes: compact (phones), medium (tablets, small windows), expanded (desktop). Panels are bottom sheets on compact, overlays or side panels on medium, docked beside the text on expanded.
+- **WEB-52** MUST meet WCAG 2.2 level AA on every page, including: landmarks and a skip link; full keyboard operation with visible focus not obscured by sticky chrome; focus moved into and returned from every panel, sheet and dialog; live regions for section changes and completed turns; target sizes of at least 24 by 24 CSS pixels; non-drag alternatives for the scrubber and dock resize; text scaling to 200 percent and reflow at 320 CSS pixels without loss; contrast checked for every theme; reduced motion honoured; accessible authentication (paste allowed, passkeys, no cognitive tests).
+- **WEB-53** MUST meet these budgets, measured against a local instance with a mid-range phone profile and simulated 4G: Largest Contentful Paint at most 2.5 s for library and reader chrome; Interaction to Next Paint at most 200 ms; Cumulative Layout Shift at most 0.1; initial JavaScript for the library at most 150 KB compressed. The engine, conversation dock, audio player, explorer host, admin UI and accessibility fonts load on demand.
+- **WEB-54** MUST externalise every UI string with plural and number rules from the start (D07), use locale-aware dates and numbers, use logical CSS properties so right-to-left layouts are possible, set `lang` and direction from the book's language for book content, and pass a pseudo-locale test. R1 ships English only.
+- **WEB-55** SHOULD provide a web app manifest so phones can add the app to the home screen, without offline behaviour.
+
+### 4.10 Framework and testing
+
+- **WEB-56** The framework MUST meet the criteria in section 8 (WEB-O1).
+- **WEB-57** MUST have component tests for every interactive component, end-to-end tests with Playwright against a seeded test server, and automated accessibility checks (section 10).
+
+## 5. Invariants
+
+**Foundation invariants this area enforces or must not break:** B1 (sends position only, never a boundary), B5 (never sends history; shows collapse), B6 (opening or peeking is not reading; WEB-24, WEB-29), B8 and S1 (WEB-30), B9 (WEB-27), G2 and G3 (WEB-32), P1 (never sends owner ids), P2 (WEB-44), P4 (WEB-41), P5 (WEB-45), P6 (WEB-5), P7 (WEB-I4), R1 (WEB-7), R3 (WEB-8, WEB-16), R6 (WEB-49), C3 (WEB-13), S6 (WEB-48).
+
+**Area invariants**
+
+| Id | Invariant |
+|---|---|
+| WEB-I1 | One reader component hosts the engine for every route that shows book text. |
+| WEB-I2 | Bounded data (voices, cards, recaps, search beyond the boundary, conversation turns) is never reused after the boundary changes; it is refetched. |
+| WEB-I3 | Nothing the UI shows reveals the existence, count or name of anything beyond the boundary, unless the reader has expanded it explicitly. |
+| WEB-I4 | No user data is kept in durable browser storage. The only allowed items are a device id and per-device UI settings, keyed by user id and cleared at sign-out. |
+| WEB-I5 | No raw HTML from books, users or models is inserted into the page. |
+| WEB-I6 | No page except the public list (setup while no admin exists, sign-in, invite acceptance, health, static assets) renders without a session. |
+| WEB-I7 | Typing in an input never triggers a reader shortcut. |
+
+## 6. Interfaces and contracts
+
+### 6.1 Route map and deep links (provided)
+
+Paths are illustrative; the building session fixes them once and keeps them stable.
+
+| Route | Purpose | Public |
+|---|---|---|
+| `/setup` | first-run setup (only while no admin exists) | yes |
+| `/sign-in`, `/invite/{token}` | sign-in, invite acceptance | yes |
+| `/` , `/collections/{id}`, `/books/{id}` | library, collection, book page | |
+| `/read/{bookId}?at={blockId}.{offset}` | reader at a locator | |
+| `/read/{bookId}?range={start}..{end}` | reader with a range highlighted (citations) | |
+| `/conversations/{id}`, `/compare/{id}` | conversation, compare view | |
+| `/notebook`, `/notebook/{bookId}`, `/notebook/cards/{id}` | notebook | |
+| `/explore/{bookId}/{viewType}` | explorer view (after R1) | |
+| `/account/...`, `/admin/...` | settings, admin | |
+
+Links use book ids, never slugs, so renames do not break them; the slug may appear for readability and is ignored on resolution. A locator that no longer resolves after re-import is remapped through the canonical text API, or the reader opens at the nearest point with a notice.
+
+### 6.2 Engine host (provided to the engine)
+
+The web app implements the host side of the engine API owned by [reading-engine](reading-engine.md): it fetches sections and assets and passes them in (the engine has no network access), supplies preferences and decorations (highlights, read-along, boundary marker, temporary citation highlight), and handles the engine's events (position, selection, taps, footnotes, large jumps). Position events are forwarded to the sync protocol only when they represent reader movement as defined by [sync-and-offline](sync-and-offline.md).
+
+### 6.3 Conversation stream handling (used)
+
+The web app handles every event type the conversation API defines for a turn stream (text, citation, boundary, label, safety, error, done) and fails visibly on an unknown type. A dropped stream shows "Connection lost" with retry; it never shows a partial answer as complete.
+
+### 6.4 Error mapping
+
+| Server response | UI behaviour |
+|---|---|
+| no session | go to sign-in, return afterwards |
+| forbidden (role) | "You don't have access"; admin entry points hidden |
+| voice unavailable (B9) | refresh the voice picker; explain the voice is not available at this point |
+| boundary not computable (B12) | "Can't work out what you've read yet" with a retry; no answer shown |
+| budget or cap (R3) | name the budget hit and who can raise it |
+| capability missing | name the missing tier and, for permitted users, the action and its estimate |
+| sync conflict (R5) | apply the returned record; for notes, show both versions as the sync spec defines |
+
+## 7. Data model sketch
+
+The web app owns almost no data. Refinements:
+
+| Record | Field | Meaning |
+|---|---|---|
+| Preferences (user level) | `libraryView` | `grid` or `list` |
+| Preferences (user level) | `dockSide`, `dockWidthStep` | dock placement on expanded layouts |
+| Session | `deviceName` | derived from the browser and platform at sign-in, editable |
+| Browser storage (per device, keyed by user id) | `deviceId`, `imagesShown` per book, last library filters | not synced; cleared at sign-out (WEB-I4) |
+
+## 8. Decisions
+
+**Made**
+
+- **WEB-D1 Writes through the sync protocol** (WEB-3). Options: plain REST writes, or sync push with client ids. Sync push costs a little more now but gives one conflict path with the Apple apps and makes a later offline mode additive. Chosen.
+- **WEB-D2 Mobile-first chrome** (WEB-51). The old app was desktop-first and bolted on phones; the target readers are on phones and tablets.
+- **WEB-D3 Sanitised Markdown subset for rendered text** (WEB-6). Closes model-output injection without losing lists and emphasis.
+- **WEB-D4 Citation peek before navigation** (WEB-29). Jumping to an earlier citation would move the position and, under progressive policy, lower the boundary and collapse turns mid-conversation. A peek shows the text first and makes the jump a deliberate choice.
+
+**Open**
+
+- **WEB-O1 Framework.** Criteria: TypeScript throughout; server rendering with streaming and hydration that never shares per-request state; runs as a request handler inside the Lore Node server process (one container, one process; no edge runtime or second server); SSE consumption; forms that work before scripts load (sign-in, setup); hosts a web component (the engine) cleanly; code splitting per route and per panel; permissive licence (D05); active maintenance; small runtime. Candidates: SvelteKit with its Node adapter (MIT, verify), React Router framework mode (MIT, verify), SolidStart (MIT, verify). **Recommendation:** SvelteKit, mounted as a handler in the server, for its small bundles and the team's experience; confirm with a one-day spike that mounts it in the server, hosts the engine and streams a turn.
+- **WEB-O2 Component primitives.** Recommendation: a headless, accessible primitives library for dialogs, menus, sheets and popovers (licence permissive, verify), with Lore's own styling; no heavy design kit.
+- **WEB-O3 Server rendering of book text.** Recommendation: server-render the reader chrome and table of contents only; the engine renders text on the client. Revisit if the engine supports server output and LCP misses its budget.
+
+## 9. Lessons from v1
+
+- A single reader component with a source seam and a static test stopped drift; a 1,800-line monolith mixing paging, selection, dock and audio did not scale. Keep one host component, decomposed into shell, panels, dock and engine host, each tested.
+- Preferences held in a shared module-level store broke server rendering and leaked across requests; per-request state is a framework criterion.
+- Desktop-first layouts with hand-tuned viewport arithmetic made phones an afterthought; a blurred sticky header trapped fixed-position panels.
+- Accessibility was asserted, not tested: dismiss layers ignored keys and no screen-reader pass was done. Make it a gate.
+- Named-step settings, a live preview with real text, presets and own-face font names worked well; a long tail of saturated palettes did not.
+- Chat was reachable only from a toolbar button, with no boundary indicator in the dock. Make the dock persistent and show the boundary.
+- The client sent conversation history and the server trusted it, so turns from a later point could return after going back.
+- Provider blocks and quota errors surfaced as messages, not empty replies; keep that.
+- Admin access by per-handler convention and personal emails in committed config caused risk and redeploys; first-run setup, invites and a router-level guard replace them.
+- Mismatched origin, redirect URI and cookie flags were the commonest post-deploy failure; setup and health now check them.
+- An explorer of unprioritised lenses with emoji icons added surface without value; R1 ships two bounded cards.
+
+## 10. Acceptance criteria and eval expectations
+
+1. From `docker run` on a fresh data directory, a tester completes setup and opens the bundled sample book in under ten minutes, with providers skipped.
+2. With no provider configured, every reading, annotation, notebook and audio-playback flow passes; every AI entry point shows its reason (R1).
+3. End-to-end tests with Playwright run in Chromium, WebKit and Firefox, at phone, tablet and desktop sizes, against a test server seeded from `fixtures/` with provider record and replay, and cover: setup, invite, passkey (virtual authenticator) and password sign-in, import with preflight, reading in both modes, annotations, search, conversation with citations, compare, notebook export, audio read-along, account export and deletion, and each admin section.
+4. Boundary tests on the *Strange Case of Dr Jekyll and Mr Hyde* fixture: after going back, later turns are collapsed and absent from the next request's context (checked through the server's context trace); the voice picker and "who is this?" cards never name an entity first present beyond the boundary; search beyond the boundary shows no snippet until expanded.
+5. Open-policy tests on the Stoic collection fixture: forward references are labelled; compare shows two boundary headers.
+6. Automated accessibility checks (axe-core, MPL-2.0, test-only) report no serious or critical violations on every route and on open panels, dock, dialogs and each theme. Keyboard-only scripts complete the core flows. A manual screen-reader pass (VoiceOver with Safari, NVDA with Firefox) is done before R1.
+7. Performance budgets (WEB-53) are checked in CI on library, reader and conversation routes; a regression fails the build.
+8. A network assertion in end-to-end tests fails on any request to a non-instance origin (P6).
+9. Security tests: model output and book metadata containing script or HTML are rendered inert; a member never sees admin entry points and gets the server's refusal on direct admin URLs; secrets never appear in any API response or page.
+10. A pseudo-locale build shows no unexternalised strings and no clipped layouts at 30 percent text expansion.
+11. A dependency licence check passes for `web/` (D05).
+
+## 11. Out of scope, or later
+
+- Offline web mode with a service worker (after R1; additive per WEB-D1).
+- Full explorer views: timelines, relationship maps, argument maps, case boards (after R1, from [explorer-views](explorer-views.md)).
+- Roundtables, debates, rehearsal and the second-reading mode (after R1).
+- UI languages other than English (after R1; D07).
+- Reading-group mode, supervised accounts, dictionary and translate lookups (later).
+- Pause-and-ask while listening (after R1 unless the audio spec brings it into R1).
+
+## New terms for the glossary
+
+| Term | Meaning |
+|---|---|
+| **Reader chrome** | The controls around the engine on the reader page: bars, scrubber and panel buttons. |
+| **Conversation dock** | The panel or sheet that holds a conversation beside or over the text. |
+| **Citation peek** | A popover that shows a cited passage without moving the reading position. |
