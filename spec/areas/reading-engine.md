@@ -1,0 +1,301 @@
+# Reading engine
+
+Area spec. The shared web component that renders canonical text for reading, in the web app and inside WKWebView in the Apple apps. Licence: MPL-2.0 (`engine/`, D05).
+
+## 1. Purpose and scope
+
+Reading comes first. The engine is what makes Lore a next-generation Kindle before it is anything else: fast, calm, beautiful text that works with AI switched off (R1) and for readers who use screen readers, large text or accessibility fonts. Everything Lore adds (voices, notebook, read-along) reaches the reader through the engine's decorations and events, never by changing the text.
+
+In scope:
+- The **Engine API**: open, navigate, report position, locate, decorate, read-along, search, preferences, events, and a message bridge for native hosts.
+- Rendering every canonical block type, guided by facet rendering hints.
+- Paged and scroll modes, two-page spreads, location numbers, progress, time-left estimates.
+- Typography, themes, fonts and per-book overrides.
+- Accessibility as a release gate.
+- Position reporting precise enough for the server to compute the frontier (B6).
+- Performance budgets and testing.
+- The engine base (D13).
+
+Not in scope: chrome around the text (toolbars, scrubber widget, panels, action menus) belongs to the hosts ([web-app](web-app.md), [apple-apps](apple-apps.md)); fetching and storing text ([library-and-import](library-and-import.md), [sync-and-offline](sync-and-offline.md)); the frontier and boundary computation (server, B1, B6); audio playback and timing generation ([audio](audio.md)); annotation storage and re-anchoring ([annotations-and-notebook](annotations-and-notebook.md)).
+
+## 2. Dependencies
+
+Foundation: [product](../foundation/product.md), [architecture](../foundation/architecture.md) §6, [data model](../foundation/data-model.md) §2 (canonical text, locator, point), §6 (Preferences), §9 (TimingTrack), [invariants](../foundation/invariants.md).
+
+**Provides**
+| Contract | Consumers |
+|---|---|
+| Engine API (in-process calls and events) | web app, Apple apps |
+| Engine message bridge (JSON envelope over a host channel) | Apple apps, later Android |
+| Rendering-hint vocabulary that facets may set | genre profiles via the facet contract ([genres/README](../genres/README.md) §1) |
+| Movement signal in position reports | [sync-and-offline](sync-and-offline.md) (frontier), [audio](audio.md) |
+
+**Uses**
+| Contract | Owner | Use |
+|---|---|---|
+| Canonical text API: `getManifest`, sections, assets, `display` | [library-and-import](library-and-import.md) | the host supplies them; the engine never calls the server |
+| TimingTrack format | [audio](audio.md) | read-along |
+| Annotation anchors (range plus text-quote selector) | [annotations-and-notebook](annotations-and-notebook.md) | the host resolves anchors to ranges and passes decorations |
+| Preferences record and sync | [sync-and-offline](sync-and-offline.md) | the host persists; the engine applies |
+
+## 3. User stories
+
+1. As a reader, I turn pages instantly, in paged or scroll mode, and the book feels continuous across chapters.
+2. As a reader with dyslexia, I pick OpenDyslexic or Lexend, widen spacing, and the page reflows without losing my place.
+3. As a blind reader, I read the whole book with VoiceOver or NVDA, page turns follow my reading, and notes and figures are announced properly.
+4. As a reader on an iPad in landscape, I see a two-page spread.
+5. As a reader, I see "location 2,140 of 9,800", "12 min left in chapter", and a scrubber that shows how far I have read.
+6. As a reader, I tap a footnote marker and read the note in a popover, then carry on where I was.
+7. As a reader, I select text and highlight it, add a note, ask about it or save it as an idea.
+8. As a listener, I watch each word light up as the narration reaches it, and the page turns with the audio.
+9. As a reader of verse or a play, I see lines, indentation, line numbers, speakers and stage directions laid out as they should be.
+10. As a reader, I search the book; matches I have not reached yet do not spoil the story.
+11. As a reader, I jump to the table of contents to peek ahead, and my reading progress does not move.
+
+## 4. Requirements
+
+### API and isolation
+- **ENG-1** The engine MUST expose the operations and events in §6 and nothing that depends on a specific host. Hosts use only this API.
+- **ENG-2** The engine MUST have no network access of its own. Text and assets arrive only through host loaders. It MUST run under a content security policy that blocks network connections, and ship with a test that a full fixture session makes zero network requests.
+- **ENG-3** The engine MUST build its DOM from canonical blocks and marks as text nodes and elements it creates. It MUST NOT interpret any book string as markup (architecture §8).
+- **ENG-4** The same API MUST be available in-process (web) and over the message bridge (native). One contract test suite MUST run against both.
+- **ENG-5** The engine MUST verify that every loaded section belongs to the opened content version and fail with `content-version-mismatch` otherwise.
+
+### Rendering
+- **ENG-6** MUST render every block type in the data model: `heading`, `paragraph`, `line`, `speaker`, `stage`, `figure`, `table`, `quote`, `note`, `separator`; and every mark: emphasis, strong, small caps, link, `noteref`, language, `linebreak`, `pagebreak`.
+- **ENG-7** The text content the engine renders for a block MUST equal the block's `text` exactly. Anything added for display (line numbers, page labels, note markers, ornaments) MUST sit outside the offset mapping and be hidden from assistive technology unless it is meaningful.
+- **ENG-8** Verse: each `line` block is one line; `indent` sets indent level; a line too long for the measure wraps with a hanging indent so it never looks like a new line; stanza changes add space; `splitPart` continuations are stepped to start where the previous part ended; line numbers come from `lineNumber` (never computed), shown at the interval the hint sets.
+- **ENG-9** Scripts: speaker labels set apart (small caps by default), speeches grouped by `speechId`, stage directions styled distinctly; two layouts, speaker above the speech (narrow) and speaker in a hanging column (wide).
+- **ENG-10** Figures render inline at their block position, scaled to fit the page, never cut across pages, with caption and alt text; a tap or Enter opens a zoom view. A figure whose asset fails to load shows its alt text.
+- **ENG-11** Footnotes: activating a `noteref` MUST open an accessible popover with the note's rendered text, with "go to note" and dismissal that returns focus. Opening a popover is not movement.
+- **ENG-12** Separators MUST render as a visible mark, so a scene break at a page edge is never lost as whitespace.
+- **ENG-13** Internal links navigate as a jump; external links emit `linkActivated` and are never opened by the engine.
+- **ENG-14** Rendering MUST branch only on block types, attributes, marks and rendering hints (§6.6), never on profile or genre names. Unknown hints are ignored with a logged warning.
+
+### Layout and navigation
+- **ENG-15** MUST offer paged and scroll modes. Paged mode MUST cross section boundaries seamlessly in both directions (the last page of a section is followed by the first page of the next, and back).
+- **ENG-16** Scroll mode MUST scroll continuously across sections, loading neighbours lazily.
+- **ENG-17** SHOULD show two-page spreads when the content area is wide enough for two comfortable measures; preference `auto`, `never`, `always`.
+- **ENG-18** MUST compute **location numbers** from the content version alone (§6.4), identical on every device and setting.
+- **ENG-19** MUST report progress through counting sections only, so apparatus never moves progress (B6), and MUST report the source page label when `pagebreak` marks exist.
+- **ENG-20** MUST supply a progress model for a host scrubber: sections with location spans and roles, the frontier point, and a preview for any location (section title and location).
+- **ENG-21** SHOULD estimate time left in section and book from the reader's own pace (§6.4), and say so while it is still learning.
+- **ENG-22** MUST keep a back stack of jumps so the host can offer "back to where I was".
+- **ENG-23** Every change that affects layout (preferences, viewport, font load, hints) MUST re-paginate and restore the reading anchor, so the position locator stays on the visible page.
+- **ENG-24** Pagination MUST be deterministic for the same text, preferences, viewport and fonts. It MUST NOT split a verse line, leave a speaker label or heading alone at the foot of a page, or cut a figure; it SHOULD avoid splitting short stanzas.
+
+### Typography and preferences
+- **ENG-25** MUST support: font family, size (named steps), bolder text, line spacing, paragraph spacing and indent style, letter and word spacing, margins, maximum line length, alignment (start or justified), hyphenation (on by default with justification, language-aware through `lang`), theme, mode, spread, images shown or hidden, footnote style (popover or jump). Values are named steps, not free sliders.
+- **ENG-26** MUST ship themes: light (paper), sepia, dark, true black, high contrast light, high contrast dark, and "follow system". SHOULD offer a warmth tint.
+- **ENG-27** MUST accept resolved preferences from the host (user-level merged with per-book overrides; data model §6). The engine does not merge or store them.
+- **ENG-28** Fonts: MUST bundle Literata, Source Serif 4, Atkinson Hyperlegible, Lexend and OpenDyslexic, plus system serif and sans stacks (on Apple platforms, the system's own reading fonts). Each font name renders in its own face. Bundling rules in §8 (D-ENG-4).
+
+### Decorations and selection
+- **ENG-29** MUST paint decorations without mutating content DOM: the CSS Custom Highlight API where it is reliable, and an overlay layer otherwise (D-ENG-2). Margin items (note icons, boundary marker, facet cues) use the overlay.
+- **ENG-30** Decoration styles MUST be named tokens resolved per theme, never raw colours. Highlight colours MUST include at least five colours and an underline style.
+- **ENG-31** MUST emit selection events with the range, text, a text-quote selector and screen rects, and MUST let the host clear or set a selection. The host owns the action menu; on Apple platforms the host may use the native edit menu.
+- **ENG-32** Selections and decorations MUST support ranges across blocks and sections.
+
+### Read-along
+- **ENG-33** MUST highlight the current word and sentence from a TimingTrack and an audio clock supplied by the host, interpolating locally between clock updates so the bridge carries a few messages per second, not one per word.
+- **ENG-34** MUST degrade by the timing's quality: words with status `estimated` still highlight; when the host sets granularity to sentence (audio decides the threshold) only sentences highlight; with no timings, nothing highlights and nothing breaks.
+- **ENG-35** With "follow" on, MUST turn pages or scroll to keep the current word visible, reporting movement `follow-audio`; a manual page turn pauses following until the host resumes it.
+- **ENG-36** Tapping a word during read-along MUST emit its locator so the host can seek.
+
+### Search
+- **ENG-37** MUST search the whole book's text, streaming hits as ranges with a snippet, section and location, cancellable, with case- and diacritic-insensitive matching by default and a whole-word option.
+- **ENG-38** For books whose policy is progressive or per-unit, hits past the frontier MUST be collapsed by default into a count with no snippet ("8 more matches later in the book"), expandable by the reader (D-ENG-5).
+
+### Accessibility (a release gate)
+- **ENG-39** Content MUST stay in reading order in the DOM with semantic elements (headings, block quotes, figures with captions, tables), `lang` from language marks and block attrs, and landmarks the host can label.
+- **ENG-40** When assistive technology moves into text on another page, the engine MUST turn to it (movement `assistive`). Section changes MUST be announced through a live region.
+- **ENG-41** Everything MUST be keyboard operable: page turns (arrows, Page Up and Down, Space), start and end of section, footnote popovers, figures, links, decorations. Key handling MUST never fire while focus is in an editable field, and MUST NOT hijack browser zoom.
+- **ENG-42** MUST honour reduced motion (no slide or curl; instant or fade turns; no animated follow-scroll), `prefers-contrast` and `prefers-color-scheme`, and on iOS the host's Dynamic Type mapping.
+- **ENG-43** Text MUST scale to 200 percent with no clipping, overlap or lost function, in both modes.
+- **ENG-44** Every theme MUST give body text a contrast of at least 7:1; text over every highlight colour at least 4.5:1; and read-along MUST stay distinguishable without colour in high-contrast themes (underline or outline). A CI check computes these for every theme and token.
+- **ENG-45** Verse line numbers and page labels are hidden from screen readers by default; speaker labels are announced; annotations are reachable non-visually through a keyboard command to move to the next decoration, with its label.
+
+### Position reporting
+- **ENG-46** MUST report position as defined in §6.3, with a movement kind on every report. The engine reports facts; it never decides the frontier.
+- **ENG-47** `open`, `restore`, `reflow` and jump reports MUST NOT carry a `readRange`. Opening a book is not reading (B6).
+- **ENG-48** Position reports MUST be emitted once per settled movement (after a page turn, or when scrolling stops), not per frame.
+
+## 5. Invariants
+
+Enforced here: **B6** (the engine labels movement so apparatus, opening and jumps never advance the frontier; progress counts only counting sections), **R1** (the engine needs no AI and no network), **C1** and **C5** (fixtures and screenshots use only worldwide public-domain text, C2), **P7** (the engine keeps no user data; hosts own storage).
+
+Area invariants:
+
+| Id | Invariant |
+|---|---|
+| ENG-I1 | **One coordinate system.** Every locator the engine emits or accepts is `{ blockId, offset }` in UTF-16 code units of normalised block text. DOM offsets never leave the engine. |
+| ENG-I2 | **Rendered text equals canonical text.** For every block, the text in the offset mapping equals `block.text`. |
+| ENG-I3 | **Content is never mutated to decorate.** Highlights, read-along, search hits and markers never insert or split content nodes. |
+| ENG-I4 | **No network.** The engine makes no requests; all bytes come through host loaders. |
+| ENG-I5 | **Movement is honest.** Only reading movements (§6.3) carry a `readRange`. |
+| ENG-I6 | **Anchor is preserved.** After any reflow, the previous position locator is on the visible page. |
+| ENG-I7 | **No genre branches.** Rendering depends only on block types, attributes, marks and hints. |
+
+## 6. Interfaces and contracts
+
+### 6.1 Operations
+
+| Operation | Input | Output and semantics | Errors |
+|---|---|---|---|
+| `open` | manifest (from `getManifest`), initial locator or none, preferences, hints, reader context (policy, frontier point), host loaders | `ready` with location count and capabilities; position report with movement `open` or `restore` | `content-version-mismatch`, `section-load-failed` |
+| `close` | | releases DOM and memory | |
+| `goTo` | locator, `{location}`, `{progress}`, section id, unit id; jump source | resolved locator; report with movement `jump` | `unknown-block`, `offset-out-of-range` |
+| `next`, `previous` | | one page (paged) or one viewport (scroll); movement `read` | |
+| `back`, `forward` | | walks the jump stack | |
+| `getPosition` | | latest position report | |
+| `locate` | x, y in engine coordinates | locator, block id, decoration ids under the point, or none | |
+| `rangeInfo` | range | rects, text, text-quote selector (prefix and suffix of 32 code units) | `unknown-block` |
+| `decorate` | group, items `{ id, range or point, style token, label, ariaLabel }` | replaces the group's items | `unknown-block` (item skipped, reported) |
+| `clearDecorations` | group | | |
+| `setSelection`, `clearSelection` | range | | |
+| `setPreferences` | partial preferences | applied preferences; `layout` event after reflow | `invalid-preferences` |
+| `setReaderContext` | policy, frontier point | updates boundary marker and search collapsing | |
+| `search`, `cancelSearch` | query, options | streamed `searchHit` events, then `searchDone` | |
+| `readAlong.load` | section id, TimingTrack entries | | `unknown-block` |
+| `readAlong.clock` | position ms, rate, playing, host timestamp | | |
+| `readAlong.mode` | granularity (`word+sentence`, `sentence`, `word`, `off`), follow | | |
+| `progressModel` | | sections with location spans, roles, counting flag; frontier; total locations | |
+| `capabilities` | | API version, painter in use, spread available, fonts available | |
+
+Host loaders (called by the engine): `loadSection(sectionId) → blocks` and `loadAsset(assetId) → URL` (a blob URL on the web, a custom URL scheme on Apple platforms).
+
+Decoration groups: `highlight`, `note`, `bookmark`, `read-along-word`, `read-along-sentence`, `boundary`, `search`, `citation` (a temporary highlight for a cited range), and `facet:<id>` for facet margin cues.
+
+### 6.2 Events
+
+`ready`, `position` (§6.3), `layout` (page counts, spread on or off), `selection`, `selectionCleared`, `tap` (zone `left`, `center`, `right`, with locator if on text), `decorationActivated` (id, group), `noteRef` (note block id; the engine shows the popover unless the footnote preference is "jump"), `linkActivated` (external URL), `figureActivated`, `readAlongWord` (locator), `searchHit`, `searchDone`, `sectionAnnounced`, `error` (code, message).
+
+### 6.3 Position report
+
+```
+{ locator,                // first character of the first line box on the visible page or viewport top
+  visibleRange,           // whole spread or viewport
+  sectionId, sectionRole, counts,
+  location: { current, total }, progress: { book, section },   // counting sections only
+  page?: { index, count },  pageLabel?,                         // paged mode; source page if known
+  movement: "open" | "restore" | "read" | "jump" | "reflow" | "follow-audio" | "assistive",
+  jumpSource?: "toc" | "link" | "footnote" | "search" | "scrubber" | "goto" | "annotation" | "citation" | "back",
+  readRange?,             // only for read, follow-audio and assistive movements forward
+  dwellMs, wordsVisible,  // for the previous view
+  pastFrontier?,          // a jump that lands beyond the frontier
+  timeLeft?: { sectionMin, bookMin, learning } }
+```
+
+**Reading movements** are: `next` and `previous`, swipes and keys that turn one page, continuous scrolling of at most about one and a half viewports per gesture, `assistive` and `follow-audio`. Everything else is a jump, including a fast fling, a scrollbar drag and the scrubber. A forward reading movement carries `readRange`: the range the reader just moved past. The engine also reports `dwellMs` and `wordsVisible` so the frontier policy in [sync-and-offline](sync-and-offline.md) can discount riffling (D-ENG-3). Hosts show "Mark as read up to here?" for `pastFrontier` jumps (WEB-24).
+
+### 6.4 Derived numbers
+
+- **Location**: the concatenated text of all blocks in `seq` order is divided into spans of 150 UTF-16 code units; location n is the span containing the locator. Locations cover the whole book, apparatus included, so every block can be reached by number.
+- **Progress** and **time left** use counting sections only. Words are counted with a language-aware segmenter. Time left is remaining words divided by the reader's pace. Pace is a rolling median of words per minute over reading movements, ignoring dwells under one second or over five minutes, starting at 250 and marked `learning` until about ten pages. The host persists pace (§7).
+
+### 6.5 Message bridge
+
+One JSON envelope in both directions, over `WKScriptMessageHandler` and JavaScript evaluation on Apple platforms:
+
+```
+call:   { v: 1, id, type: "call", method, params }
+result: { v: 1, id, type: "result", result } | { v: 1, id, type: "error", code, message }
+event:  { v: 1, type: "event", name, payload }
+```
+
+The engine calls host loaders through the same envelope in reverse. Payloads are plain JSON. The major version must match; the engine reports its API version in `ready` and refuses an incompatible host with `unsupported`.
+
+### 6.6 Rendering hints
+
+Facets select hints from this vocabulary; the book's resolved facet set yields one hint set passed to `open`.
+
+| Hint | Values | Typical source |
+|---|---|---|
+| `verse.lineNumbers` | `off`, every N | `verse` |
+| `verse.preserveIndent` | boolean | `verse` |
+| `verse.keepStanzas` | max lines kept together | `verse` |
+| `script.layout` | `stacked`, `hanging`, `auto` | `script` |
+| `script.stageStyle` | `italic`, `bracketed` | `script` |
+| `units.startOnNewPage` | boolean | `units` |
+| `units.titleInRunningHead` | boolean | `units` |
+| `notes.style` | `popover`, `jump` (default for the preference) | `prose` |
+
+A facet that needs a hint not in this table proposes it in its profile document; the engine adds it as a minor API version.
+
+## 7. Data model sketch
+
+The engine stores nothing. It refines two foundation records that hosts persist:
+
+| Record | Added fields (refinement of data model §6) |
+|---|---|
+| Preferences | `fontFamily`, `fontSize`, `bolder`, `lineSpacing`, `paragraphSpacing`, `indentStyle`, `letterSpacing`, `wordSpacing`, `margins`, `maxLineLength`, `align`, `hyphenate`, `theme`, `warmth`, `mode` (`paged`, `scroll`), `spread`, `images` (`show`, `hide`), `footnotes` (`popover`, `jump`), `readAlong` (granularity, follow), `pageTurnAnimation` (`slide`, `fade`, `none`), `readingPaceWpm`. Per-book overrides hold any subset. |
+| ReadingState | none; the engine's `readRange` and movement are inputs to the frontier rule, not stored fields. |
+
+## 8. Decisions
+
+**D13, engine base (open; resolved by the engine milestone spike).** Spike Readium ts-toolkit with readium-css (BSD-3-Clause) and foliate-js (MIT). Each spike renders canonical blocks as generated XHTML per section for three fixtures (prose, verse, script) and is scored on: pagination quality and memory in WKWebView on the oldest supported iPhone; word-level read-along performance; screen-reader behaviour in paged mode; decoration API; API stability and maintenance. epub.js is ruled out (unmaintained). **Recommendation:** Readium ts-toolkit plus readium-css, wrapped entirely behind the Engine API so the base can be replaced; borrow foliate-js ideas (overlayer, paginator) only where Readium falls short. Neither base supplies word-level read-along, so the engine implements it either way.
+
+**D-ENG-1, generated DOM from canonical blocks (decided).** The engine never renders source HTML, only blocks it builds. This makes ENG-I2 checkable and removes the sanitisation burden from the engine.
+
+**D-ENG-2, highlight painter (decided, with a check).** One decoration layer with two painters: CSS Custom Highlight API, and an overlay of absolutely positioned rects from `Range.getClientRects`. The engine chooses per platform by a capability test plus a known-defect list; the old app found WebKit could leave a deleted custom highlight painted, so WKWebView starts on the overlay until a device test proves otherwise. Both painters pass the same tests.
+
+**D-ENG-3, what counts as reading (open; owned by sync-and-offline).** Options: (a) any forward reading movement advances the frontier to the end of `readRange`; (b) as (a) but only if `dwellMs` is at least a share of the expected time for `wordsVisible`; (c) dwell on the visible page alone counts. **Recommendation:** (b), with the share set low (about 15 percent, at least 0.5 s), so careful skimmers still advance and a riffle through 50 pages does not. A related question for [boundary-and-context](boundary-and-context.md): under progressive policy, does the boundary include the page currently on screen? Recommendation: yes, up to the end of the visible range once the reader has dwelt on it, because readers ask about what they are looking at; this needs the frontier rule to accept visible-page dwell.
+
+**D-ENG-4, font bundling (decided, licences to verify at build).** All five families are SIL OFL-1.1 per Fontsource metadata (Atkinson Hyperlegible Next: verify). Ship WOFF2, unmodified where a family declares Reserved Font Names (subset only families without them, or rename), with each family's OFL text in the bundle and on the hosts' licence screen. Small faces load with the engine; large faces (OpenDyslexic is about 350 KB) load on first use. The Apple apps bundle every face for offline use. OpenDyslexic's benefit is contested; present it as a choice, not a recommendation.
+
+**D-ENG-5, spoiler-aware search (decided, proposed to owner).** In-book text search is reading, not a read of book knowledge (B3 covers knowledge and AI-facing search, which is a server API). It covers the whole text, as page turns do, but under progressive and per-unit policy, matches past the frontier are collapsed without snippets by default.
+
+**D-ENG-6, images on by default (decided).** The old app defaulted images off because placement was unreliable. Canonical text now places figures inline in reading order with captions, so images show by default; the preference remains.
+
+## 9. Lessons from v1
+
+- A reader that is one large component mixing paging, selection, chat dock and audio becomes unmaintainable. Keep the engine to rendering and events; hosts own chrome.
+- Pagination driven by a long list of reactive dependencies broke whenever a new setting was added. Use one pagination module with an explicit invalidation key (content version, section, layout preferences, viewport, font load state, hints).
+- Section-scoped paging gave no book-wide numbers, no time left and no scrubber. Location numbers come from canonical text, not layout.
+- Highlights re-injected as DOM marks after every layout change, and read-along that found "the nth paragraph", both drifted when rendering changed. Anchor everything by block id and offset and paint without touching content.
+- Opening a book re-stamped a resumed position and let a stale device win. Label every report with its movement.
+- WebKit behaved differently from desktop browsers for highlights and lazy loading, and was verified on devices late. Test in WKWebView on real devices from the first milestone.
+- A good accessibility font set and named-step settings with live preview were genuine strengths. Keep them; add the missing screen-reader and keyboard depth.
+- Missing in v1 compared with leading readers: in-book search, footnote popovers, location numbers, time left, scrubber, spreads, finer margins, per-book overrides. All are R1 here.
+
+## 10. Acceptance criteria and evals
+
+Fixtures (worldwide public domain, C2; ids assigned in `fixtures/`): prose (Stevenson, *Jekyll and Hyde*), long prose for memory tests (Eliot, *Middlemarch*), philosophy with notes (Marcus Aurelius, *Meditations*, Long), verse (Rossetti, *Goblin Market and Other Poems*; Milton, *Paradise Lost* for line numbers), script (Wilde, *The Importance of Being Earnest*; a Shakespeare play from Standard Ebooks or Gutenberg for split lines), figures (Carroll, *Alice's Adventures in Wonderland* with Tenniel's illustrations), plus synthetic edge-case books (surrogate pairs, combining marks, right-to-left language marks, a 50,000-word section, a one-word section, a wide table, markup-like strings).
+
+1. **Mapping:** property tests show locator to DOM to locator round-trips for every character of every fixture; ENG-I2 holds for every block.
+2. **Pagination:** for every fixture, mode, spread and a grid of preferences and viewports, the concatenated visible ranges of a section equal its text with no gap or overlap; no line is clipped; ENG-24 rules hold; ENG-I6 holds after each preference change.
+3. **Visual regression:** screenshots per fixture, theme, mode, font and size in Chromium, Firefox and WebKit, with reviewed baselines.
+4. **Real devices:** before each release, a recorded checklist on an iPhone (small and large), an iPad (spreads) and a Mac in WKWebView: pagination, read-along, footnotes, selection with the native menu, memory, VoiceOver.
+5. **Accessibility:** automated checks (axe-core, MPL-2.0) on fixture pages; computed contrast for every theme and token (ENG-44); scripted keyboard-only sessions; 200 percent text runs; manual screen-reader passes (VoiceOver on iOS and macOS, NVDA on Windows) per release. Any failure blocks release.
+6. **Movement:** scripted sessions assert that open, restore, reflow, TOC, search, scrubber, link and footnote navigation never carry `readRange`, and that page turns and assistive reading do.
+7. **Isolation:** zero network requests per session (ENG-I4); markup-like strings render as literal text; the contract suite passes in-process and over the bridge.
+8. **Performance budgets** (p95 on the reference devices named by [apple-apps](apple-apps.md); relative regression guards in CI):
+
+| Measure | Budget |
+|---|---|
+| Page turn, input to new page painted (within a section) | 50 ms |
+| Page turn across a section boundary (neighbour prefetched) | 150 ms |
+| Open to first text painted, content local | 1 s |
+| Re-pagination after a preference change, 20,000-word section | 500 ms, anchor kept |
+| Read-along word change after the clock passes word start | within one frame; drift under 50 ms; main-thread work under 2 ms per update; no content DOM mutation |
+| Painting 500 highlights in a section | 50 ms |
+| Search, 300,000-word book | first hit 300 ms, complete 2 s |
+| Memory, 1,000,000-word book in WKWebView | under 150 MB; after 500 page turns within 10 percent of after 50 |
+
+## 11. Out of scope or later
+
+- Fixed-layout and page-image rendering for PDFs and comics (after R1; R1 renders text-based PDFs as canonical text).
+- Dictionary, translation and word lookup inside the engine (after R1; Apple hosts may expose the system Look Up from the native menu in R1).
+- Facet overlays that need knowledge data: meter and rhyme overlay, cast list as of position, rehearsal "hide my lines" (poetry and drama milestones, after R1); they will use decorations and hints, not engine branches.
+- Vertical text and right-to-left books (after R1, D07); the DOM and locators must not assume left-to-right.
+- User-installed custom fonts (after R1).
+- Android host (after R1), using the same bridge.
+
+## New terms for the glossary
+
+| Term | Meaning |
+|---|---|
+| **Decoration** | Something the engine paints over text without changing it: a highlight, note marker, read-along word or sentence, boundary marker, search hit, citation or facet cue. |
+| **Location number** | A book-wide position number derived from canonical text alone (150 UTF-16 code units per location), the same on every device and setting. |
+| **Movement** | The kind of change behind a position report: `open`, `restore`, `read`, `jump`, `reflow`, `follow-audio` or `assistive`. Only reading movements may advance the frontier. |
+| **Rendering hint** | A declarative layout instruction from a facet, chosen from the engine's hint vocabulary. |
