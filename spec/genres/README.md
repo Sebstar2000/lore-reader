@@ -1,0 +1,114 @@
+# Genre profiles and the facet contract
+
+This folder holds one document per genre profile. It is how Lore supports many kinds of book without branching on genre names in the core. The design rationale is in [../research/genres.md](../research/genres.md); the data shapes are in [../foundation/data-model.md](../foundation/data-model.md).
+
+**Adding a genre means adding one document here** (and its facet code). A profile composes existing facets; if it needs a capability no facet provides, it defines one new facet inside its own document, using the contract below. No area spec needs editing: area specs define the machinery, and they consume facets only through this contract.
+
+## Profiles in this folder
+
+| Profile | Document | Introduces facets | Composes | Default policy | When |
+|---|---|---|---|---|---|
+| Fiction | [fiction.md](fiction.md) | `prose`, `narrative` | | progressive | R1 |
+| Essays, philosophy and politics | [philosophy-and-essays.md](philosophy-and-essays.md) | `ideas`, `units` | `prose` | open | R1 |
+| Self-help and personal growth | [self-help.md](self-help.md) | `practices` | `prose`, `ideas` | open | after R1 (R1 has practice cards only) |
+| Biography and memoir | [biography-and-memoir.md](biography-and-memoir.md) | `lives` | `prose`, `chronology`, `narrative` | progressive | after R1 |
+| History | [history.md](history.md) | `chronology`, `enrichment` | `prose`, `lives`, `ideas` | progressive or open | after R1 |
+| Science and nature | [science-and-nature.md](science-and-nature.md) | `current-knowledge` | `prose`, `ideas` | open | after R1 |
+| Poetry | [poetry.md](poetry.md) | `verse`, `poetics` | `units`, `narrative` | per-unit | after R1 |
+| Drama | [drama.md](drama.md) | `script`, `performance` | `narrative`, `verse` | progressive | after R1 |
+| True crime | [true-crime.md](true-crime.md) | `case` | `prose`, `lives`, `chronology` | progressive | after R1 |
+
+Note that `chronology` is introduced by history but needed earlier by biography; whichever milestone is built first implements it from the history document's definition.
+
+## The facet contract
+
+Every facet is a module registered in the server's facet registry with an id and a semver version. It implements these parts. A part may be empty.
+
+### 1. Structure
+
+- **Block types and attributes** the facet adds or interprets (for example `line` with `stanzaId` and `lineNumber`, or `speaker` and `stage` with `speechId`).
+- **Detection**: how the importer recognises the structure, in this order: explicit semantics in the source (EPUB `epub:type`, z3998 vocabulary used by Standard Ebooks, ARIA roles), then markup heuristics with a confidence score, then a model tie-break on a sample. Below a confidence threshold the facet does not apply and the text stays plain prose, with a visible note.
+- **Rendering hints** for the reading engine (for example "preserve line breaks; show line numbers every 5 lines").
+
+Structure facets run at import, not as extraction jobs. Their output is part of canonical text.
+
+### 2. Data
+
+- **Entity kinds and fact types**, namespaced by facet id (`ideas.claim`), each with a JSON schema for its payload.
+- For each type: how `learnedAt` is determined, what counts as a valid citation, whether it can have `storyTime` or `knownBy`, and whether any `hindsight` variant exists.
+- **Snapshot kinds** the facet maintains progressively (for example `narrative.dossier`, `ideas.argument-state`), with their `asOf` granularity (section end, unit end, or every N blocks).
+- **Cross-book identity**: whether the facet's entities can link across books in a collection, and the matching rule.
+
+### 3. Extraction
+
+- **Passes**, each declared as `local` (can run per section in parallel, sees only that section plus earlier registries) or `progressive` (runs strictly in reading order, sees only earlier snapshots plus the new text).
+- **Inputs and outputs** of each pass, the AI role it uses (`extract` by default), and the validation it requires (schema, citation exists and supports the fact, `learnedAt` at or after the citation, no future terms).
+- **Cost model**: approximate calls and tokens per 100,000 words, so the ingestion area can estimate a run before it starts.
+- **Dependencies** on other facets' outputs (for example `practices` depends on `ideas.claim`).
+
+The ingestion area runs passes; facets do not schedule themselves.
+
+### 4. Boundary
+
+- Most facets use the shared rule: an item is in bounds if its `learnedAt` (or `endSeq` for passages, `asOf` for snapshots) is at or before the boundary.
+- A facet may add a **horizon** rule that narrows what a voice sees (character knowledge, story-time limit, aside hearers). Horizons can only narrow (invariant B10).
+- A facet may declare **unit semantics** for the per-unit policy (structure facets only).
+- A facet must list the terms it contributes to the **future-terms set** (for example character names and aliases, rare concept names).
+
+### 5. Voices
+
+- **Identities** the facet makes available, the entity kinds they attach to, and the **availability rule** (for example a character is available once `firstPresent` is in bounds).
+- **Stances** valid for each identity.
+- **Persona data** each voice needs (dossier snapshot, extracted dialogue samples for voice style, the author's claims) and how the context assembler should prioritise it.
+- **Policy flags** that apply (real-person role, perpetrator, health, political).
+
+### 6. Views and tools
+
+- **Explorer views** the facet contributes (timeline, argument map, case board), declared as a view type over bounded queries; the explorer area renders them.
+- **Reader tools**: selection actions, margin cues, cards (for example "who is this?").
+- **Notebook card kinds** it adds, if any.
+
+### 7. Audio
+
+- How the facet's blocks become speech units (for example verse: pause at line ends, longer at stanza ends; script: speaker voice per speech, stage directions by narrator or skipped).
+- Voice-cast hints (which entities can be assigned voices).
+
+### 8. Policies
+
+The invariants it relies on (S1 to S6, G3) and any facet-specific rules, written as testable statements.
+
+### 9. Evals
+
+- **Deterministic suites** (no model calls): boundary leak tests over fixtures, schema and citation validity, structure detection precision and recall.
+- **Judged suites**: faithfulness, voice, stance and policy probes, each with a scenario format from [quality-and-evals](../areas/quality-and-evals.md).
+- **Fixtures**: the worldwide public-domain books used, by id in `fixtures/`.
+- **Acceptance thresholds** the facet must meet to be enabled by default.
+
+### 10. Export
+
+The facet's data in at least one documented open format (JSON always; plus formats such as Argdown for arguments, TEI for verse and scripts, EDTF for dates).
+
+## Writing a genre profile document
+
+Use this outline (about 1,500 to 2,500 words):
+
+1. **Purpose and scope**: what kinds of books the profile covers, and mixed shapes it composes with.
+2. **User stories**.
+3. **Profile definition**: facets, default boundary policy, default voices and stances, default tools, audio treatment, policies, detection signals.
+4. **Facets introduced**: each written against the ten parts of the contract above.
+5. **Interactions**: ranked by value and effort, marked for the profile's first milestone or later.
+6. **Requirements** (MUST, SHOULD, MAY) and **invariants** specific to the profile.
+7. **Contracts used**: which area contracts the profile relies on, and anything it needs from them.
+8. **Evaluation**: suites, fixtures, thresholds.
+9. **Ethics and safety**.
+10. **Decisions and open questions**, with recommendations.
+11. **Lessons from v1** (stated generically).
+12. **Acceptance criteria**.
+13. **Out of scope or later**.
+
+## Rules for every profile
+
+- A profile never changes an invariant. If it needs an exception, it writes a decision record.
+- A profile never adds genre-specific branches to area code; it supplies data, prompts and declarations through the facet contract.
+- Every interaction a profile adds must work from the text (a selection, the margin, a panel) and degrade cleanly when AI is not configured.
+- Bundled fixtures must be worldwide public domain (invariant C2).
