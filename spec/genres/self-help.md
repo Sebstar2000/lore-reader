@@ -69,9 +69,9 @@ Cross-book identity: practices do not link across books. Comparing advice across
 |---|---|---|---|---|
 | `practices.find` | local | one section, the `ideas.claim` registry for that section and earlier | `practices.practice`, `practices.health-note`, and `practices.motivation` links to claims already in the registry | `extract` |
 | `practices.support` | local | one section, claims registered in that section and earlier | `practices.support` | `extract` |
-| `practices.link` | local, over registries only | all practices and claims (no book text beyond their citations) | `practices.motivation` links where the claim appears after the practice | `extract` |
+| `practices.link` | derived (facet contract part 3) | all practices and claims (no book text beyond their citations) | `practices.motivation` links where the claim appears after the practice | `extract` |
 
-`practices.link` sees whole-book registries, but each link it writes is stamped at the later of its two ends, so it can never surface a claim before the reader reaches it under a non-open boundary. It is not hindsight in the B4 sense.
+`practices.link` is a `derived` pass: it sees whole-book registries, but each link it writes is stamped at the later of its two ends, so it can never surface a claim before the reader reaches it under a non-open boundary. It is not hindsight in the B4 sense.
 
 Validation, in addition to the framework's (schema, citation exists and supports the fact, `learnedAt` at or after the citation, no future terms):
 
@@ -171,7 +171,7 @@ Notification content never includes reflection text, book text or practice detai
 - **SH-2** Every extracted `practices.practice` MUST have at least one in-text citation and at least one `practices.motivation` link to an `ideas.claim`.
 - **SH-3** "Show the evidence" MUST show each support kind with citations, or "author's opinion, no support given", and MUST NOT present anything from outside the text.
 - **SH-4** The coach stance MUST ask at least one question about the reader's situation before its first recommendation in a conversation.
-- **SH-5** Practice cards drafted by AI MUST be saved only after the reader confirms (G4); the draft cites the passage and the claim.
+- **SH-5** Practice cards drafted by AI MUST be saved only after the reader confirms (NOTE-I3); the draft cites the passage and the claim.
 - **SH-6** Check-ins and every notification channel MUST be off by default; the reader sets cadence, digest time and quiet hours. At most one notification per reader per day, none in quiet hours.
 - **SH-7** Missed check-ins MUST lead only to the "Adjust or drop?" prompt (§5.2). Streak counts, badges, points and guilt wording MUST NOT appear; check-in text comes from reviewed templates. Snooze, pause and archive MUST each be one action.
 - **SH-8** Apple apps MUST schedule check-ins as local notifications that work offline; responses made offline MUST sync later.
@@ -196,7 +196,7 @@ Notification content never includes reflection text, book text or practice detai
 
 ### 7.1 Areas relied on
 
-- [Ingestion](../areas/ingestion.md): local passes that read registries only (`practices.link`); logging of rejected facts.
+- [Ingestion](../areas/ingestion.md): a `derived` pass over stamped data (`practices.link`); logging of rejected facts.
 - [Boundary and context](../areas/boundary-and-context.md): the persona data in §4.5, including an optional context slot for the reader's practice summaries.
 - [Conversation](../areas/conversation.md): `coach`, `sparring` and `tutor` stances; a pre-generation safety step that can replace a turn with the crisis reply and record a safety event on the turn.
 - [Annotations and notebook](../areas/annotations-and-notebook.md) and [sync and offline](../areas/sync-and-offline.md): extended `practice` card fields and the new records in §7.2 under the sync envelope.

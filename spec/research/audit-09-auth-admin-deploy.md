@@ -3,7 +3,7 @@
 Phase 1 audit report (Sonnet subagent). Generic language; no copyrighted material.
 
 ## What it does
-Lore is one SvelteKit adapter-node process with SQLite on local disk. It runs in three places that never share a mutable database: a developer laptop (all ingestion), a private VPS under systemd, and a public single-machine Fly app with a persistent volume.
+Lore is one SvelteKit adapter-node process with SQLite on local disk. It runs in three places that never share a mutable database: a developer laptop (all ingestion), a private server under systemd, and a public single-machine hosted container with a persistent volume.
 
 **Auth.**
 - Google OAuth is hand-written with plain fetch (ADR-018, ADR-020): authorization-code flow, a state cookie checked in the callback, then a userinfo fetch.
@@ -24,8 +24,8 @@ Lore is one SvelteKit adapter-node process with SQLite on local disk. It runs in
 
 **Deployment.**
 - The Docker image is a Node 22 multi-stage build. It keeps scripts and src in the runtime image so the import CLI can run on the box. A start script creates the data directories and runs the server.
-- fly.toml holds all non-secret config, including the storage roots under the volume mount. Only a small number of secrets are set out of band: the LLM key and the OAuth client id, secret and redirect URI.
-- The VPS path is a systemd unit that runs a restart-with-rate-limit shell wrapper and reads an env file. It binds loopback behind a tailnet HTTPS proxy.
+- The hosting platform's config file holds all non-secret config, including the storage roots under the volume mount. Only a small number of secrets are set out of band: the LLM key and the OAuth client id, secret and redirect URI.
+- The private-server path is a systemd unit that runs a restart-with-rate-limit shell wrapper and reads an env file. It binds loopback behind a private-network HTTPS proxy.
 - Storage is resolved in one helper, storage-paths.ts, from four variables: LORE_ENV, LORE_DATA_ROOT, LORE_BOOKS_PATH and LORE_DB_PATH. Scripts and the app share it.
 
 **Book promotion.** `book:export` writes a `.lorebook.tgz` with book files, generated artefacts and book-scoped rows. It excludes sessions, progress, conversations and jobs. Narration travels in a sibling audio tar. `book:import` runs the target's migrations, takes an online SQLite backup into a backups directory, imports in a transaction, and supports `--replace`.
@@ -40,7 +40,7 @@ Lore is one SvelteKit adapter-node process with SQLite on local disk. It runs in
 - A single auth gate in one hook, deny-by-default, with the allowlist re-evaluated per request. Revocation is immediate and simple.
 - Plain-fetch OAuth is small, auditable and has no library churn.
 - The dev-agent login is defence in depth. It has many independent refusal conditions and constant-time compare, so agent QA never needs production credentials.
-- One storage-path helper and a documented four-variable contract made local, VPS, Fly and tests consistent. A disposable test environment is a one-line override.
+- One storage-path helper and a documented four-variable contract made the laptop, the private server, the hosted beta and tests consistent. A disposable test environment is a one-line override.
 - The "never share a DB, move books as packages" rule (ADR-024, ADR-029) kept a household's data safe from developer experiments. The package format deliberately excludes user data.
 - Auto-backup before every destructive import and clear operation, and import inside a rolled-back-on-failure transaction.
 - Single machine plus a volume was the right call for the audience, and ADR-040 chose to keep it rather than switch databases.
@@ -51,7 +51,7 @@ Lore is one SvelteKit adapter-node process with SQLite on local disk. It runs in
 - Promotion to the public host is a manual five-step ritual. It involves a keepalive loop, because the platform auto-stops idle machines mid-upload, sftp that refuses to overwrite, and a detached import with a log. A real import was killed this way. A one-command helper was proposed but not built.
 - The volume was far too small for narrated books. Capacity became a deploy-blocking concern.
 - The cohort allowlist and admin identity are real personal emails committed in the deploy config. Changing users needs a redeploy, and the repo carries personal data.
-- Live VPS configuration drifted from the template (a different env file location with fewer variables). Docs repeatedly warn to "check the box before trusting the template."
+- Live private-server configuration drifted from the template (a different env file location with fewer variables). Docs repeatedly warn to "check the box before trusting the template."
 - Sessions are never purged. Expired rows are only ignored on read, and there is no session list, no revoke-all and no CSRF layer beyond sameSite lax.
 - The email is both identity and foreign key, and it is case-folded only in places. There is no stable user id, so an email change orphans data. Legacy rows have a null owner.
 - Admin authorization is by convention. Roughly 24 call sites must remember `requireAdmin`, and a new route can forget it.
@@ -87,13 +87,13 @@ Lore is one SvelteKit adapter-node process with SQLite on local disk. It runs in
 - Offline ownership stamping (ADR-039) without wiping downloads on account switch.
 
 ## Drop
-- The three-environment sprawl and the VPS/tailnet-specific scripts (push, pull and the systemd installer tied to one box). A rebuild should target one container and one documented compose or run command.
+- The three-environment sprawl and the private-server-specific scripts (push, pull and the systemd installer tied to one box). A rebuild should target one container and one documented compose or run command.
 - Real personal emails in committed config.
 - The hand-run keepalive/sftp/detached-import promotion ritual.
 - Calibre-in-image concerns and a runtime image that ships dev sources just so import works.
 - The in-process admin job runner on a public deployment.
 - Reliance on a third-party identity provider as the only login for a school or household on a private network.
-- The Fly-specific wording in core docs. Treat hosting as a deployment note.
+- Hosting-platform-specific wording in core docs. Treat hosting as a deployment note.
 
 ## Rethink
 - **Identity.** Add a real users table with a stable id, an email as an attribute, a role (reader, admin) and an active flag. Manage users from the admin UI rather than env lists. This removes redeploys for cohort changes and gives clean per-user foreign keys and cascade delete.
@@ -111,12 +111,9 @@ Lore is one SvelteKit adapter-node process with SQLite on local disk. It runs in
 - /home/user/lore/AGENTS.md
 - /home/user/lore/docs/DATA-POLICY.md
 - /home/user/lore/docs/ENVIRONMENTS.md
-- /home/user/lore/docs/FLY-BETA.md
 - /home/user/lore/docs/CLI-COMMANDS.md
 - /home/user/lore/docs/decisions/INDEX.md
-- /home/user/lore/docs/decisions/ADR-029-fly-beta-separate-storage.md
 - /home/user/lore/docs/decisions/ADR-039-offline-ownership-and-write-provenance.md
-- /home/user/lore/docs/specs/fly-beta-volume-and-promote.md
 - /home/user/lore/src/hooks.server.ts
 - /home/user/lore/src/lib/server/auth.ts
 - /home/user/lore/src/lib/server/dev-auth.ts
@@ -131,8 +128,6 @@ Lore is one SvelteKit adapter-node process with SQLite on local disk. It runs in
 - /home/user/lore/scripts/book-import.ts
 - /home/user/lore/scripts/clear-book-data.ts
 - /home/user/lore/Dockerfile
-- /home/user/lore/docker/fly-start.sh
-- /home/user/lore/fly.toml
 - /home/user/lore/deploy/lore.service
 - /home/user/lore/deploy/lore.env.example
 - /home/user/lore/.env.example

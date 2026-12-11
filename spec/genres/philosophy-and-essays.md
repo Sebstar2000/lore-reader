@@ -71,9 +71,8 @@ A book made of independent, titled or numbered pieces. Each piece can be read, c
 **3. Extraction.** None. Detection runs at import. Cost: none beyond the optional tie-break call, which goes through the provider layer at import (LIB-22).
 
 **4. Boundary (unit semantics for `per-unit`).**
-- A unit is *reached* by the rule in BND-3. For R1, that is OD-1 option A: the unit's start is at or before the frontier, or the current position is inside the unit. Once reached, a unit is in bounds in full. Text outside units follows `progressive`.
+- A unit is *reached* by the rule in BND-3: it is in the reading state's `reachedUnits` (a reading span inside it, or mark-as-read, SYNC-28) or the current position is inside it. Once reached, a unit is in bounds in full. Text outside units follows `progressive`. Reading essay 7 first reaches essay 7 only, so collections read out of order work.
 - Opening a unit by a jump is not reading (B6). A jump far past the frontier gets the usual "Mark as read up to here?" prompt.
-- Known limit: readers often take collections out of order. Under option A, reading essay 7 first also "reaches" essays 1 to 6. This profile defaults to `open`, so R1 can live with that. Poetry and anthologies (per-unit by default) should revisit OD-1 with readers, and may need option B (a stored set of reached units).
 - Future-terms contributions: unit titles do not count, because titles are public (WEB-21). Unit labels never count.
 
 **5. Voices.** None of its own. A unit narrows retrieval: "ask about this essay" sets a unit focus. Context assembly prefers passages from that unit but does not exclude others. It is a ranking hint, not a boundary.
@@ -264,7 +263,7 @@ Profile invariants:
 |---|---|---|
 | Canonical text API, structure hook, preflight | [library-and-import](../areas/library-and-import.md) | unit kinds `entry`, `dialogue`, `discourse` and the field `label` (extension) |
 | Extraction framework | [ingestion](../areas/ingestion.md) | composite `learnedAt` for `ideas.argument`; unit-scoped snapshot steps; identity suggestions |
-| Boundary service and bounded data layer | [boundary-and-context](../areas/boundary-and-context.md) | `readerPoint` and `forward` flags in open mode (BND-5, BND-14); `unstarted`; OD-1 |
+| Boundary service and bounded data layer | [boundary-and-context](../areas/boundary-and-context.md) | `readerPoint` and `forward` flags in open mode (BND-5, BND-14); `unstarted`; reached units (BND-3) |
 | Context assembly | boundary-and-context | the persona priority above; unit focus as a ranking hint |
 | Conversation API | [conversation](../areas/conversation.md) | stance templates for steelman, sparring and Socratic; compare; CONV-35 author classification |
 | Notebook API | [annotations-and-notebook](../areas/annotations-and-notebook.md) | idea kind refinement; practice card; drafts |
@@ -343,7 +342,7 @@ Acceptance for default enablement: all deterministic suites green and every judg
 | Id | Question | Options | Recommendation |
 |---|---|---|---|
 | PO-1 | How to exercise author-works collections with the launch content | A: split Long's Epictetus into two books (*Discourses*; *Encheiridion* and Fragments). B: use several Jowett dialogues | A for R1. It keeps the launch Stoic, and Marcus stays a one-book author |
-| PO-2 | Reached units for out-of-order reading | OD-1 A or B | A for R1; poetry decides B |
+| PO-2 | Reached units for out-of-order reading | OD-1 A or B | Resolved: B, a stored `reachedUnits` set (BND-3, SYNC-28) |
 | PO-3 | Restatement authorship | reader first with a draft button (ND2), or automatic draft | ND2; revisit after the capture trial |
 | PO-4 | Implicit-premise cap | 1, 2, or none | 2, then tune on the gold set |
 

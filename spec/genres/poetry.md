@@ -187,8 +187,8 @@ The paraphrase is a labelled gloss beside the poem, never in its place, and neve
 | Contract | What poetry needs |
 |---|---|
 | Canonical text and import ([library-and-import](../areas/library-and-import.md)) | `line` blocks; units of kind `poem`; **extension** `lineNumberSource`, `numberingScope`; the verse detector registered through LIB-18; verse ranges in preflight |
-| Extraction framework ([ingestion](../areas/ingestion.md)) | **passes with no AI role**, run at zero cost without an `extract` binding (ING-11 now keeps knowledge facets `pending` without one); passages ending at poem boundaries (ING-38) |
-| Boundary and context ([boundary-and-context](../areas/boundary-and-context.md)) | reached units (BND-3, OD-1); the "all citations required" rule for links; the persona horizon; prompts that render lines with numbers |
+| Extraction framework ([ingestion](../areas/ingestion.md)) | **passes with no AI role**, run at zero cost without an `extract` binding (ING-11 runs deterministic passes regardless); passages ending at poem boundaries (ING-38) |
+| Boundary and context ([boundary-and-context](../areas/boundary-and-context.md)) | reached units (BND-3, `reachedUnits`); the "all citations required" rule for links; the persona horizon; prompts that render lines with numbers |
 | Conversation ([conversation](../areas/conversation.md)) | `close-reader`; a G2 check aware of line breaks; workshop conversations about a Generated item; CONV-35; S4 screening of drafts (CONV-37) |
 | Engine ([reading-engine](../areas/reading-engine.md)) | ENG-8, ENG-24, verse hints, sub-word decorations, new hint `verse.lineNumberStyle` |
 | Audio ([audio](../areas/audio.md)) | AUD-9, `joinNext`, `pauseAfter`, `prosody`, pronunciation list |
@@ -226,10 +226,10 @@ The paraphrase is a labelled gloss beside the poem, never in its place, and neve
 |---|---|---|
 | POE-D1 | Computed values as facts (`basis: computed`) or a separate table | Facts: one bounded read path (B3), one export, one remap |
 | POE-D2 | Run `scan` and `sound` automatically or as an approved run | Automatically after import: zero cost, AI-free overlay. Needs the ingestion change in section 7 |
-| POE-D3 | When a poem is "reached" (BND-3 OD-1: frontier or position, or a stored visited set) | Accept the frontier rule for the milestone; collections are read out of order, so measure how often "Mark as read up to here?" appears and revisit with a visited set |
+| POE-D3 | When a poem is "reached" | Resolved in BND-3 and SYNC-28: a poem is reached when a reading span falls inside it (it joins the stored `reachedUnits` set) or the position is inside it, so collections read out of order work |
 | POE-D4 | Policy per book or per section for sequences | Per book; per-unit already unlocks sequences poem by poem |
 | POE-D5 | Grapheme-to-phoneme fallback | In-process, pinned, permissive (verify); espeak-ng only external; never a model call |
-| POE-D6 | Runtime check of meter claims | Evals only at first. The facet contract has no place for facet-supplied output checks; add one to part 8, run in CONV-26 step 11, then enforce POE-I1 at run time |
+| POE-D6 | Runtime check of meter claims | Declare a facet output check (facet contract part 8) that compares meter, syllable and rhyme statements with computed values during screened release (CONV-26 step 11), enforcing POE-I1 at run time; measure false positives in evals first |
 | POE-D7 | Other languages | English scansion only (D07); elsewhere `verse` works and meter is shown as not computed |
 
 ## 11. Lessons from v1

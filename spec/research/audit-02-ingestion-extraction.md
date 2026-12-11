@@ -22,7 +22,7 @@ Ingestion is a local-machine, offline-from-the-server pipeline with one canonica
 - **Book-level steps.** Quote and coref materialization (BookNLP quotes mapped to characters) and deterministic entity reconciliation.
 - **Job tracking.** An `ingest_jobs` table with a unique partial index allows at most one running job per book. Each layer opens its own job row, and signal handlers mark the row cancelled. Python workers use a mirrored tracker, and the admin UI supervises and streams progress.
 - **Cost controls.** `LORE_LLM_MAX_CALLS` hard-throws when exceeded, there is record/replay of calls, and there is a Gemini batch client (50% cost) that appears unused by the main path.
-- **Delivery.** Books move to other environments only as `.lorebook` packages (ADR-024): book files plus book-scoped rows from a portable table list, with a sibling audio tar. Ingestion is laptop-only, and the beta and VPS receive packages.
+- **Delivery.** Books move to other environments only as `.lorebook` packages (ADR-024): book files plus book-scoped rows from a portable table list, with a sibling audio tar. Ingestion is laptop-only, and the hosted beta and the private server receive packages.
 
 ## What worked well
 

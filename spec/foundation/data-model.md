@@ -176,7 +176,7 @@ A turn whose boundary stamp is not contained in the current boundary for every b
 
 | Record | Key fields |
 |---|---|
-| Narration | id, book, content version, provider and model, voice cast (a default **TTS voice**, and after R1 a TTS voice per speaker entity), settings, status per section |
+| Narration | id, book, content version, provider and model, voice cast (a default **TTS voice**, and after R1 a TTS voice per speaker entity, or per speaker key from canonical text when no extraction has run), settings, status per section |
 | AudioTrack | narration, section, file (codec, duration, size, hash) |
 | TimingTrack | narration, section, entries: block id, start and end ms, method (`native`, `forced`, `estimated`), and words (offset, length, start ms, end ms, status `aligned` or `estimated`) |
 

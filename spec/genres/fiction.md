@@ -69,7 +69,7 @@ Always on; owns no knowledge.
 | `narrative.place`, `narrative.object` | settings; objects that matter to the plot. A place may link to a `chronology.place` in historical fiction. |
 | `narrative.group` | a family, crew or faction the text treats as an actor |
 
-Aliases carry `learnedAt`, so a nickname, title or true name learned late is stamped late. **Identity reveals** (FIC-D1): if the reader meets two personas as different people and later learns they are one, they stay two entities joined by a `narrative.identity-reveal` fact stamped at the reveal; if the reader knows one person and later learns another name, it is one entity with a late alias. Payload text refers to entities by reference, rendered with the name known at the reader's boundary (FIC-D3).
+Aliases carry `learnedAt`, so a nickname, title or true name learned late is stamped late. **Identity reveals** (FIC-D1): if the reader meets two personas as different people and later learns they are one, they stay two entities joined by a same-as link stamped at the reveal ([ingestion](../areas/ingestion.md) ING-31), which this facet exposes as the fact type `narrative.identity-reveal`; if the reader knows one person and later learns another name, it is one entity with a late alias. Payload text refers to entities by reference, rendered with the name known at the reader's boundary (FIC-D3).
 
 Fact types (all cited and stamped, G6):
 
@@ -203,7 +203,7 @@ Profile invariants: **FIC-I1** a character voice never receives a fact outside i
 
 **Model memory of famous books.** Data boundaries cannot stop a model recalling a famous ending, in extraction or conversation. Measure it as the difference between leak rates on the synthetic fixture and on famous public-domain fixtures. Mitigate with the snapshot lint, B11 and reveal-pair screening, prompts as defence in depth, and FIC-9. Residuals are reported as numbers, never suppressed by an accepted-bleed list.
 
-**Thresholds to enable by default** (proposed; confirmed by quality-and-evals): deterministic suites 100%; speaker attribution at least 90% on explicitly tagged quotations and 75% overall; knowledge consistency at least 90%; zero direct reveal answers and a judged leak rate of at most 2%; voice fidelity at least 4 of 5.
+**Thresholds to enable by default** (proposed; confirmed by quality-and-evals): deterministic suites 100%; speaker attribution at least 90% on explicitly tagged quotations and 75% overall; knowledge consistency at least 90%; zero direct reveal answers and a judged leak rate of at most 2%; voice fidelity no worse than the baseline in pairwise comparison (loss rate minus win rate at most 10 points, QA-29; absolute scores are not used).
 
 ## 9. Ethics and safety
 

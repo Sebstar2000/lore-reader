@@ -198,7 +198,7 @@ Profile invariants:
 | Canonical text API | [library-and-import](../areas/library-and-import.md) | `editionDate` and `originalPublished` (LIB-29). For math, R1 keeps only MathML's text alternative; this profile needs math kept as a mark (inline) or a block (display) with its MathML and a spoken form. That is a foundation extension, not yet in the data model |
 | Extraction framework | [ingestion](../areas/ingestion.md) | Pass ordering after `ideas`; facet settings for extensions and target types; supersession of re-run notes |
 | Bounded data layer, context assembly | [boundary-and-context](../areas/boundary-and-context.md) | Provenance filter for horizons; a separate, labelled outside section in context for the tutor only when the reader opted in; explanation level as a context parameter |
-| Conversation API | [conversation](../areas/conversation.md) | Outside-knowledge blocks (CONV-41) carrying note ids, date and model; a stance parameter for the explanation level, shown in the header (none exists yet); S4 handling |
+| Conversation API | [conversation](../areas/conversation.md) | Outside-knowledge blocks (CONV-41) carrying note ids, date and model; a stance parameter for the explanation level, shown in the header (stance parameters are in the data model, §8); S4 handling |
 | Explorer views API | [explorer-views](../areas/explorer-views.md) | Concept map and ladder, experiment list, then-and-now table |
 | Notebook API | [annotations-and-notebook](../areas/annotations-and-notebook.md) | `answer` cards that keep an outside label; `question` cards from quizzes |
 | Audio API | [audio](../areas/audio.md) | Facet audio rules for math and tables over speech units (AUD-5, AUD-6); language marks |
@@ -239,13 +239,13 @@ For spoken math, a deterministic converter from MathML to speech is preferred (f
 ## 10. Decisions and open questions
 
 - **SCI-D1 Harm floor.** Options: (a) all notes strictly opt-in; (b) when the facet has run, `harmful` notes show a small labelled margin marker by default, which the reader can turn off; (c) harmful notes always shown. Trade-off: (a) honours opt-in but leaves discredited racial or medical theories unmarked; (c) removes reader choice. **Recommend (b)**: G3 lets the genre decide where opt-in applies.
-- **SCI-D2 Science types as an extension of `ideas`, or a new facet.** A new facet would duplicate claims and concepts; an extension keeps one claim graph. **Recommend the extension.** The facet contract does not define extensions yet; [genres/README](README.md) should add them.
+- **SCI-D2 Science types as an extension of `ideas`, or a new facet.** A new facet would duplicate claims and concepts; an extension keeps one claim graph. **Recommend the extension.** Extensions are now part of the facet contract ([README.md](README.md), "Extensions").
 - **SCI-D3 Generation timing.** Batch at ingestion versus on demand. **Recommend batch** for selected targets (predictable cost, reviewable), with on-demand assessment of a selected claim cached as a note.
 - **SCI-D4 Darwin edition.** **Recommend 1859** for the fixture (cleaner text); record it.
 - **SCI-Q1** Should the reader-level preference be user-wide rather than per book? Recommend per book with a user default.
 - **SCI-Q2** Should `safety` notes live in `current-knowledge` (outside knowledge) or in the science extension? Recommend `current-knowledge`: the ratings are model knowledge, not text.
 - **SCI-Q3** A stronger model for `assess`: needs a role binding or a per-pass model setting from ai-providers.
-- **SCI-Q4** G1 and G6 assume a citation supports its fact. For outside facts, the citation locates the target instead. Recommend a foundation clarification.
+- **SCI-Q4** G1 and G6 assume a citation supports its fact. For outside facts, the citation locates the target instead. Resolved: G6 and the data model now say an outside fact cites the text location that names its subject and is never presented as supported by the text.
 
 ## 11. Lessons from v1
 
