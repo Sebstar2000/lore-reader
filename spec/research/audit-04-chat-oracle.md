@@ -75,29 +75,29 @@ All LLM calls go through one provider seam (default Gemini, optional local OpenA
 - Judge independence: use a different model family and a larger, multi-book corpus.
 
 ## Key sources consulted (file paths only)
-- /home/user/lore/docs/CURRENT_STATUS.md
-- /home/user/lore/docs/architecture/context-assembly.md
-- /home/user/lore/docs/decisions/ADR-005-gemini-flash-initial-llm.md
-- /home/user/lore/docs/decisions/ADR-011-bdi-character-state-snapshots.md
-- /home/user/lore/docs/decisions/ADR-017-book-oracle-approach.md
-- /home/user/lore/docs/decisions/ADR-023-gemini-backend-credentials.md
-- /home/user/lore/docs/decisions/ADR-030-loop-llm-api-key.md
-- /home/user/lore/docs/decisions/ADR-042-llm-provider-seam.md
-- /home/user/lore/docs/log/2026-06-18-context-quality-baseline.md
-- /home/user/lore/docs/work/WI-080.md
-- /home/user/lore/docs/ideas/group-conversations.md
-- /home/user/lore/docs/research/pillar-2-interactive-storytelling.md
-- /home/user/lore/docs/specs/context-quality-regression.md
-- /home/user/lore/docs/EVAL.md
-- /home/user/lore/src/routes/api/books/[bookId]/chat/+server.ts
-- /home/user/lore/src/lib/server/context/assembler.ts
-- /home/user/lore/src/lib/server/context/book-assembler.ts
-- /home/user/lore/src/lib/server/context/book-personas.ts
-- /home/user/lore/src/lib/server/context/voice-profiles.ts
-- /home/user/lore/src/lib/server/conversations.ts
-- /home/user/lore/src/lib/server/rate-limit.ts
-- /home/user/lore/src/lib/server/llm-config.ts
-- /home/user/lore/src/lib/server/llm/budget.ts
-- /home/user/lore/src/lib/server/llm/telemetry.ts
-- /home/user/lore/src/lib/server/llm/google-gemini-provider.ts
-- /home/user/lore/src/lib/components/ChatPanel.svelte
+- v1: docs/CURRENT_STATUS.md
+- v1: docs/architecture/context-assembly.md
+- v1: docs/decisions/ADR-005-gemini-flash-initial-llm.md
+- v1: docs/decisions/ADR-011-bdi-character-state-snapshots.md
+- v1: docs/decisions/ADR-017-book-oracle-approach.md
+- v1: docs/decisions/ADR-023-gemini-backend-credentials.md
+- v1: docs/decisions/ADR-030-loop-llm-api-key.md
+- v1: docs/decisions/ADR-042-llm-provider-seam.md
+- v1: docs/log/2026-06-18-context-quality-baseline.md
+- v1: docs/work/WI-080.md
+- v1: docs/ideas/group-conversations.md
+- v1: docs/research/pillar-2-interactive-storytelling.md
+- v1: docs/specs/context-quality-regression.md
+- v1: docs/EVAL.md
+- v1: src/routes/api/books/[bookId]/chat/+server.ts
+- v1: src/lib/server/context/assembler.ts
+- v1: src/lib/server/context/book-assembler.ts
+- v1: src/lib/server/context/book-personas.ts
+- v1: src/lib/server/context/voice-profiles.ts
+- v1: src/lib/server/conversations.ts
+- v1: src/lib/server/rate-limit.ts
+- v1: src/lib/server/llm-config.ts
+- v1: src/lib/server/llm/budget.ts
+- v1: src/lib/server/llm/telemetry.ts
+- v1: src/lib/server/llm/google-gemini-provider.ts
+- v1: src/lib/components/ChatPanel.svelte

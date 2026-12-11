@@ -93,30 +93,30 @@ Phase 1 audit report (Sonnet subagent). Generic language; no copyrighted materia
 
 ## Key sources consulted (file paths only)
 
-- /home/user/lore/AGENTS.md
-- /home/user/lore/docs/RUNTIME-PATH.md
-- /home/user/lore/docs/decisions/ADR-024-split-runtime-dbs-lorebook-packages.md
-- /home/user/lore/docs/decisions/ADR-028-story-chapters-only-chronology.md
-- /home/user/lore/docs/decisions/ADR-033-booksource-seam.md
-- /home/user/lore/docs/decisions/ADR-047-reader-source-image-presentation-and-image-toggle.md
-- /home/user/lore/docs/work/WI-068.md
-- /home/user/lore/docs/work/WI-078.md
-- /home/user/lore/docs/architecture/offline-reader.md
-- /home/user/lore/src/lib/types/book.ts
-- /home/user/lore/src/lib/types/annotations.ts
-- /home/user/lore/src/lib/server/book-parser.ts
-- /home/user/lore/src/lib/server/ebook-converter.ts
-- /home/user/lore/src/lib/server/storage-paths.ts
-- /home/user/lore/src/lib/server/admin/epub-preflight.ts
-- /home/user/lore/src/lib/server/admin/book-metadata.ts
-- /home/user/lore/src/lib/server/admin/guard.ts
-- /home/user/lore/src/routes/api/admin/books/upload/+server.ts
-- /home/user/lore/src/lib/reader/section-identity.ts
-- /home/user/lore/src/lib/reader/progress-locator.ts
-- /home/user/lore/src/lib/reader/source.ts
-- /home/user/lore/src/lib/annotation-anchors.ts
-- /home/user/lore/scripts/prepare-book.ts
-- /home/user/lore/scripts/prepare-book-source.ts
-- /home/user/lore/scripts/book-export.ts
-- /home/user/lore/scripts/book-import.ts
-- /home/user/lore/scripts/lib/book-package.ts
+- v1: AGENTS.md
+- v1: docs/RUNTIME-PATH.md
+- v1: docs/decisions/ADR-024-split-runtime-dbs-lorebook-packages.md
+- v1: docs/decisions/ADR-028-story-chapters-only-chronology.md
+- v1: docs/decisions/ADR-033-booksource-seam.md
+- v1: docs/decisions/ADR-047-reader-source-image-presentation-and-image-toggle.md
+- v1: docs/work/WI-068.md
+- v1: docs/work/WI-078.md
+- v1: docs/architecture/offline-reader.md
+- v1: src/lib/types/book.ts
+- v1: src/lib/types/annotations.ts
+- v1: src/lib/server/book-parser.ts
+- v1: src/lib/server/ebook-converter.ts
+- v1: src/lib/server/storage-paths.ts
+- v1: src/lib/server/admin/epub-preflight.ts
+- v1: src/lib/server/admin/book-metadata.ts
+- v1: src/lib/server/admin/guard.ts
+- v1: src/routes/api/admin/books/upload/+server.ts
+- v1: src/lib/reader/section-identity.ts
+- v1: src/lib/reader/progress-locator.ts
+- v1: src/lib/reader/source.ts
+- v1: src/lib/annotation-anchors.ts
+- v1: scripts/prepare-book.ts
+- v1: scripts/prepare-book-source.ts
+- v1: scripts/book-export.ts
+- v1: scripts/book-import.ts
+- v1: scripts/lib/book-package.ts

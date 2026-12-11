@@ -88,22 +88,22 @@ Phase 1 audit report (Sonnet subagent). Generic language; no copyrighted materia
 
 ## Key sources consulted (file paths only)
 
-- /home/user/lore/AGENTS.md
-- /home/user/lore/CLAUDE.md
-- /home/user/lore/package.json
-- /home/user/lore/.github/workflows/ci.yml
-- /home/user/lore/docs/EVAL.md
-- /home/user/lore/docs/decisions/ADR-027-dry-run-first-response-evals.md
-- /home/user/lore/docs/decisions/ADR-045-llm-judge-eval-suite.md
-- /home/user/lore/docs/log/2026-07-19-self-improvement-loop.md
-- /home/user/lore/docs/log/2026-06-18-context-quality-baseline.md
-- /home/user/lore/scripts/check-static.ts
-- /home/user/lore/scripts/smoke-app.ts
-- /home/user/lore/scripts/docs.ts
-- /home/user/lore/scripts/eval-judge.ts
-- /home/user/lore/scripts/eval-scenarios.ts
-- /home/user/lore/scripts/test-spoiler-safety.ts
-- /home/user/lore/src/lib/server/eval/judge.ts
-- /home/user/lore/.agents/skills/validate-before-done/SKILL.md
-- /home/user/lore/docs/ideas/ (directory listing)
-- /home/user/lore/docs/work/ and /home/user/lore/docs/decisions/ (directory listings)
+- v1: AGENTS.md
+- v1: CLAUDE.md
+- v1: package.json
+- v1: .github/workflows/ci.yml
+- v1: docs/EVAL.md
+- v1: docs/decisions/ADR-027-dry-run-first-response-evals.md
+- v1: docs/decisions/ADR-045-llm-judge-eval-suite.md
+- v1: docs/log/2026-07-19-self-improvement-loop.md
+- v1: docs/log/2026-06-18-context-quality-baseline.md
+- v1: scripts/check-static.ts
+- v1: scripts/smoke-app.ts
+- v1: scripts/docs.ts
+- v1: scripts/eval-judge.ts
+- v1: scripts/eval-scenarios.ts
+- v1: scripts/test-spoiler-safety.ts
+- v1: src/lib/server/eval/judge.ts
+- v1: .agents/skills/validate-before-done/SKILL.md
+- v1: docs/ideas/ (directory listing)
+- v1: docs/work/ and v1: docs/decisions/ (directory listings)

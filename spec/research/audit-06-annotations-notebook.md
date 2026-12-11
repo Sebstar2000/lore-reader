@@ -61,28 +61,28 @@ Phase 1 audit report (Sonnet subagent). Generic language; no copyrighted materia
 - Decide the policy for whether annotations are revision-scoped to a book version, so book re-imports can remap or flag them.
 
 ## Key sources consulted (file paths only)
-- /home/user/lore/AGENTS.md
-- /home/user/lore/docs/CURRENT_STATUS.md
-- /home/user/lore/docs/RUNTIME-PATH.md
-- /home/user/lore/docs/decisions/INDEX.md
-- /home/user/lore/docs/decisions/ADR-046-progress-sync-revisions-cas.md
-- /home/user/lore/docs/architecture/offline-reader.md
-- /home/user/lore/docs/work/WI-069.md
-- /home/user/lore/docs/work/WI-069A.md
-- /home/user/lore/docs/work/WI-069B.md
-- /home/user/lore/docs/work/WI-069C.md
-- /home/user/lore/docs/work/WI-069D.md
-- /home/user/lore/docs/work/WI-074.md
-- /home/user/lore/docs/work/WI-083.md
-- /home/user/lore/docs/specs/reading-familiar.md
-- /home/user/lore/docs/specs/nonfiction-idea-notebook.md
-- /home/user/lore/docs/ideas/reader-knowledge-graph.md
-- /home/user/lore/src/lib/annotation-anchors.ts
-- /home/user/lore/src/lib/types/annotations.ts
-- /home/user/lore/src/lib/server/annotations.ts
-- /home/user/lore/src/lib/reader/annotations.svelte.ts
-- /home/user/lore/src/lib/offline/annotation-sync.ts
-- /home/user/lore/src/lib/components/NotebookPanel.svelte
-- /home/user/lore/scripts/test-annotation-anchors.ts
-- /home/user/lore/scripts/test-annotations.ts
-- /home/user/lore/scripts/test-offline-annotations.ts
+- v1: AGENTS.md
+- v1: docs/CURRENT_STATUS.md
+- v1: docs/RUNTIME-PATH.md
+- v1: docs/decisions/INDEX.md
+- v1: docs/decisions/ADR-046-progress-sync-revisions-cas.md
+- v1: docs/architecture/offline-reader.md
+- v1: docs/work/WI-069.md
+- v1: docs/work/WI-069A.md
+- v1: docs/work/WI-069B.md
+- v1: docs/work/WI-069C.md
+- v1: docs/work/WI-069D.md
+- v1: docs/work/WI-074.md
+- v1: docs/work/WI-083.md
+- v1: docs/specs/reading-familiar.md
+- v1: docs/specs/nonfiction-idea-notebook.md
+- v1: docs/ideas/reader-knowledge-graph.md
+- v1: src/lib/annotation-anchors.ts
+- v1: src/lib/types/annotations.ts
+- v1: src/lib/server/annotations.ts
+- v1: src/lib/reader/annotations.svelte.ts
+- v1: src/lib/offline/annotation-sync.ts
+- v1: src/lib/components/NotebookPanel.svelte
+- v1: scripts/test-annotation-anchors.ts
+- v1: scripts/test-annotations.ts
+- v1: scripts/test-offline-annotations.ts

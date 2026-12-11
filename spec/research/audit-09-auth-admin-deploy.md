@@ -108,26 +108,26 @@ Lore is one SvelteKit adapter-node process with SQLite on local disk. It runs in
 - **Config surface.** Reduce the roughly 30 env vars to a typed config file with environment overrides and a startup summary that never prints secrets.
 
 ## Key sources consulted (file paths only)
-- /home/user/lore/AGENTS.md
-- /home/user/lore/docs/DATA-POLICY.md
-- /home/user/lore/docs/ENVIRONMENTS.md
-- /home/user/lore/docs/CLI-COMMANDS.md
-- /home/user/lore/docs/decisions/INDEX.md
-- /home/user/lore/docs/decisions/ADR-039-offline-ownership-and-write-provenance.md
-- /home/user/lore/src/hooks.server.ts
-- /home/user/lore/src/lib/server/auth.ts
-- /home/user/lore/src/lib/server/dev-auth.ts
-- /home/user/lore/src/lib/server/rate-limit.ts
-- /home/user/lore/src/lib/server/storage-paths.ts
-- /home/user/lore/src/lib/server/admin/guard.ts
-- /home/user/lore/src/routes/auth/callback/+server.ts
-- /home/user/lore/src/routes/admin/+layout.server.ts
-- /home/user/lore/scripts/migrations/005-auth.sql
-- /home/user/lore/scripts/migrations/018-per-user-scoping.sql
-- /home/user/lore/scripts/migrations/022-user-preferences.sql
-- /home/user/lore/scripts/book-import.ts
-- /home/user/lore/scripts/clear-book-data.ts
-- /home/user/lore/Dockerfile
-- /home/user/lore/deploy/lore.service
-- /home/user/lore/deploy/lore.env.example
-- /home/user/lore/.env.example
+- v1: AGENTS.md
+- v1: docs/DATA-POLICY.md
+- v1: docs/ENVIRONMENTS.md
+- v1: docs/CLI-COMMANDS.md
+- v1: docs/decisions/INDEX.md
+- v1: docs/decisions/ADR-039-offline-ownership-and-write-provenance.md
+- v1: src/hooks.server.ts
+- v1: src/lib/server/auth.ts
+- v1: src/lib/server/dev-auth.ts
+- v1: src/lib/server/rate-limit.ts
+- v1: src/lib/server/storage-paths.ts
+- v1: src/lib/server/admin/guard.ts
+- v1: src/routes/auth/callback/+server.ts
+- v1: src/routes/admin/+layout.server.ts
+- v1: scripts/migrations/005-auth.sql
+- v1: scripts/migrations/018-per-user-scoping.sql
+- v1: scripts/migrations/022-user-preferences.sql
+- v1: scripts/book-import.ts
+- v1: scripts/clear-book-data.ts
+- v1: Dockerfile
+- v1: deploy/lore.service
+- v1: deploy/lore.env.example
+- v1: .env.example

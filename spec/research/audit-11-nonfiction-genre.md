@@ -81,19 +81,19 @@ Staged or listed as public-domain EPUB candidates (ingest and promotion not comp
 
 ## Key sources consulted (file paths only)
 
-- /home/user/lore/docs/ideas/nonfiction-reading.md
-- /home/user/lore/docs/specs/nonfiction-idea-notebook.md
-- /home/user/lore/docs/specs/reading-familiar.md
-- /home/user/lore/docs/ideas/reader-knowledge-graph.md
-- /home/user/lore/docs/ideas/group-conversations.md
-- /home/user/lore/docs/ideas/creative-continuation.md
-- /home/user/lore/docs/ideas/multimodal-companion.md
-- /home/user/lore/docs/ideas/school-pilot.md
-- /home/user/lore/docs/ideas/business-model.md
-- /home/user/lore/docs/decisions/ADR-025-book-capability-tiers.md
-- /home/user/lore/docs/research/education-book-sources.md
-- /home/user/lore/docs/research/school-pilot-books.md
-- /home/user/lore/docs/product/VISION.md
-- /home/user/lore/docs/product/product-waves.md
-- /home/user/lore/docs/product/direction-discussion.md
-- /home/user/lore/src (grep only, no nonfiction or genre code found)
+- v1: docs/ideas/nonfiction-reading.md
+- v1: docs/specs/nonfiction-idea-notebook.md
+- v1: docs/specs/reading-familiar.md
+- v1: docs/ideas/reader-knowledge-graph.md
+- v1: docs/ideas/group-conversations.md
+- v1: docs/ideas/creative-continuation.md
+- v1: docs/ideas/multimodal-companion.md
+- v1: docs/ideas/school-pilot.md
+- v1: docs/ideas/business-model.md
+- v1: docs/decisions/ADR-025-book-capability-tiers.md
+- v1: docs/research/education-book-sources.md
+- v1: docs/research/school-pilot-books.md
+- v1: docs/product/VISION.md
+- v1: docs/product/product-waves.md
+- v1: docs/product/direction-discussion.md
+- v1: src (grep only, no nonfiction or genre code found)

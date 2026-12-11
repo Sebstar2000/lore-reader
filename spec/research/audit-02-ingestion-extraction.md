@@ -101,38 +101,38 @@ Ingestion is a local-machine, offline-from-the-server pipeline with one canonica
 
 ## Key sources consulted (file paths only)
 
-- /home/user/lore/docs/CURRENT_STATUS.md
-- /home/user/lore/docs/RUNTIME-PATH.md
-- /home/user/lore/docs/decisions/ADR-009-sqlite-knowledge-graph.md
-- /home/user/lore/docs/decisions/ADR-010-booknlp-gemini-hybrid-extraction.md
-- /home/user/lore/docs/decisions/ADR-011-bdi-character-state-snapshots.md
-- /home/user/lore/docs/decisions/ADR-013-scene-based-chunking.md
-- /home/user/lore/docs/decisions/ADR-014-gemini-embeddings-metadata-enrichment.md
-- /home/user/lore/docs/decisions/ADR-015-booknlp-python-sidecar.md
-- /home/user/lore/docs/decisions/ADR-022-full-local-ml-stack.md
-- /home/user/lore/docs/decisions/ADR-024-split-runtime-dbs-lorebook-packages.md
-- /home/user/lore/docs/decisions/ADR-043-single-canonical-ingest-path.md
-- /home/user/lore/docs/specs/booknlp-output-utilization.md
-- /home/user/lore/docs/architecture/context-assembly.md
-- /home/user/lore/docs/log/2026-06-18-spoiler-leak-fixes.md
-- /home/user/lore/docs/log/2026-10-27-wi-087-spoiler-label-bounds.md
-- /home/user/lore/docs/work/WI-087.md
-- /home/user/lore/scripts/ingest-book.sh
-- /home/user/lore/scripts/ingest-book-pipeline.ts
-- /home/user/lore/scripts/check-ingestion-alignment.ts
-- /home/user/lore/scripts/lint-summary-spoilers.ts
-- /home/user/lore/scripts/booknlp/README.md
-- /home/user/lore/scripts/lib/book-package.ts
-- /home/user/lore/scripts/migrations/013-summary-scope.sql
-- /home/user/lore/scripts/migrations/021-ingest-jobs-single-running.sql
-- /home/user/lore/src/lib/server/ingestion/schema.ts
-- /home/user/lore/src/lib/server/ingestion/unified-extractor.ts
-- /home/user/lore/src/lib/server/ingestion/synthesis.ts
-- /home/user/lore/src/lib/server/ingestion/materialize-layer2.ts
-- /home/user/lore/src/lib/server/ingestion/persistence.ts
-- /home/user/lore/src/lib/server/ingestion/reconcile-entities.ts
-- /home/user/lore/src/lib/server/ingestion/materialize-quotes.ts
-- /home/user/lore/src/lib/server/ingestion/embeddings.ts
-- /home/user/lore/src/lib/server/llm/budget.ts
-- /home/user/lore/src/lib/server/gemini-batch.ts
-- /home/user/lore/src/lib/server/admin/stage-registry.ts
+- v1: docs/CURRENT_STATUS.md
+- v1: docs/RUNTIME-PATH.md
+- v1: docs/decisions/ADR-009-sqlite-knowledge-graph.md
+- v1: docs/decisions/ADR-010-booknlp-gemini-hybrid-extraction.md
+- v1: docs/decisions/ADR-011-bdi-character-state-snapshots.md
+- v1: docs/decisions/ADR-013-scene-based-chunking.md
+- v1: docs/decisions/ADR-014-gemini-embeddings-metadata-enrichment.md
+- v1: docs/decisions/ADR-015-booknlp-python-sidecar.md
+- v1: docs/decisions/ADR-022-full-local-ml-stack.md
+- v1: docs/decisions/ADR-024-split-runtime-dbs-lorebook-packages.md
+- v1: docs/decisions/ADR-043-single-canonical-ingest-path.md
+- v1: docs/specs/booknlp-output-utilization.md
+- v1: docs/architecture/context-assembly.md
+- v1: docs/log/2026-06-18-spoiler-leak-fixes.md
+- v1: docs/log/2026-10-27-wi-087-spoiler-label-bounds.md
+- v1: docs/work/WI-087.md
+- v1: scripts/ingest-book.sh
+- v1: scripts/ingest-book-pipeline.ts
+- v1: scripts/check-ingestion-alignment.ts
+- v1: scripts/lint-summary-spoilers.ts
+- v1: scripts/booknlp/README.md
+- v1: scripts/lib/book-package.ts
+- v1: scripts/migrations/013-summary-scope.sql
+- v1: scripts/migrations/021-ingest-jobs-single-running.sql
+- v1: src/lib/server/ingestion/schema.ts
+- v1: src/lib/server/ingestion/unified-extractor.ts
+- v1: src/lib/server/ingestion/synthesis.ts
+- v1: src/lib/server/ingestion/materialize-layer2.ts
+- v1: src/lib/server/ingestion/persistence.ts
+- v1: src/lib/server/ingestion/reconcile-entities.ts
+- v1: src/lib/server/ingestion/materialize-quotes.ts
+- v1: src/lib/server/ingestion/embeddings.ts
+- v1: src/lib/server/llm/budget.ts
+- v1: src/lib/server/gemini-batch.ts
+- v1: src/lib/server/admin/stage-registry.ts

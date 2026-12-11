@@ -84,30 +84,30 @@ Every chat turn is answered from a prompt built server-side by one of two assemb
 - **Eval design.** Feed the judge in-bounds facts and add automatic term-leak assertions against the future-terms set, so spoiler gating is not purely LLM-judged.
 
 ## Key sources consulted (file paths only)
-- /home/user/lore/docs/architecture/context-assembly.md
-- /home/user/lore/docs/log/2026-06-18-spoiler-leak-fixes.md
-- /home/user/lore/docs/log/2026-10-27-wi-087-spoiler-label-bounds.md
-- /home/user/lore/docs/specs/context-quality-regression.md
-- /home/user/lore/docs/work/WI-080.md
-- /home/user/lore/docs/work/WI-079.md
-- /home/user/lore/docs/work/WI-087.md
-- /home/user/lore/docs/CURRENT_STATUS.md
-- /home/user/lore/docs/decisions/INDEX.md
-- /home/user/lore/src/lib/server/context/assembler.ts
-- /home/user/lore/src/lib/server/context/book-assembler.ts
-- /home/user/lore/src/lib/server/context/spoiler-detector.ts
-- /home/user/lore/src/lib/server/context/raw-fallback.ts
-- /home/user/lore/src/lib/server/reading-progress.ts
-- /home/user/lore/src/lib/server/conversations.ts
-- /home/user/lore/src/lib/server/eval/judge.ts
-- /home/user/lore/src/lib/components/ChatPanel.svelte
-- /home/user/lore/src/routes/api/books/[bookId]/chat/+server.ts
-- /home/user/lore/src/routes/api/books/[bookId]/graph/+server.ts
-- /home/user/lore/src/routes/api/books/[bookId]/scenes/+server.ts
-- /home/user/lore/src/routes/api/books/[bookId]/characters/+server.ts
-- /home/user/lore/src/routes/api/books/[bookId]/locations/+server.ts
-- /home/user/lore/src/routes/api/books/[bookId]/arcs/+server.ts
-- /home/user/lore/scripts/test-spoiler-safety.ts
-- /home/user/lore/scripts/context-trace.ts
-- /home/user/lore/scripts/lint-summary-spoilers.ts
-- /home/user/lore/scripts/test-context-budget.ts
+- v1: docs/architecture/context-assembly.md
+- v1: docs/log/2026-06-18-spoiler-leak-fixes.md
+- v1: docs/log/2026-10-27-wi-087-spoiler-label-bounds.md
+- v1: docs/specs/context-quality-regression.md
+- v1: docs/work/WI-080.md
+- v1: docs/work/WI-079.md
+- v1: docs/work/WI-087.md
+- v1: docs/CURRENT_STATUS.md
+- v1: docs/decisions/INDEX.md
+- v1: src/lib/server/context/assembler.ts
+- v1: src/lib/server/context/book-assembler.ts
+- v1: src/lib/server/context/spoiler-detector.ts
+- v1: src/lib/server/context/raw-fallback.ts
+- v1: src/lib/server/reading-progress.ts
+- v1: src/lib/server/conversations.ts
+- v1: src/lib/server/eval/judge.ts
+- v1: src/lib/components/ChatPanel.svelte
+- v1: src/routes/api/books/[bookId]/chat/+server.ts
+- v1: src/routes/api/books/[bookId]/graph/+server.ts
+- v1: src/routes/api/books/[bookId]/scenes/+server.ts
+- v1: src/routes/api/books/[bookId]/characters/+server.ts
+- v1: src/routes/api/books/[bookId]/locations/+server.ts
+- v1: src/routes/api/books/[bookId]/arcs/+server.ts
+- v1: scripts/test-spoiler-safety.ts
+- v1: scripts/context-trace.ts
+- v1: scripts/lint-summary-spoilers.ts
+- v1: scripts/test-context-budget.ts

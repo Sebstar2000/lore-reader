@@ -79,15 +79,15 @@ Offline pieces:
 - **Prefs.** Keep the document-plus-revision model, but fold it into the generic engine.
 
 ## Key sources consulted (file paths only)
-- /home/user/lore/docs/architecture/offline-reader.md
-- /home/user/lore/docs/log/2026-07-27-offline-overhaul-codex-review.md
-- /home/user/lore/docs/log/2026-05-13-offline-pwa-prod-dogfood.md
-- /home/user/lore/docs/decisions/ADR-031-offline-storage-split-stores.md
-- /home/user/lore/docs/decisions/ADR-035-staged-atomic-offline-downloads.md
-- /home/user/lore/docs/decisions/ADR-036-progress-sync-last-write-wins.md
-- /home/user/lore/docs/decisions/ADR-038-offline-audiobooks.md
-- /home/user/lore/docs/decisions/ADR-039-offline-ownership-and-write-provenance.md
-- /home/user/lore/docs/decisions/ADR-046-progress-sync-revisions-cas.md
-- /home/user/lore/docs/work/WI-083.md
-- /home/user/lore/src/lib/stores/prefs.svelte.ts
-- /home/user/lore/scripts/test-offline-*.ts (names only)
+- v1: docs/architecture/offline-reader.md
+- v1: docs/log/2026-07-27-offline-overhaul-codex-review.md
+- v1: docs/log/2026-05-13-offline-pwa-prod-dogfood.md
+- v1: docs/decisions/ADR-031-offline-storage-split-stores.md
+- v1: docs/decisions/ADR-035-staged-atomic-offline-downloads.md
+- v1: docs/decisions/ADR-036-progress-sync-last-write-wins.md
+- v1: docs/decisions/ADR-038-offline-audiobooks.md
+- v1: docs/decisions/ADR-039-offline-ownership-and-write-provenance.md
+- v1: docs/decisions/ADR-046-progress-sync-revisions-cas.md
+- v1: docs/work/WI-083.md
+- v1: src/lib/stores/prefs.svelte.ts
+- v1: scripts/test-offline-*.ts (names only)

@@ -74,21 +74,21 @@ Lore turns book chapters into audiobooks with synchronized text highlighting.
 - **Cost and scale.** Decide up front whether narration is a per-book admin product or an on-demand per-user feature, since this drives storage, generation queues and caching.
 
 ## Key sources consulted (file paths only)
-- /home/user/lore/docs/CURRENT_STATUS.md
-- /home/user/lore/docs/RUNTIME-PATH.md
-- /home/user/lore/docs/decisions/ADR-038-offline-audiobooks.md
-- /home/user/lore/docs/log/2026-07-18-audiobook-hard-wrap-spacing-fix.md
-- /home/user/lore/docs/ideas/narrated-read-along.md
-- /home/user/lore/docs/research/pillar-3-voice-audio.md
-- /home/user/lore/docs/work/WI-081.md
-- /home/user/lore/docs/work/WI-082.md
-- /home/user/lore/docs/work/WI-075.md
-- /home/user/lore/docs/work/WI-070.md
-- /home/user/lore/docs/architecture/offline-reader.md
-- /home/user/lore/src/lib/types/narration.ts
-- /home/user/lore/src/lib/server/narration.ts
-- /home/user/lore/src/lib/server/narration-jobs.ts
-- /home/user/lore/src/lib/components/AudiobookPlayer.svelte
-- /home/user/lore/scripts/narrate-chapters.ts
-- /home/user/lore/scripts/migrations/015-audiobooks.sql
-- /home/user/lore/tts-prototype/README.md
+- v1: docs/CURRENT_STATUS.md
+- v1: docs/RUNTIME-PATH.md
+- v1: docs/decisions/ADR-038-offline-audiobooks.md
+- v1: docs/log/2026-07-18-audiobook-hard-wrap-spacing-fix.md
+- v1: docs/ideas/narrated-read-along.md
+- v1: docs/research/pillar-3-voice-audio.md
+- v1: docs/work/WI-081.md
+- v1: docs/work/WI-082.md
+- v1: docs/work/WI-075.md
+- v1: docs/work/WI-070.md
+- v1: docs/architecture/offline-reader.md
+- v1: src/lib/types/narration.ts
+- v1: src/lib/server/narration.ts
+- v1: src/lib/server/narration-jobs.ts
+- v1: src/lib/components/AudiobookPlayer.svelte
+- v1: scripts/narrate-chapters.ts
+- v1: scripts/migrations/015-audiobooks.sql
+- v1: tts-prototype/README.md

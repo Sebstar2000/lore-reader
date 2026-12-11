@@ -84,20 +84,20 @@ Gaps versus a genuinely good e-reader (Kindle, Apple Books):
 - No real-device (iOS) verification of the offline reader yet, as recorded in current status.
 
 ## Key sources consulted (file paths only)
-- /home/user/lore/AGENTS.md
-- /home/user/lore/docs/CURRENT_STATUS.md
-- /home/user/lore/docs/decisions/ADR-006-desktop-first-responsive-later.md
-- /home/user/lore/docs/decisions/ADR-021-dual-theme-ui-palettes.md
-- /home/user/lore/docs/decisions/ADR-034-single-reader-component.md
-- /home/user/lore/docs/decisions/ADR-047-reader-source-image-presentation-and-image-toggle.md
-- /home/user/lore/docs/specs/reader-settings-refresh.md
-- /home/user/lore/src/lib/reader/Reader.svelte
-- /home/user/lore/src/lib/reader/progress-locator.ts
-- /home/user/lore/src/lib/reader/images.ts
-- /home/user/lore/src/lib/reader/annotations.svelte.ts
-- /home/user/lore/src/lib/components/ReaderSettings.svelte
-- /home/user/lore/src/lib/components/reader-settings/
-- /home/user/lore/src/lib/components/ThemePicker.svelte
-- /home/user/lore/src/lib/components/explorer/
-- /home/user/lore/src/routes/explore/[bookId]/+page.svelte
-- /home/user/lore/scripts/test-reader-shell.ts
+- v1: AGENTS.md
+- v1: docs/CURRENT_STATUS.md
+- v1: docs/decisions/ADR-006-desktop-first-responsive-later.md
+- v1: docs/decisions/ADR-021-dual-theme-ui-palettes.md
+- v1: docs/decisions/ADR-034-single-reader-component.md
+- v1: docs/decisions/ADR-047-reader-source-image-presentation-and-image-toggle.md
+- v1: docs/specs/reader-settings-refresh.md
+- v1: src/lib/reader/Reader.svelte
+- v1: src/lib/reader/progress-locator.ts
+- v1: src/lib/reader/images.ts
+- v1: src/lib/reader/annotations.svelte.ts
+- v1: src/lib/components/ReaderSettings.svelte
+- v1: src/lib/components/reader-settings/
+- v1: src/lib/components/ThemePicker.svelte
+- v1: src/lib/components/explorer/
+- v1: src/routes/explore/[bookId]/+page.svelte
+- v1: scripts/test-reader-shell.ts

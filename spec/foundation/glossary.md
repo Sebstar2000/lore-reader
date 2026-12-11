@@ -12,6 +12,7 @@ Foundation document. One meaning per term, used the same way in every spec. If a
 | **Anchor** | How user data points into the text: a range plus a text-quote selector, tied to a content version. |
 | **Anchor status** | The result of resolving an anchor in the current content version: `exact`, `moved`, `fuzzy` or `orphaned`. |
 | **Apparatus** | Sections that are not part of the work's flow: front matter, back matter, notes. Always readable; never advance position or frontier. |
+| **Argument state** | The `ideas` snapshot kind: theses, positions, concepts defined and open objections as of a point ([philosophy-and-essays](../genres/philosophy-and-essays.md)). |
 | **Baseline summary** | The committed compact record of a suite's last accepted live eval run. |
 | **Block** | The smallest addressable piece of canonical text: a paragraph, heading, verse line, speaker label, stage direction, figure and so on. Has a stable id and a `seq`. |
 | **Book** | One imported work in the library, with a stable id, metadata, a profile and canonical text. |
@@ -29,6 +30,7 @@ Foundation document. One meaning per term, used the same way in every spec. If a
 | **Capability tier** | How far a book has been processed: `readable`, `searchable`, `full`. |
 | **Cassette** | A recorded set of provider exchanges replayed in tests and evals at zero spend. |
 | **Change feed** | The per-user list of synced records changed after a cursor, in change-number order. |
+| **Check-in** | An opt-in, scheduled return to one practice card at a cadence the reader sets ([self-help](../genres/self-help.md)). |
 | **Citation** | A range in the text that supports a fact or an answer. |
 | **Citation peek** | A popover that shows a cited passage without moving the reading position. |
 | **Collection** | A group of books: `series`, `author` works, reading `list` or ad hoc `comparison`. |
@@ -65,6 +67,7 @@ Foundation document. One meaning per term, used the same way in every spec. If a
 | **Horizon** | A narrowing of what a voice draws on: what a character witnessed, a date in the book's chronology, who heard an aside. |
 | **Idea card** | A notebook card of kind `idea`: anchored quote, kind of idea, one-line restatement. |
 | **Identity** (cross-book) | A link between entities in different books that are the same character, person or concept. |
+| **Identity reveal** | The point where the text shows two entities the reader met separately are one; stored as a same-as link ([fiction](../genres/fiction.md)). |
 | **Input horizon** | The latest point any input to an extraction step may cover. |
 | **Instance** | One running Lore server with its own users, library and data directory. |
 | **Instance config** | Boot-level options from the config file and environment; changing them needs a restart. |
@@ -73,6 +76,7 @@ Foundation document. One meaning per term, used the same way in every spec. If a
 | **Judged suite** | Tests whose verdicts come from the `judge` role, run from cassettes in CI. |
 | **Learned at** | The point where the reader first learns a fact or alias. |
 | **Lease** | A time-limited, fenced claim by a runner or worker on a job, renewed by heartbeat. |
+| **Legal status** | The stage the legal process has reached on an allegation as of a point: alleged, charged, convicted, acquitted, overturned or ended without verdict ([true-crime](../genres/true-crime.md)). |
 | **Location number** | A book-wide position number derived from canonical text alone (150 UTF-16 code units per location). |
 | **Locator** | `{ blockId, offset }`, with offset in UTF-16 code units of the block's normalised text. |
 | **Model catalogue** | The admin-editable list of models with capability, price, data-policy, licence and eval metadata. |
@@ -112,9 +116,11 @@ Foundation document. One meaning per term, used the same way in every spec. If a
 | **Signpost** | A voice's explicit note that material comes from later in the book or from a collection member the reader has not started. |
 | **Snapshot** | A progressively generated summary valid from a point onwards (a dossier, a recap, the state of an argument). |
 | **Source scope** | The books (or collection) a voice draws on. |
+| **Speech** | In a script, a run of blocks spoken by one speaker, sharing a `speechId` ([drama](../genres/drama.md)). |
 | **Speech hash** | A hash over everything that determines a section's narration; a change makes the section stale. |
 | **Speech unit** | A piece of spoken text built from canonical blocks, with an offset map back to them, a cast role, a pause and hints. |
 | **Stance** | How a voice engages: conversation, interview, tutor, coach, sparring, steelman, Socratic, close reader, director (staging notes), rehearsal, investigator, moderator. A stance may take parameters (for example an explanation level). |
+| **Story-time horizon** | A horizon given as a date (and optionally a place) in the book's own chronology ([history](../genres/history.md)). |
 | **Synthetic book** | A generated fixture with invented sentinel tokens and a truth manifest, which no model can remember. |
 | **Term index** | Per book and content version: names, aliases and rare terms with their first point in counting text. The future-terms set is derived from it. |
 | **Tombstone** | A deleted record kept as its envelope with `deleted` set, so deletes sync. |
