@@ -1,0 +1,361 @@
+# Server platform and running an instance
+
+Area spec. It owns the server platform and everything an admin does to run an instance: packaging, configuration, first-run setup, migrations, accounts and sessions, authorisation, user and library administration, content-policy settings, backups, export and deletion, privacy, API conventions, logging and diagnostics, the security model and worker registration. It also lists what the bootstrap milestone sets up. Requirement prefix: `SRV-`.
+
+## 1. Purpose and scope
+
+Lore promises that a household, a school or one person can run their own instance: one container, one data directory, guided setup, backups (see [product](../foundation/product.md)). This spec turns that promise into testable requirements and fixes the cross-cutting conventions every other area's API follows.
+
+In scope: runtime and packaging; instance config; first-run setup; migrations and upgrades; sign-in ([D08](../decisions/D08-sign-in.md)), sessions, roles and the authorisation guard; user management; library administration; content and voice policy settings (S6, [D04](../decisions/D04-real-person-voices.md)); the admin surface for providers and budgets; backups and restore; user data export and account deletion (P4); privacy (P1, P2, P6); API conventions; logging and diagnostics; the security model; worker registration; an optional OPDS feed; the bootstrap milestone's repository set-up.
+
+Not in scope: the job and lease protocol ([ingestion](../areas/ingestion.md)); provider bindings, budget enforcement and cost records ([ai-providers](../areas/ai-providers.md)); import, visibility rules and book packages ([library-and-import](../areas/library-and-import.md)); the admin screens themselves ([web-app](../areas/web-app.md), WEB-43 to WEB-50); the sync protocol ([sync-and-offline](../areas/sync-and-offline.md)).
+
+## 2. Dependencies
+
+**Foundation**: [architecture](../foundation/architecture.md) sections 1, 3, 7 and 8; [data model](../foundation/data-model.md) sections 10 and 11; [invariants](../foundation/invariants.md) P1 to P6, S6, R6, C1, C2, C5.
+
+**Contracts this area provides**
+
+| Contract | Consumers |
+|---|---|
+| **Auth API**: setup, sign-in (passkey, password, OIDC), invites, sessions, device sign-in for native apps | web-app, apple-apps |
+| **Request identity and access levels**: every route declares `public`, `user`, `admin` or `worker`; handlers receive the authenticated user from the session (P1) | every area |
+| **Book access rule**: `canAccess(user, bookId)` implementing P2, used by library queries and the boundary layer | library-and-import, boundary-and-context, audio, sync-and-offline |
+| **Users and admin API**: users, invites, roles, library admin, policy settings, backups, health, workers | web-app |
+| **Policy settings read**: `effectivePolicy(bookId)` for S6 and D04 | conversation, boundary-and-context, ingestion |
+| **Instance config and settings read** | every area |
+| **Secret store**: `putSecret`, `useSecret`, `rotateKey`; values encrypted with the instance key | ai-providers, server (OIDC) |
+| **Backup service**: `backupNow(reason)` returning a backup id, required before destructive operations (R6) | library-and-import, ingestion, migrations |
+| **User data exporter and deleter registries** | every area that owns user records |
+| **API conventions**: versioning, error shape, pagination, idempotency, rate limits, SSE framing | every area |
+| **Health check registry**: areas contribute checks to diagnostics | ingestion, ai-providers, audio |
+| **Worker registration and worker tokens** | ingestion (job protocol), audio |
+
+**Contracts this area uses**: Library API and book packages ([library-and-import](../areas/library-and-import.md)); job and lease protocol ([ingestion](../areas/ingestion.md)); provider layer, bindings, budgets and cost records ([ai-providers](../areas/ai-providers.md)); sync protocol, for tombstones on deletion ([sync-and-offline](../areas/sync-and-offline.md)); eval harness and test fixtures ([quality-and-evals](../areas/quality-and-evals.md)).
+
+## 3. User stories
+
+1. As a new admin, I run one command, open the printed URL, create my account and read a bundled sample book within ten minutes, with no AI configured.
+2. As an admin, I invite my partner and child as members by link; they sign in with a passkey.
+3. As a member, I see my signed-in devices and sign out a lost phone.
+4. As an admin, I put Lore behind my existing reverse proxy and streaming answers still arrive smoothly.
+5. As an admin, I upgrade by pulling a new image; Lore backs up, migrates and starts, or tells me exactly why it cannot.
+6. As an admin, my disk fails; I restore last night's backup on a new machine with one command.
+7. As an admin, I turn off "as portrayed" interviews library-wide and disable one voice for one book.
+8. As a member, I download everything I made in Lore, then delete my account.
+9. As an admin, I register my desktop as a worker so it runs narration jobs on its GPU.
+10. As a school's admin, I let staff sign in with our identity provider.
+
+## 4. Requirements
+
+### 4.1 Runtime and packaging
+
+- **SRV-1** MUST ship as one container image that runs the server, web app and in-process job runner, with one data volume at `/data` (layout in [architecture](../foundation/architecture.md) section 3) and one HTTP port.
+- **SRV-2** The image MUST run as a fixed non-root user, need no shell access to operate, work with a read-only root filesystem (writes only to `/data` and a temp directory), and contain no dev sources, compilers or test fixtures beyond the bundled sample books.
+- **SRV-3** The image SHOULD be built for amd64 and arm64 and SHOULD run a household library comfortably on 2 CPU cores and 2 GB of memory when AI work runs on external providers or a worker.
+- **SRV-4** MUST expose an unauthenticated `GET /healthz` that returns 200 only when the process is serving and the database opens, with no other detail. The image declares it as its health check.
+- **SRV-5** MUST shut down gracefully on SIGTERM: stop accepting requests, end SSE streams with a final event, release job leases, checkpoint the WAL and exit within a configurable grace period.
+- **SRV-6** MUST refuse to start if another process holds the database (single writer, section 4.17), and SHOULD warn at boot when `/data` is on a network filesystem.
+- **SRV-7** Docs MUST give a `docker run` and a compose example, of this shape:
+
+```
+docker run -d --name lore -p 3000:3000 -v lore-data:/data \
+  -e LORE_PUBLIC_URL=https://<your-domain> <registry>/lore-reader:<version>
+
+services:
+  lore:
+    image: <registry>/lore-reader:<version>
+    ports: ["3000:3000"]
+    volumes: ["lore-data:/data"]
+    environment: { LORE_PUBLIC_URL: "https://<your-domain>" }
+    restart: unless-stopped
+```
+
+- **SRV-8** Docs MUST give reverse-proxy snippets for at least Caddy and nginx (Traefik SHOULD), covering: TLS termination at the proxy; forwarding `Host`, `X-Forwarded-Proto` and `X-Forwarded-For`; no response buffering and long idle timeouts for `text/event-stream`; a request body limit at least the instance's upload limit. Lore MUST trust forwarded headers only from proxies listed in config.
+- **SRV-9** Lore MUST be served at the root of a host; serving under a sub-path is not supported (decision SRV-D3). Built-in TLS or certificate management is not provided.
+
+### 4.2 Instance config and settings
+
+- **SRV-10** Boot-level options MUST come from one typed **instance config**: a file at `/data/config/lore.toml` plus environment overrides (`LORE_` prefix, `__` for nesting), with precedence defaults, then file, then environment. Secrets MAY also come from `*_FILE` variables. Changing instance config needs a restart.
+- **SRV-11** Options admins change while running (users, policies, budgets, providers, importers, backup schedule and retention) MUST live in the database as **instance settings**, changed through the admin API and recorded in the admin audit log. They are never written back to the config file (decision SRV-D1).
+- **SRV-12** A config reference MUST be generated from the typed schema, and CI MUST fail if code reads a config key or environment variable the schema does not declare.
+- **SRV-13** At boot the server MUST validate, and on any failure exit non-zero with one line per problem naming the config key and its environment variable:
+  - public URL present, absolute, and `https` unless the host is loopback or `allowInsecureHttp` is set;
+  - the OIDC redirect URI, derived as `<public URL>/auth/oidc/callback`, matches any configured override;
+  - cookie security flags agree with the public URL scheme;
+  - every data directory exists or can be created, and is writable;
+  - the instance key is present and well formed whenever encrypted secrets exist;
+  - the schema version is not newer than the code's (section 4.5).
+- **SRV-14** At boot the server MUST log a startup summary (version, schema version, public URL, data paths, enabled features, warnings) with every secret redacted. Warnings (low disk, network filesystem, unreachable OIDC issuer) MUST also appear on the diagnostics page.
+
+### 4.3 First-run setup
+
+- **SRV-15** While no admin exists, the server MUST generate a one-time **setup token**, store only its hash, and print the setup URL with the token in the logs. `LORE_SETUP_TOKEN` MAY supply it instead. Every route except setup, health and static assets MUST refuse until setup completes.
+- **SRV-16** Setup MUST create the first admin with a passkey or password, show the boot validation results, and offer optional provider bindings (skippable; reading works without AI, R1), optional importers and an optional bundled sample book. Setup MUST be impossible once an admin exists.
+
+### 4.4 Accounts, sign-in and sessions (D08)
+
+- **SRV-17** Accounts MUST be created only through first-run setup, an admin invite, or OIDC sign-up where the admin allows it (SRV-25). There is no open registration.
+- **SRV-18** Invites MUST carry a role and an expiry (default 7 days), be single use, be revocable, and store only a token hash. The link is shown once.
+- **SRV-19** MUST support passkeys (WebAuthn) with the relying party id taken from the public URL's host: several named passkeys per user, user verification preferred, sign counter and last use recorded.
+- **SRV-20** MUST support passwords hashed with a memory-hard algorithm (decision SRV-O3), minimum length 12, checked against a bundled list of common passwords, with no composition rules. A user MAY hold passwords and passkeys together, and MUST keep at least one sign-in method.
+- **SRV-21** Sign-in MUST be rate-limited per account and per client address with persisted counters, and MUST NOT reveal whether an account exists.
+- **SRV-22** Sessions MUST use 256-bit random tokens stored only as hashes, with an idle expiry and an absolute expiry (both configurable; cookie sessions default 30 days idle, device sessions longer for offline use). Expired sessions MUST be purged on a timer.
+- **SRV-23** Browsers MUST use a host-only, `HttpOnly`, `SameSite=Lax` cookie, `Secure` when the public URL is `https`. Native apps MUST use a bearer **device session** obtained through device sign-in (decision SRV-D2), stored in the Keychain by [apple-apps](../areas/apple-apps.md).
+- **SRV-24** Users MUST be able to list their sessions (device name, created, last seen), revoke one, and revoke all others. Changing a password or removing a sign-in method MUST offer to revoke other sessions. Role and status MUST be read from the database on every request, so disabling a user or changing a role takes effect immediately.
+- **SRV-25** OIDC MAY be enabled in config (issuer, client id, client secret as a secret): authorisation code flow with PKCE, discovery, `state` and `nonce` checks. An OIDC identity signs in only if linked to a user (by accepting an invite or linking from account settings), unless the admin enables sign-up for listed email domains, which creates members. OIDC never grants `admin`.
+- **SRV-26** Account recovery MUST NOT need email. An admin can issue a single-use reset link for a user; a CLI command run inside the container issues one for any admin, so a locked-out sole admin can recover.
+- **SRV-27** Cookie-authenticated requests with unsafe methods MUST pass a CSRF check: `Origin` (or `Sec-Fetch-Site` when `Origin` is absent) must match the public URL. Bearer requests are exempt.
+- **SRV-28** A dev-agent login MAY exist for local testing. It MUST need an explicit flag, a non-production mode, a loopback host and origin, and a long token compared in constant time, and MUST fail closed with a reason when any condition fails.
+
+### 4.5 Migrations and upgrades
+
+- **SRV-29** Schema changes MUST be forward-only, numbered migrations, each in a transaction, recorded with version, name, time and app version.
+- **SRV-30** On boot with an older schema, the server MUST take a backup (R6), then migrate, then start. With a newer schema it MUST refuse to start and point to restore. A failed migration leaves the database at the backup state.
+- **SRV-31** Boot migrations MUST NOT call the network or AI providers. Data work that needs them (for example re-embedding after a model change) MUST be enqueued as jobs.
+- **SRV-32** Upgrading MUST be "pull the new image and restart". Release notes MUST flag migrations that take a long time or need admin action. There is no import from v1 data ([D09](../decisions/D09-architecture-and-kept-decisions.md)).
+
+### 4.6 Roles and authorisation
+
+- **SRV-33** Roles are `admin` and `member`. The value `supervised` is reserved and MUST be rejected in R1. An instance MUST always keep at least one active admin.
+- **SRV-34** Every route MUST declare an access level (`public`, `user`, `admin`, `worker`) in the route table, and one router-level guard MUST enforce it before any handler runs. A route with no declaration MUST stop the server from starting.
+- **SRV-35** A test MUST enumerate the route table and fail when an admin route lacks the `admin` level, when the public list differs from a reviewed snapshot, or when a member or anonymous request to any admin route is not refused (403 and 401).
+- **SRV-36** Handlers MUST take the user only from the session; owner ids sent by clients are ignored (P1). Data-access helpers for user-owned records MUST require a user context argument.
+- **SRV-37** The book access rule MUST be one function: a user can access a `library` book, or a `private` book they own (P2). A book the user cannot access MUST return 404, never 403, on every book-scoped route.
+
+### 4.7 User management
+
+- **SRV-38** Admins MUST be able to list users (display name, role, status, sign-in method kinds, last seen, spend against budget, private-book storage), invite, change role, disable and re-enable, issue a reset link, and delete a user (section 4.11).
+- **SRV-39** Admins manage but do not read: no admin operation MAY return another user's annotations, notebook cards, conversations, generated items, reading state or private book text (SRV-I9).
+
+### 4.8 Library administration
+
+- **SRV-40** Admins MUST see storage use per book (source, canonical text, audio, embeddings), per user's private books, and in total, with free disk space, and get a warning below a configured free-space threshold. Private books show only size and owner (LIB-36).
+- **SRV-41** The instance setting "members may add books to the library" MUST exist (default per open decision LO1 in [library-and-import](../areas/library-and-import.md)). An admin MAY set an upload size limit and a per-user storage quota for private books.
+- **SRV-42** Admins MAY delete a private book for storage reasons; the owner MUST see a notice, and their user data on it follows P3.
+
+### 4.9 Content and voice policy (S6, D04)
+
+- **SRV-43** Admins MUST be able to disable profiles, voice identities and stances library-wide and per book, and per-book settings override library-wide ones only in the stricter direction, except the explicit enables in SRV-44.
+- **SRV-44** Admins MUST be able to enable, per book, the labelled "as portrayed" interview for living public figures and for accused or convicted people, and to edit an entity's real-person classification and policy role. Voices for victims and living private individuals MUST NOT be enableable (S2).
+- **SRV-45** Admins MUST be able to set crisis resources text (S4), whether outside-knowledge layers may be offered (G3), and which importers are enabled ([D10](../decisions/D10-public-domain-importers.md)).
+- **SRV-46** `effectivePolicy(bookId)` MUST return the resolved settings in one read, and policy changes MUST apply to the next turn of every open conversation. Enforcement is in [conversation](../areas/conversation.md).
+
+### 4.10 Providers and budgets
+
+- **SRV-47** The admin API MUST expose provider bindings per role, a connection test, budgets and spend as defined in [ai-providers](../areas/ai-providers.md), behind the `admin` guard. Secret fields are write-only and stored through the secret store (P5). Budgets MUST be on by default, with a default instance budget and per-user budget set during setup or by defaults.
+
+### 4.11 Backups, restore, export and deletion
+
+- **SRV-48** MUST take scheduled backups (default daily, at an admin-set time) with retention by count and age (default 7 daily, 4 weekly). Admins can pin a backup and run one on demand.
+- **SRV-49** A backup MUST contain a consistent database snapshot taken with SQLite's online backup mechanism while the server keeps serving, the config file, and a manifest with app version, schema version and the SHA-256 of every data file it relies on. Data file handling follows open decision SRV-O1.
+- **SRV-50** `backupNow(reason)` MUST be called before any bulk or destructive operation (R6), and the operation MUST NOT start if the backup fails.
+- **SRV-51** Restore MUST be one documented command run in the container with the server stopped. It verifies the manifest hashes and database integrity, backs up the current state first, restores, then migrates if the backup is older. If the instance key is absent or differs, restore completes and marks stored secrets for re-entry.
+- **SRV-52** Admins MUST be able to download a backup as one archive for off-machine storage. Docs MUST say that backups on the same disk do not protect against disk loss. A configurable backup directory on another mount SHOULD be supported.
+- **SRV-53** A user MUST be able to export all their data (P4) as a zip built by a job: one JSON file per record type with a schema version, plus Markdown for the notebook and conversation transcripts, plus their own private books' source files if they choose. It excludes sessions, secrets and other users' data. The download link expires after 7 days.
+- **SRV-54** Each area that owns a user-owned record type MUST register an exporter and a deleter. A test MUST fail if any record type that carries the sync envelope ([data model](../foundation/data-model.md) section 11) has no registered exporter or deleter.
+- **SRV-55** A user MUST be able to delete their account after re-authenticating; an admin can delete any user except the last admin. Deletion takes a backup first, removes every user-owned record, credential, session and private book (with its knowledge and audio), keeps library books they added (uploader cleared), and anonymises cost records. Devices get a stable `account.deleted` error so apps purge local data (P7). Docs and the confirmation MUST state that the data remains in backups until they expire.
+
+### 4.12 Privacy (P1, P2, P6)
+
+- **SRV-56** The instance MUST make no outbound connection except to configured AI providers, enabled importers, the configured OIDC issuer and registered workers. No telemetry, crash reporting or update check is on by default; an update check MAY exist as an opt-in setting after R1.
+- **SRV-57** The web app MUST load no third-party assets (fonts, scripts, styles, images); everything is served by the instance.
+
+### 4.13 API conventions
+
+- **SRV-58** The API MUST live under `/api/v1`. Within a version, changes are additive only; a breaking change needs a new version. `GET /api/v1/meta` (public) returns server version, API version and the minimum supported client version.
+- **SRV-59** The OpenAPI description in `api/` (MPL-2.0) MUST be the contract, and a CI test MUST fail when server routes and the description disagree.
+- **SRV-60** Errors MUST use the problem-details shape (section 6.2) with a stable machine `code`, never stack traces or internal messages.
+- **SRV-61** Lists MUST use cursor pagination: `limit` (default 50, maximum 200) and opaque `cursor` in, `items` and `nextCursor` out, over a stable order.
+- **SRV-62** Creates of client-identified records MUST be idempotent by id. Other non-idempotent operations (send turn, start job, upload, export) MUST accept an `Idempotency-Key` header; the server keeps key, user, route and request hash for 24 hours, replays the stored response, and returns 422 `idempotency.mismatch` for a different request under the same key.
+- **SRV-63** MUST rate-limit per user and per client address, returning 429 with `Retry-After`. Cost protection does not depend on rate limits; it comes from persisted budgets (R3).
+- **SRV-64** SSE streams MUST send a heartbeat comment at least every 15 seconds, number events, end with a final event, and report errors as an `error` event carrying the problem shape.
+- **SRV-65** JSON MUST use camelCase fields, ISO 8601 UTC times and ids as in the data model.
+
+### 4.14 Logging and diagnostics
+
+- **SRV-66** Logs MUST be structured JSON lines on stdout with time, level, message, request id, route, status, duration and user id. They MUST NOT contain secrets, tokens, passwords, book text, conversation text, notes or annotation text; they carry ids and sizes (SRV-I7).
+- **SRV-67** The server MUST keep a bounded store of recent errors and warnings (for example the last 500, at most 30 days) for diagnostics.
+- **SRV-68** An admin diagnostics page MUST show: version, uptime, schema version, boot validation results, redacted config summary, disk use and free space per data directory, database and WAL size, last and next backup with failures, job queue counts, stuck leases and recent failures (from ingestion), workers and last seen, provider status per role (from ai-providers), spend against budgets, and recent errors. Areas add rows through the health check registry.
+- **SRV-69** Admins SHOULD be able to download a redacted diagnostics bundle for bug reports, containing no secrets, book text or user content.
+
+### 4.15 Security model
+
+- **SRV-70** Deny by default, as in [architecture](../foundation/architecture.md) section 8. The public list is: health, meta, setup (only before an admin exists), sign-in, invite and reset acceptance, OIDC callback, device sign-in exchange, static assets.
+- **SRV-71** Secrets MUST be encrypted with authenticated encryption under the **instance key**, held in a key file under `/data/config` with owner-only permissions (generated at first run) or supplied by `LORE_INSTANCE_KEY_FILE`. The instance key is never in the config file, never logged and never in a backup archive by default (open decision SRV-O2). A CLI command MUST rotate it, re-encrypting every secret.
+- **SRV-72** Every token kind (session, device, invite, reset, setup, worker, feed) MUST be shown once, stored only as a hash, and compared in constant time.
+- **SRV-73** Responses MUST carry security headers: a strict Content Security Policy with no inline scripts, `frame-ancestors` limited to the instance, `nosniff`, and a strict referrer policy.
+- **SRV-74** Uploads are untrusted and handled under the limits in [library-and-import](../areas/library-and-import.md). This area enforces the request size limit before the body is read.
+- **SRV-75** Only admins may set provider base URLs, which may point to local networks (for local models). No other user input may cause the server to fetch a URL.
+
+### 4.16 Workers
+
+- **SRV-76** Admins MUST be able to register a worker by name, which returns a **worker token** once, and list workers (capabilities reported at connect, last seen, version, current leases), and revoke them. Revoking ends the worker's leases.
+- **SRV-77** A worker token MUST reach only `worker` routes: the job protocol owned by [ingestion](../areas/ingestion.md), fetching inputs of jobs it currently leases, and uploading their results. It MUST NOT reach user data or admin routes (SRV-I8).
+- **SRV-78** Workers MUST connect over `https` unless the public URL is loopback or `allowInsecureHttp` is set.
+
+### 4.17 Single instance
+
+- **SRV-79** One server process is the only writer to one database on one volume. Horizontal scaling, replicas and external databases are not supported. Changing this needs a decision record.
+
+### 4.18 OPDS feed (after R1, recommended)
+
+- **SRV-80** MAY serve per-user OPDS 1.2 and OPDS 2.0 catalogues of the books the user can access (P2), with acquisition links to the source EPUB or an EPUB generated from canonical text (by [library-and-import](../areas/library-and-import.md)). Feeds authenticate with a per-user, revocable **feed token** over HTTP basic auth and are read-only. Downloading through a feed never changes reading state (B6).
+
+### 4.19 Bootstrap milestone
+
+- **SRV-81** The bootstrap milestone MUST set up:
+  - licence files per directory as in [architecture](../foundation/architecture.md) section 2, and a root notice explaining them;
+  - the contributor licence agreement process (D05), checked on every pull request;
+  - a dependency licence check in CI that fails on any licence outside the allowlist (MIT, BSD, Apache-2.0, MPL-2.0, ISC, OFL-1.1 for fonts, CC0 for data) in `server/`, `web/`, `engine/` and `apple/`, with reviewed exceptions;
+  - fixture provenance records checked in CI (C2), and ignore rules for data directories, cassettes and eval run output (C1, C5);
+  - secret scanning in CI;
+  - CI on Linux with the image's Node LTS and a frozen lockfile: type check, build, tests, docs link check, the route guard test (SRV-35), the OpenAPI contract test (SRV-59), and a blocking smoke test that builds the image, starts it on an empty volume, checks `/healthz` and completes first-run setup;
+  - a short contributor guide, a security policy with a private reporting route, and a short agent guide.
+
+## 5. Invariants
+
+This area owns the main tests for **P1**, **P2**, **P4**, **P6** and **S6**, and provides the backup service that **R6** needs. It provides the secret store behind **P5** (main test in ai-providers) and the repository checks behind **C1**, **C2** and **C5**.
+
+| Id | Invariant |
+|---|---|
+| SRV-I1 | Every route declares an access level; the server does not start with an undeclared route. |
+| SRV-I2 | Authorisation (role, status, session validity) is read from the database on every request, never from token contents. |
+| SRV-I3 | Every token is stored only as a hash and shown once. |
+| SRV-I4 | One process writes the database. A second process on the same database refuses to start. |
+| SRV-I5 | Schema changes only move forward, a backup precedes every migration, and the server never runs against a newer schema. |
+| SRV-I6 | Instance config holds no secrets; secrets live encrypted in the database or in files named by `*_FILE`; the instance key never leaves the instance unless the admin copies it. |
+| SRV-I7 | Logs, errors and diagnostics contain no secrets and no book, conversation or notebook text. |
+| SRV-I8 | A worker token reaches only the job protocol and the inputs and results of jobs it leases. |
+| SRV-I9 | Admin operations never return another user's user data or private book content. |
+
+## 6. Interfaces and contracts
+
+### 6.1 Operations
+
+| Group | Operations (access level) |
+|---|---|
+| Setup | `getSetupState` (public), `completeSetup(setupToken, admin, credential)` (public, once) |
+| Sign-in | `beginPasskey`, `finishPasskey`, `signInPassword`, `beginOidc`, `oidcCallback`, `signOut` (public or user); `acceptInvite(token, displayName, credential)`, `acceptReset(token, credential)` (public) |
+| Device sign-in | `deviceAuthorize(codeChallenge, deviceName)` opens the web sign-in page; on success it redirects to the app with a one-time code; `deviceToken(code, codeVerifier)` returns a device session (public) |
+| Account | `getMe`, `updateMe`, `listCredentials`, `addPasskey`, `removeCredential`, `changePassword`, `linkOidc`, `listSessions`, `revokeSession`, `revokeOtherSessions`, `requestExport`, `getExport`, `deleteAccount(reauth)` (user) |
+| Users | `listUsers`, `createInvite(role, expiry)`, `listInvites`, `revokeInvite`, `setRole`, `setStatus`, `issueResetLink`, `deleteUser` (admin) |
+| Library admin | `storageReport`, `deletePrivateBook` (admin); other book operations belong to library-and-import |
+| Policy | `getPolicySettings(scope)`, `setPolicyOverride`, `removePolicyOverride`, `setRealPerson(entityId, classification)`, `setCrisisResources` (admin); `effectivePolicy(bookId)` (internal) |
+| Settings | `getSettings`, `updateSettings(patch, revision)` with compare-and-swap (admin) |
+| Backups | `listBackups`, `backupNow(reason)`, `pinBackup`, `downloadBackup` (admin); restore is CLI only in R1 |
+| Diagnostics | `health` (public, `/healthz`), `meta` (public), `diagnostics`, `diagnosticsBundle`, `auditLog` (admin) |
+| Workers | `registerWorker(name)`, `listWorkers`, `revokeWorker` (admin); job protocol routes (worker), defined by ingestion |
+| CLI | `restore`, `issue-reset-link`, `rotate-instance-key`, `backup`, `check-config` |
+
+### 6.2 Error shape
+
+```
+{ "type": "https://<docs>/errors/budget-exceeded", "title": "Budget exceeded",
+  "status": 402, "code": "budget.exceeded", "detail": "…",
+  "requestId": "…", "fields": [{ "path": "limit", "code": "too-large" }] }
+```
+
+Codes are dotted, stable and documented in the OpenAPI description. Areas own their own codes (`boundary.unavailable`, `voice.unavailable`, `budget.exceeded`); this area owns `auth.*`, `access.*`, `setup.*`, `idempotency.*`, `rate.limited`, `account.deleted` and `validation.*`. Status rules: 401 for no or invalid session; 403 for a known resource the role may not use; 404 for anything the user may not know exists.
+
+## 7. Data model sketch
+
+Refinements of [data model](../foundation/data-model.md) section 10, plus records this area owns.
+
+| Record | Fields (additions in italics where the foundation has the record) |
+|---|---|
+| User | *email (optional, case-folded, unique; for OIDC matching and display only, never a key)*, *status* `active` or `disabled`, *created, last seen* |
+| Credential | user, kind (`passkey`, `password`, `oidc`); passkey: credential id, public key, sign count, transports, name; password: encoded hash with algorithm and parameters; oidc: issuer, subject; created, last used |
+| Session | *kind* `cookie` or `device`, *idle expiry, absolute expiry, revoked at* |
+| Invite | *kind* `invite` or `reset`, *target user (reset)*, *used at, used by* |
+| SetupState | setup complete, setup token hash |
+| InstanceSetting | key, typed value, revision, updated by, updated at |
+| PolicyOverride | scope (`library` or book id), target (profile, identity kind, entity id, stance), effect (`disable`, `enable-as-portrayed`), set by, set at |
+| Secret | id, purpose, ciphertext, nonce, key id, created, rotated; flag `needs-reentry` |
+| WorkerRegistration | id, name, token hash, capabilities, version, last seen, status, created by |
+| Backup | id, kind (`scheduled`, `manual`, `pre-migration`, `pre-destructive`), reason, started, finished, status, size, app version, schema version, manifest path, pinned |
+| ExportRequest | user, status, file, expires |
+| IdempotencyRecord | user, key, route, request hash, stored response, expires |
+| ErrorEvent | time, level, code, route, request id, redacted message, count |
+| AuditEvent | time, admin user id, action, target ids, before and after (settings only, never user content) |
+| SchemaMigration | version, name, applied at, app version |
+
+## 8. Decisions
+
+**Made here**
+
+- **SRV-D1 Config versus settings.** Boot-level, deploy-time options are instance config (file plus environment, restart needed); everything an admin changes at runtime is instance settings in the database. This keeps the config file reproducible and stops runtime changes needing redeploys, which caused drift and committed personal data in v1.
+- **SRV-D2 Device sign-in for native apps.** Passkeys in a native app require the app to declare the site's domain in advance, which a self-hosted instance cannot do. Native apps therefore sign in through a system web authentication session on the instance's own sign-in page (passkey, password or OIDC all work there), which returns a one-time code exchanged with PKCE for a device session. One flow covers every sign-in method.
+- **SRV-D3 Root path only.** Sub-path hosting complicates cookies, passkey relying party ids, the OIDC redirect and the engine's asset URLs. Admins use a subdomain.
+- **SRV-D4 Setup token in the logs.** A fresh instance exposed on a network could otherwise be claimed by anyone who reaches it first.
+
+**Open, with recommendations**
+
+- **SRV-O1 Data files in backups.** (a) Each backup copies all data files: simple, but large with audio. (b) Database snapshot plus a manifest; book and audio files are written once per content version or narration and deletions are deferred until no retained backup references them: small and fast, and the downloadable archive bundles the referenced files. (c) Database only, admins back up the volume: least work, easy to get wrong. **Recommend (b).**
+- **SRV-O2 Instance key and backups.** (a) Exclude the key; restore elsewhere marks secrets for re-entry. (b) Include it, so the archive alone restores everything, and a leaked archive leaks keys. (c) Include it encrypted under an admin passphrase. **Recommend (a) for R1**, with setup telling the admin to store the key file separately; (c) after R1.
+- **SRV-O3 Password hash.** Argon2id through a permissively licensed native binding (verify licence and prebuilt amd64 and arm64 support), or scrypt from Node's standard library (no dependency). **Recommend Argon2id** if the binding passes the licence check and builds in the image; otherwise scrypt with current recommended parameters. The encoded hash names its algorithm so either can be upgraded on next sign-in.
+- **SRV-O4 Config file format.** TOML or YAML. **Recommend TOML** for fewer type surprises; low risk.
+
+## 9. Lessons from v1
+
+- A user allowlist and admin identity kept in deploy config needed a redeploy for every change and put personal data in the repository. Users belong in the database, managed in the admin UI.
+- Using an email address as identity and foreign key orphaned data when it changed. Users need stable ids; email is an attribute.
+- Admin checks repeated in each handler could be forgotten by a new route. One guard with a test that inspects the route table fixes this class.
+- Sessions were never purged, could not be listed or revoked, and had no CSRF layer beyond same-site cookies.
+- The public URL, OIDC redirect and identity provider settings lived in places nobody validated, so deploys broke at sign-in. Derive what can be derived and check the rest at boot.
+- The live host's configuration drifted from the committed template. One typed config, a generated reference and a redacted startup summary make drift visible.
+- Backups existed only as a side effect of imports, and the volume ran out of space once audio arrived. Scheduled backups and disk-use warnings are needed from day one.
+- Moving content to the public host was a manual, fragile ritual. Book packages through the admin API replace it (LIB-58).
+- The runtime image shipped dev sources so a command-line import could run. The image ships only what runs.
+- Rate limits held in process memory reset on restart. That is acceptable for rate limits, not for spending caps, which must persist.
+- The guarded dev login, with independent refusal conditions and a constant-time compare, let agents test without real credentials. Keep it.
+- The boot smoke test never became a blocking check. Make it blocking from the start.
+
+## 10. Acceptance criteria and eval expectations
+
+This area has no AI behaviour, so its checks are deterministic tests run by the [quality-and-evals](../areas/quality-and-evals.md) harness and CI.
+
+1. From an empty volume, `docker run` prints a setup URL with a token; setup creates an admin (virtual WebAuthn authenticator and password, both paths), imports a bundled sample book and opens it; a scripted run completes in under ten minutes of wall time with no provider configured.
+2. Route table test (SRV-35) passes, and fails on a fixture route added without a declaration or without the admin level.
+3. For every non-public route, anonymous requests get 401; for every admin route, member requests get 403.
+4. For every create endpoint of a user-owned record, an `ownerId` in the body is ignored (P1).
+5. A second member gets 404 for a first member's private book on every book-scoped route, including search, conversation, audio, export and OPDS when present (P2; shared with library-and-import).
+6. A revoked session, a disabled user's session and an expired session are each refused on the next request; expired rows are purged.
+7. A cookie-authenticated POST with a foreign `Origin` is refused; the same request with a bearer device session succeeds.
+8. Each boot misconfiguration fixture (relative or `http` public URL on a non-loopback host, unwritable directory, missing instance key with secrets present, newer schema, mismatched OIDC redirect) exits non-zero with a message naming the key.
+9. Starting on a fixture database from the previous release creates a `pre-migration` backup, then migrates; a forced migration failure leaves the database equal to the backup.
+10. A backup taken during concurrent writes restores on a fresh volume, passes integrity and hash checks, and the data matches; without the instance key, secrets are marked `needs-reentry` and everything else works.
+11. Account export contains a file for every record type with the sync envelope; the registry test (SRV-54) fails for a fixture record type with no exporter.
+12. After deleting an account, no table holds the user's id except anonymised cost records, and the user's private book files are gone.
+13. With no providers configured, a smoke run with an egress recorder records no outbound connection, and no page references a third-party origin (P6).
+14. A canary provider key and a canary sentence of book text never appear in logs, API responses, error bodies or the diagnostics bundle (P5, SRV-I7).
+15. A worker token is refused on user and admin routes and on inputs of jobs it does not lease.
+16. A second server process on the same volume refuses to start.
+17. The OpenAPI contract test passes; every error response in the test suite matches the problem shape; repeating a POST with the same idempotency key performs it once.
+18. The image runs as non-root with a read-only root filesystem, its health check passes, and it builds for amd64 and arm64.
+19. The CI licence check fails on a fixture dependency under a GPL licence in `server/`.
+
+## 11. Out of scope, or later
+
+| Item | When |
+|---|---|
+| OPDS catalogues (SRV-80) | after R1, recommended |
+| KOSync-compatible progress endpoint | later; needs mapping from file-hash progress to locators |
+| Restore from the web UI; off-site backup targets | after R1 |
+| Email (magic links, notifications, email recovery) | later |
+| `supervised` role, child accounts, per-account restrictions | school edition |
+| Opt-in update check | after R1 |
+| Built-in TLS or certificate management; sub-path hosting | not planned |
+| Multiple instances, replicas, external databases | not planned; needs a decision record |
+| Directory provisioning (SCIM) | not planned |
+
+## New terms for the glossary
+
+- **Instance config**: boot-level options from the config file and environment; changing them needs a restart.
+- **Instance settings**: options admins change at runtime, stored in the database.
+- **Instance key**: the key that encrypts secrets at rest.
+- **Setup token**: the one-time token that authorises first-run setup.
+- **Device session**: a bearer session issued to a native app through device sign-in.
+- **Worker token**: the credential a registered worker uses for the job protocol.
+- **Feed token**: a per-user, revocable credential for OPDS feeds.
+- **Access level**: a route's declared requirement: `public`, `user`, `admin` or `worker`.
