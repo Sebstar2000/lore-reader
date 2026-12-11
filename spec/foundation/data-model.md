@@ -141,7 +141,7 @@ A **passage** is a retrieval unit: a contiguous run of blocks within one section
 | ListeningState | user, book, narration id, section, time in ms, derived locator, revision (kept separately from ReadingState; converted through timings, [audio](../areas/audio.md) AUD-30) |
 | Annotation | user, book, content version, kind (`highlight`, `note`, `bookmark`), range plus quote selector, colour, note text, tags, anchor status (`exact`, `moved`, `fuzzy`, `orphaned`), alternates (sync conflicts on text) |
 | NotebookCard | user, one or more books, kind (`passage`, `idea`, `practice`, `question`, `answer`), anchor(s), fields per kind (for ideas: quote, kind of idea, restatement; for practices: description, cadence, linked claim), origin (`reader` or `ai-draft-accepted`) |
-| Generated | user, kind (`letter`, `response-poem`, `staging-note`, `counterfactual`), linked anchors, text, label. Never read back as book data |
+| Generated | user, kind (`letter`, `response-poem`, `staging-note`, `counterfactual`, and kinds facets register), origin (`reader` for reader-written work such as a response poem, `ai` for model output), linked anchors, text, label. Never read back as book data |
 | Preferences | user-level and per-book reading preferences (typography, theme, layout, audio), synced. Device-only settings (cellular downloads, window state) are not part of this record |
 
 ## 7. Collections and cross-book identity

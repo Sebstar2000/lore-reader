@@ -76,7 +76,7 @@ Area spec. It turns canonical text into book knowledge: passages and embeddings,
 ### Tiers and status
 
 - **ING-10** MUST: a book's tier is derived. `readable` needs only canonical text. `searchable` needs current passages embedded with the current `embed` binding. `full` needs every enabled knowledge facet `ready` for the current content version. Each facet, and passages, has a status of `pending`, `running`, `ready`, `failed` or `stale`, with a reason and a `readyThrough` point (section 6.4).
-- **ING-11** MUST: the instance has a setting for the highest tier reached automatically (`readable`, `searchable` or `full`), with per-book overrides. With no `extract` binding, knowledge facets stay `pending` with the reason "no extraction provider", and nothing is enqueued. R1 holds throughout.
+- **ING-11** MUST: the instance has a setting for the highest tier reached automatically (`readable`, `searchable` or `full`), with per-book overrides. With no `extract` binding, passes that need a model stay `pending` with the reason "no extraction provider" and nothing that needs a model is enqueued; deterministic passes (for example scansion and rhyme in `poetics`, quotation detection, the term index) still run. R1 holds throughout.
 
 ### Cost and budgets
 

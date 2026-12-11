@@ -92,7 +92,7 @@ Foundation: [product](../foundation/product.md), [architecture](../foundation/ar
 | Passage | `endSeq` is at or before the point, or the passage lies wholly in a reached unit |
 | Canonical text | blocks up to the point (the boundary block clipped at its offset) plus reached units |
 
-- **BND-13** Served citations MUST be filtered to in-bounds ranges. An item left with no in-bounds citation MUST be dropped.
+- **BND-13** Served citations MUST be filtered to in-bounds ranges. An item left with no in-bounds citation MUST be dropped. An item whose facet marks its citations as all required (links and relations between two passages, such as an echo between poems) MUST be dropped if any required citation is out of bounds, never trimmed.
 - **BND-14** Every returned item MUST carry book id, content version, stamp, in-bounds citations and flags: `forward` (open book, stamp past the reader point), `unstarted`, `outside` (G3 provenance), `hindsight`.
 - **BND-15** Knowledge from a content version other than the one the Boundary is expressed in MUST NOT be served until remapped or re-extracted; the facet shows as stale.
 - **BND-16** The layer MUST never return Generated records, notebook drafts or other user content as book data (G4).
