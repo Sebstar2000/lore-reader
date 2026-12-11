@@ -72,7 +72,7 @@ The notebook works with no AI provider configured and, in the Apple apps, with n
 
 ### Anchors and re-anchoring
 
-- **NOTE-7** Every anchor MUST record the content version, a range ([locators](../foundation/data-model.md#locator-range-and-point)) and a text-quote selector: `exact` (the full selected text, normalised), plus `prefix` and `suffix` of about 64 UTF-16 code units each. For a bookmark, `exact` is a short run of text from the locator.
+- **NOTE-7** Every anchor MUST record the content version, a range ([locators](../foundation/data-model.md#locator-range-and-point)) and a text-quote selector: `exact` (the full selected text, normalised), plus `prefix` and `suffix` built by the canonical text API's `makeSelector` (32 UTF-16 code units each, LIB §6.3). For a bookmark, `exact` is a short run of text from the locator.
 - **NOTE-8** When a book gets a new content version, the server MUST re-anchor every annotation, card anchor and saved citation for that book, as a resumable job (R4), through the library area's remap operation. Each anchor gets one status:
 
 | Status | Meaning | Painted in the text |
@@ -140,7 +140,7 @@ The notebook works with no AI provider configured and, in the Apple apps, with n
 ### Sync and offline
 
 - **NOTE-42** Annotations, cards, tags and generated items MUST sync through the generic sync engine with client-generated ids, server revisions, compare-and-swap and tombstones (R5, [sync envelope](../foundation/data-model.md#11-sync-envelope)).
-- **NOTE-43** On a conflict in a free-text field (note text, restatement, description, question, title), the client MUST keep both versions: the server version stays current and the local text is attached as a conflict version, shown with a "two versions" badge until the reader chooses or merges. Non-text fields (colour, tags, kind) rebase the local change on the server record.
+- **NOTE-43** On a conflict in a free-text field (note text, restatement, description, question, title), the client MUST keep both versions: the server version stays current and the local text is attached as an alternate (the sync engine's `keep-both` policy, SYNC §7.2), shown with a "two versions" badge until the reader chooses or merges. Non-text fields (colour, tags, kind) rebase the local change on the server record.
 - **NOTE-44** A delete that conflicts with an unsynced text edit MUST NOT discard the edit: the record is restored with a notice.
 - **NOTE-45** The Apple apps MUST support offline creation, editing, deletion, tagging and search of annotations and cards, and offline viewing of the per-book and cross-book notebook, in a local store keyed by owner (P7). AI drafts and saving from conversations need the server and are hidden offline with a reason.
 - **NOTE-46** The web app is online-only (D16); it uses the same API and the same conflict rules.
@@ -231,15 +231,15 @@ Anchor        { bookId, contentVersion, range, quote: { exact, prefix, suffix },
                 status: exact|moved|fuzzy|orphaned, confidence?,
                 original?: { contentVersion, range, quote }, repairedBy?: reader }
 Annotation    { kind, anchor, colour?, noteText?, title?, tagIds[],
-                conflicts[]? }                                     // adds title, conflicts
+                alternates[]? }                                    // adds title, alternates
 NotebookCard  { kind, schemaVersion, bookIds[], anchors[], fields{}, tagIds[],
                 origin: reader|ai-draft-accepted, draftFields[]?, editedAfterAccept?,
                 links: { cardIds[], factIds[], conversationId?, turnId? },
                 source?: { voice, simulationLabel, boundaryMode, boundaryAt{bookId: point} },
-                conflicts[]? }                                     // adds links, source, conflicts
+                alternates[]? }                                    // adds links, source, alternates
 Tag           { name, normalisedName }                              // new record
 Generated     { kind, anchors[], text, label, source: { feature, voice?, conversationId? } }
-ConflictVersion { field, text, fromDevice, createdAt }
+Alternate     { field, text, fromDevice, revision, createdAt }      // defined by sync-and-offline
 ```
 
 Later (commonplace book): `Heading { title, parentId?, order }` and `HeadingEntry { headingId, itemId, order }`, referencing existing annotations and cards; no copy of their content.
@@ -252,7 +252,7 @@ Fields added beyond the foundation: `Anchor.original`, `Anchor.confidence`, `Ann
 
 - **ND1 Fuzzy anchors are painted, distinctly.** Options: hide them like orphans; paint them like exact ones; paint them in a "check this" style and list them for review. Chosen: the last. Hiding loses the reader's context for small edits; painting them as exact breaks NOTE-I1. The confidence threshold is set by the re-anchoring fixture suite, not by guess.
 - **ND2 Restatement authorship: reader first, AI draft on request.** Options: AI writes automatically; the reader writes and the AI pushes back; kind only. Chosen: the card is created with an empty restatement and a draft button; a setting MAY turn on automatic draft suggestions, still unaccepted until confirmed. Revisit after a capture trial with real readers.
-- **ND3 Text conflicts live on the record.** Options: a conflict copy (a second card or annotation); conflict versions attached to the record. Chosen: attached versions. One anchor, one item, one badge; any device can resolve it. Cost: the record schema carries a `conflicts` array.
+- **ND3 Text conflicts live on the record.** Options: a conflict copy (a second card or annotation); conflict versions attached to the record. Chosen: attached versions. One anchor, one item, one badge; any device can resolve it. Cost: the record schema carries an `alternates` array.
 - **ND4 Tags are records.** Rename and merge become one change and cannot conflict across many items.
 - **ND6 Unresolvable pushes are stored, not rejected** (NOTE-12): offline work is never lost to a re-import.
 - **ND7 Unaccepted drafts are not persisted.** They exist only in the draft response and the client's memory; G4 then holds by construction.
@@ -281,7 +281,7 @@ Deterministic (no model calls):
 1. **Re-anchoring suite** on a public-domain fixture (for example Stevenson's *Strange Case of Dr Jekyll and Mr Hyde*) and edited copies: whitespace change, paragraph split, paragraph inserted before, paragraph deleted, word changed inside a selection, short repeated phrase, multi-block range with an edited middle block, section reordered. Each case has an expected status; precision for `exact` and `moved` is 100 percent, and no case paints a range at a wrong place.
 2. **Nothing disappears** (NOTE-I2): item counts per user are equal before and after every suite case and after a re-import.
 3. **Multi-block**: create, paint, list, export and re-anchor a range across three blocks and two sections.
-4. **Sync**: offline create and replayed push produce one record; concurrent text edits produce one record with a conflict version; an edit against a remote delete is restored; account switch on a device exposes no other owner's items (P7).
+4. **Sync**: offline create and replayed push produce one record; concurrent text edits produce one record with an alternate; an edit against a remote delete is restored; account switch on a device exposes no other owner's items (P7).
 5. **No AI**: with no provider configured, every notebook operation except drafts passes, and drafts report `ai-unavailable` (R1).
 6. **No silent writes**: the draft operation changes no user record; an API test scans for writes.
 7. **Privacy**: another user's ids return `not-found`; admin APIs expose no notebook content; logs contain no note text (P1, P2, P6).
@@ -318,6 +318,6 @@ Apple apps: a real-device pass covering offline capture, background and foregrou
 - **Orphan**: an annotation or card anchor with status `orphaned`; shown for repair, never painted.
 - **AI draft**: AI-proposed field values for a card, held only until the reader accepts, edits or dismisses them.
 - **Idea card**, **practice card**: the notebook card kinds `idea` and `practice` as defined here.
-- **Conflict version**: the second text kept on a record when two devices edited the same free-text field.
+- (Alternate: defined by [sync-and-offline](sync-and-offline.md).)
 - **Generated item**: a record in the generated store (the foundation's `Generated` record).
 - **Commonplace book**: a cross-book notebook organised under the reader's own headings.

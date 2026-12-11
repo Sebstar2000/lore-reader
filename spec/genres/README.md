@@ -28,7 +28,8 @@ Every facet is a module registered in the server's facet registry with an id and
 
 - **Block types and attributes** the facet adds or interprets (for example `line` with `stanzaId` and `lineNumber`, or `speaker` and `stage` with `speechId`).
 - **Detection**: how the importer recognises the structure, in this order: explicit semantics in the source (EPUB `epub:type`, z3998 vocabulary used by Standard Ebooks, ARIA roles), then markup heuristics with a confidence score, then a model tie-break on a sample. Below a confidence threshold the facet does not apply and the text stays plain prose, with a visible note.
-- **Rendering hints** for the reading engine (for example "preserve line breaks; show line numbers every 5 lines").
+- **Rendering hints** for the reading engine, chosen from the engine's hint vocabulary ([reading-engine](../areas/reading-engine.md) §6.6). A facet that needs a new hint proposes it in its profile document.
+- **Unit kinds** it declares, if it is a structure facet that creates units (with an optional label, such as an entry number).
 
 Structure facets run at import, not as extraction jobs. Their output is part of canonical text.
 
@@ -36,12 +37,15 @@ Structure facets run at import, not as extraction jobs. Their output is part of 
 
 - **Entity kinds and fact types**, namespaced by facet id (`ideas.claim`), each with a JSON schema for its payload.
 - For each type: how `learnedAt` is determined, what counts as a valid citation, whether it can have `storyTime` or `knownBy`, and whether any `hindsight` variant exists.
-- **Snapshot kinds** the facet maintains progressively (for example `narrative.dossier`, `ideas.argument-state`), with their `asOf` granularity (section end, unit end, or every N blocks).
+- **Snapshot kinds** the facet maintains progressively (for example `narrative.dossier`, `ideas.argument-state`), with their `asOf` granularity (section end, unit end, or every N blocks) and scope (`book`, or `unit` for summaries that see only one unit, needed under the per-unit policy).
+- For composite facts (an argument, a link between facts), the rule for `learnedAt`: the end of the latest citation that must be read.
+- Whether its entities need per-unit first points (`unitFirstSeen`) for the per-unit policy.
 - **Cross-book identity**: whether the facet's entities can link across books in a collection, and the matching rule.
 
 ### 3. Extraction
 
-- **Passes**, each declared as `local` (can run per section in parallel, sees only that section plus earlier registries) or `progressive` (runs strictly in reading order, sees only earlier snapshots plus the new text).
+- **Passes**, each declared as `local` (can run per section in parallel, sees only that section plus earlier registries), `progressive` (runs strictly in reading order, sees only earlier snapshots plus the new text) or `derived` (reads only already-stamped facts and entities, never text beyond them, and stamps each output at the latest `learnedAt` of its inputs; for example linking practices to the claims that motivate them). A `hindsight` pass kind (whole-book input, outputs stamped `hindsight`) is reserved for after R1 ([ingestion](../areas/ingestion.md) ING-O4).
+- **Quotations**: a facet that needs attributed quotations uses the framework's quotation fact type in its namespace (ING-33) rather than defining its own.
 - **Inputs and outputs** of each pass, the AI role it uses (`extract` by default), and the validation it requires (schema, citation exists and supports the fact, `learnedAt` at or after the citation, no future terms).
 - **Cost model**: approximate calls and tokens per 100,000 words, so the ingestion area can estimate a run before it starts.
 - **Dependencies** on other facets' outputs (for example `practices` depends on `ideas.claim`).
@@ -64,18 +68,17 @@ The ingestion area runs passes; facets do not schedule themselves.
 
 ### 6. Views and tools
 
-- **Explorer views** the facet contributes (timeline, argument map, case board), declared as a view type over bounded queries; the explorer area renders them.
-- **Reader tools**: selection actions, margin cues, cards (for example "who is this?").
-- **Notebook card kinds** it adds, if any.
+- **Explorer views, cards and reader tools** the facet contributes, each declared as a view type ([explorer-views](../areas/explorer-views.md) §6, `ViewTypeDeclaration`) with the surfaces it appears on (`selection`, `margin`, `panel`, `explorer`). Clients learn about them from the explorer views API, never from genre branches.
+- **Notebook card kinds and generated kinds** it adds, declared through the card-kind registry ([annotations-and-notebook](../areas/annotations-and-notebook.md) §6.6).
 
 ### 7. Audio
 
-- How the facet's blocks become speech units (for example verse: pause at line ends, longer at stanza ends; script: speaker voice per speech, stage directions by narrator or skipped).
-- Voice-cast hints (which entities can be assigned voices).
+- How the facet's blocks become speech units, using only the audio hint vocabulary ([audio](../areas/audio.md) AUD-10: `pauseAfter`, `role`, `joinNext`, `announce`, `prosody`). For example verse pauses at line ends and longer at stanza ends; script gives a speaker voice per speech and narrates or skips stage directions.
+- Voice-cast hints: which entities (or, before extraction, which speaker labels) can be assigned TTS voices.
 
 ### 8. Policies
 
-The invariants it relies on (S1 to S6, G3) and any facet-specific rules, written as testable statements.
+The invariants it relies on (S1 to S6, G3) and any facet-specific rules, written as testable statements. A facet MAY declare **output checks**: deterministic checks run in the conversation's screened release for its voices (for example "never state a verdict the text has not yet established"), with the same regenerate-then-withhold behaviour as B11.
 
 ### 9. Evals
 
@@ -88,13 +91,17 @@ The invariants it relies on (S1 to S6, G3) and any facet-specific rules, written
 
 The facet's data in at least one documented open format (JSON always; plus formats such as Argdown for arguments, TEI for verse and scripts, EDTF for dates).
 
+### Extensions
+
+A profile may **extend** a facet another profile introduced, by adding optional fact subtypes, entity kinds or stance parameters (for example science adds experiment and observation types to `ideas`). An extension never changes the meaning of existing fields, is versioned with the extending profile, and is declared in that profile's document under "Facets introduced". The core treats extended types exactly like the facet's own.
+
 ## Writing a genre profile document
 
 Use this outline (about 1,500 to 2,500 words):
 
 1. **Purpose and scope**: what kinds of books the profile covers, and mixed shapes it composes with.
 2. **User stories**.
-3. **Profile definition**: facets, default boundary policy, default voices and stances, default tools, audio treatment, policies, detection signals.
+3. **Profile definition**: facets, default boundary policy, default voices and stances, default tools, audio treatment, policies, and the profile's detection signals (metadata, structure and sample cues the importer's profile detection uses, [library-and-import](../areas/library-and-import.md) LIB-20).
 4. **Facets introduced**: each written against the ten parts of the contract above.
 5. **Interactions**: ranked by value and effort, marked for the profile's first milestone or later.
 6. **Requirements** (MUST, SHOULD, MAY) and **invariants** specific to the profile.

@@ -163,7 +163,7 @@ services:
 
 ### 4.13 API conventions
 
-- **SRV-58** The API MUST live under `/api/v1`. Within a version, changes are additive only; a breaking change needs a new version. `GET /api/v1/meta` (public) returns server version, API version and the minimum supported client version.
+- **SRV-58** The API MUST live under `/api/v1`. Within a version, changes are additive only; a breaking change needs a new version. `GET /api/v1/meta` (public) returns instance id, instance display name, server version, supported API version range, minimum supported client version, enabled sign-in methods, whether AI conversation is configured, and the web sign-in URL (the instance-info endpoint that [apple-apps](apple-apps.md) §6.1 needs).
 - **SRV-59** The OpenAPI description in `api/` (MPL-2.0) MUST be the contract, and a CI test MUST fail when server routes and the description disagree.
 - **SRV-60** Errors MUST use the problem-details shape (section 6.2) with a stable machine `code`, never stack traces or internal messages.
 - **SRV-61** Lists MUST use cursor pagination: `limit` (default 50, maximum 200) and opaque `cursor` in, `items` and `nextCursor` out, over a stable order.

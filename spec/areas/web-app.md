@@ -66,7 +66,7 @@ Not in scope: rendering book text (the [engine](reading-engine.md) does that), b
 
 ### 4.2 First-run setup, sign-in and invites
 
-- **WEB-9** When the server reports that no admin exists, MUST offer only the setup flow: confirm the instance URL (with the server's check that origin, cookie flags and OIDC redirect agree), create the first admin with a passkey or password, optionally bind providers per role with a "Test" button or skip ("Reading works without AI"), optionally enable public-domain importers, optionally import a bundled sample book. It ends in the library.
+- **WEB-9** When the server reports that no admin exists, MUST offer only the setup flow, opened with the one-time setup token from the server's logs (SRV-15, SRV-D4): confirm the instance URL (with the server's check that origin, cookie flags and OIDC redirect agree), create the first admin with a passkey or password, optionally bind providers per role with a "Test" button or skip ("Reading works without AI"), optionally enable public-domain importers, optionally import a bundled sample book. It ends in the library.
 - **WEB-10** Sign-in MUST offer passkeys (with browser autofill where supported), password, and OIDC when configured (D08). Messages MUST NOT reveal whether an account exists.
 - **WEB-11** Invite acceptance MUST show the instance name and the role granted, let the invitee choose a sign-in method and display name, and handle expired or used invites with a clear message.
 
@@ -85,7 +85,7 @@ Not in scope: rendering book text (the [engine](reading-engine.md) does that), b
 - **WEB-19** Reader chrome MUST include: back to library, book and section title, a progress scrubber with derived location (section, percentage, time left), and buttons for table of contents, search, settings, notebook, conversation and audio. On phones the chrome auto-hides and respects safe areas.
 - **WEB-20** The settings panel MUST offer named steps rather than free sliders: text size, font (including Atkinson Hyperlegible, Lexend and OpenDyslexic, each named in its own face, all self-hosted under OFL), weight, line, paragraph and letter spacing, alignment, width, paged or scroll mode, themes (light, dark, sepia, high contrast, true black, plus "follow system"), presets, and reset, with a live preview of the current book's text. Changing a setting keeps the reading position.
 - **WEB-21** The table of contents MUST mark apparatus sections and units, show the current section, and never show headings beyond what the book's structure makes public (titles are public; nothing extracted).
-- **WEB-22** Search in book MUST list results with context. Under a progressive or per-unit policy, results beyond the boundary are grouped under "Later in the book" with snippets hidden until the reader expands them.
+- **WEB-22** Search in book MUST list results with context. Under a progressive or per-unit policy, hits past the boundary are hidden by default behind one line, "Matches later in the book are hidden", with no count and no snippet; the reader may reveal them by an explicit choice ("Show matches later in the book"), which is a reading action and changes nothing else (BND-17, ENG-38).
 - **WEB-23** Selection MUST offer: highlight (several colours), note, bookmark, copy, save to notebook, and "Ask about this passage" when AI is available. Footnote references open popovers.
 - **WEB-24** When the engine reports a jump far past the frontier, MUST ask "Mark as read up to here?" and send the answer as the sync protocol defines; otherwise the frontier does not move (D03, B6).
 - **WEB-25** Keyboard shortcuts (page turn, size, TOC, search, dock) MUST never fire while focus is in an input or editable field, and MUST NOT override browser zoom.
@@ -121,7 +121,7 @@ Not in scope: rendering book text (the [engine](reading-engine.md) does that), b
 Visible only to admins; the server enforces every check, and the UI hides admin entry points from members.
 
 - **WEB-43 Users and invites**: create invite links with role and expiry, copy and revoke them, list users, change role, disable, reset sign-in methods.
-- **WEB-44 Library**: list all books with owner, visibility, profile, capability tiers and storage use; edit profile, facets and default boundary policy; re-import; delete. Private books show metadata and storage only, never content or user data (P2).
+- **WEB-44 Library**: list all books with owner, visibility, profile, capability tiers and storage use; edit profile, facets and default boundary policy; re-import; delete. Private books show only size and owner (LIB-36, SRV-40), never metadata, content or user data (P2).
 - **WEB-45 Providers**: a binding per AI role with provider, model and settings; secret fields are write-only (never displayed after save, P5); a "Test" button per role that reports success, latency and model, or the error.
 - **WEB-46 Budgets and spend**: instance and per-user budgets by period, current spend, recent refusals, spend by role.
 - **WEB-47 Jobs**: queue and history with progress, cost estimate and actual cost, cancel and retry; connected workers.
@@ -184,7 +184,7 @@ The web app implements the host side of the engine API owned by [reading-engine]
 
 ### 6.3 Conversation stream handling (used)
 
-The web app handles every event type the conversation API defines for a turn stream (text, citation, boundary, label, safety, error, done) and fails visibly on an unknown type. A dropped stream shows "Connection lost" with retry; it never shows a partial answer as complete.
+The web app handles every event type the conversation API defines for a turn stream (boundary, voice, text, citation, label, reset, safety, error, done; CONV §6.3) and fails visibly on an unknown type. A dropped stream shows "Connection lost" with retry; it never shows a partial answer as complete.
 
 ### 6.4 Error mapping
 

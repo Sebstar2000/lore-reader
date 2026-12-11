@@ -83,7 +83,7 @@ It does not define the boundary rules (owned by [boundary-and-context](boundary-
   - turns with `boundaryAt` past N are absent from context (B5);
   - a horizon's context is a subset of the same context without the horizon (B10);
   - voices are listed only if available within N (B9);
-  - missing reading state, an unknown content version or a failed remap is refused (B12);
+  - a book with no reading state is treated as not started; an unknown content version or a failed remap is refused (B12, BND-8);
   - collections: the boundary is the union of member boundaries; a later series member the reader has not started contributes nothing; an unstarted open member's items are flagged for signposting (B7).
 - **QA-15** MUST: **Future-terms leak assertions.** The future-terms set is computed from canonical text first appearances, not from extraction, so a term that occurs early is never "forbidden". Tests assert that the B11 screen catches seeded future terms in stub outputs (exact, case and inflection variants) and that no replayed answer shown to the reader contains a future term for its boundary.
 - **QA-16** MUST: **Citation validity (G1).** Every citation in a stored or replayed answer resolves to a range in the current content version of a book in the voice's source scope, inside the turn's boundary. Whether the cited text supports the claim is judged (QA-25).

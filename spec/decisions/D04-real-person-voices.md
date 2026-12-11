@@ -5,7 +5,7 @@ Status: **confirmed by the owner**.
 ## Decision
 - Never a voice for victims or living private individuals.
 - Living public figures and accused or convicted people: off by default; an admin can enable a labelled "as this book portrays them" interview stance that never invents quotes or opinions.
-- Dead historical figures and biography subjects: the interview stance is on by default.
+- Dead historical figures and dead biography subjects: the interview stance is on by default. A living biography subject or memoirist follows the living-public rule.
 - People who committed atrocities: never softened, glorified or used for denial; book-as-historian is the default.
 
 ## Consequences

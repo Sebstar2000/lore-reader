@@ -23,6 +23,7 @@ Not in scope: chrome around the text (toolbars, scrubber widget, panels, action 
 Foundation: [product](../foundation/product.md), [architecture](../foundation/architecture.md) §6, [data model](../foundation/data-model.md) §2 (canonical text, locator, point), §6 (Preferences), §9 (TimingTrack), [invariants](../foundation/invariants.md).
 
 **Provides**
+
 | Contract | Consumers |
 |---|---|
 | Engine API (in-process calls and events) | web app, Apple apps |
@@ -31,6 +32,7 @@ Foundation: [product](../foundation/product.md), [architecture](../foundation/ar
 | Movement signal in position reports | [sync-and-offline](sync-and-offline.md) (frontier), [audio](audio.md) |
 
 **Uses**
+
 | Contract | Owner | Use |
 |---|---|---|
 | Canonical text API: `getManifest`, sections, assets, `display` | [library-and-import](library-and-import.md) | the host supplies them; the engine never calls the server |
@@ -53,7 +55,7 @@ Foundation: [product](../foundation/product.md), [architecture](../foundation/ar
 
 ### API and isolation
 - **ENG-1** The engine MUST expose the operations and events in §6 and nothing that depends on a specific host. Hosts use only this API.
-- **ENG-2** The engine MUST have no network access of its own. Text and assets arrive only through host loaders. It MUST run under a content security policy that blocks network connections, and ship with a test that a full fixture session makes zero network requests.
+- **ENG-2** The engine MUST have no network access of its own. Text and assets arrive only through host loaders, which return data or a URL on a host-controlled, non-network scheme (blob URLs on the web; the custom schemes of [apple-apps](apple-apps.md)). It MUST run under a content security policy that allows only those schemes, and ship with a test that a full fixture session makes zero network requests.
 - **ENG-3** The engine MUST build its DOM from canonical blocks and marks as text nodes and elements it creates. It MUST NOT interpret any book string as markup (architecture §8).
 - **ENG-4** The same API MUST be available in-process (web) and over the message bridge (native). One contract test suite MUST run against both.
 - **ENG-5** The engine MUST verify that every loaded section belongs to the opened content version and fail with `content-version-mismatch` otherwise.
@@ -101,7 +103,7 @@ Foundation: [product](../foundation/product.md), [architecture](../foundation/ar
 
 ### Search
 - **ENG-37** MUST search the whole book's text, streaming hits as ranges with a snippet, section and location, cancellable, with case- and diacritic-insensitive matching by default and a whole-word option.
-- **ENG-38** For books whose policy is progressive or per-unit, hits past the frontier MUST be collapsed by default into a count with no snippet ("8 more matches later in the book"), expandable by the reader (D-ENG-5).
+- **ENG-38** For books whose policy is progressive or per-unit, hits beyond the boundary point supplied by the host MUST be hidden by default behind one line, "Matches later in the book are hidden", with no count and no snippet. The reader MAY reveal them by an explicit choice ("Show matches later in the book"); revealing is a reading action and changes no reading state. With no boundary point supplied, every hit is treated as beyond (fail closed, B12). This is the same rule as BND-17 and WEB-22 (D-ENG-5).
 
 ### Accessibility (a release gate)
 - **ENG-39** Content MUST stay in reading order in the DOM with semantic elements (headings, block quotes, figures with captions, tables), `lang` from language marks and block attrs, and landmarks the host can label.
@@ -114,7 +116,7 @@ Foundation: [product](../foundation/product.md), [architecture](../foundation/ar
 
 ### Position reporting
 - **ENG-46** MUST report position as defined in §6.3, with a movement kind on every report. The engine reports facts; it never decides the frontier.
-- **ENG-47** `open`, `restore`, `reflow` and jump reports MUST NOT carry a `readRange`. Opening a book is not reading (B6).
+- **ENG-47** `open`, `restore`, `reflow` and jump reports MUST NOT carry a `readingSpan`. Opening a book is not reading (B6). Hosts forward only reading spans and jumps to the sync protocol (SYNC-21, SYNC-22); the other movements update the host's UI only.
 - **ENG-48** Position reports MUST be emitted once per settled movement (after a page turn, or when scrolling stops), not per frame.
 
 ## 5. Invariants
@@ -128,8 +130,8 @@ Area invariants:
 | ENG-I1 | **One coordinate system.** Every locator the engine emits or accepts is `{ blockId, offset }` in UTF-16 code units of normalised block text. DOM offsets never leave the engine. |
 | ENG-I2 | **Rendered text equals canonical text.** For every block, the text in the offset mapping equals `block.text`. |
 | ENG-I3 | **Content is never mutated to decorate.** Highlights, read-along, search hits and markers never insert or split content nodes. |
-| ENG-I4 | **No network.** The engine makes no requests; all bytes come through host loaders. |
-| ENG-I5 | **Movement is honest.** Only reading movements (§6.3) carry a `readRange`. |
+| ENG-I4 | **No network.** The engine makes no network requests; all bytes come through host loaders on host-controlled schemes. |
+| ENG-I5 | **Movement is honest.** Only reading movements (§6.3) carry a `readingSpan`. |
 | ENG-I6 | **Anchor is preserved.** After any reflow, the previous position locator is on the visible page. |
 | ENG-I7 | **No genre branches.** Rendering depends only on block types, attributes, marks and hints. A static check fails engine code that reads a profile or genre name. |
 
@@ -151,7 +153,7 @@ Area invariants:
 | `clearDecorations` | group | | |
 | `setSelection`, `clearSelection` | range | | |
 | `setPreferences` | partial preferences | applied preferences; `layout` event after reflow | `invalid-preferences` |
-| `setReaderContext` | policy, frontier point | updates boundary marker and search collapsing | |
+| `setReaderContext` | policy, frontier point, boundary point (the last the server gave, or offline the host's local min(position, frontier) for progressive books) | updates the boundary marker and search filtering | |
 | `search`, `cancelSearch` | query, options | streamed `searchHit` events, then `searchDone` | |
 | `readAlong.load` | section id, TimingTrack entries | | `unknown-block` |
 | `readAlong.clock` | position ms, rate, playing, host timestamp | | |
@@ -159,7 +161,7 @@ Area invariants:
 | `progressModel` | | sections with location spans, roles, counting flag; frontier; total locations | |
 | `capabilities` | | API version, painter in use, spread available, fonts available | |
 
-Host loaders (called by the engine): `loadSection(sectionId) → blocks` and `loadAsset(assetId) → URL` (a blob URL on the web, a custom URL scheme on Apple platforms).
+Host loaders (called by the engine): `loadSection(sectionId) → blocks or URL` and `loadAsset(assetId) → URL`. The web host fetches through the API and hands over data or blob URLs; the Apple host serves the local text package through its custom scheme.
 
 Decoration groups: `highlight`, `note`, `bookmark`, `read-along-word`, `read-along-sentence`, `boundary`, `search`, `citation` (a temporary highlight for a cited range), and `facet:<id>` for facet margin cues.
 
@@ -177,13 +179,13 @@ Decoration groups: `highlight`, `note`, `bookmark`, `read-along-word`, `read-alo
   page?: { index, count },  pageLabel?,                         // paged mode; source page if known
   movement: "open" | "restore" | "read" | "jump" | "reflow" | "follow-audio" | "assistive",
   jumpSource?: "toc" | "link" | "footnote" | "search" | "scrubber" | "goto" | "annotation" | "citation" | "back",
-  readRange?,             // only for read, follow-audio and assistive movements forward
+  readingSpan?,           // only for read, follow-audio and assistive movements forward
   dwellMs, wordsVisible,  // for the previous view
   pastFrontier?,          // a jump that lands beyond the frontier
   timeLeft?: { sectionMin, bookMin, learning } }
 ```
 
-**Reading movements** are: `next` and `previous`, swipes and keys that turn one page, continuous scrolling of at most about one and a half viewports per gesture, `assistive` and `follow-audio`. Everything else is a jump, including a fast fling, a scrollbar drag and the scrubber. A forward reading movement carries `readRange`: the range the reader just moved past. The engine also reports `dwellMs` and `wordsVisible` so the frontier policy in [sync-and-offline](sync-and-offline.md) can discount riffling (D-ENG-3). Hosts show "Mark as read up to here?" for `pastFrontier` jumps (WEB-24).
+**Reading movements** are: `next` and `previous`, swipes and keys that turn one page, continuous scrolling of at most about one and a half viewports per gesture, `assistive` and `follow-audio`. Everything else is a jump, including a fast fling, a scrollbar drag and the scrubber. A forward reading movement carries a `readingSpan` (the term defined by [sync-and-offline](sync-and-offline.md)): the range the reader just moved past, on the open content version. The engine also reports `dwellMs` and `wordsVisible` so the frontier policy in [sync-and-offline](sync-and-offline.md) can discount riffling (D-ENG-3). Hosts show "Mark as read up to here?" for `pastFrontier` jumps (WEB-24).
 
 ### 6.4 Derived numbers
 
@@ -192,15 +194,14 @@ Decoration groups: `highlight`, `note`, `bookmark`, `read-along-word`, `read-alo
 
 ### 6.5 Message bridge
 
-One JSON envelope in both directions, over `WKScriptMessageHandler` and JavaScript evaluation on Apple platforms:
+The transport is specified by [apple-apps](apple-apps.md); this area owns the operations and payloads it carries. One JSON envelope in both directions:
 
 ```
-call:   { v: 1, id, type: "call", method, params }
-result: { v: 1, id, type: "result", result } | { v: 1, id, type: "error", code, message }
-event:  { v: 1, type: "event", name, payload }
+{ v: 1, id, kind: "command" | "reply" | "event", type, payload }
+reply payload: { ok: true, result } | { ok: false, code, message }
 ```
 
-The engine calls host loaders through the same envelope in reverse. Payloads are plain JSON. The major version must match; the engine reports its API version in `ready` and refuses an incompatible host with `unsupported`.
+`type` is an operation or event name from §6.1 and §6.2. The engine calls host loaders as commands in the reverse direction. On load the engine sends a handshake with its version and API version; the host replies with platform and capabilities. A major-version mismatch is refused with `unsupported` (APP-56). Payloads are plain JSON; read-along clock updates are the only frequent messages and stay at a few per second (ENG-33).
 
 ### 6.6 Rendering hints
 
@@ -226,7 +227,7 @@ The engine stores nothing. It refines two foundation records that hosts persist:
 | Record | Added fields (refinement of data model §6) |
 |---|---|
 | Preferences | `fontFamily`, `fontSize`, `bolder`, `lineSpacing`, `paragraphSpacing`, `indentStyle`, `letterSpacing`, `wordSpacing`, `margins`, `maxLineLength`, `align`, `hyphenate`, `theme`, `warmth`, `mode` (`paged`, `scroll`), `spread`, `images` (`show`, `hide`), `footnotes` (`popover`, `jump`), `readAlong` (granularity, follow), `pageTurnAnimation` (`slide`, `fade`, `none`), `readingPaceWpm`. Per-book overrides hold any subset. |
-| ReadingState | none; the engine's `readRange` and movement are inputs to the frontier rule, not stored fields. |
+| ReadingState | none; the engine's `readingSpan` and movement are inputs to the frontier rule, not stored fields. |
 
 ## 8. Decisions
 
@@ -236,11 +237,11 @@ The engine stores nothing. It refines two foundation records that hosts persist:
 
 **D-ENG-2, highlight painter (decided, with a check).** One decoration layer with two painters: CSS Custom Highlight API, and an overlay of absolutely positioned rects from `Range.getClientRects`. The engine chooses per platform by a capability test plus a known-defect list; the old app found WebKit could leave a deleted custom highlight painted, so WKWebView starts on the overlay until a device test proves otherwise. Both painters pass the same tests.
 
-**D-ENG-3, what counts as reading (open; owned by sync-and-offline).** Options: (a) any forward reading movement advances the frontier to the end of `readRange`; (b) as (a) but only if `dwellMs` is at least a share of the expected time for `wordsVisible`; (c) dwell on the visible page alone counts. **Recommendation:** (b), with the share set low (about 15 percent, at least 0.5 s), so careful skimmers still advance and a riffle through 50 pages does not. A related question for [boundary-and-context](boundary-and-context.md): under progressive policy, does the boundary include the page currently on screen? Recommendation: yes, up to the end of the visible range once the reader has dwelt on it, because readers ask about what they are looking at; this needs the frontier rule to accept visible-page dwell.
+**D-ENG-3, riffling and the visible page (resolved in [sync-and-offline](sync-and-offline.md) SYNC-23).** A reading span advances the frontier only if `dwellMs` reaches about 15 percent of the expected time for `wordsVisible` at the reader's pace (at least 0.5 s), so careful skimmers advance and a riffle through 50 pages does not. A dwell on the visible page that meets the rule counts that page as read, so under the progressive policy the boundary includes the page the reader is looking at. The engine reports the facts; the server decides.
 
 **D-ENG-4, font bundling (decided, licences to verify at build).** All five families are SIL OFL-1.1 per Fontsource metadata (Atkinson Hyperlegible Next: verify). Ship WOFF2, unmodified where a family declares Reserved Font Names (subset only families without them, or rename), with each family's OFL text in the bundle and on the hosts' licence screen. Small faces load with the engine; large faces (OpenDyslexic is about 350 KB) load on first use. The Apple apps bundle every face for offline use. OpenDyslexic's benefit is contested; present it as a choice, not a recommendation.
 
-**D-ENG-5, spoiler-aware search (decided, proposed to owner).** In-book text search is reading, not a read of book knowledge (B3 covers knowledge and AI-facing search, which is a server API). It covers the whole text, as page turns do, but under progressive and per-unit policy, matches past the frontier are collapsed without snippets by default.
+**D-ENG-5, local in-book search under the boundary (decided).** Search must work offline in the Apple apps and feel instant, so the engine searches the text it can load, locally. In-book search is a reading tool over text the reader can page to anyway, not a read of book knowledge; it still never shows spoilers by accident: past-boundary hits are hidden without a count until the reader explicitly reveals them (ENG-38). The boundary point comes from the host (the server's last answer, or offline a local min(position, frontier) under progressive policy; whole book under open policy); none means fail closed. Server-side text search follows BND-17.
 
 **D-ENG-6, images on by default (decided).** The old app defaulted images off because placement was unreliable. Canonical text now places figures inline in reading order with captions, so images show by default; the preference remains.
 
@@ -263,7 +264,7 @@ Fixtures (worldwide public domain, C2; ids assigned in `fixtures/`): prose (Stev
 3. **Visual regression:** screenshots per fixture, theme, mode, font and size in Chromium, Firefox and WebKit, with reviewed baselines.
 4. **Real devices:** before each release, a recorded checklist on an iPhone (small and large), an iPad (spreads) and a Mac in WKWebView: pagination, read-along, footnotes, selection with the native menu, memory, VoiceOver.
 5. **Accessibility:** automated checks (axe-core, MPL-2.0) on fixture pages; computed contrast for every theme and token (ENG-44); scripted keyboard-only sessions; 200 percent text runs; manual screen-reader passes (VoiceOver on iOS and macOS, NVDA on Windows) per release. Any failure blocks release.
-6. **Movement:** scripted sessions assert that open, restore, reflow, TOC, search, scrubber, link and footnote navigation never carry `readRange`, and that page turns and assistive reading do.
+6. **Movement:** scripted sessions assert that open, restore, reflow, TOC, search, scrubber, link and footnote navigation never carry `readingSpan`, and that page turns and assistive reading do.
 7. **Isolation:** zero network requests per session (ENG-I4); markup-like strings render as literal text; the contract suite passes in-process and over the bridge.
 8. **Performance budgets** (p95 on the reference devices named by [apple-apps](apple-apps.md); relative regression guards in CI):
 
@@ -273,7 +274,7 @@ Fixtures (worldwide public domain, C2; ids assigned in `fixtures/`): prose (Stev
 | Page turn across a section boundary (neighbour prefetched) | 150 ms |
 | Open to first text painted, content local | 1 s |
 | Re-pagination after a preference change, 20,000-word section | 500 ms, anchor kept |
-| Read-along word change after the clock passes word start | within one frame; drift under 50 ms; main-thread work under 2 ms per update; no content DOM mutation |
+| Read-along word change after the clock passes word start | within one frame; drift under 50 ms; main-thread work under 2 ms per update; no content DOM mutation; end-to-end lag including the bridge within the 100 ms of [audio](audio.md) |
 | Painting 500 highlights in a section | 50 ms |
 | Search, 300,000-word book | first hit 300 ms, complete 2 s |
 | Memory, 1,000,000-word book in WKWebView | under 150 MB; after 500 page turns within 10 percent of after 50 |

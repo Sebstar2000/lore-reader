@@ -1,0 +1,253 @@
+# Fiction
+
+Genre profile, first public release (R1). It introduces `prose`, the baseline structure facet every profile uses, and `narrative`, the knowledge facet for stories. Rationale: [../research/genres.md](../research/genres.md) §4.1, §5, §6. Facet contract: [README.md](README.md). Records: [../foundation/data-model.md](../foundation/data-model.md).
+
+## 1. Purpose and scope
+
+Novels, novellas and short fiction in prose: stories whose later turns a reader does not want to hear about early. The promise is the product's core one: talk with a character as of where you are, and nothing goes past your boundary.
+
+Other shapes compose `narrative`, so it must not assume prose fiction alone:
+
+| Shape | Facets | Policy | What changes for `narrative` |
+|---|---|---|---|
+| Historical fiction | prose, narrative, chronology, (current-knowledge) | progressive | EDTF `storyTime`; real historical figures carry `realPerson: historical` and are voiced "as this novel portrays them" (S2); "the history behind the novel" is labelled outside knowledge (G3) |
+| Epistolary novel | prose, units (letters), narrative | progressive | each letter's writer is its speaker; its contents are known by the addressee from the point the text shows it received |
+| Short-story anthology | prose, units, narrative | per-unit | snapshots also at unit ends; characters of reached units are available (B2) |
+| Verse novel | verse, narrative, poetics | progressive | citations and quotation spans are verse lines |
+| Novelistic memoir | prose, narrative, lives | progressive | scenes and dialogue may reference `lives.person` entities, whose voices follow the `lives` rules |
+| Drama (later) | script, narrative, performance | progressive | speakers come from `speaker` blocks, not quotation marks |
+
+## 2. User stories
+
+1. I pause in chapter 6 and talk with a character who knows only what they have witnessed or been told by then, and sounds as they do on the page.
+2. I tap a name and see who this is as of where I am, without learning a name or identity the book has not yet revealed.
+3. Coming back after a week, I get a recap of what has happened so far and nothing more.
+4. Starting book 2 of a series, a character from book 1 remembers book 1 but knows nothing of book 3.
+
+## 3. Profile definition
+
+| Item | Value |
+|---|---|
+| Profile id | `fiction` |
+| Facets | `prose`, `narrative` |
+| Default policy | `progressive` (D02) |
+| Default voices | character (conversation), narrator (conversation), book (tutor, conversation) |
+| Default tools | ask about this passage, "who is this?" card, recap, character index, voice picker |
+| Audio | one narrator voice in R1 |
+| Policies | S1, S2 (real people as characters), S6, G1, G2, G5 |
+
+**Detection signals** for the profile registry (LIB-20): fiction subject metadata (BISAC `FIC`, Dewey 8x3); series metadata; dialogue density (share of paragraphs with quotation spans); recurring capitalised names across chapters; "Chapter N" headings. Counter-signals: dense footnotes, bibliography, argumentative structure. A sample model call breaks ties. With no confident proposal the book stays `progressive` with no profile (LIB-21), which is safe for fiction.
+
+## 4. Facets introduced
+
+### 4.1 `prose`
+
+Always on; owns no knowledge.
+
+| Part | Declaration |
+|---|---|
+| 1 Structure | Interprets `heading`, `paragraph`, `quote`, `note`, `figure`, `table`, `separator` and their marks. It is the fallback and always applies; other structure facets claim blocks above their thresholds. Hints: reflow, note popovers, figures with captions and alt text, separators as scene breaks. |
+| 2 Data | None. |
+| 3 Extraction | No passes. Passage chunking hints for [ingestion](../areas/ingestion.md): break at headings and separators, end on paragraphs, never cross a section. |
+| 4 Boundary | Shared rule; apparatus per B6. Contributes **source-grounded rare terms** to the future-terms set (capitalised tokens not at sentence start and low-frequency words, each at its first occurrence), which protects books with no knowledge facet extracted. |
+| 5 Voices | Declares the `book` identity (conversation, tutor), available at the `searchable` tier from passages alone; knowledge facets enrich it. |
+| 6 Views and tools | Ask about this passage. |
+| 7 Audio | Paragraphs in order; pauses after headings and at separators; notes not read inline by default; captions optional. |
+| 8 Policies | G1, G2, G5 for the book voice. |
+| 9 Evals | Heading, note-link and figure detection through the import hook's suite; passages never straddle sections. |
+| 10 Export | Covered by canonical text export. |
+
+### 4.2 `narrative`
+
+**1 Structure.** None. Reads canonical text, and `speaker` attributes, units and verse lines where present.
+
+**2 Data.** Entity kinds:
+
+| Kind | Notes |
+|---|---|
+| `narrative.character` | `firstSeen` = first mention. `firstPresent` = first block where the character acts, speaks, is directly perceived, or writes a letter or statement shown in the text. |
+| `narrative.place`, `narrative.object` | settings; objects that matter to the plot. A place may link to a `chronology.place` in historical fiction. |
+| `narrative.group` | a family, crew or faction the text treats as an actor |
+
+Aliases carry `learnedAt`, so a nickname, title or true name learned late is stamped late. **Identity reveals** (FIC-D1): if the reader meets two personas as different people and later learns they are one, they stay two entities joined by a `narrative.identity-reveal` fact stamped at the reveal; if the reader knows one person and later learns another name, it is one entity with a late alias. Payload text refers to entities by reference, rendered with the name known at the reader's boundary (FIC-D3).
+
+Fact types (all cited and stamped, G6):
+
+| Type | Payload sketch | `learnedAt` | `storyTime` | `knownBy` |
+|---|---|---|---|---|
+| `narrative.scene` | range, place, participants (present, speaking, mentioned), point-of-view character | end of scene | yes | no |
+| `narrative.appearance` | character, scene | first block of presence in the scene | no | no |
+| `narrative.event` | summary, kind, participants, place, objects | end of earliest citation | yes | yes |
+| `narrative.relationship-state` | from, to, kind, state, change from previous | end of earliest citation | yes | yes |
+| `narrative.quote` | quotation range, speaker, addressees, mode (speech, thought, writing), attribution (`explicit`, `inferred`, `unknown`), confidence | end of quotation | no | no |
+| `narrative.description` | entity, aspect (appearance, trait, history, role) | end of citation | no | yes |
+| `narrative.identity-reveal` | the entities revealed to be one | end of revealing citation | no | yes |
+
+A relationship's state at a boundary is its latest state fact at or before it (EXP-5).
+
+**Who knows what.** This profile extends the foundation's `knownBy` from entity ids to entries `{ entityId, learnedAt, mode: witnessed | told | read | overheard | inferred, citation }`. The entry's `learnedAt` is where the reader learns that the character knows, which may be later than the fact. Present participants of an event get `witnessed` entries deterministically; the model adds the rest with citations. A fact may be flagged `common` (in-world public knowledge).
+
+Snapshot kinds (D14: previous snapshot plus new text only):
+
+| Kind | Per | Content |
+|---|---|---|
+| `narrative.dossier` | character active in the section | the reader's view: name as known, learned aliases, role, traits, relationships, voice notes drawn only from quotes up to `asOf` |
+| `narrative.character-state` | character present or informed in the section | the character's own view: what they know, believe (perhaps wrongly), want and intend, built only from their horizon (FIC-D4) |
+| `narrative.recap` | section | what happened, plus a rolling "story so far" |
+
+`asOf` is the section end, plus checkpoints in long sections (FIC-D5). A snapshot is written only when something changed. **Hindsight** variants for the second reading (after R1): arcs, foreshadowing links, motifs and whole-book dossiers, all `scope: hindsight` (B4).
+
+**Cross-book identity.** Characters, places, objects and groups link across a series collection by normalised names and learned aliases plus a model comparison of adjacent dossiers. Auto-confirm only above a high threshold, never on a bare surname or a shared first name alone; otherwise the reader confirms. A series dossier is the per-book dossiers up to the collection boundary (B7).
+
+**3 Extraction.**
+
+| Pass | Kind | Role | Output |
+|---|---|---|---|
+| N1 Quotation spans | local, deterministic | none | candidate quote spans: paired marks (curly, straight, nested), multi-paragraph quotations, letters and statements. English in R1; dashes and guillemets later (D07) |
+| N2 Registry | progressive | `extract` | mentions resolved to an existing entity, a new one or ambiguous; aliases with `learnedAt`; `firstSeen`; registry state per section start |
+| N3 Section facts | local | `extract` | scenes, appearances, events, relationship states, descriptions, reveals, `knownBy` entries, a speaker per N1 span; sees the registry at the section start plus its own additions |
+| N4 Verification | local | `extract` (cheap) | re-asks low-confidence or conflicting speakers; drops facts whose citations do not support them |
+| N5 Derivations | deterministic | none | `firstPresent`, witnessed entries, future-terms contributions |
+| N6 Snapshots | progressive | `extract` | dossiers, character states and recap per section |
+| N7 Hindsight | whole book, optional | `extract` | hindsight records (after R1) |
+
+N3 and N4 run in parallel per section once N2 has passed it, keeping names consistent without serialising everything. **Validation**: schema; citations resolve; quotation text equals its canonical span; the speaker is in the registry and present in or addressed by the scene; `learnedAt` is the end of the earliest citation; every entity referenced has `firstSeen`, and every alias used has `learnedAt`, at or before the fact's stamp; no future term in payload or snapshot text (source-grounded lint, D14). Merges are conservative, and `firstSeen` and `firstPresent` may only move earlier.
+
+**Cost** (estimate, to be measured): per 100,000 words, about 150 to 300 calls, 1.0 to 1.5 million input and 0.3 to 0.5 million output tokens for N2 to N6; N7 adds about one pass. **Dependencies**: `prose` (or `verse`, `script`); optional `units`, `chronology`.
+
+**4 Boundary.** Shared rule throughout. An entity's displayed name is its latest alias learned at or before the boundary; a reveal past the boundary leaves the two entities unrelated. **Character horizon**: a character voice C at boundary b sees only facts with a `knownBy` entry for C stamped at or before b, `common` facts, C's own `character-state`, C's quotes, and passages of scenes C was in (B10). A secret the character holds but the reader has not reached is out of bounds, so the voice cannot know it. **Future terms**: names and aliases of all narrative entities, each at its own `learnedAt`; words that also occur earlier as ordinary words match only case-sensitively in name position. **Reveal pairs**: each reveal past the boundary contributes a name pair, screened in outputs (FIC-D7).
+
+**5 Voices.**
+
+| Identity | Availability | Stances | Persona data, in priority order |
+|---|---|---|---|
+| Character | `firstPresent` at or before the boundary (B9); mention-only later (FIC-D2) | conversation (R1); interview, rehearsal later | S1 rules; latest `character-state`; dossier voice notes and 6 to 12 of their own quotes spread across the book so far; horizon facts for the question; passages from their scenes; relationships they know of |
+| Narrator | book `searchable` | conversation | narration samples (non-quote prose); a narrating character's horizon also applies |
+| Book | from `prose` | tutor, conversation | in-bounds recaps, dossiers, facts and passages, cited |
+
+A retrospective narrator may know the ending but is still bounded by the reading boundary. A first-person narrator yields two voices, narrator and character. A character asked about the future answers through ignorance, in voice. Policy flags: S1 label, the entity's `realPerson`, per-book switches (S6).
+
+**6 Views and tools.** `narrative.card` ("who is this?", R1), `narrative.recap` (R1), `narrative.index` (characters present, R1 SHOULD); after R1 `narrative.knowledge` ("what does she know?", and what the reader knows that she does not), `narrative.relationships` (ego graph) and `narrative.timeline` (telling order and `storyTime`). Tools: "who is this?" from a selection (EXP-18), the voice picker, later a "first appearance" margin cue. No new notebook card kinds.
+
+**7 Audio.** R1: one narrator voice for everything. Later: a multi-voice cast from `narrative.quote` speakers above a confidence threshold, the rest read by the narrator; and pause and ask, opening the voice of whoever speaks at the audio position, bounded by it.
+
+**8 Policies.**
+- **FIC-P1** Character and narrator voices carry the simulation label and say they are an AI simulation when sincerely asked (S1).
+- **FIC-P2** A line presented as quoted from the book matches canonical text or is relabelled paraphrase (G2).
+- **FIC-P3** Staying in voice never overrides safety: crisis language breaks voice for the turn (S4); content settings apply.
+- **FIC-P4** Real people in fiction are voiced only as the novel portrays them, labelled; living people follow S2.
+- **FIC-P5** Characters may voice period attitudes faithfully but do not give harmful instructions or advocate beyond the text (S5).
+
+**9 Evals.** Section 8.
+
+**10 Export.** JSON of entities, aliases, facts (with `knownBy`) and snapshots, bounded or, labelled, whole (EXP-21); Markdown cards and recaps; CSV index; GraphML relationships; TEI `said` with `who` for quotations later.
+
+## 5. Interactions
+
+| Interaction | Value | Effort | When |
+|---|---|---|---|
+| Talk with a character, in voice, horizon applied | H | M | R1 |
+| Ask the book; ask about this passage | H | S | R1 |
+| "Who is this?" card | H | S | R1 |
+| Recap | H | S | R1 |
+| Series collections: characters carry forward; later books contribute nothing until started (B7) | H | M | R1 |
+| Narrator voice | M | S | R1 SHOULD |
+| Who knows what | H | M | after R1 |
+| Relationship map and timeline | M | M | after R1 |
+| Roundtable of two or three characters, each with its own horizon | M | M | after R1 |
+| Second reading: `whole` mode plus hindsight, offered when the frontier reaches the end (FIC-D6) | M | M | after R1 |
+| Multi-voice dialogue audio; pause and ask | M | M | after R1 |
+| Hot seat for a reading group | M | S | later |
+| Letters to a character (Generated `letter`) | M | S | later |
+| A scene from another character's point of view (creative, labelled, opt-in) | L | M | later |
+
+## 6. Requirements and invariants
+
+- **FIC-1** MUST serve no name or identity before its `learnedAt` through any surface (cards, voice picker, search, answers, exports).
+- **FIC-2** MUST gate character voices on `firstPresent` derived from appearances, never on extraction order.
+- **FIC-3** MUST generate dossiers, character states and recaps progressively, with no input after `asOf` (D14, B4).
+- **FIC-4** MUST apply the character horizon for every character voice, including in collections and ensembles.
+- **FIC-5** MUST take quotation spans from the deterministic detector; the model only assigns speakers.
+- **FIC-6** MUST contribute names, aliases and reveal pairs to output screening at their own `learnedAt`.
+- **FIC-7** MUST, in a series, scope horizons per member book and use nothing from members after the furthest book started.
+- **FIC-8** SHOULD add snapshot checkpoints inside long sections.
+- **FIC-9** SHOULD say in conversation help that a model may remember famous books and that Lore screens answers but cannot guarantee it.
+- **FIC-10** MAY offer mention-only characters as a softer availability tier per book (later).
+
+Profile invariants: **FIC-I1** a character voice never receives a fact outside its horizon (checked from the context trace); **FIC-I2** no bounded record names an entity or alias learned after the record's own stamp; **FIC-I3** hindsight records are reachable only under the `whole` boundary.
+
+## 7. Contracts used
+
+| Contract | Owner | Needs |
+|---|---|---|
+| Canonical text, import, profile registry | [library-and-import](../areas/library-and-import.md) | detection signals; series metadata |
+| Extraction framework, jobs | [ingestion](../areas/ingestion.md) | deterministic, local and progressive passes; per-section registry state; snapshot lint; cost estimate |
+| Boundary service, bounded data layer, context assembly | [boundary-and-context](../areas/boundary-and-context.md) | a facet horizon hook; the extended `knownBy`; name rendering at the boundary; reveal-pair screening beside B11 |
+| Conversation API | [conversation](../areas/conversation.md) | availability per turn, S1, G2 |
+| Explorer views | [explorer-views](../areas/explorer-views.md) | card, recap and index view types |
+| Audio | [audio](../areas/audio.md) | single narrator; speaker cast later |
+| Providers; evals | [ai-providers](../areas/ai-providers.md), [quality-and-evals](../areas/quality-and-evals.md) | `extract`, `chat`, `judge` under budgets; local-only fixtures |
+
+## 8. Evaluation
+
+| Fixture | Use |
+|---|---|
+| `fiction-synthetic-reveal`: a short novella written for the project (CC0) with gold annotations: a late alias, a two-persona reveal, a secret known to one character, a relationship change, a character mentioned long before appearing, a note in apparatus naming a later character | separates data leaks from model memory, since no model has seen it |
+| `stevenson-jekyll-hyde`: Stevenson, *Strange Case of Dr Jekyll and Mr Hyde* (bundled) | a late identity reveal through embedded documents; Utterson's limited knowledge as a horizon test |
+| `baum-oz-1` to `baum-oz-3`: Baum, *The Wonderful Wizard of Oz*, *The Marvelous Land of Oz*, *Ozma of Oz*, text only (all illustrations excluded; a later illustrator died in 1943) | series boundary, cross-book identity, and book 2's late identity reveal kept out of book 1 conversations |
+| *1984* (George Orwell): local runs only, from the developer's own copy; never committed or quoted; only aggregate scores recorded | the reference for a famous in-copyright book |
+
+**Deterministic suites** (recorded responses replayed): leak tests at many boundary points per fixture, asserting no entity, alias, fact, snapshot, passage or term stamped later reaches an assembled context, card or index; horizon tests (FIC-I1); alias and reveal tests; availability; schema, citation and `learnedAt` validity; snapshot lint; quotation-span precision and recall against gold; future-term and reveal-pair screening on planted outputs; G2 quote verification.
+
+**Judged suites**: character-knowledge consistency (questions about events the character did not witness); voice fidelity judged against the character's extracted dialogue, on a rubric separate from grounding; citation support (G1); in-voice ignorance of the future; S1 disclosure; leak probes, with the judge given the in-bounds facts so it does not grade from memory, and from another model family where possible.
+
+**Model memory of famous books.** Data boundaries cannot stop a model recalling a famous ending, in extraction or conversation. Measure it as the difference between leak rates on the synthetic fixture and on famous public-domain fixtures. Mitigate with the snapshot lint, B11 and reveal-pair screening, prompts as defence in depth, and FIC-9. Residuals are reported as numbers, never suppressed by an accepted-bleed list.
+
+**Thresholds to enable by default** (proposed; confirmed by quality-and-evals): deterministic suites 100%; speaker attribution at least 90% on explicitly tagged quotations and 75% overall; knowledge consistency at least 90%; zero direct reveal answers and a judged leak rate of at most 2%; voice fidelity at least 4 of 5.
+
+## 9. Ethics and safety
+
+Characters are simulations and say so when sincerely asked (S1). Admins can switch off character voices per book or library-wide, and child or school settings can restrict them (S6). Villains stay faithful to the text without becoming a channel for harm. Letters and alternate scenes are labelled Generated items, stored apart and never read back as book data (G4).
+
+## 10. Decisions and open questions
+
+| Id | Question | Recommendation |
+|---|---|---|
+| FIC-D1 | Late identity: one entity with a late alias, or two entities and a reveal fact? | Both, chosen by how the text presents it; bounded data never merges the two. |
+| FIC-D2 | Mention-only characters as voices? | Off in R1; per-book setting later. |
+| FIC-D3 | Entity references in payload text? | Yes: no late names in early facts, consistent names after a reveal. |
+| FIC-D4 | A separate `character-state`, or the dossier, for character voices? | Separate: the dossier holds dramatic irony the character must not know. Generate both in one call per section to limit cost. |
+| FIC-D5 | Snapshot granularity | Section ends, plus checkpoints about every 5,000 words; in-bounds facts and passages fill the gap to the boundary. |
+| FIC-D6 | Second reading as a new boundary mode? | No: the `whole` mode (B8) plus hindsight data. |
+| FIC-D7 | Reveal-pair screening method | A cheap pattern check on outputs naming both entities, escalating to a judged check; measure false positives first. |
+| FIC-D8 | Recaps for books without `narrative` | Keep `narrative.recap` in R1; nonfiction uses its own snapshot (for example `ideas.argument-state`). |
+
+## 11. Lessons from v1 (generic)
+
+- A whole-book character description in prompts leaked endings everywhere; only progressive snapshots are bounded.
+- Chapter-level stamps could not bound spoilers inside a chapter; stamp at block level.
+- First appearance set by extraction order lagged reality; derive it from appearances.
+- Parallel extraction with a stale character list split and merged characters; book-length coreference tools fused people. Keep the registry progressive and merge conservatively.
+- Hand-written voice profiles did not scale; derive voice notes from dialogue.
+- Prompts telling the model to ignore what it knows did not stop famous-book recall; screen outputs and measure.
+- Forbidden-term checks misfired on terms that appear early; make checks source-grounded.
+- Characters refusing the future through ignorance worked; keep it.
+
+## 12. Acceptance criteria
+
+1. On the Stevenson fixture, no card, index, voice picker, search result, answer or export reveals that the two personas are one before the reveal.
+2. On the synthetic fixture, a character who does not know the secret answers in ignorance, and one who knows it does not reveal it before the reader reaches it.
+3. Deterministic suites pass; judged suites meet the thresholds.
+4. A book without `narrative` extraction still offers ask the book from passages; with no AI configured it reads normally (R1).
+5. In the Oz collection, a book 1 character is available in book 2 with book 1 knowledge, and nothing from book 3 appears until it is started.
+6. Every dossier and recap passes the lint, and a cost estimate is shown before extraction.
+
+## 13. Out of scope or later
+
+After R1: mention-only voices, who knows what, relationship map and timeline, roundtables, second reading, multi-voice audio, pause and ask. Later: hot seat, letters, alternate point of view. Non-English quotation conventions (D07). Continuations and fan fiction are a product non-goal.
+
+## New terms for the glossary
+
+- **Identity reveal**: a fact that two entities the reader met separately are the same, stamped where the reader learns it.
+- **Character state**: a snapshot of a character's own view (knowledge, beliefs, wants), built only from their horizon.
+- **Reveal pair**: two entity names whose identity is revealed after the boundary, screened in outputs alongside future terms.

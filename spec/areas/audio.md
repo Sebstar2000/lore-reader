@@ -123,7 +123,7 @@ Not in scope: rendering the highlight (the engine does it), the provider adapter
 - **AUD-32** Read-along MUST offer three tiers, chosen per timing entry: **word** (coverage at or above a threshold, default 0.7 to be tuned by evals), **sentence**, and **none**. The reader may cap the tier. Playback, seeking, speed and resume by time MUST work with no timing track (R1).
 - **AUD-33** Players MUST offer play and pause, skip back and forward (15 s), previous and next sentence or paragraph from timings, a section list, speed from 0.5x to 3x with pitch kept, and a sleep timer (duration or end of section, with a short fade).
 - **AUD-34** Apple apps MUST play in the background, show lock-screen and Now Playing controls, and handle interruptions and route changes. The web app SHOULD use the Media Session API. The web app streams only (D16).
-- **AUD-35** Whether listening advances the frontier is decided in OD-3. Until then, listening MUST NOT move the frontier, and listening in apparatus never does (B6).
+- **AUD-35** Listening counts as reading as [sync-and-offline](sync-and-offline.md) SYNC-27 defines: continuous playback in counting sections is reported as reading spans through the timing track; seeking and skipping are jumps; listening in apparatus never moves the frontier (B6).
 
 ### Offline audio
 
@@ -219,7 +219,7 @@ Speech units are job inputs, hashed and kept with the job for replay. They are n
 
 - **OD-1. Codec and container.** Options: (a) Opus mono at about 32 kbps in MP4 or CAF (libopus BSD; about 14 MB per hour); (b) AAC-LC or HE-AAC mono at 48 to 64 kbps in M4A (universal on Apple; encoder through an external ffmpeg, LGPL); (c) MP3 CBR 64 kbps mono (universal; about 29 MB per hour; encoder licensing awkward). Recommend a short spike: check Opus playback and seeking with AVPlayer on the supported iOS and macOS versions and in target browsers (verify). Choose (a) if it passes, else (b). Record the codec per track, so a later change needs no migration.
 - **OD-2. Aligner and Kokoro runtime.** Run both in-process through ONNX Runtime (CTC alignment ported to TypeScript), or as a local sidecar behind the provider layer. Recommend in-process ONNX, so a one-container instance narrates with no extra service. This avoids v1's separately operated TTS service.
-- **OD-3. Does listening count as reading?** Recommend: continuous playback in body sections advances the frontier to the last fully played word. Seeking or skipping does not ("Mark as read up to here?" as for jumps). With follow-text on, the reading position follows the audio. Owner: [sync-and-offline](sync-and-offline.md), which owns B6.
+- **OD-3. Does listening count as reading?** Resolved by SYNC-27 (yes, for continuous playback). The original recommendation was: continuous playback in body sections advances the frontier to the last fully played word. Seeking or skipping does not ("Mark as read up to here?" as for jumps). With follow-text on, the reading position follows the audio. Owner: [sync-and-offline](sync-and-offline.md), which owns B6.
 - **OD-4. Audio in backups.** Audio is large and can be regenerated, but at a cost. Recommend: included by default, with content-addressed files so incremental backups store each file once, and an admin setting to exclude audio. Soft deletion (AUD-28) meets R6 without a full backup before each deletion. Owner: [server-and-admin](server-and-admin.md).
 
 ## 9. Lessons from v1

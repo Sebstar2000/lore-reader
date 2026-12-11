@@ -69,7 +69,7 @@ Foundation: [product](../foundation/product.md), [architecture](../foundation/ar
 | `whole` | whole | whole | whole |
 | `up-to-here` | point = reader point | treated as progressive | treated as progressive |
 
-- **BND-3** A unit is **reached** when its start is at or before the frontier, or when the current position is inside it (open decision OD-1). Text outside units follows the progressive rule.
+- **BND-3** A unit is **reached** when it is in the reading state's `reachedUnits` set (SYNC-28: a reading span inside it, or mark-as-read) or the current position is inside it. Text outside units follows the progressive rule.
 - **BND-4** Hindsight data (B4) MUST be served only when a book's Boundary is `whole` (mode `whole`, or open policy not lowered). A finished progressive book under `follow` is not whole; the reader chooses "whole book" explicitly.
 - **BND-5** For open books the Boundary MUST still carry the reader point, so items past it are marked forward and can be signposted (D02).
 - **BND-6** Collections (B7): the Boundary is the per-member set of book boundaries. In a series, a member later in order than the furthest member started contributes nothing unless mode is `whole`. "Started" means the frontier is past the first counting block (B6: opening is not reading). In every kind, an open-policy member the reader has not started is marked `unstarted` and signposted; the conversation option "only books I've read" excludes it.
@@ -96,7 +96,7 @@ Foundation: [product](../foundation/product.md), [architecture](../foundation/ar
 - **BND-14** Every returned item MUST carry book id, content version, stamp, in-bounds citations and flags: `forward` (open book, stamp past the reader point), `unstarted`, `outside` (G3 provenance), `hindsight`.
 - **BND-15** Knowledge from a content version other than the one the Boundary is expressed in MUST NOT be served until remapped or re-extracted; the facet shows as stale.
 - **BND-16** The layer MUST never return Generated records, notebook drafts or other user content as book data (G4).
-- **BND-17** Search in book: hits beyond the Boundary MUST be returned as a count only, never as snippets, unless the Boundary is whole.
+- **BND-17** Server-side text search (`searchText`) MUST NOT return hits beyond the Boundary, nor their count, unless the Boundary is whole. In-book search in the reader runs locally over text the reader can page to anyway (D-ENG-5); there, hits past the boundary are hidden by default behind one line, "Matches later in the book are hidden", with no count and no snippet; the reader may reveal them by an explicit choice ("Show matches later in the book"), which is a reading action and changes nothing else.
 - **BND-18** Voice listing MUST return the voices available for a scope and Boundary using each facet's availability rule (B9; for example a character is available once `firstPresent` is in bounds, or exists for open policy), with the policy flags the conversation area needs for S2 to S6. Availability MUST be re-checked for every turn.
 - **BND-19** Book-knowledge export through the API is reader-facing and MUST use this layer. A whole-book export requires mode `whole`.
 - **BND-20** Ingestion, admin storage tools and backups MAY use a separate unbounded access module. A static check MUST fail the build if any reader-facing module (routes, conversation, explorer, notebook, audio "ask", export) imports it or reads knowledge tables directly.
@@ -119,7 +119,7 @@ Foundation: [product](../foundation/product.md), [architecture](../foundation/ar
 ### 4.5 Context assembly
 
 - **BND-30** There MUST be one assembly engine. Chat, ask-about-passage, recaps, "who is this?" cards, compare columns and each ensemble participant are **context recipes** (layer selection, floors, budget profile) over it, not separate assemblers. There is no raw-text fallback path; on failure the request fails visibly.
-- **BND-31** Inputs: voice (identity, stance, source scope, horizon), Boundary, question, optional selected range, conversation id, recipe. Outputs: the ordered model input, a citation map (handle to book id and range, for G1 and G2 checks), and a trace.
+- **BND-31** Inputs: voice (identity, stance, source scope, horizon), persona instructions composed by [conversation](conversation.md) (CONV-3) for layer 1, Boundary, question, optional selected range, conversation id, recipe. Outputs: the ordered model input, a citation map (handle to book id and range, for G1 and G2 checks), and a trace.
 - **BND-32** Layers, ordered from most to least stable so provider prompt caching hits:
 
 | # | Layer | Content | Changes when |
@@ -228,7 +228,7 @@ Refinements of the foundation (to be added to [data-model](../foundation/data-mo
 
 | Id | Question | Options | Recommendation |
 |---|---|---|---|
-| OD-1 | When is a unit reached? | A: start at or before the frontier, or contains position. B: a stored set of reached units in ReadingState | A for R1 (no sync change); revisit after poetry readers try it |
+| OD-1 | When is a unit reached? | A: start at or before the frontier, or contains position. B: a stored set of reached units in ReadingState | **Resolved: B** (SYNC-28), because a single frontier point fits anthologies read out of order poorly (BND-3) |
 | OD-2 | Mode granularity in collections | A: one mode per conversation. B: per member | A; to get one book whole, scope the conversation to it |
 | OD-3 | Pre-assembled context or model-driven retrieval tools | A: pre-assembled. B: tools bound per BND-21 | A for R1; B later for the book voice |
 | OD-4 | Question kind classifier | A: embedding nearest-centroid on labelled examples. B: a cheap model call. C: heuristics | A, with a safe default when unsure |

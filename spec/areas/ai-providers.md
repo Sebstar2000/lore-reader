@@ -93,7 +93,7 @@ Not in scope: what goes into a prompt (context assembly, [boundary-and-context](
 
 ### Secrets
 
-- **AI-29** MUST (P5): provider secrets are stored encrypted at rest with a key held outside the database (environment variable or key file). The API accepts a secret and only ever returns whether it is set, when and by whom. Secrets never appear in logs, errors, call records, cassettes, exports or the startup summary.
+- **AI-29** MUST (P5): provider secrets are stored encrypted at rest with the instance key, held outside the database and outside backups by default (a key file or `LORE_INSTANCE_KEY_FILE`, SRV-71). The API accepts a secret and only ever returns whether it is set, when and by whom. Secrets never appear in logs, errors, call records, cassettes, exports or the startup summary.
 - **AI-30** MUST: the admin can replace or clear a secret and rotate the encryption key. A worker holds its own secrets in its own config; the server never sends secrets to a worker or client.
 
 ### Fallbacks and errors

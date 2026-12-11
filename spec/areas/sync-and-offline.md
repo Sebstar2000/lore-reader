@@ -84,7 +84,7 @@ Foundation: [data model](../foundation/data-model.md) §1, §6, §8, §9, §11; 
 
 - **SYNC-21** MUST: clients report reading movement, not only position. A report is either a **reading span** (contiguous movement in reading order through a range, on one content version) or a **jump** (contents, search, link, bookmark, scrubber). Reports carry ids and are idempotent.
 - **SYNC-22** MUST: opening a book, restoring a position, re-rendering, resizing, changing typography and footnote popovers produce no report and no position write (B6).
-- **SYNC-23** MUST: the server advances the frontier only for a reading span that starts at or before the frontier plus a small tolerance; the frontier becomes max(frontier, span end). Jumps never move it. Points in apparatus round down (B6).
+- **SYNC-23** MUST: the server advances the frontier only for a reading span that starts at or before the frontier plus a small tolerance and meets the dwell rule (the engine's `dwellMs` reaches about 15 percent of the expected time for `wordsVisible` at the reader's pace, at least 0.5 s; tuned on devices; ENG §6.3); the frontier becomes max(frontier, span end). A dwell on the visible page that meets the rule counts that page as read, so the boundary includes what the reader is looking at. Jumps never move it. Points in apparatus round down (B6).
 - **SYNC-24** MUST: "Mark as read up to here" is an explicit operation: frontier = max(frontier, point). The client offers it when a jump lands past the frontier by more than a threshold, and again after sustained reading past the frontier.
 - **SYNC-25** MUST: the frontier never moves backward except through "reset reading progress", which the reader confirms.
 - **SYNC-26** MUST: reports and positions on an older content version are remapped with `remapPoint` before use. If remapping fails, the frontier does not move, the position is kept as last known, and the failure is logged (B12).
@@ -183,7 +183,7 @@ Each synced type is registered once by its owning area: type name, body schema, 
 | Type | Policy |
 |---|---|
 | ReadingState | `position`: active device wins (SYNC-29). `frontier`, `reachedUnits`: server-only. |
-| ListeningState | as position; independent slots (owned by [audio](audio.md)) are patched independently. |
+| ListeningState | as position: active device wins (fields owned by [audio](audio.md), AUD-29). |
 | Annotation | colour, kind, range: `rebase`; tags: `set-merge`; note text: `keep-both`. Edit versus delete: an edit with note text resurrects as a new record marked "restored"; otherwise the delete wins. |
 | NotebookCard | as annotation; every free-text field `keep-both`; anchors and book ids `set-merge`. |
 | Generated | text immutable after create; label `rebase`; delete wins (G4 applies unchanged). |

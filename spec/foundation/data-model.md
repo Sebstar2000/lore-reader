@@ -18,7 +18,8 @@ Every imported book, whatever its source format, becomes the same structure.
 Book
  └─ Section  (ordered; role: front | body | part | back | notes)
      └─ Block (ordered; the unit of addressing)
-Unit         (optional; a contiguous range of blocks: a poem, essay, story, letter, play, case)
+Unit         (optional; a contiguous range of blocks: a poem, essay, story, letter, play, case, entry, dialogue;
+              kinds are declared by structure facets, with an optional label such as an entry number)
 ```
 
 ### Section
@@ -43,13 +44,14 @@ Unit         (optional; a contiguous range of blocks: a poem, essay, story, lett
 | attrs | type-specific: `speechId` and `speaker` for script blocks; `stanzaId`, `lineNumber`, `indent`, `splitPart` for verse; `figure` asset ref, alt text and caption; `lang` |
 | unitId | the unit the block belongs to, if any |
 
-Facets that read structure (verse, script, units) are detected at import and expressed only through block types, attributes and units. Nothing downstream re-parses source markup.
+Facets that read structure (verse, script, units) are detected at import and expressed only through block types, attributes and units. Nothing downstream re-parses source markup. Attributes such as `speaker` are labels from the text; links from a speech or quotation to an entity are knowledge (facts), not canonical text.
 
 ### Locator, range and point
 
 - A **locator** is `{ blockId, offset }`, where `offset` counts UTF-16 code units into the block's normalised `text` (the same unit in JavaScript and in Swift's `NSString`).
 - A **range** is `{ start: locator, end: locator }`.
-- A **point** is the comparable form of a locator: `(seq, offset)`. All boundary comparisons use points. A locator in an apparatus section maps to the point of the last counting block before it (rounding down, never up).
+- A **point** is the comparable form of a locator: `(seq, offset)`. All boundary comparisons use points. A locator in an apparatus section maps to the point of the last counting block before it (rounding down, never up), except a `note` block, which maps to the point of its earliest note reference ([library-and-import](../areas/library-and-import.md) LD2).
+- Apparatus text is always readable, but by default it is not a source of book knowledge: extraction and the term index skip it unless a facet opts in for a declared reason (for example a cast list), with points rounded down as above. Introductions written with hindsight therefore never become grounding.
 - A **text-quote selector** (`exact`, `prefix`, `suffix`) travels with every user anchor, so anchors can be re-found if block ids change.
 
 There is no other coordinate system. Chapter numbers, page numbers and percentages are derived for display. CFI is used only for import and export with other readers.
@@ -58,7 +60,8 @@ There is no other coordinate system. Chapter numbers, page numbers and percentag
 
 | Record | Key fields |
 |---|---|
-| Book | id, slug, title, contributors (person refs with role: author, translator, editor, illustrator), language, source (upload, importer and source id), rights label, visibility (`library` or `private`), owner user id (for private books), current content version, profile |
+| Book | id, slug, title, contributors (library-level Contributor records with role: author, translator, editor, illustrator), language, source (upload, importer and source id), rights label, visibility (`library` or `private`), owner user id (for private books), current content version, profile |
+| Contributor | id, name, alternate names, `realPerson` classification (as for entities; used by author voices, default `living-public` when unknown) |
 | RightsLabel | `user-supplied` or `public-domain` with source and note ("public domain in the US; check your country") |
 | Capability tier | `readable` (canonical text exists), `searchable` (passages embedded), `full` (facet extraction complete for the enabled facets). Per facet status: `pending`, `running`, `ready`, `failed`, `stale` |
 | BookProfile | profile id (a named preset such as `fiction`), enabled facets with settings, boundary policy, detection confidence, confirmed by (user id or none) |
@@ -100,9 +103,12 @@ All extracted knowledge is either an entity, a fact, a snapshot or a passage. Ev
 | firstSeen | point where the reader first meets the entity |
 | firstPresent | point where the entity first appears on the page (for availability), if different from first mention |
 | identityId | optional link to a cross-book identity (section 7) |
-| realPerson | `none`, `historical` (dead), `living-public`, `living-private`, with policy role where relevant (`victim`, `accused`, `convicted`) |
+| realPerson | `none`, `historical` (dead), `living-public`, `living-private`, with policy role where relevant (`victim`, `accused`, `convicted`, `perpetrator`). Server-only: policy roles are never sent to clients, because a role such as `convicted` can reveal an outcome; what readers see comes from stamped facts |
+| unitFirstSeen, unitFirstPresent | for books with units: first points per unit, used by the per-unit policy |
 
 **Alias**: entity id, text, `learnedAt` point. A name revealed late is stamped late, so an identity reveal cannot leak through an alias.
+
+**Same-as link**: two entities in one book revealed to be the same at a point; stamped `learnedAt` with citations. Before that point the entities stay separate in bounded reads ([ingestion](../areas/ingestion.md) ING-31).
 
 ### Fact
 
@@ -111,17 +117,17 @@ All extracted knowledge is either an entity, a fact, a snapshot or a passage. Ev
 | id, bookId, facet, type | for example `narrative.event`, `ideas.claim`, `ideas.argument`, `practices.practice`, `case.legal-status` |
 | payload | facet-schema JSON |
 | entities | entity ids the fact is about, with roles |
-| learnedAt | point where the reader learns the fact (the end of its earliest supporting citation) |
+| learnedAt | point where the reader learns the fact: the end of its earliest supporting citation, or for a composite fact (an argument, a link between two facts) the end of the latest citation the facet's rule requires |
 | citations | one or more ranges in the text that support the fact |
-| storyTime | optional EDTF date or interval in the book's own chronology |
-| knownBy | optional entity ids who know the fact (for voice horizons) |
-| provenance | `text` (extracted from the book) or `outside` (current-knowledge or enrichment layer; labelled, opt-in) |
+| storyTime | optional date in the book's own chronology: an EDTF date or interval, or a relative date (anchor fact plus offset), with the book's reckoning where it differs (refined by the `chronology` facet) |
+| knownBy | optional entity ids who know the fact (for voice horizons), each optionally with the point from which they know it |
+| provenance | `text` (extracted from the book) or `outside` (current-knowledge or enrichment layer; labelled, opt-in). An `outside` fact cites the text location that names its subject, and is never presented as supported by the text |
 | scope | `bounded` (usable under any boundary at or after `learnedAt`) or `hindsight` (written with knowledge of the whole book; usable only when the boundary is the whole book) |
-| confidence, extractor | extractor id and version, model, confidence |
+| confidence, extractor | extractor id and version, model, confidence; the extraction run and content version it belongs to |
 
 ### Snapshot
 
-A **snapshot** is a progressively generated summary that is valid from a point onwards: a character dossier, a person's situation, the state of an argument, a section recap. Each snapshot records `asOf` (the point it covers up to) and its inputs (the previous snapshot plus text after it). It is generated without access to anything after `asOf`. Readers of snapshots take the latest one whose `asOf` is at or before the boundary.
+A **snapshot** is a progressively generated summary that is valid from a point onwards: a character dossier, a person's situation, the state of an argument, a section recap. Each snapshot records `asOf` (the point it covers up to), its inputs (the previous snapshot plus text after it) and its scope: `book`, or `unit` for summaries of one unit that see only that unit (needed by the per-unit policy). It is generated without access to anything after `asOf`. Readers of snapshots take the latest one whose `asOf` is at or before the boundary.
 
 ### Passage
 
@@ -131,12 +137,12 @@ A **passage** is a retrieval unit: a contiguous run of blocks within one section
 
 | Record | Key fields |
 |---|---|
-| ReadingState | user, book, `position` (locator), `frontier` (point), content version, revision |
-| ListeningState | user, book, narration id, audio position, revision (kept separately; converted to a locator through timings) |
-| Annotation | user, book, content version, kind (`highlight`, `note`, `bookmark`), range plus quote selector, colour, note text, tags, anchor status (`exact`, `moved`, `fuzzy`, `orphaned`) |
+| ReadingState | user, book, `position` (locator), `frontier` (point), `reachedUnits` (unit ids, for the per-unit policy), content version, revision. Position and frontier are written by the server from reading reports ([sync-and-offline](../areas/sync-and-offline.md)) |
+| ListeningState | user, book, narration id, section, time in ms, derived locator, revision (kept separately from ReadingState; converted through timings, [audio](../areas/audio.md) AUD-30) |
+| Annotation | user, book, content version, kind (`highlight`, `note`, `bookmark`), range plus quote selector, colour, note text, tags, anchor status (`exact`, `moved`, `fuzzy`, `orphaned`), alternates (sync conflicts on text) |
 | NotebookCard | user, one or more books, kind (`passage`, `idea`, `practice`, `question`, `answer`), anchor(s), fields per kind (for ideas: quote, kind of idea, restatement; for practices: description, cadence, linked claim), origin (`reader` or `ai-draft-accepted`) |
 | Generated | user, kind (`letter`, `response-poem`, `staging-note`, `counterfactual`), linked anchors, text, label. Never read back as book data |
-| Preferences | user-level and per-book reading preferences (typography, theme, layout, audio) |
+| Preferences | user-level and per-book reading preferences (typography, theme, layout, audio), synced. Device-only settings (cellular downloads, window state) are not part of this record |
 
 ## 7. Collections and cross-book identity
 
@@ -154,7 +160,7 @@ A **voice** is computed, not stored: the boundary layer lists the voices availab
 | Voice field | Meaning |
 |---|---|
 | identity | `character`, `person`, `author`, `narrator`, `book`, `witness`, plus the entity, identity or author it refers to |
-| stance | `conversation`, `interview`, `tutor`, `coach`, `sparring`, `steelman`, `socratic`, `close-reader`, `director`, `rehearsal`, `investigator`, `moderator` |
+| stance | `conversation`, `interview`, `tutor`, `coach`, `sparring`, `steelman`, `socratic`, `close-reader`, `director`, `rehearsal`, `investigator`, `moderator`, with optional stance parameters declared by the stance (for example an explanation level for `tutor`) |
 | sourceScope | book ids, or a collection id |
 | horizon | optional narrowing: `knownBy` entity, story-time limit, aside rules |
 | policy flags | simulation label text, real-person restrictions that apply |
@@ -162,17 +168,17 @@ A **voice** is computed, not stored: the boundary layer lists the voices availab
 | Record | Key fields |
 |---|---|
 | Conversation | id, user, participants (voice descriptors), source scope, boundary mode (`follow`, `furthest`, `whole`, `up-to-here`), created |
-| Turn | id, conversation, author (`reader` or a participant), text, citations (ranges with book ids), `boundaryAt` (the point used for each book in scope), model and provider used, safety events, created |
+| Turn | id, conversation, author (`reader` or a participant), text, citations (ranges with book ids), `boundaryAt` (the **boundary stamp**: for each book in scope, its content version, the policy applied and the point, reached units or whole flag used), boundary mode, model and provider used, safety events, created |
 
-A turn whose `boundaryAt` is beyond the current boundary for any book is excluded from context and collapsed in the transcript (invariant B5).
+A turn whose boundary stamp is not contained in the current boundary for every book in scope is excluded from context and collapsed in the transcript (invariant B5).
 
 ## 9. Audio
 
 | Record | Key fields |
 |---|---|
-| Narration | id, book, content version, provider and model, voice cast (default voice, voice per speaker entity), settings, status per section |
+| Narration | id, book, content version, provider and model, voice cast (a default **TTS voice**, and after R1 a TTS voice per speaker entity), settings, status per section |
 | AudioTrack | narration, section, file (codec, duration, size, hash) |
-| TimingTrack | narration, section, entries: block id, start and end ms, and words (offset, length, start ms, end ms, status `aligned` or `estimated`) |
+| TimingTrack | narration, section, entries: block id, start and end ms, method (`native`, `forced`, `estimated`), and words (offset, length, start ms, end ms, status `aligned` or `estimated`) |
 
 Timings use block ids and offsets from the canonical text, so read-along, audio position and the boundary share one coordinate system.
 
@@ -180,12 +186,13 @@ Timings use block ids and offsets from the canonical text, so read-along, audio 
 
 | Record | Key fields |
 |---|---|
-| User | id, display name, role (`admin`, `member`; `supervised` reserved for a later school edition), sign-in methods (passkey, password, OIDC subject), status |
-| Session | user, hashed token, device name, created, last seen, expiry |
-| Invite | token hash, role, expiry, created by |
+| User | id, display name, optional email (attribute only, never a key), role (`admin`, `member`; `supervised` reserved for a later school edition), status (`active`, `disabled`) |
+| Credential | user, kind (`passkey`, `password`, `oidc`) with its kind's fields |
+| Session | user, kind (`cookie` or `device`), hashed token, device name, created, last seen, idle and absolute expiry, revoked |
+| Invite | kind (`invite` or `reset`), token hash, role, expiry, created by, used at and by |
 | ProviderBinding | role (`chat`, `extract`, `embed`, `judge`, `tts`, `align`), provider, model, settings; secrets stored separately and encrypted |
-| Budget | scope (user or instance), period, limit, spent |
-| Job | id, kind, book, facet, status, lease (worker id, expiry), attempts, progress, cost estimate and actual, inputs hash |
+| Budget | scope (user or instance), period, unit (`cost` or `tokens`), limit, spent, reserved |
+| Job | id, kind, book, facet or narration, status, lease (holder, generation, expiry), attempts, progress, cost estimate and actual, inputs hash. At most one non-terminal job per (book, kind, facet or narration) |
 
 ## 11. Sync envelope
 

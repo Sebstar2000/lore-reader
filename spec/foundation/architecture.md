@@ -36,6 +36,7 @@ One monorepo.
 | `server/` | server, jobs, worker mode | AGPL-3.0 |
 | `web/` | web app | AGPL-3.0 |
 | `engine/` | shared reading engine (web component, no server code) | MPL-2.0 |
+| `views/` | shared explorer view renderers (network-free web components), recommended by [explorer-views](../areas/explorer-views.md) EXP-OD1 | MPL-2.0 |
 | `apple/` | SwiftUI apps for iOS and macOS | MPL-2.0 |
 | `api/` | OpenAPI description and shared types | MPL-2.0 |
 | `fixtures/` | worldwide public-domain sample books, with provenance | public domain (text), CC0 (our markup) |
@@ -54,10 +55,11 @@ Contributions are under a lightweight contributor licence agreement (decision D0
       text/          canonical text (sections and blocks), assets (images)
   audio/<narrationId>/  audio tracks and timing tracks
   backups/           scheduled consistent backups with retention
-  config/            instance config file (non-secret); secrets are encrypted in the database
+  config/            instance config file (non-secret) and the instance key file (owner-only, excluded
+                     from backups by default); secrets are encrypted in the database with that key
 ```
 
-Canonical text may live in the database or as files; either way it is addressed only through the library area's contract. Everything under `/data` is backed up together and restorable with one documented command.
+Canonical text may live in the database or as files; either way it is addressed only through the library area's contract. The database, config and data files are backed up together (the instance key is kept separately by the admin) and restorable with one documented command ([server-and-admin](../areas/server-and-admin.md)).
 
 ## 4. Contracts between areas
 
@@ -89,7 +91,7 @@ Each contract has one owning area spec that defines it precisely. Consumers use 
 
 **Ingestion.** Jobs per book and facet run in reading order. Chapter-local extraction passes may run in parallel; progressive passes (dossiers, recaps, argument state) run strictly in order because each step sees only earlier output. Results are validated (schema, citations, `learnedAt`), screened for hindsight, and materialised idempotently.
 
-**A conversation turn.** Client sends the turn (conversation id, text, optional selected range) → server authenticates, loads reading state → boundary service resolves the boundary per book in scope → voice availability check → context assembly through the bounded data layer (identity, horizon, snapshots, retrieved passages, history filtered by B5) → provider stream → output checks (verbatim quotes G2, future terms B11, safety policies S2–S5) → stream to client with citations → turn stored with `boundaryAt`.
+**A conversation turn.** Client sends the turn (conversation id, text, optional selected range) → server authenticates, loads reading state → boundary service resolves the boundary per book in scope → voice availability check → context assembly through the bounded data layer (identity, horizon, snapshots, retrieved passages, history filtered by B5) → provider stream → screened release (citations G1, verbatim and attributed quotes G2, future terms B11, outside-knowledge labels G3, facet output checks; S1 to S5 are applied through listing, persona instructions and input screening) → stream to client with citations → turn stored with `boundaryAt`.
 
 **Reading and sync.** The engine reports position changes; the client updates local reading state and pushes it through the sync protocol; the server computes the frontier (B6). Annotations and notebook cards are created locally with client ids and synced.
 
@@ -124,4 +126,4 @@ Each contract has one owning area spec that defines it precisely. Consumers use 
 - Sessions are random tokens stored hashed, with expiry, listing and revocation; CSRF protection on cookie-authenticated requests.
 - Uploaded files are untrusted: size limits, archive-bomb checks, sanitised HTML in canonical text (no scripts), converters run with timeouts in a subprocess.
 - The engine renders only sanitised canonical text, never source HTML.
-- Provider keys are encrypted at rest with a key from the instance config, never returned by the API.
+- Provider keys and other secrets are encrypted at rest with the instance key (a key file, never the config file), never returned by the API.
