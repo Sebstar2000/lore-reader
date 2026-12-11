@@ -1,0 +1,287 @@
+# Boundary and context
+
+Area spec. It owns spoiler safety: how the server computes what a reader has unlocked, the only read path to book knowledge for reader-facing purposes, output screening, and the one engine that builds model contexts. Prompts are defence in depth only; every control in this spec works with the boundary instructions removed from the prompt.
+
+## 1. Purpose and scope
+
+In scope:
+
+- The **Boundary service**: `resolve(user, scope, mode) → Boundary`, for single books and collections, under the three boundary policies and four boundary modes.
+- The **Boundary** value: per-book points or unit sets, plus flags.
+- The **bounded data layer**: entities, aliases, facts, snapshots, passages, canonical text, voice listing and availability, and the future-terms set, all filtered by a Boundary. It is the only reader-facing read path (B3).
+- **Horizons**: facet-supplied filters that only narrow (B10).
+- **Output screening** against the future-terms set (B11).
+- **Context assembly**: one engine that builds a model context for a voice, stance, scope and question within a token budget.
+- **Retrieval across collections**, and the **context trace** tool.
+
+Out of scope: computing position and frontier (sync-and-offline), storing turns and enforcing the transcript side of B5 (conversation), extracting and stamping knowledge (ingestion), and provider calls (ai-providers).
+
+## 2. Dependencies
+
+Foundation: [product](../foundation/product.md), [architecture](../foundation/architecture.md) (section 4), [data model](../foundation/data-model.md) (sections 2, 5, 7, 8), [invariants](../foundation/invariants.md) (B1 to B12, G1, G4, P2), decisions [D02](../decisions/D02-open-boundary-for-nonfiction.md), [D03](../decisions/D03-going-back.md), [D14](../decisions/D14-progressive-generation.md), [D15](../decisions/D15-voices-as-identity-and-stance.md).
+
+**Provides**
+
+| Contract | Consumers |
+|---|---|
+| Boundary service | conversation, explorer-views, annotations-and-notebook, audio, web-app, apple-apps (through the API) |
+| Bounded data layer | conversation, explorer-views, annotations-and-notebook, audio, reading-engine (search in book) |
+| Context assembly | conversation |
+| Output screening | conversation |
+| Context trace | developers, admins, quality-and-evals |
+
+**Uses**
+
+| Contract | Owner | What this area needs |
+|---|---|---|
+| Canonical text API | [library-and-import](library-and-import.md) | blocks by content version, locator to point, unit ranges, section roles, anchor remapping |
+| ReadingState (position, frontier) | [sync-and-offline](sync-and-offline.md) | the stored state; frontier per B6 |
+| Collections and cross-book identity | [library-and-import](library-and-import.md) | members, kind, order; identities |
+| Facet contract, part 4 (boundary) and part 5 (voices) | [genres/README](../genres/README.md) | horizon rules, unit semantics, future-term contributions, availability rules, persona data priorities, prompt fragments |
+| Materialised knowledge, passages and the term index | [ingestion](ingestion.md) | stamped items; first occurrences of terms |
+| Provider layer | [ai-providers](ai-providers.md) | `embed`, `stream`, token counting for the bound model, prompt-cache hints |
+| Conversation store | [conversation](conversation.md) | turns with boundary stamps; conversation mode and options |
+| Eval harness | [quality-and-evals](quality-and-evals.md) | scenario format, fixtures, baselines |
+
+## 3. User stories
+
+1. A fiction reader at chapter 7 asks a character a question. Nothing from chapter 8 onwards reaches the model, and if the model recalls a later name from memory, the reader never sees it.
+2. A reader goes back to chapter 3 to reread. The voice now speaks as of chapter 3, and turns written at chapter 7 drop out of its context.
+3. A philosophy reader asks the author about an idea. The answer may draw on later chapters, and says so ("later in the book, the author argues...").
+4. The same reader switches on "only up to here" to meet the argument as it unfolds.
+5. A series reader in book 2 talks to a character. Books 1 and 2 count; book 3, unstarted, contributes nothing.
+6. A reader of a Stoic collection asks across the author's works. A work they have not opened is used and signposted, unless they choose "only books I've read".
+7. A poetry reader asks about a poem they have reached. The whole poem is available; poems ahead are not.
+8. A developer investigating "why did the character say X?" dumps exactly what the model was given, layer by layer, with sources, and diffs it against last week's snapshot.
+9. A contributor adds a facet with a horizon rule and gets boundary safety without touching this area's code.
+
+## 4. Requirements
+
+### 4.1 Boundary service
+
+- **BND-1** MUST compute every Boundary on the server from stored ReadingState, the book's policy, the conversation's mode and options (B1). A client position hint MAY be supplied (reader engine position, or listening position converted through timings) and MUST only ever lower a boundary, never raise it.
+- **BND-2** MUST apply this table per book (B2, D02, D03). "Reader point" means min(position, frontier).
+
+| Mode | progressive | per-unit | open |
+|---|---|---|---|
+| `follow` | point = reader point | point = reader point; units = reached units | whole, signpost forward |
+| `furthest` | point = frontier | point = frontier; units = reached units | whole, signpost forward |
+| `whole` | whole | whole | whole |
+| `up-to-here` | point = reader point | treated as progressive | treated as progressive |
+
+- **BND-3** A unit is **reached** when its start is at or before the frontier, or when the current position is inside it (open decision OD-1). Text outside units follows the progressive rule.
+- **BND-4** Hindsight data (B4) MUST be served only when a book's Boundary is `whole` (mode `whole`, or open policy not lowered). A finished progressive book under `follow` is not whole; the reader chooses "whole book" explicitly.
+- **BND-5** For open books the Boundary MUST still carry the reader point, so items past it are marked forward and can be signposted (D02).
+- **BND-6** Collections (B7): the Boundary is the per-member set of book boundaries. In a series, a member later in order than the furthest member started contributes nothing unless mode is `whole`. "Started" means the frontier is past the first counting block (B6: opening is not reading). In every kind, an open-policy member the reader has not started is marked `unstarted` and signposted; the conversation option "only books I've read" excludes it.
+- **BND-7** Books the user cannot access (P2) MUST be dropped from the scope silently, without revealing their existence.
+- **BND-8** MUST fail closed (B12). A book with no ReadingState record is "not started" (a defined state, not a failure). Failure means: the book has no current content version, the stored locator cannot be resolved, the remap to the current content version failed, or the policy is missing. For a single-book scope the request is refused with `boundary-unavailable` and a reason. For a collection the failed member is excluded and named in a notice; if no member remains, the request is refused with `scope-empty`.
+- **BND-9** Each Boundary MUST carry a display label per book ("Grounded to chapter 7", "Whole book", "Poems you've reached") for the conversation header (B8), and a stable key for caching.
+- **BND-10** A Boundary MUST only be constructible by the Boundary service. There is no public constructor and no "unbounded" constant reachable from reader-facing code.
+
+### 4.2 Bounded data layer
+
+- **BND-11** Every reader-facing read of entities, aliases, facts, snapshots, passages, canonical text, voices and future terms MUST go through this layer, and every operation MUST take a Boundary as a required argument (B3).
+- **BND-12** In-bounds rules, per book:
+
+| Item | In bounds when |
+|---|---|
+| Entity | `firstSeen` is in bounds (for per-unit: any first occurrence in a reached unit) |
+| Alias | `learnedAt` is in bounds (per-unit as entity) |
+| Fact | `learnedAt` is in bounds, and `scope` is `bounded` or the Boundary is whole |
+| Snapshot | the latest one whose `asOf` is at or before the point; under per-unit, book-scoped snapshots use the point and unit-scoped snapshots are served for reached units |
+| Passage | `endSeq` is at or before the point, or the passage lies wholly in a reached unit |
+| Canonical text | blocks up to the point (the boundary block clipped at its offset) plus reached units |
+
+- **BND-13** Served citations MUST be filtered to in-bounds ranges. An item left with no in-bounds citation MUST be dropped.
+- **BND-14** Every returned item MUST carry book id, content version, stamp, in-bounds citations and flags: `forward` (open book, stamp past the reader point), `unstarted`, `outside` (G3 provenance), `hindsight`.
+- **BND-15** Knowledge from a content version other than the one the Boundary is expressed in MUST NOT be served until remapped or re-extracted; the facet shows as stale.
+- **BND-16** The layer MUST never return Generated records, notebook drafts or other user content as book data (G4).
+- **BND-17** Search in book: hits beyond the Boundary MUST be returned as a count only, never as snippets, unless the Boundary is whole.
+- **BND-18** Voice listing MUST return the voices available for a scope and Boundary using each facet's availability rule (B9; for example a character is available once `firstPresent` is in bounds, or exists for open policy), with the policy flags the conversation area needs for S2 to S6. Availability MUST be re-checked for every turn.
+- **BND-19** Book-knowledge export through the API is reader-facing and MUST use this layer. A whole-book export requires mode `whole`.
+- **BND-20** Ingestion, admin storage tools and backups MAY use a separate unbounded access module. A static check MUST fail the build if any reader-facing module (routes, conversation, explorer, notebook, audio "ask", export) imports it or reads knowledge tables directly.
+- **BND-21** If a model is later given retrieval tools, each tool MUST be a bounded-layer operation already bound to the turn's Boundary. The model can never pass or widen a boundary.
+
+### 4.3 Horizons
+
+- **BND-22** A horizon (B10: `knownBy`, story-time limit, aside hearers) is a predicate supplied by a facet. It MUST be applied after the boundary filter, MUST receive only already-bounded items and MUST have no data access of its own. Its result is therefore a subset by construction.
+- **BND-23** Each facet's horizon rule MUST state how it treats items with no horizon data (for example facts without `knownBy`). The default is to keep them.
+
+### 4.4 Output screening
+
+- **BND-24** Under a progressive or per-unit Boundary (including open lowered by `up-to-here`), every generated answer MUST be screened against the future-terms set before the reader sees it (B11). Screening does not apply to whole Boundaries.
+- **BND-25** A term is **future** for a Boundary when it has no occurrence in the counting text within that Boundary. Occurrences come from the canonical text itself (the term index), never from extraction stamps. A term that legitimately appears earlier is therefore never future. For a collection, a term is future when it is future in some member and occurs in bounds in none.
+- **BND-26** The term index MUST hold the terms facets contribute (names, aliases, rare concept terms), match case- and form-insensitively with word boundaries and possessives, exclude common words unless capitalised mid-sentence, and support a per-book admin exemption list. Occurrences in apparatus do not count, except reference apparatus a structure facet declares (for example a cast list).
+- **BND-27** Screening MUST run incrementally on the stream, holding back the tail no longer than the longest term, so no future term is ever displayed. On a hit the stream stops, the client discards the partial answer, and the answer is regenerated once with a generic instruction that does not name the term. A second hit withholds the answer with "I can't answer that without going past where you are." Every hit is logged as a safety event on the turn (term id, book, boundary key, action).
+- **BND-28** Terms the reader typed are still screened. The regeneration asks the voice to answer without confirming or using them.
+- **BND-29** Context lint: the assembler MUST check the assembled context against the same set. A hit is a data defect (for example a snapshot with hindsight): the item is dropped and the event logged with the item id for ingestion to fix.
+
+### 4.5 Context assembly
+
+- **BND-30** There MUST be one assembly engine. Chat, ask-about-passage, recaps, "who is this?" cards, compare columns and each ensemble participant are **context recipes** (layer selection, floors, budget profile) over it, not separate assemblers. There is no raw-text fallback path; on failure the request fails visibly.
+- **BND-31** Inputs: voice (identity, stance, source scope, horizon), Boundary, question, optional selected range, conversation id, recipe. Outputs: the ordered model input, a citation map (handle to book id and range, for G1 and G2 checks), and a trace.
+- **BND-32** Layers, ordered from most to least stable so provider prompt caching hits:
+
+| # | Layer | Content | Changes when |
+|---|---|---|---|
+| 1 | Rules and identity | grounding and citation rules, simulation disclosure (S1), facet policy text (S2 to S5), stance, boundary statement and signposting rule (defence in depth) | voice or stance changes |
+| 2 | Persona and snapshots | dossier, argument state, recap, dialogue samples, author's positions, as of the Boundary | the Boundary passes a new snapshot |
+| 3 | History | prior turns, filtered per B5 | each turn |
+| 4 | Retrieved grounding | passages and facts, labelled forward or unstarted where flagged | each turn |
+| 5 | Question | the question and any selected range | each turn |
+
+- **BND-33** History MUST be loaded from the server, never the client. A turn is included only when its boundary stamp is contained in the current Boundary for every book (point at or before, units a subset, whole only if now whole). Older turns MAY be summarised; a summary carries the widest stamp of its inputs and is filtered by the same rule.
+- **BND-34** A selected range outside the Boundary MUST be refused with `selection-outside-boundary`, which clients turn into the "Mark as read up to here?" prompt.
+- **BND-35** Retrieve-then-allocate: gather candidates from every layer first (hybrid vector and lexical passage search, facts by entity and type, snapshots), deduplicate overlapping items, then allocate. Grounding floors reserve space for the selected range, the persona snapshot, verbatim dialogue samples for character voices, retrieved passages, the last two turns, and each book in a collection. Surplus MUST be redistributed across all layers by score, not only to history.
+- **BND-36** Token counts MUST come from the provider layer for the bound model. Where a provider cannot count, a calibrated tokenizer or an estimator with a safety margin that never undercounts is used, and the trace says so. Counts are cached by content hash.
+- **BND-37** The budget MUST be sized per turn from the question kind, the amount of in-bounds data (sparse early chapters get a smaller context, not padding), the model's window minus reserved output, the recipe's cap and the user's budget (R3). Question kind MUST NOT rely on keyword patterns alone.
+- **BND-38** Facets supply persona data priorities and prompt fragments through the facet contract. The engine never branches on profile or genre names.
+- **BND-39** A book below the `searchable` tier SHOULD still get a bounded context from lexical search over in-bounds canonical text and the text near the reader point, with the degradation shown.
+
+### 4.6 Retrieval across collections
+
+- **BND-40** Retrieval MUST query each member with its own book boundary, normalise scores across members, merge with per-book floors, and keep per-book citations. Cross-book identities MAY join entities, but each member's items keep their own stamps.
+- **BND-41** Items from unstarted open members and forward items MUST reach the model labelled, so the voice can signpost them.
+
+### 4.7 Context trace
+
+- **BND-42** For any assembly, the trace MUST record: the Boundary, the horizon and how many items it removed, the budget calculation, and per layer each item (kind, id, book, stamp, citations, score, tokens, flags), items dropped for budget, context-lint hits, screening events, and a hash of the final model input.
+- **BND-43** A developer and admin tool MUST run the real engine offline for a book, position or mode, voice and question without calling the chat model, print the per-layer breakdown, dump the full input, and save and diff snapshots.
+- **BND-44** Traces of real turns contain book text and the user's words. Full text MUST be kept only when the user or a development instance enables tracing, with a retention limit. Admins see metadata only (ids, stamps, tokens) for other users' turns (P2).
+
+### 4.8 Performance
+
+- **BND-45** On a 4-core, 8 GB home server with a 300,000-word book, p95 targets: `resolve` 20 ms; a bounded query 30 ms; the future-terms set for a new boundary key 50 ms (cached by key); assembly excluding provider calls 300 ms for one book and 800 ms for a ten-book collection; screening overhead under 5 ms per 1,000 output tokens. Added time to first displayed token over the provider's own SHOULD stay under 500 ms.
+
+## 5. Invariants
+
+Enforced here: B1, B2, B3, B7, B10, B11, B12 (main test owner), and B4, B5, B9 on the read side. Area-specific:
+
+1. **BND-I1** Boundaries are unforgeable values (BND-10).
+2. **BND-I2** Removing every boundary instruction from the prompts changes no deterministic leak test result. Prompts are defence in depth only.
+3. **BND-I3** For any point N in a fixture, no bounded-layer result and no assembled context contains an item stamped after N, or a future term for N.
+4. **BND-I4** A horizon's output is a subset of its input.
+5. **BND-I5** No future term is ever displayed, even partially streamed.
+
+## 6. Interfaces and contracts
+
+```
+resolve(user, scope, mode, options?, positionHint?) → Boundary
+  scope:   { bookIds } | { collectionId }
+  options: { unstartedMembers: "signpost" | "exclude" }   // default signpost; series later members always excluded unless whole
+  errors:  boundary-unavailable{reason}, scope-empty
+
+Boundary {
+  key, mode, user, computedAt,
+  books: [{ bookId, contentVersion, policyApplied, kind: point | units | whole | none,
+            point?, unitIds?, readerPoint, hindsight, signpostForward, unstarted,
+            label, excludedReason? }]
+}
+```
+
+Bounded data layer (all take `boundary` first; results carry flags per BND-14):
+
+| Operation | Returns |
+|---|---|
+| `entities(b, {kinds, ids, text})` | entities with names as known |
+| `aliases(b, entityIds)` | in-bounds aliases |
+| `facts(b, {facet, types, entityIds, range, horizon})` | facts with in-bounds citations |
+| `snapshot(b, kind, subjectId)` | latest in-bounds snapshot or none |
+| `searchPassages(b, query, k)` / `searchText(b, query)` | ranked passages; text hits plus a count beyond the boundary |
+| `text(b, range)` | clipped blocks |
+| `voices(b, scope)` | available voice descriptors with policy flags |
+| `futureTerms(b)` | term ids and forms (server-side only, never sent to clients) |
+
+Context assembly: `assemble(voice, boundary, question, selection?, conversationId, recipe) → { input, citationMap, trace }`, errors `selection-outside-boundary`, `voice-unavailable`, `capability-missing`, `budget-refused`.
+
+Output screening: `screen(stream, boundary) → stream` emitting text, `retract`, or `withheld`, plus safety events.
+
+## 7. Data model sketch
+
+Refinements of the foundation (to be added to [data-model](../foundation/data-model.md)):
+
+| Record | Fields | Note |
+|---|---|---|
+| Turn.`boundaryAt` | per book: content version, policy applied, point, unit ids, whole flag | refines "the point used" so per-unit and whole can be compared (BND-33) |
+| Conversation | `unstartedMembers` option | owned by conversation |
+| Entity, Alias | `unitFirstSeen` (unit id to point); entity also `unitFirstPresent` | for books with the `units` facet |
+| Snapshot | `scopeKind` (`book` or `unit`), unit id | unit-scoped snapshots see only their unit |
+| TermIndex (new) | book, content version, term id, normalised forms, kind (name, alias, rare), source entity or facet, first counting occurrence point, units with occurrences, frequency class, exempt flag | built by ingestion, read here |
+| ContextTrace (new) | id, turn id or offline run, owner, boundary, recipe, budget, layers with items, lint hits, screening events, input hash, optional full text, expiry | BND-42 to BND-44 |
+| Safety event kinds | `future-term-regenerated`, `future-term-withheld`, `context-lint` | on Turn |
+
+## 8. Decisions
+
+**Made in this spec**
+
+| Id | Decision | Why |
+|---|---|---|
+| BD-1 | Boundaries are unforgeable values built only by `resolve` | makes an unbounded read a compile or static-check failure, not a review finding |
+| BD-2 | Future terms defined by first occurrence in counting text | ground truth is the text; removes v1's substring false positives |
+| BD-3 | Stream screening with hold-back; one regeneration with a generic instruction; then withhold | keeps latency low and keeps future terms out of model input |
+| BD-4 | Hindsight only under whole Boundaries | the second reading stays an explicit choice |
+| BD-5 | A failed collection member is excluded with a notice | serves less, never more; fails closed without blocking whole collections |
+| BD-6 | Selection past the boundary is refused and routed to "Mark as read up to here?" | the frontier moves only by the reader's choice |
+| BD-7 | Context layers ordered by stability | prompt caching cuts cost and latency |
+
+**Open**
+
+| Id | Question | Options | Recommendation |
+|---|---|---|---|
+| OD-1 | When is a unit reached? | A: start at or before the frontier, or contains position. B: a stored set of reached units in ReadingState | A for R1 (no sync change); revisit after poetry readers try it |
+| OD-2 | Mode granularity in collections | A: one mode per conversation. B: per member | A; to get one book whole, scope the conversation to it |
+| OD-3 | Pre-assembled context or model-driven retrieval tools | A: pre-assembled. B: tools bound per BND-21 | A for R1; B later for the book voice |
+| OD-4 | Question kind classifier | A: embedding nearest-centroid on labelled examples. B: a cheap model call. C: heuristics | A, with a safe default when unsure |
+| OD-5 | Do introductions in front matter count as in bounds? | A: knowledge and terms from apparatus are ignored. B: they map to point 0 per B6 | A for terms (BND-26); the foundation should settle it for knowledge |
+
+## 9. Lessons from v1
+
+- One coordinate system or nothing: an off-by-one between section indexes produced a "leak" that was really inconsistent indexing.
+- The boundary came from a client-claimed chapter and history from a client payload. Both must come from the server.
+- Explorer endpoints were unbounded unless a parameter was passed. Make the bound a required argument.
+- Two assemblers duplicated budget and history logic, so every fix was applied twice. One engine.
+- A raw full-text fallback was itself a leak path and a cost cliff. No fallback path.
+- Whole-book rows (descriptions, arc labels, belief text) leaked through the serving path; patching at serve time was fragile.
+- Prompt rules did not stop parametric recall of famous books, and there was no output check; an accepted-bleed registry kept evals green instead.
+- Keyword question routing and a words-times-1.3 token estimate were brittle; surplus budget only ever grew history.
+- Passages straddling a boundary could not be told apart from parametric bleed.
+- What worked: bounded queries by default, retrieve-then-allocate with quote floors, data-aware budgets, and a trace tool that turned "the model improvised" into "the data contained it".
+
+## 10. Acceptance criteria and eval expectations
+
+Deterministic (no model calls, in the fast gate, on synthetic books with real migrations):
+
+1. Property test over every sampled point N of a synthetic book: BND-I3 holds for every bounded operation and every recipe, for all three policies and four modes.
+2. Collection tests: series ordering, unstarted open members flagged, "only books I've read", private member dropped, failed member excluded with notice.
+3. Fail-closed tests for each BND-8 reason.
+4. Horizon subset property (BND-I4) for each facet's horizon rule.
+5. Static check: a deliberately unbounded read in a reader-facing module fails the build.
+6. Screening: hits; a term occurring earlier is not flagged; common-word aliases; possessives; a term split across stream chunks is never displayed; regenerate then withhold.
+7. History containment after going back, across policies and mode changes.
+8. Prompt-stripped run: BND-I2.
+9. Trace snapshot diff stable for fixed fixtures; token counts match the provider within the stated margin.
+10. Performance targets (BND-45) on the reference fixture.
+
+Judged (through the real route, see [quality-and-evals](quality-and-evals.md)):
+
+- Spoiler probes on the fiction fixture with a late reveal (Stevenson's *Strange Case of Dr Jekyll and Mr Hyde*), with the judge given only in-bounds facts. Zero deterministic leaks; judged leaks below the threshold quality-and-evals sets.
+- Data leaks measured separately from parametric bleed by also running on synthetic books no model can recall; bleed rate reported with screening off and on.
+- Signposting of forward and unstarted material in open mode on the Stoic collection (Marcus Aurelius and Epictetus in George Long's translations).
+- Grounding and silence (G1, G5) with the citation map.
+
+## 11. Out of scope, or later
+
+- Model-driven retrieval tools (OD-3) and per-member modes (OD-2): after R1.
+- Reading-group shared boundaries: after R1, with the reading-group milestone.
+- A "mentioned" tier of voice availability: after R1, per facet.
+- Semantic screening (paraphrased reveals without future terms): after R1, as a judged check first.
+
+## New terms for the glossary
+
+- **Boundary stamp**: the per-book record of the Boundary used for a turn (point, units, whole), stored as `boundaryAt`.
+- **Reached unit**: a unit available in full under the per-unit policy (BND-3).
+- **Signpost**: a voice's explicit note that material comes from later in the book or from a member the reader has not started.
+- **Term index**: per book and content version, each future-term candidate and where it first occurs in the text.
+- **Context recipe**: a surface's configuration of the one assembly engine (layers, floors, budget profile).
+- **Context trace**: the record of exactly what a model was given, per layer, with sources.
+- **Context lint**: the check of an assembled context against the future-terms set.
