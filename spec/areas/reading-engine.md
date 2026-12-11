@@ -40,17 +40,14 @@ Foundation: [product](../foundation/product.md), [architecture](../foundation/ar
 
 ## 3. User stories
 
-1. As a reader, I turn pages instantly, in paged or scroll mode, and the book feels continuous across chapters.
-2. As a reader with dyslexia, I pick OpenDyslexic or Lexend, widen spacing, and the page reflows without losing my place.
-3. As a blind reader, I read the whole book with VoiceOver or NVDA, page turns follow my reading, and notes and figures are announced properly.
-4. As a reader on an iPad in landscape, I see a two-page spread.
-5. As a reader, I see "location 2,140 of 9,800", "12 min left in chapter", and a scrubber that shows how far I have read.
-6. As a reader, I tap a footnote marker and read the note in a popover, then carry on where I was.
-7. As a reader, I select text and highlight it, add a note, ask about it or save it as an idea.
-8. As a listener, I watch each word light up as the narration reaches it, and the page turns with the audio.
-9. As a reader of verse or a play, I see lines, indentation, line numbers, speakers and stage directions laid out as they should be.
-10. As a reader, I search the book; matches I have not reached yet do not spoil the story.
-11. As a reader, I jump to the table of contents to peek ahead, and my reading progress does not move.
+1. As a reader, I turn pages instantly in paged or scroll mode, across chapters, and see location, time left and a scrubber showing how far I have read.
+2. As a reader with dyslexia or low vision, I pick an accessibility font, spacing, a theme or 200 percent text, and the page reflows without losing my place.
+3. As a blind reader, I read the whole book with a screen reader; page turns follow my reading and notes and figures are announced.
+4. As a reader, I tap a footnote marker, read the note in a popover and carry on.
+5. As a reader, I select text to highlight, note, ask about or save as an idea.
+6. As a listener, I watch each word light up with the narration while the page turns with the audio.
+7. As a reader of verse or a play, I see lines, indentation, line numbers, speakers and stage directions laid out properly.
+8. As a reader, I search the book or peek ahead through the contents, and neither spoils the story nor moves my progress.
 
 ## 4. Requirements
 
@@ -70,7 +67,7 @@ Foundation: [product](../foundation/product.md), [architecture](../foundation/ar
 - **ENG-11** Footnotes: activating a `noteref` MUST open an accessible popover with the note's rendered text, with "go to note" and dismissal that returns focus. Opening a popover is not movement.
 - **ENG-12** Separators MUST render as a visible mark, so a scene break at a page edge is never lost as whitespace.
 - **ENG-13** Internal links navigate as a jump; external links emit `linkActivated` and are never opened by the engine.
-- **ENG-14** Rendering MUST branch only on block types, attributes, marks and rendering hints (§6.6), never on profile or genre names. Unknown hints are ignored with a logged warning.
+- **ENG-14** Rendering MUST branch only on block types, attributes, marks and rendering hints (§6.6), never on profile or genre names (ENG-I7). Unknown hints are ignored with a warning.
 
 ### Layout and navigation
 - **ENG-15** MUST offer paged and scroll modes. Paged mode MUST cross section boundaries seamlessly in both directions (the last page of a section is followed by the first page of the next, and back).
@@ -134,7 +131,7 @@ Area invariants:
 | ENG-I4 | **No network.** The engine makes no requests; all bytes come through host loaders. |
 | ENG-I5 | **Movement is honest.** Only reading movements (§6.3) carry a `readRange`. |
 | ENG-I6 | **Anchor is preserved.** After any reflow, the previous position locator is on the visible page. |
-| ENG-I7 | **No genre branches.** Rendering depends only on block types, attributes, marks and hints. |
+| ENG-I7 | **No genre branches.** Rendering depends only on block types, attributes, marks and hints. A static check fails engine code that reads a profile or genre name. |
 
 ## 6. Interfaces and contracts
 
@@ -249,14 +246,13 @@ The engine stores nothing. It refines two foundation records that hosts persist:
 
 ## 9. Lessons from v1
 
-- A reader that is one large component mixing paging, selection, chat dock and audio becomes unmaintainable. Keep the engine to rendering and events; hosts own chrome.
-- Pagination driven by a long list of reactive dependencies broke whenever a new setting was added. Use one pagination module with an explicit invalidation key (content version, section, layout preferences, viewport, font load state, hints).
-- Section-scoped paging gave no book-wide numbers, no time left and no scrubber. Location numbers come from canonical text, not layout.
-- Highlights re-injected as DOM marks after every layout change, and read-along that found "the nth paragraph", both drifted when rendering changed. Anchor everything by block id and offset and paint without touching content.
+- A reader component mixing paging, selection, chat and audio became unmaintainable. The engine renders and emits events; hosts own chrome.
+- Pagination driven by a long list of reactive dependencies broke with each new setting. Use one pagination module with an explicit invalidation key (content version, section, layout preferences, viewport, font load state, hints).
+- Section-scoped paging gave no book-wide numbers, time left or scrubber. Derive locations from canonical text, not layout.
+- Highlights re-injected as DOM marks and read-along that found "the nth paragraph" drifted when rendering changed. Anchor by block id and offset; paint without touching content.
 - Opening a book re-stamped a resumed position and let a stale device win. Label every report with its movement.
-- WebKit behaved differently from desktop browsers for highlights and lazy loading, and was verified on devices late. Test in WKWebView on real devices from the first milestone.
-- A good accessibility font set and named-step settings with live preview were genuine strengths. Keep them; add the missing screen-reader and keyboard depth.
-- Missing in v1 compared with leading readers: in-book search, footnote popovers, location numbers, time left, scrubber, spreads, finer margins, per-book overrides. All are R1 here.
+- WebKit differed from desktop browsers and was verified on devices late. Test in WKWebView on real devices from the first milestone.
+- The accessibility font set and named-step settings with live preview were strengths; screen-reader and keyboard depth was missing.
 
 ## 10. Acceptance criteria and evals
 

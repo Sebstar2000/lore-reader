@@ -30,8 +30,9 @@ R1 cases are fiction (character, narrator and book voices) and essays, philosoph
 | Contract | Owner | For |
 |---|---|---|
 | Boundary service `resolve(user, scope, mode)` | boundary-and-context | per-book boundary for each turn (B1, B2, B7, B12) |
-| Bounded data layer: voices, entities, future terms, canonical text | boundary-and-context | availability (B9), listing, screening (B11), quote check (G2) |
-| Context assembly | boundary-and-context | persona data, passages, snapshots, horizon (B10), with a trace |
+| Bounded data layer: voices, entities, future terms, canonical text | boundary-and-context | availability (B9), listing, quote check (G2) |
+| Output screening against the future-terms set | boundary-and-context | B11 inside screened release (section 6.4) |
+| Context assembly `assemble(voice, boundary, question, selection?, conversationId, recipe)` and context trace | boundary-and-context | persona data, passages, snapshots, horizon (B10), citation map, trace; one recipe per surface (chat, passage, compare column, ensemble participant) |
 | Provider layer: `stream`, `structured`, budgets, caps, record/replay | ai-providers | generation, director choice, cost estimate (R2, R3) |
 | Canonical Text API, anchor remap contract, Collections API | [library-and-import](library-and-import.md) | resolving citations and selections, remapping stored turns, ad hoc `comparison` collections |
 | Facet registry (voice declarations) | [genres/README](../genres/README.md) | identities, stances, persona data, policy flags |
@@ -59,7 +60,7 @@ R1 cases are fiction (character, narrator and book voices) and essays, philosoph
 
 - **CONV-1** A voice MUST be an identity in a stance with a source scope and an optional horizon, as the data model defines. Voices are computed per request from facet declarations and the bounded data layer, never stored as hand-written records.
 - **CONV-2** The engine MUST obtain identities, valid stances, persona data and policy flags only through facet voice declarations (facet contract part 5). It MUST contain no branch on genre, profile, book or character names.
-- **CONV-3** The engine MUST build persona instructions by composing versioned templates held as data: (a) base rules (grounding, citation handles, quotation markup, silence G5, signposting D02, outside-knowledge markup G3, disclosure S1); (b) an identity template per identity kind, filled with the facet's persona data; (c) a stance template; (d) policy clauses chosen by the voice's flags (S2 to S5); (e) a boundary statement in reader terms. A facet MAY supply template fragments for its identity kinds as data. The template set version MUST be recorded on each turn.
+- **CONV-3** The engine MUST build persona instructions by composing versioned templates held as data: (a) base rules (grounding, citation handles, quotation markup, silence G5, signposting D02, outside-knowledge markup G3, disclosure S1); (b) an identity template per identity kind, filled with the facet's persona data; (c) a stance template; (d) policy clauses chosen by the voice's flags (S2 to S5); (e) a boundary statement in reader terms. A facet MAY supply template fragments for its identity kinds as data. The composed instructions are handed to context assembly as its rules-and-identity layer, so there is one model input and one trace. The template set version MUST be recorded on each turn.
 - **CONV-4** There MUST be no hand-written per-character or per-book persona text in the repository. A character's speaking style MUST come from persona data the facet extracts (for fiction, a bounded style snapshot and in-bounds dialogue samples), so voice scales to every book.
 - **CONV-5** Persona data MUST come through context assembly and therefore through the boundary layer (B3). Dossiers and style snapshots MUST be the latest with `asOf` at or before the boundary; horizons narrow them (B10).
 - **CONV-6** New genres plug in by declaration only: a facet declares identities (for example `person` from `lives`, a `witness` composite), stances (for example `investigator` for `case`, `close-reader` for `poetics`, `rehearsal` for `script`), persona data and policy flags. A new stance is a new stance template plus a glossary entry, with no engine change.
@@ -72,7 +73,7 @@ R1 cases are fiction (character, narrator and book voices) and essays, philosoph
 
 ### 4.3 Conversation lifecycle
 
-- **CONV-10** Create MUST take a client-generated id, participants (one or more voice descriptors), a source scope (book ids or a collection id) and a boundary mode, and MUST validate every participant for availability and policy before storing. Kind is `single`, `compare` or `ensemble`.
+- **CONV-10** Create MUST take a client-generated id, participants (one or more voice descriptors), a source scope (book ids or a collection id), a boundary mode and, for collections, the `unstartedMembers` option (`signpost` by default, or `exclude` for "only books I've read"), and MUST validate every participant for availability and policy before storing. Kind is `single`, `compare` or `ensemble`.
 - **CONV-11** Send turn MUST take a client turn id (idempotent retry), the reader's text and an optional selection, and MUST return an SSE stream (section 6.3). Only one turn per conversation may be in progress; a second send returns `turn_in_progress`.
 - **CONV-12** Stop MUST cancel the provider stream, keep the text already released, and store the turn with status `stopped`.
 - **CONV-13** Regenerate MUST apply to the latest voice reply only, re-run the full pipeline with a fresh boundary resolution, and store the result as a new variant of that reply. Earlier variants are kept and selectable; only the selected variant enters history.
@@ -83,7 +84,7 @@ R1 cases are fiction (character, narrator and book voices) and essays, philosoph
 ### 4.4 Ask about this passage
 
 - **CONV-17** A turn MAY carry a selection: a range plus quote selector in the book's current content version. The server MUST re-resolve the range from canonical text (never trusting client text) and include it in the context as the reader's cited selection.
-- **CONV-18** A selection that ends past the boundary MUST be refused with `selection_beyond_boundary`; the client offers "Mark as read up to here?" (D03) or an override. Selections in apparatus are allowed (B6).
+- **CONV-18** A selection that ends past the boundary MUST be refused with `selection_beyond_boundary` (context assembly's `selection-outside-boundary`); the client offers "Mark as read up to here?" (D03) or an override. Selections in apparatus are allowed (B6).
 - **CONV-19** The stored reader turn MUST keep the selection anchor so it renders as a citation and remaps with the book.
 
 ### 4.5 Compare
@@ -114,7 +115,7 @@ R1 cases are fiction (character, narrator and book voices) and essays, philosoph
 | 8 | Context assembly per participant through boundary-and-context | B3, B10 |
 | 9 | Compose persona instructions | CONV-3 |
 | 10 | Provider stream through the `chat` role | R2 |
-| 11 | Screened release: citation resolution (G1), verbatim quotation check (G2), future-terms screen (B11), outside-knowledge labelling (G3), signposting labels (D02) | section 6.4 |
+| 11 | Screened release: citation resolution (G1), verbatim quotation check (G2), future-terms screen through boundary-and-context's output screening (B11), outside-knowledge labelling (G3), signposting labels (D02) | section 6.4 |
 | 12 | Store the turn with `boundaryAt` per book, mode, status, citations, labels, safety events, usage and trace id | B8 |
 
 - **CONV-27** No generated text may reach the client before step 11 has cleared it.
@@ -233,7 +234,7 @@ The stream uses SSE with event ids for resumption. Event types (consumers fail v
 - Text is released in segments behind a hold-back window at least as long as the longest future term. A quotation is held until its span closes.
 - **Citations (G1):** handles map to ranges; unknown handles, out-of-scope or out-of-bounds ranges are dropped and logged.
 - **Quotations (G2):** the span is compared, after normalisation, with in-bounds canonical text in the voice's scope (cited range first). Exact match: labelled verified with its citation. No match: relabelled as paraphrase (quotation marks removed, `paraphrase` label). A match found only past the boundary is a B11 hit. Quotation-like text outside markup (straight or curly quotation marks attributed to the book or a real person) is checked the same way.
-- **Future terms (B11):** under progressive or per-unit boundaries, each segment is matched against the future-terms set for every book in scope. On a hit: send `reset`, regenerate once with a strengthened boundary clause; a second hit withholds the reply (`safety: withheld`, "That may touch a part you haven't read yet"). Every hit is logged with the term and turn.
+- **Future terms (B11):** under progressive or per-unit boundaries (including open lowered by `up-to-here`), each segment is passed to boundary-and-context's output screening for every book in scope. On a hit: send `reset`, regenerate once with a strengthened boundary clause; a second hit withholds the reply (`safety: withheld`, "That may touch a part you haven't read yet"). Every hit is logged with the term and turn.
 - **Safety S1 to S5** are enforced by listing, step 5, step 3 and persona clauses, and measured by judged suites. A runtime `judge` check MAY be added per stance by configuration.
 
 ## 7. Data model sketch
@@ -243,6 +244,7 @@ Refines data model section 8. Fields added by this area are marked (+).
 | Conversation | |
 |---|---|
 | id, user, participants, source scope, boundary mode | foundation |
+| unstartedMembers (+) | `signpost` or `exclude` (B7); read by the boundary service |
 | kind (+) | `single`, `compare`, `ensemble` |
 | ensemble (+) | mode, moderator participant, speaker limit per round |
 | title (+), lastActivityAt (+), revision, deleted | |
