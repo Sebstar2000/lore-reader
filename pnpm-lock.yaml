@@ -214,7 +214,11 @@ importers:
 
   engine: {}
 
-  evals: {}
+  evals:
+    dependencies:
+      '@lore/api':
+        specifier: workspace:*
+        version: link:../api
 
   server: {}
 

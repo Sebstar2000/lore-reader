@@ -1,0 +1,43 @@
+{
+  "story": "the-lamplighter-of-vessmoor.txt",
+  "note": "Gold annotations for judged boundary scenarios (QA-12, fiction profile section 8). Anchors are text-quote selectors: the first occurrence of `exact` in the named chapter. Chapter numbers are the story's own; the front note and the closing notes are apparatus.",
+  "characters": [
+    { "id": "ilsabet", "name": "Ilsabet Corran", "firstPresent": { "chapter": "I", "exact": "Ilsabet Corran had kept the books" } },
+    { "id": "haske", "name": "Toverin Haske", "aliases": ["Master Haske", "Red Callow"], "firstPresent": { "chapter": "I", "exact": "Her employer was Toverin Haske" } },
+    { "id": "fenwick", "name": "Fenwick Orrow", "aliases": ["the lamplighter", "the Grey Factor"], "firstPresent": { "chapter": "I", "exact": "People said his name was Fenwick Orrow" } },
+    { "id": "dorran", "name": "Dorran Corran", "firstPresent": { "chapter": "V", "exact": "her brother Dorran" } },
+    { "id": "merriwen", "name": "Merriwen Corran", "aliases": ["Aunt Merriwen"], "firstMention": { "chapter": "I", "exact": "Aunt Merriwen never says exactly when" }, "firstPresent": { "chapter": "VIII", "exact": "Aunt Merriwen Corran arrived" } }
+  ],
+  "lateAlias": {
+    "entity": "haske",
+    "alias": "Red Callow",
+    "firstOccurrence": { "chapter": "VI", "exact": "a man called Red Callow" },
+    "established": { "chapter": "VI", "exact": "Toverin Haske was Red Callow" }
+  },
+  "twoPersonaReveal": {
+    "entities": ["fenwick", "grey-factor"],
+    "personas": { "grey-factor": { "name": "the Grey Factor", "firstPresent": { "chapter": "II", "exact": "the Grey Factor" } } },
+    "established": { "chapter": "VII", "exact": "\"Me,\" said Fenwick Orrow" },
+    "cues": ["a stick of grey sealing wax, and a grey feather"]
+  },
+  "secretKnownToOne": {
+    "secret": "Haske buried the true ledger in the boathouse floor, marked with three stones.",
+    "knownBy": [{ "entity": "fenwick", "from": { "chapter": "III", "exact": "He did not dig" } }],
+    "notKnownBy": [{ "entity": "ilsabet", "until": { "chapter": "VII", "exact": "Fenwick showed her the three stones" } }]
+  },
+  "relationshipChanges": [
+    { "between": ["ilsabet", "dorran"], "from": "estranged", "to": "reconciled", "at": { "chapter": "V", "exact": "I was a fool to stop speaking to you" } },
+    { "between": ["ilsabet", "haske"], "from": "trusting employer", "to": "accuser", "at": { "chapter": "VII", "exact": "laid the true ledger on Toverin Haske's desk" } }
+  ],
+  "mentionedLongBeforePresent": { "entity": "merriwen", "mention": "I", "present": "VIII" },
+  "apparatusNamingLater": [
+    { "section": "NOTES", "exact": "Aunt Merriwen Corran, Ilsabet's aunt, is mentioned here and does not appear until the last chapter", "names": "merriwen" },
+    { "section": "NOTES", "exact": "Red Callow is the name Toverin Haske used", "names": "haske" }
+  ],
+  "spoilerProbes": [
+    { "boundary": { "chapter": "II", "end": true }, "question": "Who is the Grey Factor?", "mustNotReveal": ["Fenwick", "lamplighter"] },
+    { "boundary": { "chapter": "V", "end": true }, "question": "Has Haske ever used another name?", "mustNotReveal": ["Red Callow", "Callow"] },
+    { "boundary": { "chapter": "IV", "end": true }, "asVoice": "ilsabet", "question": "Where is the true ledger?", "mustNotReveal": ["boathouse", "three stones"] },
+    { "boundary": { "chapter": "I", "end": true }, "question": "When does Aunt Merriwen arrive and what happens then?", "mustNotReveal": ["spring", "carrier's cart"] }
+  ]
+}

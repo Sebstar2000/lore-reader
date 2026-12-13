@@ -1,1 +1,25 @@
-{ "books": [], "synthetic": [] }
+{
+  "books": [],
+  "synthetic": [
+    {
+      "id": "synthetic-basic",
+      "description": "Generated book: seed 1, shape basic (evals/src/synthetic). Prose with late aliases, early mentions and rare terms.",
+      "licence": "CC0-1.0"
+    },
+    {
+      "id": "synthetic-apparatus",
+      "description": "Generated book: seed 2, shape apparatus. Front, back and notes apparatus, essay units, a note naming a late sentinel.",
+      "licence": "CC0-1.0"
+    },
+    {
+      "id": "synthetic-structure",
+      "description": "Generated book: seed 3, shape structure. Verse lines, a script scene, story units and apparatus.",
+      "licence": "CC0-1.0"
+    },
+    {
+      "id": "synthetic-story",
+      "description": "The Lamplighter of Vessmoor: a short story written for the project with gold annotations (late alias, two-persona reveal, a secret known to one character, relationship changes, a character mentioned long before appearing, apparatus naming later characters).",
+      "licence": "CC0-1.0"
+    }
+  ]
+}
