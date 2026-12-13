@@ -1,0 +1,123 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Opening an instance: validate config, take the database lock, back up and migrate, wire services.
+// Used by the server and by every CLI command, so they share one boot path.
+import type { DatabaseSync } from "node:sqlite";
+import { BackupService } from "./backups/service.ts";
+import { type Config, type ConfigProblem, formatProblem } from "./config/load.ts";
+import { validateConfig, validateInstanceKey } from "./config/validate.ts";
+import { openDatabase, tableExists } from "./db/database.ts";
+import { migrate, type Migration, type MigrateResult } from "./db/migrations.ts";
+import { migrations as allMigrations } from "./db/migrations/index.ts";
+import type { Clock, Ids } from "./determinism.ts";
+import { ErrorStore } from "./log/error-store.ts";
+import type { Logger, ProblemSink } from "./log/logger.ts";
+import { Settings } from "./settings.ts";
+import { serverVersion } from "./version.ts";
+
+export class BootError extends Error {
+  readonly problems: ConfigProblem[];
+
+  constructor(problems: ConfigProblem[]) {
+    super(problems.map(formatProblem).join("\n"));
+    this.problems = problems;
+    this.name = "BootError";
+  }
+}
+
+export interface Instance {
+  config: Config;
+  db: DatabaseSync;
+  settings: Settings;
+  backups: BackupService;
+  errors: ErrorStore;
+  migration: MigrateResult;
+  schemaVersion: number;
+  instanceId: string;
+  close(): void;
+}
+
+export interface OpenInstanceOptions {
+  config: Config;
+  clock: Clock;
+  ids: Ids;
+  log: Logger;
+  /** Override for tests (QA-3: tests use the real migrations unless they test the runner itself). */
+  migrations?: readonly Migration[];
+  /** Connects the logger's warnings and errors to the error store once it exists. */
+  attachSink?: (sink: ProblemSink) => void;
+}
+
+export async function openInstance(opts: OpenInstanceOptions): Promise<Instance> {
+  const { config, clock, ids, log } = opts;
+  const problems = validateConfig(config);
+  if (problems.length > 0) throw new BootError(problems);
+
+  const { db, created } = openDatabase(config.paths.database);
+  let settings: Settings | undefined;
+  let schema = 0;
+  let instanceId: string | null = null;
+  try {
+    const backups = new BackupService({
+      db,
+      config,
+      clock,
+      ids,
+      log,
+      settings: () => settings,
+      appVersion: serverVersion,
+      schemaVersion: () => schema,
+      instanceId: () => instanceId,
+    });
+    await backups.cleanPartials();
+    if (tableExists(db, "instance")) {
+      instanceId = (db.prepare(`SELECT id FROM instance`).get() as { id: string } | undefined)?.id ?? null;
+    }
+    const list = opts.migrations ?? allMigrations;
+    const migration = await migrate(db, {
+      migrations: list,
+      ctx: { clock, ids },
+      appVersion: serverVersion,
+      fresh: created,
+      backup: (from) => {
+        schema = from;
+        return backups.backupNow("pre-migration", `before migrating schema ${from} to ${list.length}`);
+      },
+    });
+    schema = migration.to;
+    if (migration.applied.length > 0) {
+      log.info("database migrated", {
+        from: migration.from,
+        to: migration.to,
+        ...(migration.backupId ? { backupId: migration.backupId } : {}),
+      });
+    }
+    instanceId = (db.prepare(`SELECT id FROM instance`).get() as { id: string }).id;
+    settings = new Settings(db, clock);
+    const errors = new ErrorStore(db, clock);
+    opts.attachSink?.((level, msg, fields) => errors.record(level, msg, fields));
+
+    const secretsExist = tableExists(db, "secrets") && db.prepare(`SELECT 1 FROM secrets LIMIT 1`).get() !== undefined;
+    const keyProblems = validateInstanceKey(config, secretsExist);
+    if (keyProblems.length > 0) throw new BootError(keyProblems);
+
+    const id = instanceId;
+    const s = settings;
+    return {
+      config,
+      db,
+      settings: s,
+      backups,
+      errors,
+      migration,
+      schemaVersion: schema,
+      instanceId: id,
+      close: () => {
+        backups.stopScheduler();
+        if (db.isOpen) db.close();
+      },
+    };
+  } catch (e) {
+    if (db.isOpen) db.close();
+    throw e;
+  }
+}

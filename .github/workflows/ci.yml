@@ -44,10 +44,35 @@ jobs:
         run: pnpm check:hygiene
       - name: Docs links
         run: pnpm check:links
-      # Gates that become blocking with the milestone that adds what they test (spec SRV-81):
-      #   M01: container smoke test (build image, start on an empty volume, /healthz, first-run setup)
-      #   M01: OpenAPI contract test (SRV-59)
+      # The OpenAPI contract test (SRV-59) runs in `pnpm test` (server/src/http/openapi.contract.test.ts).
+      # Gate that becomes blocking with the milestone that adds what it tests (spec SRV-81):
       #   M02: route guard test (SRV-35)
+
+  smoke:
+    name: Container smoke test
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+      # Builds the image, starts it on an empty volume with a read-only root filesystem, checks /healthz,
+      # the image health check, backup, restore and a graceful stop. First-run setup joins it at M02.
+      - run: node tools/smoke/container.ts
+
+  image-arm64:
+    name: Image builds for arm64
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Enable arm64 emulation
+        run: docker run --privileged --rm tonistiigi/binfmt@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0 --install arm64
+      - name: Build for linux/arm64 (SRV-3)
+        run: |
+          docker buildx create --use
+          docker buildx build --platform linux/arm64 .
 
   secrets:
     name: Secret scan

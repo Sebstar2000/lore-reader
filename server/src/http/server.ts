@@ -1,0 +1,170 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// The HTTP pipeline: request id, client address, rate limit, security headers, route match, the guard,
+// body limits, the handler, problem-shaped errors and one structured log line per request.
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import type { BlockList } from "node:net";
+import type { Clock, Ids } from "../determinism.ts";
+import type { Logger } from "../log/logger.ts";
+import { clientAddress } from "./client-ip.ts";
+import { ProblemError, problems } from "./problem.ts";
+import type { RateLimiter } from "./rate-limit.ts";
+import { authorize, type Principal, type Reply, type RequestContext, type Router } from "./router.ts";
+
+export interface HttpOptions {
+  router: Router;
+  log: Logger;
+  clock: Clock;
+  ids: Ids;
+  trustedProxies: BlockList;
+  maxBodyBytes: number;
+  rateLimiter: RateLimiter;
+  limits: { perAddressPerMinute: number; perUserPerMinute: number };
+  /** Reads the session or token and returns who is calling. Sign-in arrives in M02; until then, nobody. */
+  authenticate: (req: IncomingMessage) => Promise<Principal | null> | Principal | null;
+  shutdown: AbortSignal;
+}
+
+/** Security headers on every response (SRV-73). No inline scripts; frames only from the instance. */
+export const securityHeaders: Record<string, string> = {
+  "content-security-policy":
+    "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; media-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'self'",
+  "x-content-type-options": "nosniff",
+  "referrer-policy": "no-referrer",
+  "x-frame-options": "SAMEORIGIN",
+  "cross-origin-opener-policy": "same-origin",
+  "cross-origin-resource-policy": "same-origin",
+};
+
+/** Routes that are never rate-limited and log at debug level (the container health check calls them). */
+const quietPaths = new Set(["/healthz"]);
+
+export function createHttpServer(opts: HttpOptions): Server {
+  const server = createServer((req, res) => {
+    void handle(opts, req, res);
+  });
+  server.keepAliveTimeout = 65_000; // longer than common proxy idle timeouts
+  server.headersTimeout = 66_000;
+  return server;
+}
+
+async function handle(opts: HttpOptions, req: IncomingMessage, res: ServerResponse): Promise<void> {
+  const started = process.hrtime.bigint();
+  const requestId = opts.ids.hex(8);
+  const url = new URL(req.url ?? "/", "http://placeholder");
+  const address = clientAddress(
+    req.socket.remoteAddress,
+    headerValue(req.headers["x-forwarded-for"]),
+    opts.trustedProxies,
+  );
+  let routePattern = "(unmatched)";
+  let principal: Principal | null = null;
+  const log = opts.log.child({ requestId });
+  for (const [k, v] of Object.entries(securityHeaders)) res.setHeader(k, v);
+  res.setHeader("x-request-id", requestId);
+
+  res.on("finish", () => {
+    const durationMs = Number(process.hrtime.bigint() - started) / 1e6;
+    const fields = {
+      method: req.method,
+      route: routePattern,
+      status: res.statusCode,
+      durationMs: Math.round(durationMs * 10) / 10,
+      userId: principal?.kind === "user" ? principal.userId : null,
+    };
+    if (quietPaths.has(url.pathname)) log.debug("request", fields);
+    else log.info("request", fields);
+  });
+
+  try {
+    if (opts.shutdown.aborted) throw problems.unavailable();
+    if (!quietPaths.has(url.pathname)) {
+      const wait = opts.rateLimiter.hit(`addr:${address}`, opts.limits.perAddressPerMinute);
+      if (wait > 0) throw problems.rateLimited(wait);
+    }
+    const match = opts.router.match(req.method ?? "GET", url.pathname);
+    if (!match) throw problems.notFound();
+    if ("allow" in match) throw problems.methodNotAllowed(match.allow);
+    const { route, params } = match;
+    routePattern = route.path;
+
+    principal = await opts.authenticate(req);
+    authorize(route.access, principal);
+    if (principal?.kind === "user") {
+      const wait = opts.rateLimiter.hit(`user:${principal.userId}`, opts.limits.perUserPerMinute);
+      if (wait > 0) throw problems.rateLimited(wait);
+    }
+
+    const limit = route.maxBodyBytes ?? opts.maxBodyBytes;
+    let bodyPromise: Promise<unknown> | undefined;
+    const ctx: RequestContext = {
+      req,
+      res,
+      url,
+      params,
+      requestId,
+      clientAddress: address,
+      principal,
+      route: route.path,
+      log: log.child({ route: route.path }),
+      body: () => (bodyPromise ??= readJsonBody(req, limit)),
+      shutdown: opts.shutdown,
+    };
+    // Refuse an oversized body before reading it (SRV-74).
+    const declared = Number(req.headers["content-length"] ?? "0");
+    if (declared > limit) throw problems.bodyTooLarge(limit);
+
+    const reply = await route.handler(ctx);
+    if (!("streamed" in reply)) send(res, reply, req.method === "HEAD");
+  } catch (e) {
+    const problem = e instanceof ProblemError ? e : problems.internal();
+    if (!(e instanceof ProblemError)) {
+      log.error("unhandled error", { code: "server.internal", route: routePattern, error: e as Error });
+    }
+    if (res.headersSent) {
+      res.end();
+      return;
+    }
+    for (const [k, v] of Object.entries(problem.headers)) res.setHeader(k, v);
+    res.statusCode = problem.status;
+    res.setHeader("content-type", "application/problem+json");
+    res.setHeader("cache-control", "no-store");
+    res.end(JSON.stringify(problem.toProblem(requestId)));
+  }
+}
+
+function send(res: ServerResponse, reply: Exclude<Reply, { streamed: true }>, head: boolean): void {
+  for (const [k, v] of Object.entries(reply.headers ?? {})) res.setHeader(k, v);
+  res.statusCode = reply.status;
+  if (!res.hasHeader("cache-control")) res.setHeader("cache-control", "no-store");
+  if ("json" in reply) {
+    res.setHeader("content-type", "application/json; charset=utf-8");
+    res.end(head ? undefined : JSON.stringify(reply.json));
+  } else if ("text" in reply) {
+    res.setHeader("content-type", "text/plain; charset=utf-8");
+    res.end(head ? undefined : reply.text);
+  } else {
+    res.end();
+  }
+}
+
+function headerValue(v: string | string[] | undefined): string | undefined {
+  return Array.isArray(v) ? v.join(",") : v;
+}
+
+async function readJsonBody(req: IncomingMessage, limit: number): Promise<unknown> {
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const chunk of req) {
+    size += (chunk as Buffer).length;
+    if (size > limit) throw problems.bodyTooLarge(limit);
+    chunks.push(chunk as Buffer);
+  }
+  if (size === 0) return undefined;
+  const type = req.headers["content-type"] ?? "";
+  if (!/^application\/(.+\+)?json\b/i.test(type)) throw problems.unsupportedMediaType();
+  try {
+    return JSON.parse(Buffer.concat(chunks).toString("utf8"));
+  } catch {
+    throw problems.validation([], "The body is not valid JSON.");
+  }
+}

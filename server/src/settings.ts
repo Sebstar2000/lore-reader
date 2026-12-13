@@ -1,0 +1,48 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Instance settings (SRV-11): runtime options stored in the database, with typed defaults.
+// The admin API to change them, with the audit log, arrives with accounts and admin (M02, M28).
+import type { DatabaseSync } from "node:sqlite";
+import type { Clock } from "./determinism.ts";
+
+export const settingDefaults = {
+  /** Instance display name (SRV-58). */
+  "instance.displayName": "Lore",
+  /** Daily scheduled backup time, HH:MM in UTC (SRV-48). */
+  "backups.dailyAt": "03:00",
+  /** Scheduled backups kept: the newest of each of the last N days, and of each of the last M weeks. */
+  "backups.keepDaily": 7,
+  "backups.keepWeekly": 4,
+  /** Manual, pre-migration and pre-destructive backups are kept this many days... */
+  "backups.keepOtherDays": 30,
+  /** ...and the newest N of each kind are kept regardless of age. */
+  "backups.keepOtherNewest": 3,
+} as const;
+
+export type SettingKey = keyof typeof settingDefaults;
+export type SettingValue<K extends SettingKey> = (typeof settingDefaults)[K] extends number ? number : string;
+
+export class Settings {
+  private readonly db: DatabaseSync;
+  private readonly clock: Clock;
+
+  constructor(db: DatabaseSync, clock: Clock) {
+    this.db = db;
+    this.clock = clock;
+  }
+
+  get<K extends SettingKey>(key: K): SettingValue<K> {
+    const row = this.db.prepare(`SELECT value FROM instance_settings WHERE key = ?`).get(key) as
+      { value: string } | undefined;
+    return (row ? JSON.parse(row.value) : settingDefaults[key]) as SettingValue<K>;
+  }
+
+  set<K extends SettingKey>(key: K, value: SettingValue<K>, updatedBy: string | null = null): void {
+    this.db
+      .prepare(
+        `INSERT INTO instance_settings (key, value, revision, updated_by, updated_at) VALUES (?, ?, 1, ?, ?)
+         ON CONFLICT (key) DO UPDATE SET value = excluded.value, revision = revision + 1,
+           updated_by = excluded.updated_by, updated_at = excluded.updated_at`,
+      )
+      .run(key, JSON.stringify(value), updatedBy, this.clock.now().toISOString());
+  }
+}

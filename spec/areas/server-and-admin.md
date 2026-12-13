@@ -110,14 +110,14 @@ services:
 
 ### 4.5 Migrations and upgrades
 
-- **SRV-29** Schema changes MUST be forward-only, numbered migrations, each in a transaction, recorded with version, name, time and app version.
+- **SRV-29** Schema changes MUST be forward-only, numbered migrations, recorded with version, name, time and app version. The pending migrations of one boot run in one transaction, each in its own savepoint, so a failure anywhere leaves the database exactly at the pre-migration backup's state (built at M01).
 - **SRV-30** On boot with an older schema, the server MUST take a backup (RL6), then migrate, then start. With a newer schema it MUST refuse to start and point to restore. A failed migration leaves the database at the backup state.
 - **SRV-31** Boot migrations MUST NOT call the network or AI providers. Data work that needs them (for example re-embedding after a model change) MUST be enqueued as jobs.
 - **SRV-32** Upgrading MUST be "pull the new image and restart". Release notes MUST flag migrations that take a long time or need admin action. There is no import from v1 data ([D09](../decisions/D09-architecture-and-kept-decisions.md)).
 
 ### 4.6 Roles and authorisation
 
-- **SRV-33** Roles are `admin`, `member` and `supervised`. The schema MUST hold `supervised` users, guardians and shelf memberships from the first migration ([D20](../decisions/D20-shelves-and-supervised-readers.md)); creating a `supervised` user MUST be rejected until the supervised-accounts milestone enables it. An instance MUST always keep at least one active admin.
+- **SRV-33** Roles are `admin`, `member` and `supervised`. The schema MUST hold `supervised` users, guardians and shelf memberships from the first migration that creates users (M02; M01's migration holds only instance records) ([D20](../decisions/D20-shelves-and-supervised-readers.md)); creating a `supervised` user MUST be rejected until the supervised-accounts milestone enables it. An instance MUST always keep at least one active admin.
 - **SRV-34** Every route MUST declare an access level (`public`, `user`, `admin`, `worker`) in the route table, and one router-level guard MUST enforce it before any handler runs. A route with no declaration MUST stop the server from starting.
 - **SRV-35** A test MUST enumerate the route table and fail when an admin route lacks the `admin` level, when the public list differs from a reviewed snapshot, or when a member or anonymous request to any admin route is not refused (403 and 401).
 - **SRV-36** Handlers MUST take the user only from the session; owner ids sent by clients are ignored (P1). Data-access helpers for user-owned records MUST require a user context argument.
@@ -211,7 +211,7 @@ services:
   - a dependency licence check in CI that fails on any licence outside the allowlist (MIT, BSD, Apache-2.0, MPL-2.0, ISC, OFL-1.1 for fonts, CC0 for data) in `server/`, `web/`, `engine/` and `apple/`, with reviewed exceptions;
   - fixture provenance records checked in CI (C2), and ignore rules for data directories, cassettes and eval run output (C1, C5);
   - secret scanning in CI;
-  - CI on Linux with the image's Node LTS and a frozen lockfile: type check, build, tests, docs link check, the route guard test (SRV-35), the OpenAPI contract test (SRV-59), and a blocking smoke test that builds the image, starts it on an empty volume, checks `/healthz` and completes first-run setup;
+  - CI on Linux with the image's Node LTS and a frozen lockfile: type check, build, tests, docs link check, the route guard test (SRV-35), the OpenAPI contract test (SRV-59), and a blocking smoke test that builds the image, starts it on an empty volume, checks `/healthz` and completes first-run setup (the setup step joins the smoke test at M02, when setup exists);
   - a short contributor guide, a security policy with a private reporting route, and a short agent guide.
 
   Gates that test something not yet built (the route guard test, the OpenAPI contract test, the container smoke test) are listed in CI from the bootstrap and become blocking in the milestone that adds what they test: M01 for the smoke and contract tests, M02 for the route guard (owner decision 2026-12-13).
@@ -246,10 +246,10 @@ This area owns the main tests for **P1**, **P2**, **P4**, **P6** and **S6**, and
 | Library admin | `storageReport`, `deletePrivateBook` (admin); other book operations belong to library-and-import |
 | Policy | `getPolicySettings(scope)`, `setPolicyOverride`, `removePolicyOverride`, `setRealPerson(entityId, classification)`, `setCrisisResources` (admin); `effectivePolicy(bookId)` (internal) |
 | Settings | `getSettings`, `updateSettings(patch, revision)` with compare-and-swap (admin) |
-| Backups | `listBackups`, `backupNow(reason)`, `pinBackup`, `downloadBackup` (admin); restore is CLI only in R1 |
+| Backups | `listBackups`, `backupNow(reason)`, `pinBackup` (admin); never downloadable through the web (SRV-52); restore is CLI only in R1 |
 | Diagnostics | `health` (public, `/healthz`), `meta` (public), `diagnostics`, `diagnosticsBundle`, `auditLog` (admin) |
 | Workers | `registerWorker(name)`, `listWorkers`, `revokeWorker` (admin); job protocol routes (worker), defined by ingestion |
-| CLI | `restore`, `issue-reset-link`, `rotate-instance-key`, `backup`, `check-config` |
+| CLI | `restore`, `list-backups`, `issue-reset-link`, `rotate-instance-key`, `backup` (server stopped), `check-config`, `config-reference`, `healthcheck` |
 
 ### 6.2 Error shape
 
@@ -276,7 +276,7 @@ Refinements of [data model](../foundation/data-model.md) section 10, plus record
 | PolicyOverride | scope (`library` or book id), target (profile, identity kind, entity id, stance), effect (`disable`, `enable-as-portrayed`), set by, set at |
 | Secret | id, purpose, ciphertext, nonce, key id, created, rotated; flag `needs-reentry` |
 | WorkerRegistration | id, name, token hash, capabilities, version, last seen, status, created by |
-| Backup | id, kind (`scheduled`, `manual`, `pre-migration`, `pre-destructive`), reason, started, finished, status, size, app version, schema version, manifest path, pinned |
+| Backup | id, kind (`scheduled`, `manual`, `pre-migration`, `pre-destructive`), reason, started, finished, size, app version, schema version, pinned. Kept as each backup's `manifest.json` in the backup directory, not as a database row, so a restore never forgets backups taken after the restored one (M01) |
 | ExportRequest | user, status, file, expires |
 | IdempotencyRecord | user, key, route, request hash, stored response, expires |
 | ErrorEvent | time, level, code, route, request id, redacted message, count |
@@ -296,7 +296,7 @@ Refinements of [data model](../foundation/data-model.md) section 10, plus record
 
 **Open, with recommendations**
 
-- **SRV-O1 Data files in backups.** (a) Each backup copies all data files: simple, but large with audio. (b) Database snapshot plus a manifest; book and audio files are written once per content version or narration and deletions are deferred until no retained backup references them: small and fast, and the downloadable archive bundles the referenced files. (c) Database only, admins back up the volume: least work, easy to get wrong. **Recommend (b).**
+- **SRV-O1 Data files in backups.** (a) Each backup copies all data files: simple, but large with audio. (b) Database snapshot plus a manifest; book and audio files are written once per content version or narration and deletions are deferred until no retained backup references them: small and fast; a copy of the backup directory taken off the machine needs the referenced files too (backups are not downloadable through the web, SRV-52). (c) Database only, admins back up the volume: least work, easy to get wrong. **Recommend (b).**
 - **SRV-O2 Instance key and backups.** (a) Exclude the key; restore elsewhere marks secrets for re-entry. (b) Include it, so the archive alone restores everything, and a leaked archive leaks keys. (c) Include it encrypted under an admin passphrase. **Recommend (a) for R1**, with setup telling the admin to store the key file separately; (c) after R1.
 - **SRV-O3 Password hash.** Argon2id through a permissively licensed native binding (verify licence and prebuilt amd64 and arm64 support), or scrypt from Node's standard library (no dependency). **Recommend Argon2id** if the binding passes the licence check and builds in the image; otherwise scrypt with current recommended parameters. The encoded hash names its algorithm so either can be upgraded on next sign-in.
 - **SRV-O4 Config file format.** TOML or YAML. **Recommend TOML** for fewer type surprises; low risk.
@@ -321,6 +321,8 @@ Refinements of [data model](../foundation/data-model.md) section 10, plus record
 Acceptance criteria that use words rather than numbers here (for example "conservative", "a multiple of its estimate", rate limits, "mid-range phone", "clear message") MUST be given numbers by the milestone that builds them, recorded in this section in the same change (review 3.4).
 
 This area has no AI behaviour, so its checks are deterministic tests run by the [quality-and-evals](../areas/quality-and-evals.md) harness and CI.
+
+**Numbers fixed at M01** (review 3.4): rate limits 600 requests a minute per client address and per signed-in user (config); JSON request bodies up to 1 MiB (config); shutdown grace 10 seconds (config); scheduled backup daily at 03:00 UTC; retention 7 daily and 4 weekly scheduled backups, other kinds kept 30 days with the newest 3 of each kind always kept (instance settings); low-disk warning below 1 GiB or 5% free; idempotency records 24 hours; error store 500 entries and 30 days; SSE heartbeat 15 seconds.
 
 1. From an empty volume, `docker run` prints a setup URL with a token; setup creates an admin (virtual WebAuthn authenticator and password, both paths), imports a bundled sample book and opens it; a scripted run completes in under ten minutes of wall time with no provider configured.
 2. Route table test (SRV-35) passes, and fails on a fixture route added without a declaration or without the admin level.

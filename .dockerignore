@@ -1,0 +1,16 @@
+# The image holds only what runs (SRV-2): the server's sources and production dependencies.
+*
+!package.json
+!pnpm-lock.yaml
+!pnpm-workspace.yaml
+!LICENSE
+!LICENSING.md
+!server/LICENSE
+!server/package.json
+!server/src/
+server/src/**/*.test.ts
+server/src/testing/
+!api/package.json
+!web/package.json
+!engine/package.json
+!evals/package.json
