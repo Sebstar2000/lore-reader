@@ -202,6 +202,20 @@ export const configSchema = [
     description: "Unconfirmed imports expire after this many days and their files are removed (LIB-27).",
   },
   {
+    key: "importers.gutenbergCatalogUrl",
+    type: "string",
+    default: "https://www.gutenberg.org/cache/epub/feeds/pg_catalog.csv.gz",
+    description:
+      "Where the Project Gutenberg importer downloads the source's offline catalogue (CSV, optionally gzipped), when an admin refreshes it (LIB-57). The default is the source's own feed, which its robot policy allows.",
+  },
+  {
+    key: "importers.gutenbergMirrorUrl",
+    type: "string",
+    default: "https://gutenberg.pglaf.org/",
+    description:
+      "The Project Gutenberg mirror the importer fetches books and their catalogue records from (`cache/epub/<id>/`). Use an official mirror from the source's mirror list; the default is the source's own high-speed mirror.",
+  },
+  {
     key: "dev.agentLogin",
     type: "boolean",
     default: false,

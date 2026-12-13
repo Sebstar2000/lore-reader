@@ -43,6 +43,7 @@ export interface Config {
     conversionTimeoutSeconds: number;
     importExpiryDays: number;
   };
+  importers: { gutenbergCatalogUrl: string; gutenbergMirrorUrl: string };
   /** Derived: NODE_ENV is `production` (the image sets it). The dev-agent sign-in never works then (SRV-28). */
   production: boolean;
 }
@@ -192,6 +193,10 @@ export function loadConfig(env: Env, opts: { file?: string } = {}): LoadResult {
       maxImagePixels: get("library.maxImagePixels"),
       conversionTimeoutSeconds: get("library.conversionTimeoutSeconds"),
       importExpiryDays: get("library.importExpiryDays"),
+    },
+    importers: {
+      gutenbergCatalogUrl: get("importers.gutenbergCatalogUrl"),
+      gutenbergMirrorUrl: get("importers.gutenbergMirrorUrl"),
     },
     production: env["NODE_ENV"] === "production",
   };
