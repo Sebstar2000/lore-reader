@@ -27,7 +27,11 @@ function annotations(lore: {
 
 test.describe("highlights, notes and bookmarks (M09)", () => {
   test.skip(({ javaScriptEnabled }) => !javaScriptEnabled, "The reader needs scripts.");
-  test.skip(({ isMobile }) => isMobile, "Desktop covers the notebook flows.");
+  // Firefox has no mobile emulation, so its phone project is told apart by its window width.
+  test.skip(
+    ({ isMobile, viewport }) => isMobile || (viewport?.width ?? 1280) < 600,
+    "Desktop covers the notebook flows.",
+  );
 
   test("highlight a paragraph, note it, tag it, bookmark a page and export", async ({ page, lore, axe }) => {
     test.setTimeout(120_000);
