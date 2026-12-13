@@ -31,7 +31,11 @@ function stored(lore: { app: { instance: { db: import("node:sqlite").DatabaseSyn
 
 test.describe("reading state and preferences on the server (M08)", () => {
   test.skip(({ javaScriptEnabled }) => !javaScriptEnabled, "The reader needs scripts.");
-  test.skip(({ isMobile }) => isMobile, "Desktop covers the sync flows; the phone layout is the reader's (M07).");
+  // Firefox has no mobile emulation, so its phone project is told apart by its window width.
+  test.skip(
+    ({ isMobile, viewport }) => isMobile || (viewport?.width ?? 1280) < 600,
+    "Desktop covers the sync flows; the phone layout is the reader's (M07).",
+  );
 
   test("M08 done-when (web): reading reopens where it was; a jump asks first; Start again keeps the old pass", async ({
     page,
