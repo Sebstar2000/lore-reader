@@ -168,10 +168,10 @@ A retrospective narrator may know the ending but is still bounded by the reading
 - **FIC-3** MUST generate dossiers, character states and recaps progressively, with no input after `asOf` (D14, B4).
 - **FIC-4** MUST apply the character horizon for every character voice, including in collections and ensembles.
 - **FIC-5** MUST take quotation spans from the deterministic detector; the model only assigns speakers.
-- **FIC-6** MUST contribute names, aliases and reveal pairs to output screening at their own `learnedAt`.
+- **FIC-6** MUST contribute names, aliases and reveal pairs to output screening at their own `learnedAt`. Reveal-pair screening is defined and owned by [boundary-and-context](../areas/boundary-and-context.md) BND-29a; this facet records the pairs (every same-as link, hidden identity, concealed relationship and culprit the text reveals late).
 - **FIC-7** MUST, in a series, scope horizons per member book and use nothing from members after the furthest book started.
 - **FIC-8** SHOULD add snapshot checkpoints inside long sections.
-- **FIC-9** SHOULD say in conversation help that a model may remember famous books and that Lore screens answers but cannot guarantee it.
+- **FIC-9** MUST say in conversation help that a model may remember famous books and that Lore screens answers but cannot guarantee it (D19). For a book the admin or the importer marks as **well known** (Book field, default on for public-domain importer books and off for uploads), the reader MUST be told once, before their first conversation about it, in plain words: Lore gives the AI only what they have read, but the AI may already know this book, and an answer may occasionally reveal something.
 - **FIC-10** MAY offer mention-only characters as a softer availability tier per book (later).
 
 Profile invariants: **FIC-I1** a character voice never receives a fact outside its horizon (checked from the context trace); **FIC-I2** no bounded record names an entity or alias learned after the record's own stamp; **FIC-I3** hindsight records are reachable only under the `whole` boundary.
@@ -219,7 +219,7 @@ Characters are simulations and say so when sincerely asked (S1). Admins can swit
 | FIC-D4 | A separate `character-state`, or the dossier, for character voices? | Separate: the dossier holds dramatic irony the character must not know. Generate both in one call per section to limit cost. |
 | FIC-D5 | Snapshot granularity | Section ends, plus checkpoints about every 5,000 words; in-bounds facts and passages fill the gap to the boundary. |
 | FIC-D6 | Second reading as a new boundary mode? | No: the `whole` mode (B8) plus hindsight data. |
-| FIC-D7 | Reveal-pair screening method | A cheap pattern check on outputs naming both entities, escalating to a judged check; measure false positives first. |
+| FIC-D7 | Reveal-pair screening method | **Settled** (2026-12-13): the method is defined in [boundary-and-context](../areas/boundary-and-context.md) BND-29a (pattern check escalating to one judge call; ambiguous matches with no judge count as hits) and is Release 1 work. Measure false positives on the reveal-pair suite. |
 | FIC-D8 | Recaps for books without `narrative` | Keep `narrative.recap` in R1; nonfiction uses its own snapshot (for example `ideas.argument-state`). |
 
 ## 11. Lessons from v1 (generic)

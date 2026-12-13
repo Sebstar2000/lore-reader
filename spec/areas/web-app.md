@@ -108,7 +108,7 @@ Not in scope: rendering book text (the [engine](reading-engine.md) does that), b
 - **WEB-36** Notebook views MUST exist per book and across books, filterable by card kind, tag and book, with editing of idea and practice cards, and orphaned or moved anchors shown with their status (P3). Export offers the formats the notebook API provides (at least Markdown and JSON).
 - **WEB-37** In R1 the explorer host MUST show "who is this?" cards (from a name selection or a "people so far" list) and a recap ("Previously in this book") offered on resume. Both are refetched whenever the boundary changes. After R1 the host renders full explorer views from view definitions.
 - **WEB-38** The audio player MUST offer play and pause, skip back and forward by sentence or paragraph, speed, section navigation, a sleep timer, word-level read-along through the engine, a "follow along" toggle, and lock-screen controls through the browser media session. Listening state syncs.
-- **WEB-39** Where no narration exists, the player MUST say so and, if the reader may start one, show the cost estimate first.
+- **WEB-39** The player MUST offer device read-aloud (audio AUD-40 to AUD-45) for every book in a language the browser has a voice for. Once generated narration exists (later, D18): where no narration exists, the player MUST say so and, if the reader may start one, show the cost estimate first.
 
 ### 4.7 Account settings
 

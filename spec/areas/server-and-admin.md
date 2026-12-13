@@ -96,14 +96,14 @@ services:
 ### 4.4 Accounts, sign-in and sessions (D08)
 
 - **SRV-17** Accounts MUST be created only through first-run setup, an admin invite, or OIDC sign-up where the admin allows it (SRV-25). There is no open registration.
-- **SRV-18** Invites MUST carry a role and an expiry (default 7 days), be single use, be revocable, and store only a token hash. The link is shown once.
+- **SRV-18** Invites MUST carry a role and an expiry (default 7 days), be single use, be revocable, and store only a token hash. The link is shown once. Accepting an invite asks for a username (unique, case-insensitive; letters, digits, `.`, `-`, `_`), then a passkey or password. First-run setup asks the first admin for a username the same way.
 - **SRV-19** MUST support passkeys (WebAuthn) with the relying party id taken from the public URL's host: several named passkeys per user, user verification preferred, sign counter and last use recorded.
-- **SRV-20** MUST support passwords hashed with a memory-hard algorithm (decision SRV-O3), minimum length 12, checked against a bundled list of common passwords, with no composition rules. A user MAY hold passwords and passkeys together, and MUST keep at least one sign-in method.
+- **SRV-20** MUST support passwords hashed with a memory-hard algorithm (decision SRV-O3), minimum length 12, checked against a bundled list of common passwords, with no composition rules. A user MAY hold passwords and passkeys together, and MUST keep at least one sign-in method. Password sign-in is by username and password (review A7); usernames are matched case-insensitively and are never used as foreign keys, so a user may change theirs.
 - **SRV-21** Sign-in MUST be rate-limited per account and per client address with persisted counters, and MUST NOT reveal whether an account exists.
 - **SRV-22** Sessions MUST use 256-bit random tokens stored only as hashes, with an idle expiry and an absolute expiry (both configurable; cookie sessions default 30 days idle, device sessions longer for offline use). Expired sessions MUST be purged on a timer.
 - **SRV-23** Browsers MUST use a host-only, `HttpOnly`, `SameSite=Lax` cookie, `Secure` when the public URL is `https`. Native apps MUST use a bearer **device session** obtained through device sign-in (decision SRV-D2), stored in the Keychain by [apple-apps](../areas/apple-apps.md).
 - **SRV-24** Users MUST be able to list their sessions (device name, created, last seen), revoke one, and revoke all others. Changing a password or removing a sign-in method MUST offer to revoke other sessions. Role and status MUST be read from the database on every request, so disabling a user or changing a role takes effect immediately.
-- **SRV-25** OIDC MAY be enabled in config (issuer, client id, client secret as a secret): authorisation code flow with PKCE, discovery, `state` and `nonce` checks. An OIDC identity signs in only if linked to a user (by accepting an invite or linking from account settings), unless the admin enables sign-up for listed email domains, which creates members. OIDC never grants `admin`.
+- **SRV-25** OIDC MAY be enabled in config (issuer, client id, client secret as a secret): authorisation code flow with PKCE, discovery, `state` and `nonce` checks. An OIDC identity signs in only if linked to a user (by accepting an invite or linking from account settings), unless the admin enables sign-up for listed email domains, which creates members. Matching an OIDC identity to an existing user by email is allowed only on a verified email claim. OIDC never grants `admin`.
 - **SRV-26** Account recovery MUST NOT need email. An admin can issue a single-use reset link for a user; a CLI command run inside the container issues one for any admin, so a locked-out sole admin can recover.
 - **SRV-27** Cookie-authenticated requests with unsafe methods MUST pass a CSRF check: `Origin` (or `Sec-Fetch-Site` when `Origin` is absent) must match the public URL. Bearer requests are exempt.
 - **SRV-28** A dev-agent login MAY exist for local testing. It MUST need an explicit flag, a non-production mode, a loopback host and origin, and a long token compared in constant time, and MUST fail closed with a reason when any condition fails.
@@ -117,11 +117,11 @@ services:
 
 ### 4.6 Roles and authorisation
 
-- **SRV-33** Roles are `admin` and `member`. The value `supervised` is reserved and MUST be rejected in R1. An instance MUST always keep at least one active admin.
+- **SRV-33** Roles are `admin`, `member` and `supervised`. The schema MUST hold `supervised` users, guardians and shelf memberships from the first migration ([D20](../decisions/D20-shelves-and-supervised-readers.md)); creating a `supervised` user MUST be rejected until the supervised-accounts milestone enables it. An instance MUST always keep at least one active admin.
 - **SRV-34** Every route MUST declare an access level (`public`, `user`, `admin`, `worker`) in the route table, and one router-level guard MUST enforce it before any handler runs. A route with no declaration MUST stop the server from starting.
 - **SRV-35** A test MUST enumerate the route table and fail when an admin route lacks the `admin` level, when the public list differs from a reviewed snapshot, or when a member or anonymous request to any admin route is not refused (403 and 401).
 - **SRV-36** Handlers MUST take the user only from the session; owner ids sent by clients are ignored (P1). Data-access helpers for user-owned records MUST require a user context argument.
-- **SRV-37** The book access rule MUST be one function: a user can access a `library` book, or a `private` book they own (P2). A book the user cannot access MUST return 404, never 403, on every book-scoped route.
+- **SRV-37** The book access rule MUST be one function: a user can access a book they own, or a book on a shelf they are a member of (the `library` shelf, their `personal` shelf, or a `shared` shelf granted to them; data model §3, P2). A book the user cannot access MUST return 404, never 403, on every book-scoped route.
 
 ### 4.7 User management
 
@@ -264,7 +264,7 @@ Refinements of [data model](../foundation/data-model.md) section 10, plus record
 
 | Record | Fields (additions in italics where the foundation has the record) |
 |---|---|
-| User | *email (optional, case-folded, unique; for OIDC matching and display only, never a key)*, *status* `active` or `disabled`, *created, last seen* |
+| User | *username (unique, case-insensitive; the password sign-in identifier; shown on invites and in the admin user list)*, *email (optional, case-folded, unique when present; for display, and for OIDC matching only on a verified email claim; never a key)*, *status* `active` or `disabled`, *created, last seen* |
 | Credential | user, kind (`passkey`, `password`, `oidc`); passkey: credential id, public key, sign count, transports, name; password: encoded hash with algorithm and parameters; oidc: issuer, subject; created, last used |
 | Session | *kind* `cookie` or `device`, *idle expiry, absolute expiry, revoked at* |
 | Invite | *kind* `invite` or `reset`, *target user (reset)*, *used at, used by* |
@@ -343,7 +343,7 @@ This area has no AI behaviour, so its checks are deterministic tests run by the 
 | KOSync-compatible progress endpoint | later; needs mapping from file-hash progress to locators |
 | Restore from the web UI; off-site backup targets | after R1 |
 | Email (magic links, notifications, email recovery) | later |
-| `supervised` role, child accounts, per-account restrictions | school edition |
+| Creating `supervised` users, guardian views, per-account restrictions UI | supervised-accounts milestone, soon after the first running web version (data shapes exist from the start, D20) |
 | Opt-in update check | after R1 |
 | Built-in TLS or certificate management; sub-path hosting | not planned |
 | Multiple instances, replicas, external databases | not planned; needs a decision record |

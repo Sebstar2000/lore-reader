@@ -59,13 +59,13 @@ Foundation: [product](../foundation/product.md), [architecture](../foundation/ar
 
 ### 4.1 Boundary service
 
-- **BND-1** MUST compute every Boundary on the server from stored ReadingState, the book's policy, the conversation's mode and options (B1). A client position hint MAY be supplied (reader engine position, or listening position converted through timings) and MUST only ever lower a boundary, never raise it.
-- **BND-2** MUST apply this table per book (B2, D02, D03). "Reader point" means min(position, frontier).
+- **BND-1** MUST compute every Boundary on the server from stored ReadingState, the book's policy, the conversation's mode and options (B1). A request MAY carry the client's current visible range (from the reading engine, §6.3 of [reading-engine](reading-engine.md)) or listening position (converted to a locator through timings, AUD-30, and treated as a visible range of one block). Without one, the server uses the visible range of the latest stored position report. The server computes the reader point from the stored frontier and that range (BND-2). A client-sent range can raise the reader point to no more than the stored frontier plus the tolerance (SO2), and a request never advances the frontier.
+- **BND-2** MUST apply this table per book (B2, D02, D03). With frontier F, tolerance T and visible range [s, e], the **reader point** is min(e, F + T) when s ≤ F + T, and F otherwise (glossary). This puts the page the reader is looking at inside the boundary when they are reading at or behind their frontier, so "ask about this passage" and "who is this?" work on the current page (review A2).
 
 | Mode | progressive | per-unit | open |
 |---|---|---|---|
 | `follow` | point = reader point | point = reader point; units = reached units | whole, signpost forward |
-| `furthest` | point = frontier | point = frontier; units = reached units | whole, signpost forward |
+| `furthest` | point = max(frontier, reader point) | point = max(frontier, reader point); units = reached units | whole, signpost forward |
 | `whole` | whole | whole | whole |
 | `up-to-here` | point = reader point | treated as progressive | treated as progressive |
 
@@ -94,7 +94,7 @@ Foundation: [product](../foundation/product.md), [architecture](../foundation/ar
 
 - **BND-13** Served citations MUST be filtered to in-bounds ranges. An item left with no in-bounds citation MUST be dropped. An item whose facet marks its citations as all required (links and relations between two passages, such as an echo between poems) MUST be dropped if any required citation is out of bounds, never trimmed.
 - **BND-14** Every returned item MUST carry book id, content version, stamp, in-bounds citations and flags: `forward` (open book, stamp past the reader point), `unstarted`, `outside` (G3 provenance), `hindsight`.
-- **BND-15** Knowledge from a content version other than the one the Boundary is expressed in MUST NOT be served until remapped or re-extracted; the facet shows as stale.
+- **BND-15** Knowledge MUST be served in the content version the Boundary is expressed in only if every stamp and citation it carries resolves in that version (stamps are locators, data model §2; ING-44). Knowledge with an unresolved stamp is not served; its facet shows as stale for the affected sections until re-extraction completes.
 - **BND-16** The layer MUST never return Generated records, notebook drafts or other user content as book data (G4).
 - **BND-17** Server-side text search (`searchText`) MUST NOT return hits beyond the Boundary, nor their count, unless the Boundary is whole. In-book search in the reader runs locally over text the reader can page to anyway (D-ENG-5); there, hits past the boundary are hidden by default behind one line, "Matches later in the book are hidden", with no count and no snippet; the reader may reveal them by an explicit choice ("Show matches later in the book"), which is a reading action and changes nothing else.
 - **BND-18** Voice listing MUST return the voices available for a scope and Boundary using each facet's availability rule (B9; for example a character is available once `firstPresent` is in bounds, or exists for open policy), with the policy flags the conversation area needs for S2 to S6. Availability MUST be re-checked for every turn.
@@ -104,7 +104,7 @@ Foundation: [product](../foundation/product.md), [architecture](../foundation/ar
 
 ### 4.3 Horizons
 
-- **BND-22** A horizon (B10: `knownBy`, story-time limit, aside hearers) is a predicate supplied by a facet. It MUST be applied after the boundary filter, MUST receive only already-bounded items and MUST have no data access of its own. Its result is therefore a subset by construction.
+- **BND-22** A horizon (B10: presence, `knownBy`, story-time limit, aside hearers) is a predicate supplied by a facet through the **horizon hook**: input an already-bounded item set, the voice's entity and the Boundary; output a subset (a fact filter, optionally with a narrower point). Facets declare horizon kinds (data model §8); the hook is the only way a horizon reaches context assembly. A horizon It MUST be applied after the boundary filter, MUST receive only already-bounded items and MUST have no data access of its own. Its result is therefore a subset by construction.
 - **BND-23** Each facet's horizon rule MUST state how it treats items with no horizon data (for example facts without `knownBy`). The default is to keep them.
 
 ### 4.4 Output screening
@@ -114,6 +114,8 @@ Foundation: [product](../foundation/product.md), [architecture](../foundation/ar
 - **BND-26** The term index MUST hold the terms facets contribute (names, aliases, rare concept terms), match case- and form-insensitively with word boundaries and possessives, exclude common words unless capitalised mid-sentence, and support a per-book admin exemption list. Occurrences in apparatus do not count, except reference apparatus a structure facet declares (for example a cast list).
 - **BND-27** Screening MUST run incrementally on the stream, holding back the tail no longer than the longest term, so no future term is ever displayed. On a hit the stream stops, the client discards the partial answer, and the answer is regenerated once with a generic instruction that does not name the term. A second hit withholds the answer with "I can't answer that without going past where you are." Every hit is logged as a safety event on the turn (term id, book, boundary key, action).
 - **BND-28** Terms the reader typed are still screened. The regeneration asks the voice to answer without confirming or using them.
+- **BND-29a Reveal pairs** (owner of this mechanism; review A4, FIC-6). A facet MAY record **reveal pairs**: two entity references, or an entity and a role or attribute, whose connection the text establishes at a stamped point R (for example a same-as link, ING-31, or a hidden identity, relationship or culprit). When a book's Boundary is before R, an answer that asserts the connection is a B11 hit, handled like a future-term hit (BND-27: regenerate once, then withhold). Detection is a deterministic pattern check: both members of a pair mentioned (by any in-bounds name or alias) within one sentence or one short window, or a member mentioned with a linking phrase the facet supplies. When the pattern matches but is ambiguous, the check escalates to one `judge` call given only the answer, the pair and in-bounds facts; when no judge is bound, an ambiguous match is treated as a hit. Reveal pairs are stored with locator stamps, read only inside the boundary module and never sent to clients or written to logs in clear (a hit is logged with the pair id). False-positive and miss rates are measured by the reveal-pair suite in [quality-and-evals](quality-and-evals.md). This is Release 1 work, not later.
+- **BND-29b Honest limits.** B11 and BND-29a catch future terms and recorded reveals. They do not catch every paraphrased reveal a model may produce from memory of a well-known book. That residual risk is measured (QO3) and disclosed to readers (FIC-9, D19); no reader-facing text may promise more.
 - **BND-29** Context lint: the assembler MUST check the assembled context against the same set. A hit is a data defect (for example a snapshot with hindsight): the item is dropped and the event logged with the item id for ingestion to fix.
 
 ### 4.5 Context assembly
@@ -257,6 +259,7 @@ Deterministic (no model calls, in the fast gate, on synthetic books with real mi
 4. Horizon subset property (BND-I4) for each facet's horizon rule.
 5. Static check: a deliberately unbounded read in a reader-facing module fails the build.
 6. Screening: hits; a term occurring earlier is not flagged; common-word aliases; possessives; a term split across stream chunks is never displayed; regenerate then withhold.
+11. Reveal pairs (BND-29a): on the flagship fixture's late reveal, recorded answers that assert the connection before R are caught by the pattern check or its escalation; answers that mention both entities without asserting the connection are counted as false positives and reported.
 7. History containment after going back, across policies and mode changes.
 8. Prompt-stripped run: BND-I2.
 9. Trace snapshot diff stable for fixed fixtures; token counts match the provider within the stated margin.
@@ -274,7 +277,7 @@ Judged (through the real route, see [quality-and-evals](quality-and-evals.md)):
 - Model-driven retrieval tools (OD-3) and per-member modes (OD-2): after R1.
 - Reading-group shared boundaries: after R1, with the reading-group milestone.
 - A "mentioned" tier of voice availability: after R1, per facet.
-- Semantic screening (paraphrased reveals without future terms): after R1, as a judged check first.
+- General semantic screening (paraphrased reveals with no future term and no recorded reveal pair): after R1, as a judged check first. Reveal-pair screening (BND-29a) is not in this list: it is Release 1.
 
 ## New terms for the glossary
 

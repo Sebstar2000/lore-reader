@@ -153,7 +153,7 @@ Area invariants:
 | `clearDecorations` | group | | |
 | `setSelection`, `clearSelection` | range | | |
 | `setPreferences` | partial preferences | applied preferences; `layout` event after reflow | `invalid-preferences` |
-| `setReaderContext` | policy, frontier point, boundary point (the last the server gave, or offline the host's local min(position, frontier) for progressive books) | updates the boundary marker and search filtering | |
+| `setReaderContext` | policy, frontier point, boundary point (the last the server gave, or offline the host's local reader point (BND-2) for progressive books) | updates the boundary marker and search filtering | |
 | `search`, `cancelSearch` | query, options | streamed `searchHit` events, then `searchDone` | |
 | `readAlong.load` | section id, TimingTrack entries | | `unknown-block` |
 | `readAlong.clock` | position ms, rate, playing, host timestamp | | |
@@ -173,7 +173,7 @@ Decoration groups: `highlight`, `note`, `bookmark`, `read-along-word`, `read-alo
 
 ```
 { locator,                // first character of the first line box on the visible page or viewport top
-  visibleRange,           // whole spread or viewport
+  visibleRange,           // whole spread or viewport; the server computes the reader point from it (BND-2)
   sectionId, sectionRole, counts,
   location: { current, total }, progress: { book, section },   // counting sections only
   page?: { index, count },  pageLabel?,                         // paged mode; source page if known
@@ -185,7 +185,7 @@ Decoration groups: `highlight`, `note`, `bookmark`, `read-along-word`, `read-alo
   timeLeft?: { sectionMin, bookMin, learning } }
 ```
 
-**Reading movements** are: `next` and `previous`, swipes and keys that turn one page, continuous scrolling of at most about one and a half viewports per gesture, `assistive` and `follow-audio`. Everything else is a jump, including a fast fling, a scrollbar drag and the scrubber. A forward reading movement carries a `readingSpan` (the term defined by [sync-and-offline](sync-and-offline.md)): the range the reader just moved past, on the open content version. The engine also reports `dwellMs` and `wordsVisible` so the frontier policy in [sync-and-offline](sync-and-offline.md) can discount riffling (D-ENG-3). Hosts show "Mark as read up to here?" for `pastFrontier` jumps (WEB-24).
+**Reading movements** are: `next` and `previous`, swipes and keys that turn one page, continuous scrolling of at most about one and a half viewports per gesture, `assistive` and `follow-audio`. Everything else is a jump, including a fast fling, a scrollbar drag and the scrubber. A forward reading movement carries a `readingSpan` (the term defined by [sync-and-offline](sync-and-offline.md)): the range the reader just moved past, on the open content version. The engine also reports `dwellMs` and `wordsVisible` so the frontier policy in [sync-and-offline](sync-and-offline.md) can discount riffling (D-ENG-3). Hosts show "Mark as read up to here?" for `pastFrontier` jumps (WEB-24). Hosts send the current `visibleRange` with every request that needs a boundary (conversation turns, selections, cards, views), so the boundary includes the page on screen when the reader is at or behind the frontier (BND-1, BND-2). The `locator` remains the start of the visible range.
 
 ### 6.4 Derived numbers
 
@@ -237,11 +237,11 @@ The engine stores nothing. It refines two foundation records that hosts persist:
 
 **D-ENG-2, highlight painter (decided, with a check).** One decoration layer with two painters: CSS Custom Highlight API, and an overlay of absolutely positioned rects from `Range.getClientRects`. The engine chooses per platform by a capability test plus a known-defect list; the old app found WebKit could leave a deleted custom highlight painted, so WKWebView starts on the overlay until a device test proves otherwise. Both painters pass the same tests.
 
-**D-ENG-3, riffling and the visible page (resolved in [sync-and-offline](sync-and-offline.md) SYNC-23).** A reading span advances the frontier only if `dwellMs` reaches about 15 percent of the expected time for `wordsVisible` at the reader's pace (at least 0.5 s), so careful skimmers advance and a riffle through 50 pages does not. A dwell on the visible page that meets the rule counts that page as read, so under the progressive policy the boundary includes the page the reader is looking at. The engine reports the facts; the server decides.
+**D-ENG-3, riffling and the visible page (resolved in [sync-and-offline](sync-and-offline.md) SYNC-23).** A reading span advances the frontier only if `dwellMs` reaches about 15 percent of the expected time for `wordsVisible` at the reader's pace (at least 0.5 s), so careful skimmers advance and a riffle through 50 pages does not. The page the reader is looking at is inside the boundary through the reader point, computed from the visible range sent with each request (BND-2), not through the dwell rule. The engine reports the facts; the server decides.
 
 **D-ENG-4, font bundling (decided, licences to verify at build).** All five families are SIL OFL-1.1 per Fontsource metadata (Atkinson Hyperlegible Next: verify). Ship WOFF2, unmodified where a family declares Reserved Font Names (subset only families without them, or rename), with each family's OFL text in the bundle and on the hosts' licence screen. Small faces load with the engine; large faces (OpenDyslexic is about 350 KB) load on first use. The Apple apps bundle every face for offline use. OpenDyslexic's benefit is contested; present it as a choice, not a recommendation.
 
-**D-ENG-5, local in-book search under the boundary (decided).** Search must work offline in the Apple apps and feel instant, so the engine searches the text it can load, locally. In-book search is a reading tool over text the reader can page to anyway, not a read of book knowledge; it still never shows spoilers by accident: past-boundary hits are hidden without a count until the reader explicitly reveals them (ENG-38). The boundary point comes from the host (the server's last answer, or offline a local min(position, frontier) under progressive policy; whole book under open policy); none means fail closed. Server-side text search follows BND-17.
+**D-ENG-5, local in-book search under the boundary (decided).** Search must work offline in the Apple apps and feel instant, so the engine searches the text it can load, locally. In-book search is a reading tool over text the reader can page to anyway, not a read of book knowledge; it still never shows spoilers by accident: past-boundary hits are hidden without a count until the reader explicitly reveals them (ENG-38). The boundary point comes from the host (the server's last answer, or offline a local reader point (BND-2) under progressive policy; whole book under open policy); none means fail closed. Server-side text search follows BND-17.
 
 **D-ENG-6, images on by default (decided).** The old app defaulted images off because placement was unreliable. Canonical text now places figures inline in reading order with captions, so images show by default; the preference remains.
 

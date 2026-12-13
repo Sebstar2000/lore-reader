@@ -171,7 +171,7 @@ The paraphrase is a labelled gloss beside the poem, never in its place, and neve
 - **POE-6** MUST: the close reader presents interpretations as readings, offers more than one where the text supports it, and engages with the reader's reading instead of overruling it.
 - **POE-7** MUST: a workshop draft enters context only in its own workshop conversation, labelled as the reader's text.
 - **POE-8** SHOULD: where computed meter is ambiguous, answers name the alternatives and why (elision, older pronunciation, promotion).
-- **POE-9** SHOULD: readers can correct a line's scansion or a poem's form; corrections have `basis: user` and survive re-extraction (P3).
+- **POE-9** SHOULD: readers can correct a line's scansion or a poem's form; corrections have `basis: user`, are user data layered over book data for that reader only (data model §5, reader corrections), and survive re-extraction (P3).
 
 | Id | Invariant |
 |---|---|

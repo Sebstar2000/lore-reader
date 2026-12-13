@@ -107,9 +107,9 @@ Area spec. It turns canonical text into book knowledge: passages and embeddings,
 | Citations exist | At least one citation. Each resolves in the run's content version and lies in the step's input text, or among the citations of an input item |
 | `learnedAt` | At or after the end of the earliest supporting citation (or of the last citation the facet's rule requires). At or before the input horizon |
 | Entities | Every referenced entity, and every `knownBy` entity, has `firstSeen` at or before the fact's `learnedAt` |
-| Terms | The payload's text has no term from the term index first appearing after `learnedAt` that is not also in the input (same rule as ING-34) |
+| Terms | The payload's text has no term from the term index whose first occurrence is after the fact's own `learnedAt`. A term's presence elsewhere in the step's input (for a `local` step, the rest of the section) is **not** an exemption (same rule as ING-34; review A3) |
 | `storyTime` | Valid EDTF, if present |
-| Support | Citations support the fact. This is checked by a verification call (`judge` or `extract` role) for the fact types the facet marks for verification |
+| Support | Citations support the fact. This is checked by a verification call (`judge` or `extract` role) for the fact types the facet marks for verification. The verifier is given the cited ranges and the text before them in the section, never the text after `learnedAt`, and rejects a payload that states anything they do not support, so a fact cannot carry hindsight from later in its own section |
 
 - **ING-26** MUST: support verification results are recorded per fact. Unsupported facts are rejected. The verification rate and the rejection rate are reported per run.
 
@@ -128,7 +128,7 @@ Area spec. It turns canonical text into book knowledge: passages and embeddings,
 
 ### Hindsight lint, terms and model memory
 
-- **ING-34** MUST: every generated text field (snapshots, summaries, descriptions, and the free text in facts) is linted against source text. Lint finds any term from the term index whose first point is after the item's `asOf` or `learnedAt` and that is not in the step's input. On a hit, the step is regenerated once with the hit named. If the hit persists, the item is rejected, and the boundary layer falls back to the previous snapshot. Every hit is logged.
+- **ING-34** MUST: every generated text field (snapshots, summaries, descriptions, and the free text in facts) is linted against source text. Lint finds any term from the term index whose first point is after the item's own `asOf` or `learnedAt`, whether or not the term is elsewhere in the step's input. A `local` step sees its whole section, so without this a fact stamped at paragraph 3 could name what paragraph 40 reveals (review A3). On a hit, the step is regenerated once with the hit named. If the hit persists, the item is rejected, and the boundary layer falls back to the previous snapshot. Every hit is logged.
 - **ING-35** MUST: a deterministic term index is built per book and content version at the `readable` tier, with no AI. It holds proper names and rare terms (low frequency in the book and in a per-language reference list), each with its first point. At the `full` tier, the registry's names and aliases are added, along with the terms facets declare ([facet contract §4](../genres/README.md#4-boundary)).
 - **ING-36** MUST: model memory of famous books is treated as a measured risk. Prompts supply only the text and tell the model to use only that text, as defence in depth. The lint is the control. Lint hit rates are reported per run and per model binding. A binding whose hit rate on the eval fixtures exceeds the facet's threshold is flagged for that facet.
 - **ING-37** MAY (after R1): name masking, which replaces proper names with registry handles in step input, to reduce recall from memory. It is adopted only if evals show it lowers lint hits without hurting quality.
@@ -144,7 +144,7 @@ Area spec. It turns canonical text into book knowledge: passages and embeddings,
 - **ING-41** MUST: each execution of a facet's passes for a content version, with pinned bindings and facet version, is an **extraction run**. Materialisation is idempotent per (run, section) and per (run, snapshot key). It is a transactional delete-then-insert from cached step results, so it can be repeated with no model calls.
 - **ING-42** MUST: on a book's first run, data becomes servable progressively up to `readyThrough`. On later runs, the previous active run keeps serving, marked `stale`, until the new run completes. Then the active run switches atomically. Old run data is removed afterwards as a bulk operation under R6.
 - **ING-43** MUST: a facet becomes `stale` when any of these change: the facet's version, where the facet marks the change as needing re-extraction; the model bound to a role it uses; or the content version. Stale facets are never re-run automatically above the auto-approve threshold. The admin sees the affected books and the estimated cost to refresh them.
-- **ING-44** MUST: knowledge is served only for the content version it was extracted from. After a content-version change, the run for the new version reuses cached steps wherever inputs are unchanged. User data is remapped by library-and-import and never touched here (P3).
+- **ING-44** MUST: knowledge is served in a content version only if every stamp and citation it carries resolves there (data model §2: stamps are locators). After a content-version change, knowledge whose blocks are all unchanged is carried forward without re-extraction; knowledge citing or stamped at a changed or removed block is dropped and its sections re-run; progressive passes re-run from the first changed section onward ([library-and-import](library-and-import.md) §6.4). A structure-only change (LIB-41) re-runs nothing but unit, apparatus and counting assignments, except passes that read blocks moving into or out of counting text. The run for the new version reuses cached steps wherever inputs are unchanged. Nothing with an unresolved stamp is served. User data is remapped by library-and-import and never touched here (P3).
 
 ### Cross-book identity
 
@@ -229,7 +229,7 @@ These are refinements of the foundation. New records are marked *new*.
 
 **Open, with recommendations**
 
-- **ING-O1. Serving after a content-version change.** Option A: serve nothing beyond `searchable` until re-extraction completes (safe and simple). Option B: remap old citations and serve them meanwhile (more available, but riskier for G1). *Recommend A.* Cached steps make re-runs cheap, and re-imports are rare.
+- **ING-O1. Serving after a content-version change.** **Settled** (2026-12-13, review A5): stamps are locators, so knowledge on unchanged blocks carries forward and is served at once; knowledge on changed blocks is dropped and its sections re-extracted (ING-44). Neither earlier option survives: option A switched every AI feature off for a typo fix or a section-role correction, and option B remapped stamps in the unsafe direction.
 - **ING-O2. Default support verification.** Verify all facts, or only the types each facet marks. *Recommend* that R1 facets mark every type that voices quote or rely on, using a cheap model. Measure the cost and the rejection yield on fixtures.
 - **ING-O3. Optional NLP plug-ins** (for example GLiNER, Apache-2.0 weights, licence: verify; BookNLP's weights licence is unclear). *Recommend* none in the core. Revisit after R1 as optional corroborating signals behind the same validation.
 - **ING-O4. Hindsight passes** for a later second-reading mode. *Recommend* deferring to after R1. The facet contract would then need a third pass kind, or a scope field on passes.

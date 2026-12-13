@@ -67,28 +67,34 @@ Start with [genres/README.md](genres/README.md): the facet contract and how to a
 ### Roadmap, decisions and research
 
 - [roadmap.md](roadmap.md): ordered milestones M00 to M30, R1 at M18
-- [decisions/](decisions/README.md): decision records D01 to D16
+- [decisions/](decisions/README.md): decision records D01 to D21
+- [review/](review/): the independent review ([fable-review.md](review/fable-review.md)), its [proposed edits](review/proposed-edits.md), and [open-decisions.md](review/open-decisions.md), every decision still waiting on the owner, with options and a recommendation each
 - [PROGRESS.md](PROGRESS.md): how the pack was made, and every owner decision
 - [research/](research/): audits of the previous app (`audit-*`), landscape scans (`landscape-*`), the genre design ([genres.md](research/genres.md)), the checkpoint brief ([checkpoint.md](research/checkpoint.md)) and the brief used by spec writers ([WRITER-BRIEF.md](research/WRITER-BRIEF.md))
 
 ## Decision log
 
-Owner-confirmed decisions (checkpoint, 2026-12-11):
+Owner-confirmed decisions (checkpoint, 2026-12-11; D17 to D21 and amendments to D03, D05, D07, D08 and D09 after the independent review, 2026-12-13):
 
 | Id | Decision |
 |---|---|
 | D01 | First-release nonfiction genre: essays, philosophy and politics, with a Stoic collection, idea notebook and practice cards |
 | D02 | Open boundary by default for nonfiction, with signposting and an "only up to here" switch |
-| D03 | Boundary = min(position, frontier) under the progressive policy; later turns excluded; explicit overrides |
+| D03 | Boundary = min(position, frontier) under the progressive policy, where position is the end of the visible page (the reader point, amended 2026-12-13); later turns excluded; explicit overrides |
 | D04 | Real-person voices: never victims or living private people; living public figures and accused people only if an admin enables a labelled interview; dead subjects by default |
-| D05 | AGPL-3.0 server and web; MPL-2.0 apps, engine and API; lightweight CLA; permissive dependencies only |
+| D05 | AGPL-3.0 server and web; MPL-2.0 apps, engine and API; lightweight CLA to the copyright holder (the owner, possibly later the owner's company); permissive dependencies only |
 | D06 | One canonical book format and coordinate system; characters admit to being an AI simulation when sincerely asked |
-| D07 | English first, language-neutral design |
-| D08 | Local accounts by invite, passkeys or passwords, optional OIDC |
+| D07 | English only for now; language-specific parts chosen by book language |
+| D08 | Local accounts by invite, username plus passkey or password, optional OIDC |
 | D09 | Single TypeScript server with SQLite and optional worker; SwiftUI shell around a shared web engine; LLM-first ingestion without BookNLP; per-role providers; generic revision sync; "Lore Reader" pending trademark search; household roles; clean break |
 | D10 | Optional public-domain importers in R1 |
 | D11 | Pack layout |
 | D16 | Web app online-only in R1 |
+| D17 | First audience is the owner's beta household; web first, Apple apps once a web version runs; name kept (2026-12-13) |
+| D18 | Device read-aloud with word highlighting first; generated narration later (2026-12-13) |
+| D19 | Honest spoiler promise: Lore never gives the model what you have not read; reveal-pair screening owned and in R1 (2026-12-13) |
+| D20 | Per-user shelves for everyone; supervised readers designed now, built soon (2026-12-13) |
+| D21 | Extraction target about one to two dollars per novel on low-cost models (2026-12-13) |
 
 Proposed by the orchestrator and presented at the checkpoint: D12 (facets and profiles), D14 (progressive generation), D15 (voices as identity plus stance). Open: D13 (reading engine base, resolved by a spike in M03). Open decisions inside area specs are listed in each spec's "Decisions" section.
 

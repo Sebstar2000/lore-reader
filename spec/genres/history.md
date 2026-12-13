@@ -182,7 +182,7 @@ Every interaction starts from a selection, the margin or a panel, and without AI
 - **HIS-2** MUST keep event order and telling order; the timeline offers both.
 - **HIS-3** MUST attribute every cause link (`author-asserts`, `author-reports`, `speaker-claims`) and show the attribution in the cause chain.
 - **HIS-4** MUST apply the era limit to every `person` voice in a book with this profile.
-- **HIS-5** MUST run an anachronism check on figure and witness answers: a judge step flags modern concepts, institutions and vocabulary the book does not attribute to the period; flagged answers are regenerated or carry a note.
+- **HIS-5** MUST run an anachronism check on figure and witness answers: a judge step flags modern concepts, institutions and vocabulary the book does not attribute to the period; flagged answers are regenerated or carry a note. *Note (2026-12-13):* a judge call on every answer needs a decision record under the output-check rule ([README](README.md) §8); until one exists, this is an open decision (see [open-decisions](../review/open-decisions.md)).
 - **HIS-6** MUST present speeches and documents as the book renders them. Where the historian says he reconstructed the speeches, a figure quoting "their" speech says so ("as the historian gives it"), and G2 still applies.
 - **HIS-7** MUST label the witness "a composite, not a real person" in the header and in every export.
 - **HIS-8** MUST make `enrichment` and `current-knowledge` opt-in per book, off by default.

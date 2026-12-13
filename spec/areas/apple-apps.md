@@ -105,7 +105,8 @@ Not in scope: the engine's rendering and API ([reading-engine](reading-engine.md
 
 ### 4.8 Audio
 
-- **APP-38** MUST play narrations with AVFoundation in a playback audio session for spoken audio. Background audio MUST keep playing after the reader closes, with a mini player in the library.
+- **APP-38a** MUST offer device read-aloud through the system speech synthesiser with word highlighting (audio AUD-40 to AUD-45); this is the first audio feature in the apps (D18).
+- **APP-38** (with generated narration, later) MUST play narrations with AVFoundation in a playback audio session for spoken audio. Background audio MUST keep playing after the reader closes, with a mini player in the library.
 - **APP-39** MUST publish Now Playing information and handle remote commands (play, pause, skip back and forward by a configurable interval, previous and next chapter, rate) on the lock screen, in Control Center and on the Mac.
 - **APP-40** MUST support AirPlay route selection, speeds from 0.5x to 3x with pitch preserved, and a sleep timer (a duration, or the end of the chapter).
 - **APP-41** MUST handle interruptions and route changes: pause when headphones disconnect, and resume after an interruption only when the system says it should.

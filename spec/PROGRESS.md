@@ -49,3 +49,11 @@ Recorded at the Phase 4 checkpoint (2026-12-11). Brief: `research/checkpoint.md`
 
 - Area specs and genre profiles run about 3,500 to 6,000 words each, longer than the 1,500 to 2,500 target, because each covers a wide scope and every facet is written against all ten parts of the contract. They can be trimmed later without changing decisions.
 - Many licences (model weights, some libraries) and some public-domain details (Newgate Calendar compilers' dates) are marked "verify" and must be checked at build time.
+
+## Independent review and owner answers (2026-12-13)
+
+- An independent Claude session reviewed the pack at commit `ec9144b` and wrote [review/fable-review.md](review/fable-review.md) and [review/proposed-edits.md](review/proposed-edits.md). Both were brought onto this branch unchanged.
+- The owner answered the review's questions. Answers 1 to 8 are recorded as D17 to D21 and as amendments to D03, D05, D07, D08 and D09.
+- The review's blocking fixes were applied: remap direction (A1), the visible page and the reader point (A2), intra-section hindsight (A3), the honest spoiler promise with reveal-pair screening owned by the boundary spec (A4), stamps as locators (A5), a sign-in username (A7), and the foundation shapes the genres use (A9). Two closely related audio fixes (A14, A15) came with the read-aloud change.
+- Held for the owner's answers: the roadmap re-plan, any cut to Release 1 scope, the review's new ideas, real-person stances (A33) and true crime "then and now" (A34). The roadmap carries a banner saying a re-plan is pending.
+- Every remaining open decision, about 115 from the pack plus the review's unapplied findings and new questions, is collated with options and recommendations in [review/open-decisions.md](review/open-decisions.md).

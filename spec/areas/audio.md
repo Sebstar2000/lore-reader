@@ -4,6 +4,8 @@ Area spec. Owns the **Audio API**: narrations, audio tracks, timing tracks and n
 
 ## 1. Purpose and scope
 
+**Order of work (owner decision, 2026-12-13, [D18](../decisions/D18-read-aloud-first.md)).** The first audio feature is **device read-aloud**: the browser's or operating system's own speech voices read the book aloud, with word highlighting from the platform's speech callbacks (section 4.0). It needs no provider, no generation, no storage and no model licences. **Generated narration**, the rest of this spec (narrations made by a `tts` provider, forced alignment, voice casts, audiobook-style exports with a choice of voices), is a later upgrade and is not built until device read-aloud is running. Its requirements stay here as the design for that upgrade.
+
 Lore turns a book into a narration made by the configured `tts` provider. As it plays, the reader sees the words being spoken (read-along). Narration is optional: a book is fully readable without it, and a narration that exists plays with no AI provider configured (R1).
 
 In scope:
@@ -56,7 +58,17 @@ Not in scope: rendering the highlight (the engine does it), the provider adapter
 
 ## 4. Requirements
 
-### Narrations and permissions
+### 4.0 Device read-aloud (first)
+
+- **AUD-40** The web app MUST offer read-aloud through the browser's speech synthesis (the Web Speech API) and the Apple apps through the system speech synthesiser, using voices installed on the device. No book text leaves the device for speech, and no AI provider is needed.
+- **AUD-41** Read-aloud MUST speak from the same **speech units** as generated narration (AUD-5 to AUD-10: block rules, spoken-text normalisation with offset maps, pauses from hints, facet hints), so pronunciation fixes and facet rules apply to both, and every spoken word maps to a canonical range.
+- **AUD-42** Word highlighting MUST come from the platform's word or boundary callbacks, mapped through the speech unit's offset map to canonical locators, and painted by the engine's read-along decoration (`readAlongWord`). Where a platform or voice gives no word callbacks, highlighting falls back to the sentence or block being spoken (the tiers of AUD-32).
+- **AUD-43** Read-aloud MUST offer play and pause, previous and next sentence or paragraph, speed (within what the platform allows), voice choice from installed voices for the book's language, follow-text as in AUD-31, and a sleep timer. Position is kept in ListeningState as a locator (no audio time exists).
+- **AUD-44** Listening by read-aloud counts as reading as SYNC-27 defines: the frontier advances by the block being spoken, at the end of each block when no word callbacks exist. Skipping and choosing a new start point are jumps.
+- **AUD-45** The Apple apps SHOULD keep speaking in the background with lock-screen controls where the platform allows it for speech synthesis (verify); the web app speaks while its tab is open.
+- **AUD-46** No bundled speech or alignment component, now or with generated narration, may carry a GPL or non-commercial licence in its code, weights or transitive dependencies, including phonemisers; such a component may only run as a separate process the admin installs (D05, review A8).
+
+### Narrations and permissions (generated narration, later)
 
 - **AUD-1** A narration MUST belong to one book and target the book's current content version (data model §9). A book MAY have several narrations (different voice casts). One of them is the book's default.
 - **AUD-2** Narrations MUST be created only on explicit request. Admins MAY create them for any book. The owner of a private book MAY create them for that book. Members MAY create them for library books only if the admin enables this. Narrations are visible to everyone who can access the book (P2).
@@ -123,7 +135,7 @@ Not in scope: rendering the highlight (the engine does it), the provider adapter
 - **AUD-32** Read-along MUST offer three tiers, chosen per timing entry: **word** (coverage at or above a threshold, default 0.7 to be tuned by evals), **sentence**, and **none**. The reader may cap the tier. Playback, seeking, speed and resume by time MUST work with no timing track (R1).
 - **AUD-33** Players MUST offer play and pause, skip back and forward (15 s), previous and next sentence or paragraph from timings, a section list, speed from 0.5x to 3x with pitch kept, and a sleep timer (duration or end of section, with a short fade).
 - **AUD-34** Apple apps MUST play in the background, show lock-screen and Now Playing controls, and handle interruptions and route changes. The web app SHOULD use the Media Session API. The web app streams only (D16).
-- **AUD-35** Listening counts as reading as [sync-and-offline](sync-and-offline.md) SYNC-27 defines: continuous playback in counting sections is reported as reading spans through the timing track; seeking and skipping are jumps; listening in apparatus never moves the frontier (B6).
+- **AUD-35** Listening counts as reading as [sync-and-offline](sync-and-offline.md) SYNC-27 defines: continuous playback in counting sections is reported as reading spans (through the timing track where one exists, otherwise by block); seeking and skipping are jumps; listening in apparatus never moves the frontier (B6).
 
 ### Offline audio
 
@@ -133,7 +145,7 @@ Not in scope: rendering the highlight (the engine does it), the provider adapter
 ### Pause-and-ask (after R1)
 
 - **AUD-38** A single gesture SHOULD pause playback and open a conversation with whoever is speaking at the audio position: the speech unit's role entity in a multi-voice cast, else the block's speaker attribution if the profile has one, else the profile's default voice (the book, the narrator or the author).
-- **AUD-39** The client MUST send the audio position. The server converts it to a locator with AUD-30 and passes it as the reader's position to the boundary service. The boundary stays capped by the stored frontier (B1, B2), and voice availability is checked on the server (B9). Real-person rules (S2, S3) and the simulation label (S1) apply as in any conversation.
+- **AUD-39** The client MUST send the audio position. The server converts it to a locator with AUD-30 and passes it to the boundary service as the visible range (BND-1). Because listening advances the frontier (SYNC-27), the reader point then sits at the audio position even after listening with the screen locked, when the stored reading position has not moved (review A14). The boundary stays capped by the stored frontier plus the tolerance (B1, B2), and voice availability is checked on the server (B9). Real-person rules (S2, S3) and the simulation label (S1) apply as in any conversation.
 
 ## 5. Invariants
 

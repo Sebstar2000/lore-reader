@@ -1,5 +1,7 @@
 # Build roadmap
 
+> **Re-plan pending (2026-12-13).** The independent review ([review/fable-review.md](review/fable-review.md) A6, section 4.3) found that this roadmap does not run as written: most milestones are larger than one session, several dependencies point the wrong way, and Release 1 is nearer 40 to 45 sessions than 19. The re-plan and any cut to Release 1 scope wait on the owner's answers (see [review/open-decisions.md](review/open-decisions.md), part B). Two things are already settled and override the order below where they conflict: **web first**, with the Apple apps built once a web version is running ([D17](decisions/D17-first-audience-and-order-of-work.md)); and **device read-aloud first**, with generated narration later ([D18](decisions/D18-read-aloud-first.md)). Do not hand a milestone to a building session until the re-plan is done.
+
 Ordered milestones. Each is the unit of work handed to one fresh building session (see [README.md](README.md) for the hand-off prompt). Every session reads the five foundation docs first; the **Read** line lists what to read on top of them.
 
 Milestones marked **split risk** are likely to need splitting; the session should propose a split in its first message if the scope does not fit, and finish the first half cleanly rather than half-finish everything.

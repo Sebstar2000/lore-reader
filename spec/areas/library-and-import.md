@@ -114,7 +114,7 @@ Not in scope: extraction and embeddings ([ingestion](ingestion.md)), rendering (
 
 ### 4.6 Visibility and ownership
 
-- **LIB-36** Every book is `library` or `private`. A private book, its knowledge and everything anchored to it are visible only to its owner (P2). Admins see only its size and owner for storage management.
+- **LIB-36** Every book is on one or more shelves (data model §3): the `library` shelf, its owner's `personal` shelf (a **private** book is one only there), or admin-made `shared` shelves. A private book, its knowledge and everything anchored to it are visible only to its owner (P2). Admins see only its size and owner for storage management. Admins MAY put a library book on shared shelves and grant users shelf membership; the web UI for shared shelves arrives with supervised accounts at the latest (D20).
 - **LIB-37** Uploads default to `library` visibility for admins and, unless the instance restricts it, for members (open decision LO1). The owner of a private book MAY move it to the library if they may add library books.
 - **LIB-38** A library book MAY become private only by an admin, and only while no other user has reading state or user data on it.
 - **LIB-39** Deleting a book MUST take a backup first (R6), show the number of users with data on it (counts only), and keep user data, which becomes `orphaned` with its quote selectors and stays in user export (P3, P4).
@@ -122,11 +122,11 @@ Not in scope: extraction and embeddings ([ingestion](ingestion.md)), rendering (
 
 ### 4.7 Content versions, re-import and remap
 
-- **LIB-41** A new content version MUST be created by re-import from a new file, re-conversion of the stored source (converter upgrade or changed preflight choices), or a structure change (adding or removing a structure facet, changing unit boundaries or section roles).
+- **LIB-41** A new content version MUST be created by re-import from a new file, re-conversion of the stored source (converter upgrade or changed preflight choices), a change of normalisation rules version, or a structure change (adding or removing a structure facet, changing unit boundaries or section roles). A change to section roles or unit boundaries alone, with every block's text unchanged, is a **structural revision**: knowledge is carried forward by locator (section 6.4) and only unit, apparatus and counting assignments are recomputed. Apparatus changes still apply B6, so a block that moves into or out of counting text re-runs the passes that read it.
 - **LIB-42** Re-import MUST go through preflight with a diff summary: sections and blocks unchanged, changed, added and removed, and predicted anchor outcomes by status, as counts across all users (no user content, P2).
 - **LIB-43** Confirming a re-import MUST take a backup (R6), switch the book's current content version with compare-and-swap on the previous one, build the remap table, emit `book.contentVersionChanged`, and cancel running jobs for the old version. Facets with changed text become `stale` (ingestion decides what to re-run).
 - **LIB-44** The remap contract (section 6.4) MUST classify every anchor as `exact`, `moved`, `fuzzy` or `orphaned`, never attach an anchor to an ambiguous match, and never delete one (P3).
-- **LIB-45** Point remapping (frontier, position, snapshot `asOf`, `learnedAt`) MUST round down, never up.
+- **LIB-45** Remapping MUST never make anything available earlier than before (review A1). A **reader point** (position, frontier, `reachedUnits`) MUST round down: the reader is treated as having read less. A **knowledge or turn stamp** (`learnedAt`, `asOf`, `firstSeen`, citations used as stamps, a turn's `boundaryAt`) MUST round up to the next point that exists in the new content version, or the item MUST be marked `unresolved` and not served. Because stamps are stored as locators (data model §2), a stamp whose block exists unchanged needs no rounding at all.
 - **LIB-46** Superseded content versions MUST stay readable while anything references them or a device reports holding them, and for at least 90 days; remap tables are kept permanently, so an anchor pushed late from an offline device can still be remapped.
 
 ### 4.8 Collections
@@ -167,7 +167,7 @@ This area enforces **B6** (through point derivation), **B12** (unknown content v
 | LIB-I2 | Ids are deterministic: same inputs, same ids and content version (LIB-16). |
 | LIB-I3 | Within a content version, `seq` is unique and dense, and every block belongs to exactly one section. |
 | LIB-I4 | A content version is immutable once confirmed. Changes create a new version. |
-| LIB-I5 | Remapping never moves a point later in the book and never picks between equal candidates. |
+| LIB-I5 | Remapping never moves a reader point later, never moves a knowledge or turn stamp earlier, and never picks between equal candidates. |
 | LIB-I6 | Nothing is excluded without an explicit, visible choice. |
 | LIB-I7 | External converters never run in-process and never without a timeout. |
 | LIB-I8 | A private book never appears in a library collection, a library listing or another user's search. |
@@ -233,7 +233,11 @@ Display rules: chapter numbers count `body` sections of the top level in reading
 | `fuzzy` | The text was not found exactly; one best match is above the similarity threshold (default 0.85) and clearly ahead of the runner-up. Shown for review. |
 | `orphaned` | No match above threshold, or tied candidates. Kept with its selector and shown, never dropped. |
 
-Search order: the block-id map, then the same section neighbourhood, then the whole book. `remapPoint` takes the last block at or before the point whose text survived, so points never move later (LIB-I5). Each area applies results to its own records: annotations and cards (annotations-and-notebook), fact citations and `learnedAt` (ingestion), timing tracks per changed section (audio), turn citations lazily on read (conversation), reading state (sync-and-offline).
+Search order: the block-id map, then the same section neighbourhood, then the whole book. `remapPoint(…, direction)` takes a direction. `down` (reader points) takes the last block at or before the point whose text survived, so reader points never move later. `up` (knowledge and turn stamps) takes the first surviving block at or after the point, or returns `unresolved`, so stamps never move earlier (LIB-45, LIB-I5).
+
+**Knowledge across content versions.** Stamps and citations on knowledge are locators (`blockId`, `offset`), not points (data model §2). Knowledge whose cited and stamped blocks all exist unchanged in the new content version is carried forward as is; its points are re-derived in the new version. Knowledge that cites or is stamped at a changed or removed block is dropped, and the sections holding those blocks are queued for re-extraction. Progressive snapshots are re-run from the first changed section onward, because each snapshot depends on the one before. Nothing with an unresolved stamp is served (B12, BND-15, ING-44).
+
+Each area applies results to its own records: annotations and cards (annotations-and-notebook), knowledge carry-forward as above (ingestion), timing tracks per changed section (audio), turn citations and `boundaryAt` lazily on read, rounding up (conversation), reading state, rounding down (sync-and-offline).
 
 ### 6.5 Library and collections API
 
@@ -275,7 +279,7 @@ The content version hash covers sections (id, role, title, level), blocks (id, s
 
 - **LD1. Section ids.** Options: derived from position and title; derived from the source reference; or carried forward by matching. Chosen: on first import a section id is a hash of the book id and its source reference (or role, ordinal and title where the format has none). On re-import, new sections matched to old ones (source reference, then title, then block overlap) reuse the old section id, so unchanged blocks keep their ids even when files are reorganised. Block ids then follow the data model. Trade-off: ids depend on the previous version, which is acceptable because they stay deterministic given it.
 - **LD2. Notes live in apparatus.** Footnotes move to a generated `notes` section after their body section (LIB-13), so reading a note never counts as reading, and a note's point is its reference's point. This refines B6 for endnotes at the back of a book.
-- **LD3. Roles and structure are part of the text.** Changing them creates a content version; this keeps points and the apparatus rule tied to one immutable version.
+- **LD3. Roles and structure are part of the text.** Changing them creates a content version; this keeps points and the apparatus rule tied to one immutable version. Because knowledge stamps are locators, a structure-only change (a structural revision, LIB-41) carries knowledge forward and does not switch AI features off or queue a full paid re-extraction.
 - **LD4. Packages keep the book id** and may carry knowledge and narration, so a processed book moves without paying for extraction again.
 
 **Open, with recommendations**
@@ -303,7 +307,7 @@ Deterministic suites, no model calls (recorded responses replayed where detectio
 1. Every R1 fixture in `fixtures/` (prose fiction, a philosophy text, an essay collection with units) imports from EPUB with correct section roles, notes linked both ways and figures with captions.
 2. The same work as a hard-wrapped TXT and as a generated text PDF imports with chapters detected; a scanned PDF is refused with the OCR message.
 3. Importing the same file twice gives the same content version and ids; changing only metadata gives no new version.
-4. A synthetic edit suite (typo fixes, paragraph splits and merges, moved sections, deleted passages, duplicated sentences) remaps every seeded anchor to the expected status, with zero anchors attached to an ambiguous match and zero points moved later.
+4. A synthetic edit suite (typo fixes, paragraph splits and merges, moved sections, deleted passages, duplicated sentences) remaps every seeded anchor to the expected status, with zero anchors attached to an ambiguous match, zero reader points moved later and zero knowledge or turn stamps moved earlier. A structure-only change carries every fact forward unchanged.
 5. A security corpus (archive bomb, path traversal, XXE, script and event-handler injection, malicious SVG, DRM-encrypted EPUB, converter that hangs) is refused, sanitised or timed out as specified, with no partial book left.
 6. Series detection works on an EPUB 3 collection fixture and a Calibre-metadata fixture; author-works suggestions appear at two books.
 7. Package round trip into a fresh instance yields identical content version, block ids and knowledge counts.

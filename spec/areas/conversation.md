@@ -263,7 +263,7 @@ Refines data model section 8. Fields added by this area are marked (+).
 | templateVersion (+), contextTraceId (+), usage (+) | tokens, cost, finish reason |
 | contentVersion per cited book (+) | for remap |
 
-Collapsed state is computed per request, not stored. On re-import, citations, selections and `boundaryAt` points remap through the library contract (rounding down); unresolvable citations are shown as orphaned, never dropped (P3). Conversations and turns sync as records; turns are created only by the server, except the reader's text, whose id is client-generated.
+Collapsed state is computed per request, not stored. On re-import, citations, selections and `boundaryAt` stamps remap through the library contract. `boundaryAt` rounds **up** (LIB-45), so a turn never becomes visible earlier than it was; a `boundaryAt` that cannot be resolved keeps the turn collapsed; unresolvable citations are shown as orphaned, never dropped (P3). Conversations and turns sync as records; turns are created only by the server, except the reader's text, whose id is client-generated.
 
 **Export:** Markdown (readable transcript with voice names, simulation label, boundary per turn, labels and citations as quoted text with deep links) and JSON (all fields above). Collapsed turns are included and marked. Trace contents are not exported.
 

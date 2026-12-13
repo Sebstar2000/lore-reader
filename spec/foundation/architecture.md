@@ -114,7 +114,8 @@ Each contract has one owning area spec that defines it precisely. Consumers use 
 | Web framework | chosen at bootstrap; a server-rendering TypeScript framework is recommended | open, low risk |
 | Reading engine base | Readium ts-toolkit or foliate-js, chosen by a spike against Lore's canonical format | open (D13) |
 | Embedding model bundled | a small MIT- or Apache-licensed English model run in-process; model id recorded with every vector | decided in principle; model chosen at build after licence check |
-| Default local TTS | Kokoro-82M (Apache-2.0) through an ONNX runtime, with espeak-ng only as an optional external process | recommended (audio spec) |
+| Read-aloud | device speech voices (browser speech synthesis; the Apple system synthesiser) with word highlighting from speech callbacks; no provider, no download | decided (D18) |
+| Generated narration (later) | a `tts` provider; any bundled speech or alignment component must be permissively licensed in code, weights and transitive dependencies, phonemisers included; a GPL or non-commercial component runs only as a separate process the admin installs | later (D18; audio spec) |
 | Configuration | one typed config file plus environment overrides; first-run setup in the web UI creates the first admin | decided |
 | Auth | local accounts by invite, passkeys or passwords, optional OIDC | decided (D08) |
 | Observability | structured logs, a health page for admins, per-call AI cost records; no external telemetry | decided |

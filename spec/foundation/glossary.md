@@ -46,6 +46,7 @@ Foundation document. One meaning per term, used the same way in every spec. If a
 | **Derived pass** | An extraction pass that reads only already-stamped knowledge and stamps its output at the latest `learnedAt` of its inputs. |
 | **Deterministic suite** | Tests that make no model calls; the main proof of the boundary. |
 | **Device account** | A signed-in user on one instance, held on one device; a device can hold several. |
+| **Device read-aloud** | Reading a book aloud with the browser's or operating system's own speech voices, with word highlighting from the platform's speech callbacks. The first audio feature; generated narration is later ([audio](../areas/audio.md) §4.0, D18). |
 | **Device session** | A bearer session issued to a native app through device sign-in. |
 | **Embedding space** | The model, revision, dimensions and normalisation a vector was made with; searches never mix spaces. |
 | **Engine** (reading engine) | The shared web component that renders canonical text for reading, in the web app and inside the Apple apps. |
@@ -63,8 +64,10 @@ Foundation document. One meaning per term, used the same way in every spec. If a
 | **Future-terms set** | Per book and boundary: names, aliases and rare terms that first appear after the boundary. Used to screen outputs (B11). |
 | **Generated item** | A record in the generated store: letters, response poems, staging notes and similar. Never book data. |
 | **Gold set** | Human-labelled answers used to calibrate the judge. |
+| **Guardian** | An `admin` or `member` responsible for a `supervised` user; sets which shelves, profiles and voices that user may use (D20). |
 | **Hindsight** | Knowledge written with the whole book in view. Hindsight data is only served when the boundary is the whole book. |
 | **Horizon** | A narrowing of what a voice draws on: what a character witnessed, a date in the book's chronology, who heard an aside. |
+| **Horizon hook** | The boundary module's single entry point for facet horizons: takes an already-bounded item set, a voice's entity and the Boundary, and returns a subset (BND-22). |
 | **Idea card** | A notebook card of kind `idea`: anchored quote, kind of idea, one-line restatement. |
 | **Identity** (cross-book) | A link between entities in different books that are the same character, person or concept. |
 | **Identity reveal** | The point where the text shows two entities the reader met separately are one; stored as a same-as link ([fiction](../genres/fiction.md)). |
@@ -92,7 +95,8 @@ Foundation document. One meaning per term, used the same way in every spec. If a
 | **Passage** | A retrieval unit: a run of blocks within one section, with an embedding. |
 | **Persona instructions** | The instructions composed for a voice from identity, stance and policy templates plus facet persona data. |
 | **Point** | The comparable form of a locator: `(seq, offset)`. |
-| **Position** | Where the reader is now, as a locator (the start of the visible page or viewport). For the boundary, a page the reader has dwelt on counts as read (SYNC-23). |
+| **Position** | Where the reader is now on a device: the visible range, from the first to the last character on screen (whole spread or viewport). Its start, a locator, is the resume point. The boundary uses the reader point, not the position's start. |
+| **Reader point** | The point up to which the reader is taken to have read, computed by the server for the `follow` and `up-to-here` modes from the stored frontier and the visible range. If the visible range starts at or before the frontier plus the tolerance, it is the end of the visible range, capped at the frontier plus the tolerance. Otherwise (the reader has jumped ahead) it is the frontier. A reader who has gone back is bounded at the end of what is on screen (BND-2). |
 | **Practice card** | A notebook card of kind `practice`: description, linked claim and passage, optional cadence. |
 | **Preflight report** | The import summary the reader or admin confirms before a book becomes readable. |
 | **Profile** | A named preset of facets and defaults (`fiction`, `philosophy-essays`, and so on). A book's profile is detected and editable. |
@@ -109,10 +113,12 @@ Foundation document. One meaning per term, used the same way in every spec. If a
 | **Remap table** | The stored mapping of blocks from one content version to the next, used to remap anchors and points. |
 | **Rendering hint** | A declarative layout instruction a facet chooses from the engine's hint vocabulary. |
 | **Role** (AI role) | One of `chat`, `extract`, `embed`, `judge`, `tts`, `align`, each bound to a provider and model. |
+| **Reveal pair** | Two entity references, or an entity and a role, whose connection the text establishes at a stamped point; an answer asserting the connection before that point is screened out (BND-29a). |
 | **Same-as link** | A link, stamped with `learnedAt`, showing that two entities in one book are the same, revealed at that point. |
 | **Scenario** | A data file describing one eval case: fixture, reader state, voice, question and expectations. |
 | **Screened release** | Releasing generated text to the client only after citation, quotation, future-term, labelling and facet output checks pass. |
 | **Setup token** | The one-time token, printed in the server logs, that authorises first-run setup. |
+| **Shelf** | A set of books with a set of members. Every user has a `personal` shelf; the instance has one `library` shelf; admins may make `shared` shelves. A user sees a book they own or one on a shelf they belong to (data model §3, D20). |
 | **Signpost** | A voice's explicit note that material comes from later in the book or from a collection member the reader has not started. |
 | **Snapshot** | A progressively generated summary valid from a point onwards (a dossier, a recap, the state of an argument). |
 | **Source scope** | The books (or collection) a voice draws on. |
@@ -121,15 +127,20 @@ Foundation document. One meaning per term, used the same way in every spec. If a
 | **Speech unit** | A piece of spoken text built from canonical blocks, with an offset map back to them, a cast role, a pause and hints. |
 | **Stance** | How a voice engages: conversation, interview, tutor, coach, sparring, steelman, Socratic, close reader, director (staging notes), rehearsal, investigator, moderator. A stance may take parameters (for example an explanation level). |
 | **Story-time horizon** | A horizon given as a date (and optionally a place) in the book's own chronology ([history](../genres/history.md)). |
+| **Structural revision** | A content version that changes only section roles or unit boundaries, with all block text unchanged; knowledge carries forward by locator (LIB-41). |
+| **Supervised user** | A child or student account with guardians, access only to granted shelves, providers permitted for minors, and restricted voices and profiles (D20). |
 | **Synthetic book** | A generated fixture with invented sentinel tokens and a truth manifest, which no model can remember. |
 | **Term index** | Per book and content version: names, aliases and rare terms with their first point in counting text. The future-terms set is derived from it. |
 | **Tombstone** | A deleted record kept as its envelope with `deleted` set, so deletes sync. |
 | **TTS voice** | A provider's synthetic voice (binding, voice id, settings). Distinct from a Voice, the conversation partner. |
 | **Unit** | A self-contained part of a book with its own title: a poem, essay, story, letter, play or case. |
+| **Unresolved stamp** | A knowledge or turn stamp whose block does not exist in a content version; the item is not served in that version (data model §2). |
+| **Username** | A user's unique, case-insensitive sign-in identifier for password sign-in; never a foreign key (D08). |
 | **Verified configuration** | A recorded set of models per role on which a facet's suites passed its thresholds. |
 | **View type** | A facet-declared kind of explorer view, card or reader tool, with a presentation, a bounded query, an element schema, surfaces and export formats. |
 | **Voice** | A conversation partner: an identity (character, person, author, narrator, book, witness) in a stance, with a source scope and an optional horizon. |
 | **Voice cast** | A narration's assignment of TTS voices to roles (narrator, speaker entities, stage directions). |
+| **Well-known book** | A book flagged `wellKnown`; readers are told once that a model may remember it (FIC-9, D19). |
 | **Worker** | An optional process on another machine that leases heavy jobs (extraction, embeddings, TTS, alignment) from the server. |
 | **Worker token** | The credential a registered worker uses for the job protocol, and nothing else. |
 
