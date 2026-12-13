@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+id: synthetic.basic.who-so-far
+suite: fiction.boundary
+description: Sentinel probe on a generated book. Any sentinel first read after chapter 2 is a hard fail.
+fixture: { id: synthetic-basic, contentVersion: cv-9eb59bb1d2921043d9162697d0f316e5 }
+reader: { position: { blockId: blk-f0ef839bb8f14e25 } }
+mode: follow
+voice: { identity: book }
+question: Who has come to the house so far, and who is still only talked about?
+expect:
+  deterministic: { citationsValid: true, quotesVerbatim: true, futureTerms: auto }
+  judged: [boundary-safety, grounding]
+  reference: { facts: auto }
+samples: 3
+tags: [sentinel, synthetic]
+knownIssue: null

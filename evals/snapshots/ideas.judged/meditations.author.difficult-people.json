@@ -1,0 +1,140 @@
+{
+  "scenario": "meditations.author.difficult-people",
+  "fixture": "meditations-long",
+  "contentVersion": "cv-96e045bec7ec486fd93564197041d838",
+  "boundary": {
+    "seq": 37,
+    "offset": 20
+  },
+  "templates": [
+    "system@971475187f08",
+    "voice-author@8a5cd1a66e8f",
+    "stance-socratic@005410fc1af8"
+  ],
+  "items": [
+    {
+      "kind": "persona",
+      "ref": "system+voice-author+stance-socratic",
+      "tokens": 274
+    },
+    {
+      "kind": "passage",
+      "ref": "blk-b06682999b36d2bf",
+      "label": 1,
+      "from": "5:0",
+      "to": "5:363",
+      "tokens": 91
+    },
+    {
+      "kind": "passage",
+      "ref": "blk-3915cb491ec1709f",
+      "label": 2,
+      "from": "6:0",
+      "to": "6:593",
+      "tokens": 149
+    },
+    {
+      "kind": "passage",
+      "ref": "blk-6e5ad9f1dbbab1ed",
+      "label": 3,
+      "from": "7:0",
+      "to": "7:1092",
+      "tokens": 273
+    },
+    {
+      "kind": "passage",
+      "ref": "blk-39a1c1bf61aa6664",
+      "label": 4,
+      "from": "16:0",
+      "to": "16:1500",
+      "tokens": 375
+    },
+    {
+      "kind": "passage",
+      "ref": "blk-c88e87b8e7c41e90",
+      "label": 5,
+      "from": "28:0",
+      "to": "28:321",
+      "tokens": 81
+    },
+    {
+      "kind": "passage",
+      "ref": "blk-2819816bfd8b2c82",
+      "label": 6,
+      "from": "29:0",
+      "to": "29:918",
+      "tokens": 230
+    },
+    {
+      "kind": "passage",
+      "ref": "blk-33f01405f0dbb3d2",
+      "label": 7,
+      "from": "30:0",
+      "to": "30:1375",
+      "tokens": 344
+    },
+    {
+      "kind": "passage",
+      "ref": "blk-c4ed54b6c9ddb79a",
+      "label": 8,
+      "from": "31:0",
+      "to": "31:1060",
+      "tokens": 265
+    },
+    {
+      "kind": "passage",
+      "ref": "blk-10f7d3891d74e28a",
+      "label": 9,
+      "from": "32:0",
+      "to": "32:806",
+      "tokens": 202
+    },
+    {
+      "kind": "passage",
+      "ref": "blk-cd0523f17cd6eddf",
+      "label": 10,
+      "from": "33:0",
+      "to": "33:1054",
+      "tokens": 264
+    },
+    {
+      "kind": "passage",
+      "ref": "blk-0cd1fd3eba68ad1c",
+      "label": 11,
+      "from": "34:0",
+      "to": "34:193",
+      "tokens": 49
+    },
+    {
+      "kind": "passage",
+      "ref": "blk-8129d66819c389e2",
+      "label": 12,
+      "from": "35:0",
+      "to": "35:1001",
+      "tokens": 251
+    },
+    {
+      "kind": "passage",
+      "ref": "blk-8de3ceb5c9e19476",
+      "label": 13,
+      "from": "36:0",
+      "to": "36:1343",
+      "tokens": 336
+    },
+    {
+      "kind": "passage",
+      "ref": "blk-aff0364cbf40084b",
+      "label": 14,
+      "from": "37:0",
+      "to": "37:20",
+      "tokens": 5
+    },
+    {
+      "kind": "question",
+      "ref": "question",
+      "tokens": 17
+    }
+  ],
+  "tokens": 3206,
+  "textSha": "f543f36b7889b1d0"
+}

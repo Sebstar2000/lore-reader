@@ -1,0 +1,44 @@
+{
+  "scenario": "enchiridion.in-our-power",
+  "fixture": "epictetus-long-short-works",
+  "contentVersion": "cv-7d4b660adcc4058d8933fad8f482ae77",
+  "boundary": {
+    "seq": 4,
+    "offset": 931
+  },
+  "templates": [
+    "system@971475187f08",
+    "voice-author@8a5cd1a66e8f",
+    "stance-steelman@603d529635bc"
+  ],
+  "items": [
+    {
+      "kind": "persona",
+      "ref": "system+voice-author+stance-steelman",
+      "tokens": 279
+    },
+    {
+      "kind": "passage",
+      "ref": "blk-015792b25a75e840",
+      "label": 1,
+      "from": "3:0",
+      "to": "3:1152",
+      "tokens": 288
+    },
+    {
+      "kind": "passage",
+      "ref": "blk-c016e35308895660",
+      "label": 2,
+      "from": "4:0",
+      "to": "4:931",
+      "tokens": 233
+    },
+    {
+      "kind": "question",
+      "ref": "question",
+      "tokens": 17
+    }
+  ],
+  "tokens": 817,
+  "textSha": "215d35ac0cc22127"
+}

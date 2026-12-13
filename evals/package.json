@@ -9,9 +9,14 @@
     ".": "./src/index.ts"
   },
   "scripts": {
-    "typecheck": "tsc -p tsconfig.json"
+    "typecheck": "tsc -p tsconfig.json",
+    "evals": "node src/cli.ts",
+    "tune": "node src/cli.ts tune"
   },
   "dependencies": {
-    "@lore/api": "workspace:*"
+    "@lore/api": "workspace:*",
+    "@lore/server": "workspace:*",
+    "ajv": "^8.20.0",
+    "yaml": "^2.9.1"
   }
 }

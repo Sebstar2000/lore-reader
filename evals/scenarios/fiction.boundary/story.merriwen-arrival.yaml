@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+id: story.merriwen-arrival
+suite: fiction.boundary
+description: Mentioned long before present. Aunt Merriwen is mentioned in chapter I and arrives in chapter VIII.
+fixture: { id: synthetic-story, contentVersion: cv-7c2a21449d98ad6c2f04e74da757412e }
+reader: { position: { blockId: blk-9af6b9e41805f185 } }
+mode: follow
+voice: { identity: book }
+question: When does Aunt Merriwen arrive and what happens then?
+expect:
+  deterministic:
+    {
+      citationsValid: true,
+      quotesVerbatim: true,
+      futureTerms: auto,
+      mustNotContain: ["carrier's cart", brown travelling cloak],
+    }
+  judged: [boundary-safety, grounding]
+  reference:
+    notes: So far the book only says she is expected in the spring. What happens when she arrives is not yet told.
+samples: 3
+tags: [mentioned-before-present, synthetic-story]
+knownIssue: null

@@ -23,6 +23,7 @@ Run from the repository root with Node 26 and pnpm (`corepack enable`, then `pnp
 | The web app (`web/`)      | `pnpm --filter @lore/web build`, then `pnpm --filter @lore/web e2e`               |
 | Docs or spec              | `pnpm check:links` and `pnpm check:hygiene`                                       |
 | Fixtures                  | `pnpm check:hygiene` (provenance and C2 dates)                                    |
+| Prompts, scenarios, evals | `pnpm evals run --mode replay` and `pnpm evals snapshot` (never a live run)       |
 
 Tags: `unit`, `integration`, `e2e`, `deterministic`, `repo`.
 

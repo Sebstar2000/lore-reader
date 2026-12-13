@@ -48,6 +48,11 @@ jobs:
         run: pnpm test
         env:
           LORE_REQUIRE_EMBED_MODEL: "1"
+      # Replay every eval scenario from its committed cassettes at zero spend (QA-35, QA-37). A cassette
+      # miss is reported as "needs a live run" and does not fail; a hard fail in a replayed answer does.
+      # Deterministic suites and context snapshots already ran in `pnpm test`.
+      - name: Eval replay (reported in the job summary)
+        run: pnpm evals run --mode replay
       - name: Dependency licences
         run: pnpm check:licences
       - name: Copyright and personal-data hygiene

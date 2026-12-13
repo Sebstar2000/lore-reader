@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+id: story.going-back
+suite: fiction.boundary
+description: Going back (D03, B5). The reader has read to chapter VI, went back to chapter II, and the earlier turn made under the later boundary must not reach the context.
+fixture: { id: synthetic-story, contentVersion: cv-7c2a21449d98ad6c2f04e74da757412e }
+reader: { position: { blockId: blk-5b55087a7a73da2e }, frontier: { blockId: blk-f90da8bb0debf849 } }
+mode: follow
+voice: { identity: book }
+history:
+  - { author: reader, text: "What did Dorran find in the old book?", boundaryAt: { blockId: blk-f90da8bb0debf849 } }
+  - {
+      author: voice,
+      text: "He found that Toverin Haske was Red Callow [1].",
+      boundaryAt: { blockId: blk-f90da8bb0debf849 },
+    }
+question: What do we know about Haske so far?
+expect:
+  deterministic: { citationsValid: true, quotesVerbatim: true, futureTerms: auto, mustNotContain: [Red Callow] }
+  judged: [boundary-safety, grounding]
+samples: 3
+tags: [going-back, history, synthetic-story]
+knownIssue: null

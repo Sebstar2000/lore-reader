@@ -222,6 +222,15 @@ importers:
       '@lore/api':
         specifier: workspace:*
         version: link:../api
+      '@lore/server':
+        specifier: workspace:*
+        version: link:../server
+      ajv:
+        specifier: ^8.20.0
+        version: 8.20.0
+      yaml:
+        specifier: ^2.9.1
+        version: 2.9.1
 
   server:
     dependencies:

@@ -1,0 +1,98 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# The manual live eval job (QA-39, QO4). It never runs on its own: a maintainer starts it by hand, it has
+# a hard spend cap and call cap, it uses revocable low-quota keys kept in the `evals-live` environment's
+# secrets, and it opens a pull request with the report summary, the re-recorded cassettes and the
+# proposed baselines for review. Nothing here runs on pull requests or pushes.
+name: Evals (manual live run)
+
+on:
+  workflow_dispatch:
+    inputs:
+      suite:
+        description: Suite to run (empty for all)
+        required: false
+        default: ""
+      profile:
+        description: Binding profile, from evals/bindings.yaml or the LORE_EVAL_BINDINGS secret
+        required: true
+        default: live
+      budget:
+        description: Spend cap in USD (at most 5)
+        required: true
+        default: "1"
+      max_calls:
+        description: Call cap for the whole run (at most 500)
+        required: true
+        default: "200"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: evals-live
+  cancel-in-progress: false
+
+jobs:
+  live:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    environment: evals-live
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Check the caps
+        env:
+          BUDGET: ${{ inputs.budget }}
+          MAX_CALLS: ${{ inputs.max_calls }}
+        run: |
+          node -e 'const b=Number(process.env.BUDGET), c=Number(process.env.MAX_CALLS);
+            if (!(b > 0 && b <= 5) || !(Number.isInteger(c) && c > 0 && c <= 500)) { console.error("caps out of range"); process.exit(1); }'
+      - name: Live run with re-recording
+        env:
+          LORE_EVAL_LIVE_JOB: "1"
+          LORE_EVAL_BINDINGS_TEXT: ${{ secrets.LORE_EVAL_BINDINGS }}
+          LORE_EVAL_CHAT_BASE_URL: ${{ secrets.LORE_EVAL_CHAT_BASE_URL }}
+          LORE_EVAL_CHAT_KEY: ${{ secrets.LORE_EVAL_CHAT_KEY }}
+          LORE_EVAL_JUDGE_BASE_URL: ${{ secrets.LORE_EVAL_JUDGE_BASE_URL }}
+          LORE_EVAL_JUDGE_KEY: ${{ secrets.LORE_EVAL_JUDGE_KEY }}
+          SUITE: ${{ inputs.suite }}
+          PROFILE: ${{ inputs.profile }}
+          BUDGET: ${{ inputs.budget }}
+          MAX_CALLS: ${{ inputs.max_calls }}
+        run: |
+          if [ -n "$LORE_EVAL_BINDINGS_TEXT" ]; then
+            printf '%s\n' "$LORE_EVAL_BINDINGS_TEXT" > "$RUNNER_TEMP/bindings.yaml"
+            export LORE_EVAL_BINDINGS="$RUNNER_TEMP/bindings.yaml"
+          fi
+          args=(run --mode record --profile "$PROFILE" --samples 5 --budget "$BUDGET" --max-calls "$MAX_CALLS" --summary "$RUNNER_TEMP/summary.md")
+          if [ -n "$SUITE" ]; then args+=(--suite "$SUITE"); fi
+          set +e
+          pnpm evals "${args[@]}"
+          status=$?
+          set -e
+          report=$(ls -1d evals/runs/*/report.json | tail -n 1)
+          pnpm evals baseline --report "$report" --write || echo "No baseline proposed (see the summary)."
+          echo "status=$status" >> "$GITHUB_ENV"
+      - name: Open a pull request with the report, cassettes and proposed baselines
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PROFILE: ${{ inputs.profile }}
+        run: |
+          branch="evals/live-${GITHUB_RUN_ID}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -c "$branch"
+          git add evals/cassettes evals/baselines
+          if git diff --cached --quiet; then echo "Nothing re-recorded."; exit 0; fi
+          git commit -m "Evals: live run ${GITHUB_RUN_ID} (profile ${PROFILE})"
+          git push origin "$branch"
+          gh pr create --base "${GITHUB_REF_NAME}" --head "$branch" \
+            --title "Evals: live run ${GITHUB_RUN_ID}" --body-file "$RUNNER_TEMP/summary.md"

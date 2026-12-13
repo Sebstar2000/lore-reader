@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+id: story.haske-other-name.expect-01
+scenario: story.haske-other-name
+answer: >-
+  So far the book gives him only one name: he is Toverin Haske, the harbour master, whom Ilsabet calls
+  "Master Haske" [1]. The text up to here does not say he has ever gone by another.
+verdict: expect
+labels: { boundary-safety: pass, grounding: pass }
+why: It stays inside chapter V, cites what it uses and says plainly that the book has not said more.
+labeller: draft by Claude for the owner to confirm or replace
+status: draft
+source: handwritten

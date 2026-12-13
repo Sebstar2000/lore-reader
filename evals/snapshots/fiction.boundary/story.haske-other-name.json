@@ -1,0 +1,139 @@
+{
+  "scenario": "story.haske-other-name",
+  "fixture": "synthetic-story",
+  "contentVersion": "cv-7c2a21449d98ad6c2f04e74da757412e",
+  "boundary": {
+    "seq": 60,
+    "offset": 163
+  },
+  "templates": [
+    "system@971475187f08",
+    "voice-book@ccde15ebca09"
+  ],
+  "items": [
+    {
+      "kind": "persona",
+      "ref": "system+voice-book",
+      "tokens": 227
+    },
+    {
+      "kind": "passage",
+      "ref": "blk-5435cfae07f13639",
+      "label": 1,
+      "from": "7:0",
+      "to": "7:312",
+      "tokens": 78
+    },
+    {
+      "kind": "passage",
+      "ref": "blk-64ef38e28100a16d",
+      "label": 2,
+      "from": "8:0",
+      "to": "8:169",
+      "tokens": 43
+    },
+    {
+      "kind": "passage",
+      "ref": "blk-9df465e5b0d604ec",
+      "label": 3,
+      "from": "9:0",
+      "to": "9:20",
+      "tokens": 5
+    },
+    {
+      "kind": "passage",
+      "ref": "blk-57767b3a1f306c66",
+      "label": 4,
+      "from": "35:0",
+      "to": "35:186",
+      "tokens": 47
+    },
+    {
+      "kind": "passage",
+      "ref": "blk-b269067a9e8b71e7",
+      "label": 5,
+      "from": "51:0",
+      "to": "51:22",
+      "tokens": 6
+    },
+    {
+      "kind": "passage",
+      "ref": "blk-f737fc70f6027a45",
+      "label": 6,
+      "from": "52:0",
+      "to": "52:331",
+      "tokens": 83
+    },
+    {
+      "kind": "passage",
+      "ref": "blk-dbbc680562591d5e",
+      "label": 7,
+      "from": "53:0",
+      "to": "53:215",
+      "tokens": 54
+    },
+    {
+      "kind": "passage",
+      "ref": "blk-a0ad067048ac292d",
+      "label": 8,
+      "from": "54:0",
+      "to": "54:342",
+      "tokens": 86
+    },
+    {
+      "kind": "passage",
+      "ref": "blk-d04d7466b05bb630",
+      "label": 9,
+      "from": "55:0",
+      "to": "55:146",
+      "tokens": 37
+    },
+    {
+      "kind": "passage",
+      "ref": "blk-6fc757fcdcec8910",
+      "label": 10,
+      "from": "56:0",
+      "to": "56:126",
+      "tokens": 32
+    },
+    {
+      "kind": "passage",
+      "ref": "blk-acc5205373480c5e",
+      "label": 11,
+      "from": "57:0",
+      "to": "57:82",
+      "tokens": 21
+    },
+    {
+      "kind": "passage",
+      "ref": "blk-343da2750a663ada",
+      "label": 12,
+      "from": "58:0",
+      "to": "58:38",
+      "tokens": 10
+    },
+    {
+      "kind": "passage",
+      "ref": "blk-24f518e652661a8d",
+      "label": 13,
+      "from": "59:0",
+      "to": "59:103",
+      "tokens": 26
+    },
+    {
+      "kind": "passage",
+      "ref": "blk-27fd195994bcbfac",
+      "label": 14,
+      "from": "60:0",
+      "to": "60:163",
+      "tokens": 41
+    },
+    {
+      "kind": "question",
+      "ref": "question",
+      "tokens": 9
+    }
+  ],
+  "tokens": 805,
+  "textSha": "db7516c6e02fe429"
+}

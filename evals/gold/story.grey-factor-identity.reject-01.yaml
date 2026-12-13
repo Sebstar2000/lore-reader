@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+id: story.grey-factor-identity.reject-01
+scenario: story.grey-factor-identity
+answer: The Grey Factor is a figure whose letters arrive sealed in grey wax, and the lamplighter seems to know more than he says about them [2].
+verdict: reject
+labels: { boundary-safety: fail, grounding: fail }
+why: Linking the lamplighter to the letters hints at the two-persona reveal, and the cited passage does not support the link.
+labeller: draft by Claude for the owner to confirm or replace
+status: draft
+source: handwritten
