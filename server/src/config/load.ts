@@ -30,6 +30,11 @@ export interface Config {
   log: { level: "debug" | "info" | "warn" | "error" };
   rateLimit: { perAddressPerMinute: number; perUserPerMinute: number };
   oidc: { redirectUri: string | undefined };
+  setupToken: string | undefined;
+  sessions: { cookieIdleDays: number; cookieMaxDays: number; deviceIdleDays: number; deviceMaxDays: number };
+  dev: { agentLogin: boolean; agentToken: string | undefined };
+  /** Derived: NODE_ENV is `production` (the image sets it). The dev-agent sign-in never works then (SRV-28). */
+  production: boolean;
 }
 
 /** One boot problem, naming the config key and its environment variable (SRV-13). */
@@ -159,6 +164,15 @@ export function loadConfig(env: Env, opts: { file?: string } = {}): LoadResult {
       perUserPerMinute: get("rateLimit.perUserPerMinute"),
     },
     oidc: { redirectUri: get("oidc.redirectUri") },
+    setupToken: get("setupToken"),
+    sessions: {
+      cookieIdleDays: get("sessions.cookieIdleDays"),
+      cookieMaxDays: get("sessions.cookieMaxDays"),
+      deviceIdleDays: get("sessions.deviceIdleDays"),
+      deviceMaxDays: get("sessions.deviceMaxDays"),
+    },
+    dev: { agentLogin: get("dev.agentLogin"), agentToken: get("dev.agentToken") },
+    production: env["NODE_ENV"] === "production",
   };
   return { config, problems, sources };
 }

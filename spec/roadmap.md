@@ -76,7 +76,7 @@ Split from M00 on 2026-12-13 (owner decision): gates that test a server, storage
 ### M02: Accounts, sessions and shelves
 - **Read**: [server-and-admin](areas/server-and-admin.md), [data-model §3, §10](foundation/data-model.md), [D08](decisions/D08-sign-in.md), [D20](decisions/D20-shelves-and-supervised-readers.md).
 - **Scope**: first-run setup; invites; sign-in by username or email and password (Argon2id or scrypt, SRV-O3); sessions; role guard and route test; the shelf model and the one access function (personal shelf, library shelf; schema for shared shelves, supervised users and guardians); the CSRF and security rules.
-- **Delivers**: SRV-15 to SRV-18, SRV-20 to SRV-24, SRV-26 to SRV-28, SRV-33 to SRV-37, SRV-39, SRV-56, SRV-57, SRV-70 to SRV-75, LIB-36 to LIB-40.
+- **Delivers**: SRV-15 to SRV-18, SRV-20 to SRV-24, SRV-26 to SRV-28, SRV-33 to SRV-37, SRV-39, SRV-56, SRV-57, SRV-70 to SRV-75, LIB-36 to LIB-38 (LIB-39 and LIB-40 moved to M05 on 2026-12-13: they need stored books and source files).
 - **Done when**: an admin invites a member who signs in with either identifier; a private book's routes return 404 to others; an unguarded admin route fails the test.
 
 ### M03: Web shell
@@ -96,7 +96,7 @@ Split from M00 on 2026-12-13 (owner decision): gates that test a server, storage
 ### M05: Metadata, profile detection and the library
 - **Read**: [library-and-import](areas/library-and-import.md), [web-app](areas/web-app.md) (library and import).
 - **Scope**: metadata, standard identifiers and light `workId`; contributors; covers; rights labels; profile detection; upload open to all users; library list and search; admin library storage view.
-- **Delivers**: LIB-18 to LIB-22, LIB-28, LIB-28a, LIB-29 to LIB-35, LIB-61, LIB-62, WEB-12 to WEB-17, SRV-40 to SRV-42.
+- **Delivers**: LIB-18 to LIB-22, LIB-28, LIB-28a, LIB-29 to LIB-35, LIB-39, LIB-40, LIB-61, LIB-62, WEB-12 to WEB-17, SRV-40 to SRV-42.
 - **Done when**: a member uploads a book from the web, sees the preflight, and it appears on the library shelf with its identifiers.
 
 ### M06: Reading engine spike and engine API

@@ -9,9 +9,17 @@ export const accessLevels = ["public", "user", "admin", "worker"] as const;
 export type Access = (typeof accessLevels)[number];
 export type Method = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 
-/** Who is calling, read from the database on every request (SRV-24, SRV-I2). Sign-in arrives in M02. */
+/** Who is calling, read from the database on every request (SRV-24, SRV-I2). */
 export type Principal =
-  { kind: "user"; userId: string; role: "admin" | "member" | "supervised" } | { kind: "worker"; workerId: string };
+  | {
+      kind: "user";
+      userId: string;
+      role: "admin" | "member" | "supervised";
+      /** The session the request came with, and how it was presented. */
+      sessionId?: string;
+      via?: "cookie" | "device";
+    }
+  | { kind: "worker"; workerId: string };
 
 export interface RequestContext {
   req: IncomingMessage;
@@ -46,6 +54,8 @@ export interface RouteDef {
   handler: (ctx: RequestContext) => Promise<Reply> | Reply;
   /** Overrides `server.maxBodyBytes` for this route. */
   maxBodyBytes?: number;
+  /** Served before first-run setup is complete (SRV-15). Only health and setup routes set this. */
+  beforeSetup?: true;
 }
 
 interface Compiled {

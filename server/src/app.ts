@@ -16,6 +16,13 @@ import { type Principal, type RouteDef, Router } from "./http/router.ts";
 import { createHttpServer } from "./http/server.ts";
 import { type Instance, openInstance } from "./instance.ts";
 import type { Logger, ProblemSink } from "./log/logger.ts";
+import { Accounts } from "./accounts/service.ts";
+import { canAccess } from "./access/books.ts";
+import { Sessions } from "./auth/sessions.ts";
+import { derive } from "./config/validate.ts";
+import { accountRoutes } from "./routes/accounts.ts";
+import { bookRoutes } from "./routes/books.ts";
+import { devLoginConfigProblem, devRoutes } from "./routes/dev.ts";
 import { systemRoutes } from "./routes/system.ts";
 import { serverVersion } from "./version.ts";
 
@@ -28,12 +35,14 @@ export interface AppOptions {
   migrations?: readonly Migration[];
   /** Extra routes (tests). */
   extraRoutes?: (deps: { instance: Instance }) => RouteDef[];
-  /** Who is calling. Until sign-in exists (M02), nobody is, so every non-public route answers 401. */
+  /** Who is calling (tests only): replaces session authentication. */
   authenticate?: (req: import("node:http").IncomingMessage) => Principal | null | Promise<Principal | null>;
   /** Start the backup scheduler (default true). */
   scheduler?: boolean;
   /** Read /proc/self/mountinfo from here instead (tests). */
   mountinfo?: string;
+  /** Runs after the instance opens and before the server listens (tests: seed users). */
+  beforeServe?: (instance: Instance, accounts: Accounts) => void | Promise<void>;
 }
 
 export interface App {
@@ -41,6 +50,7 @@ export interface App {
   server: Server;
   router: Router;
   health: HealthRegistry;
+  accounts: Accounts;
   /** The bound port (useful with port 0). */
   port(): number;
   /** Graceful shutdown (SRV-5). Resolves when done; never rejects. */
@@ -77,10 +87,24 @@ export async function startApp(opts: AppOptions): Promise<App> {
     return { status: "ok" };
   });
 
+  const sessions = new Sessions(instance.db, clock, ids, config);
+  const accounts = new Accounts({ db: instance.db, sessions, clock, ids, config, log });
+  await opts.beforeServe?.(instance, accounts);
+  accounts.prepareSetup();
+  if (config.dev.agentLogin) {
+    const problem = devLoginConfigProblem(config);
+    log.warn(`the dev-agent sign-in is enabled${problem ? `, but refuses every request: ${problem}` : ""}`, {
+      code: "dev.login-enabled",
+    });
+  }
+
   const shutdown = new AbortController();
   const idempotency = new IdempotencyStore(instance.db, clock);
   const routes = [
     ...systemRoutes({ instance, config, clock, health, idempotency, startedAt, warnings }),
+    ...accountRoutes({ accounts, config, warnings }),
+    ...bookRoutes({ db: instance.db, clock }),
+    ...devRoutes({ config, db: instance.db, sessions }),
     ...(opts.extraRoutes?.({ instance }) ?? []),
   ];
   const router = new Router(routes);
@@ -93,7 +117,10 @@ export async function startApp(opts: AppOptions): Promise<App> {
     maxBodyBytes: config.server.maxBodyBytes,
     rateLimiter: new RateLimiter(clock),
     limits: config.rateLimit,
-    authenticate: opts.authenticate ?? (() => null),
+    authenticate: opts.authenticate ?? ((req) => sessions.authenticate(req)),
+    setupComplete: () => accounts.setupComplete(),
+    canAccessBook: (userId, bookId) => canAccess(instance.db, userId, bookId),
+    publicOrigin: derive(config).publicOrigin,
     shutdown: shutdown.signal,
   });
 
@@ -105,6 +132,19 @@ export async function startApp(opts: AppOptions): Promise<App> {
     });
   });
   if (opts.scheduler !== false) instance.backups.startScheduler();
+  // Expired sessions and finished throttle windows are purged hourly (SRV-22).
+  const purge = (): void => {
+    try {
+      const n = sessions.purge();
+      accounts.throttle.purge();
+      if (n > 0) log.debug("purged sessions", { count: n });
+    } catch (e) {
+      log.warn("session purge failed", { error: (e as Error).message });
+    }
+  };
+  purge();
+  const purgeTimer = setInterval(purge, 3600 * 1000);
+  purgeTimer.unref();
 
   // Startup summary, secrets redacted (SRV-14).
   log.info("lore started", {
@@ -119,7 +159,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
       config: config.paths.configFile,
       database: config.paths.database,
     },
-    features: { aiConversation: false, signIn: false },
+    features: { aiConversation: false, signIn: true, setupComplete: accounts.setupComplete() },
     warnings,
     config: redactedSummary(config),
   });
@@ -130,6 +170,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
       log.info("shutting down", { reason, graceSeconds: config.server.shutdownGraceSeconds });
       shutdown.abort(); // ends SSE streams with a final event, refuses new requests
       instance.backups.stopScheduler();
+      clearInterval(purgeTimer);
       const closed = new Promise<void>((resolve) => server.close(() => resolve()));
       server.closeIdleConnections();
       const grace = new Promise<void>((resolve) =>
@@ -149,5 +190,5 @@ export async function startApp(opts: AppOptions): Promise<App> {
       log.info("stopped", { reason });
     })());
 
-  return { instance, server, router, health, port: () => (server.address() as AddressInfo).port, stop };
+  return { instance, server, router, health, accounts, port: () => (server.address() as AddressInfo).port, stop };
 }

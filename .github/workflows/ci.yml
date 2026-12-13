@@ -45,8 +45,7 @@ jobs:
       - name: Docs links
         run: pnpm check:links
       # The OpenAPI contract test (SRV-59) runs in `pnpm test` (server/src/http/openapi.contract.test.ts).
-      # Gate that becomes blocking with the milestone that adds what it tests (spec SRV-81):
-      #   M02: route guard test (SRV-35)
+      # The route guard test (SRV-35) runs in `pnpm test` (server/src/http/route-guard.test.ts), blocking from M02.
 
   smoke:
     name: Container smoke test
@@ -58,7 +57,8 @@ jobs:
         with:
           node-version-file: .nvmrc
       # Builds the image, starts it on an empty volume with a read-only root filesystem, checks /healthz,
-      # the image health check, backup, restore and a graceful stop. First-run setup joins it at M02.
+      # first-run setup and sign-in, the image health check, backup, restore, the reset-link command and a
+      # graceful stop.
       - run: node tools/smoke/container.ts
 
   image-arm64:

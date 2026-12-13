@@ -2,7 +2,7 @@
 
 Lore Reader runs as one container with one data volume at `/data` and one HTTP port (3000). It needs no other database, queue or service. This guide covers starting it, putting it behind a reverse proxy, upgrades, backups and restore. Every config option is in the [configuration reference](configuration.md).
 
-Lore is still being built. This version serves the API skeleton, health and backups; sign-in, the library and the reader arrive in later versions.
+Lore is still being built. This version serves the API: first-run setup, accounts and sign-in, health and backups. The web pages, the library and the reader arrive in later versions.
 
 ## Start it
 
@@ -32,6 +32,33 @@ The container runs as a non-root user and can run with a read-only root filesyst
 At start, Lore checks its config and exits with one line per problem, naming the option and its environment variable. Run `docker run --rm -v lore-data:/data -e LORE_PUBLIC_URL=… <image> check-config` to check a config without starting the server.
 
 Keep `/data` on a local disk. SQLite does not work reliably on network filesystems (NFS, SMB), and Lore warns at start if it finds one. Only one Lore process may use a data directory; a second one refuses to start.
+
+## First-run setup
+
+On first start, Lore has no admin and answers only health and setup requests. It prints a setup URL with a one-time token in its log:
+
+```
+docker logs lore 2>&1 | grep "first-run setup"
+```
+
+Open that URL to create the first admin account (a username, an optional email address and a password of at least 12 characters). The token changes at every start until setup is done, and setup can happen only once. If you prefer to choose the token, set `LORE_SETUP_TOKEN` (at least 16 characters); Lore then does not print it. The token exists so that whoever first reaches a fresh instance on a network cannot claim it.
+
+## Accounts and sign-in
+
+There is no open registration. An admin invites each reader with a link that carries a role (`member` or `admin`) and an expiry (7 days by default), works once, and can be revoked. Accepting it asks for a username and a password. Readers sign in with their username or their email address, plus their password. Passkeys arrive in a later version.
+
+- Passwords are hashed with Argon2id. They must be at least 12 characters and not on a list of common passwords; there are no other rules.
+- Repeated wrong passwords are slowed down: 10 failures for one username or email, or 50 from one address, within 15 minutes, and sign-in is refused until the 15 minutes are up. The counters survive a restart.
+- Browser sessions last 30 days without use, and at most 90 days (see the `sessions.*` options). Readers can see their sessions and sign any of them out.
+- Disabling a reader or changing their role takes effect on their next request.
+
+**Forgotten passwords.** Lore sends no email. An admin issues a reset link for the reader from the admin API; it works once, for 24 hours, and signing in with it ends the reader's other sessions. If you are the only admin and locked out, stop the server and print a reset link from the command line:
+
+```
+docker stop lore
+docker run --rm -v lore-data:/data -e LORE_PUBLIC_URL=https://<your-domain> <image> issue-reset-link <your-username>
+docker start lore
+```
 
 ## Behind a reverse proxy
 
@@ -124,7 +151,7 @@ A backup is a directory under `/data/backups/` holding a consistent snapshot of 
 Some things to know:
 
 - **Backups hold every reader's data.** They are never downloadable through the web. Anyone with file access to the server can read them.
-- **The instance key is not in backups.** Once Lore stores secrets such as AI provider keys (from a later version), they are encrypted with the instance key at `/data/config/instance.key`. Keep a copy of it somewhere safe and separate. Restoring without it will work except that stored secrets must be entered again; that marking arrives with the secret store, and this version has no secrets to lose.
+- **The instance key is not in backups.** Secrets Lore stores, such as AI provider keys (from a later version), are encrypted with the instance key, which Lore creates at first start at `/data/config/instance.key`. Keep a copy of it somewhere safe and separate. Restoring on a machine without it works, except that stored secrets are marked to be entered again. Lore refuses to start if secrets are stored and the key file is missing, so a forgotten mount is noticed. To replace the key, stop the server and run `rotate-instance-key`, then copy the new key file somewhere safe.
 - **Backups on the same disk do not protect against losing that disk.** Point `LORE_PATHS__BACKUPS` at another disk, and copy the backup directory off the machine with your own tools.
 - Deleted data stays in backups until they expire.
 
@@ -145,12 +172,14 @@ Restore checks every hash in the backup's manifest and the database's integrity,
 
 The image's entry point is the `lore` command:
 
-| Command                | What it does                                                                 |
-| ---------------------- | ---------------------------------------------------------------------------- |
-| `serve`                | Start the server (the default).                                              |
-| `check-config`         | Validate the config and print it, with secrets redacted.                     |
-| `backup [reason]`      | Take a backup. The server must be stopped; while it runs, use the admin API. |
-| `list-backups`         | List backups, newest first.                                                  |
-| `restore <id or path>` | Restore a backup. The server must be stopped.                                |
-| `config-reference`     | Print the configuration reference.                                           |
-| `healthcheck`          | Exit 0 when the local server answers `/healthz`.                             |
+| Command                       | What it does                                                                         |
+| ----------------------------- | ------------------------------------------------------------------------------------ |
+| `serve`                       | Start the server (the default).                                                      |
+| `check-config`                | Validate the config and print it, with secrets redacted.                             |
+| `backup [reason]`             | Take a backup. The server must be stopped; while it runs, use the admin API.         |
+| `list-backups`                | List backups, newest first.                                                          |
+| `restore <id or path>`        | Restore a backup. The server must be stopped.                                        |
+| `issue-reset-link <username>` | Print a single-use password reset link for an admin. The server must be stopped.     |
+| `rotate-instance-key`         | Re-encrypt every stored secret under a new instance key. The server must be stopped. |
+| `config-reference`            | Print the configuration reference.                                                   |
+| `healthcheck`                 | Exit 0 when the local server answers `/healthz`.                                     |

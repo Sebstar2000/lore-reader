@@ -45,6 +45,8 @@ export interface RestoreResult {
   movedAside: string | undefined;
   schemaVersion: number;
   secretsNeedReentry: boolean;
+  /** No instance key was present, so a new one was generated: the admin keeps a copy of it. */
+  instanceKeyCreated: boolean;
 }
 
 export function resolveBackupDir(config: Config, ref: string): string {
@@ -186,13 +188,11 @@ export async function restore(opts: RestoreOptions): Promise<RestoreResult> {
   }
 
   // Open normally: migrates if the backup is older, taking a pre-migration backup first.
-  const instance = await openInstance({ config, clock, ids, log, migrations: migrationList });
-  let secretsNeedReentry: boolean;
-  try {
-    secretsNeedReentry = markSecretsIfKeyDiffers(instance.db);
-  } finally {
-    instance.close();
-  }
+  // Secrets encrypted under another instance key (or with the key absent) are marked for re-entry (SRV-51).
+  const instance = await openInstance({ config, clock, ids, log, migrations: migrationList, restoring: true });
+  const secretsNeedReentry = instance.secretsMarkedForReentry > 0;
+  const instanceKeyCreated = instance.instanceKeyCreated;
+  instance.close();
   log.info("restore complete", {
     backupId: manifest.id,
     ...(safetyBackupId ? { safetyBackupId } : {}),
@@ -205,16 +205,6 @@ export async function restore(opts: RestoreOptions): Promise<RestoreResult> {
     movedAside: corrupt ? aside : undefined,
     schemaVersion: instance.schemaVersion,
     secretsNeedReentry,
+    instanceKeyCreated,
   };
-}
-
-/**
- * Stored secrets are encrypted under the instance key, which backups never contain (SRV-O2 a). The secret
- * store (M02) records the key id with each secret; when the key file is absent or has another id, every
- * secret is marked for re-entry and everything else keeps working. Until the store exists, there is
- * nothing to mark.
- */
-function markSecretsIfKeyDiffers(db: DatabaseSync): boolean {
-  if (!tableExists(db, "secrets")) return false;
-  throw new Error("restore: the secret store exists but secret re-entry marking is not implemented");
 }

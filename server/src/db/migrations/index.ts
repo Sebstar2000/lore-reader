@@ -2,5 +2,6 @@
 // Every migration, in order. Append only: never edit or reorder a released migration.
 import type { Migration } from "../migrations.ts";
 import { m0001 } from "./0001-instance.ts";
+import { m0002 } from "./0002-accounts.ts";
 
-export const migrations: readonly Migration[] = [m0001];
+export const migrations: readonly Migration[] = [m0001, m0002];

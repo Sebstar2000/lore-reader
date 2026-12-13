@@ -72,6 +72,10 @@ export function validateConfig(config: Config): ConfigProblem[] {
     }
   }
 
+  if (config.setupToken !== undefined && config.setupToken.length < 16) {
+    problems.push(problem("setupToken", "must be at least 16 characters"));
+  }
+
   const dirs: [string, string][] = [
     ["paths.data", config.paths.data],
     ["paths.data", config.paths.configDir],

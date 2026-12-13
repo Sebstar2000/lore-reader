@@ -44,6 +44,7 @@ export function systemRoutes(d: SystemDeps): RouteDef[] {
       path: "/healthz",
       access: "public",
       operationId: "health",
+      beforeSetup: true,
       handler: () => {
         // 200 only while serving and the database answers; no other detail (SRV-4).
         try {
@@ -68,8 +69,8 @@ export function systemRoutes(d: SystemDeps): RouteDef[] {
           serverVersion,
           apiVersions: { min: apiVersions.min, max: apiVersions.max },
           minimumClientVersion,
-          // Sign-in methods arrive with accounts (M02); conversation with the provider layer (M10, M14).
-          signInMethods: [],
+          // Passkeys join at M28; conversation arrives with the provider layer (M10, M14).
+          signInMethods: ["password"],
           aiConversationConfigured: false,
           webSignInUrl: `${derive(d.config).publicOrigin}/sign-in`,
         },

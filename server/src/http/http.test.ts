@@ -4,8 +4,9 @@
 import { statSync } from "node:fs";
 import { afterEach, describe, expect, it } from "vitest";
 import type { App } from "../app.ts";
+import { migrations } from "../db/migrations/index.ts";
 import { seededIds, uuid7 } from "../determinism.ts";
-import { startTestApp, testEnv, type TestEnv } from "../testing/harness.ts";
+import { startTestApp, testEnv, testOrigin as origin, type TestEnv } from "../testing/harness.ts";
 import { clientAddress, trustedProxyList } from "./client-ip.ts";
 import { IdempotencyStore } from "./idempotency.ts";
 import { encodeCursor, pageOf, parsePageRequest } from "./pagination.ts";
@@ -67,7 +68,7 @@ describe("HTTP server", { tags: ["integration"] }, () => {
       serverVersion: "0.0.0",
       apiVersions: { min: 1, max: 1 },
       minimumClientVersion: "0.0.0",
-      signInMethods: [],
+      signInMethods: ["password"],
       aiConversationConfigured: false,
       webSignInUrl: "http://localhost:3000/sign-in",
     });
@@ -127,14 +128,14 @@ describe("HTTP server", { tags: ["integration"] }, () => {
     const { url } = await boot({ env: { LORE_SERVER__MAX_BODY_BYTES: "1024" } });
     const big = await fetch(url("/api/v1/admin/backups"), {
       method: "POST",
-      headers: { "x-test-as": "admin", "content-type": "application/json" },
+      headers: { "x-test-as": "admin", origin, "content-type": "application/json" },
       body: JSON.stringify({ reason: "x".repeat(2000) }),
     });
     expect(big.status).toBe(413);
     expectProblem(await big.json(), 413, "validation.body-too-large");
     const text = await fetch(url("/api/v1/admin/backups"), {
       method: "POST",
-      headers: { "x-test-as": "admin", "content-type": "text/plain" },
+      headers: { "x-test-as": "admin", origin, "content-type": "text/plain" },
       body: "hello",
     });
     expectProblem(await text.json(), 415, "validation.unsupported-media-type");
@@ -156,7 +157,7 @@ describe("HTTP server", { tags: ["integration"] }, () => {
     const post = (body: unknown, key: string): Promise<Response> =>
       fetch(url("/api/v1/admin/backups"), {
         method: "POST",
-        headers: { "x-test-as": "admin", "content-type": "application/json", "idempotency-key": key },
+        headers: { "x-test-as": "admin", origin, "content-type": "application/json", "idempotency-key": key },
         body: JSON.stringify(body),
       });
     const first = await post({ reason: "before upgrade" }, "k1");
@@ -200,7 +201,7 @@ describe("HTTP server", { tags: ["integration"] }, () => {
     const post = (): Promise<Response> =>
       fetch(`http://127.0.0.1:${app.port()}/api/v1/test/slow`, {
         method: "POST",
-        headers: { "x-test-as": "admin", "idempotency-key": "same" },
+        headers: { "x-test-as": "admin", origin, "idempotency-key": "same" },
       });
     const first = post();
     await new Promise((r) => setTimeout(r, 50));
@@ -247,7 +248,7 @@ describe("HTTP server", { tags: ["integration"] }, () => {
     const post = (): Promise<Response> =>
       fetch(`http://127.0.0.1:${app.port()}/api/v1/test/flaky`, {
         method: "POST",
-        headers: { "x-test-as": "admin", "idempotency-key": "k" },
+        headers: { "x-test-as": "admin", origin, "idempotency-key": "k" },
       });
     expect((await post()).status).toBe(500);
     fail = false;
@@ -309,13 +310,13 @@ describe("HTTP server", { tags: ["integration"] }, () => {
 
     const pin = await fetch(url(`/api/v1/admin/backups/${ids[0]}/pin`), {
       method: "PUT",
-      headers: { "x-test-as": "admin", "content-type": "application/json" },
+      headers: { "x-test-as": "admin", origin, "content-type": "application/json" },
       body: JSON.stringify({ pinned: true }),
     });
     expect(((await pin.json()) as { pinned: boolean }).pinned).toBe(true);
     const missing = await fetch(url(`/api/v1/admin/backups/nope/pin`), {
       method: "PUT",
-      headers: { "x-test-as": "admin", "content-type": "application/json" },
+      headers: { "x-test-as": "admin", origin, "content-type": "application/json" },
       body: JSON.stringify({ pinned: true }),
     });
     expectProblem(await missing.json(), 404, "backup.not-found");
@@ -325,7 +326,11 @@ describe("HTTP server", { tags: ["integration"] }, () => {
     const { url } = await boot();
     const res = await fetch(url("/api/v1/admin/diagnostics"), { headers: { "x-test-as": "admin" } });
     const d = (await res.json()) as Record<string, unknown>;
-    expect(d).toMatchObject({ version: "0.0.0", schemaVersion: 1, checks: { database: { status: "ok" } } });
+    expect(d).toMatchObject({
+      version: "0.0.0",
+      schemaVersion: migrations.length,
+      checks: { database: { status: "ok" } },
+    });
     const bundle = await fetch(url("/api/v1/admin/diagnostics/bundle"), { headers: { "x-test-as": "admin" } });
     expect(bundle.headers.get("content-disposition")).toMatch(/^attachment; filename="lore-diagnostics-/);
   });
