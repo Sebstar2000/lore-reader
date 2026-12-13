@@ -279,7 +279,7 @@ Fixtures (worldwide public domain, C2):
 | Id | Work | Role |
 |---|---|---|
 | `meditations-long` | Marcus Aurelius, *Meditations*, George Long (1862) | primary |
-| `epictetus-long` | Epictetus, *Discourses*, with the *Encheiridion* and Fragments, George Long (1877) | collection member |
+| `epictetus-long-discourses`, `epictetus-long-short-works` | Epictetus, *Discourses*, and the *Encheiridion* with Fragments, George Long (1877), as two books (PO-1) | collection members |
 | `stoic` | collection of the two | compare and signposting |
 | `bacon-essays` | Francis Bacon, *Essays* | units |
 | `plato-jowett-1892` | one dialogue from Jowett's third edition | alternate (dialogue attribution) |

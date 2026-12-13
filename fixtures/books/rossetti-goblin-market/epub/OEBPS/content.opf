@@ -1,0 +1,33 @@
+<?xml version='1.0' encoding='UTF-8'?>
+
+<package xmlns:opf="http://www.idpf.org/2007/opf" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="uid" xml:lang="en">
+  <metadata>
+		<dc:identifier id="uid">urn:lore-fixture:rossetti-goblin-market</dc:identifier>
+		<dc:title>Goblin Market, The Prince's Progress, and Other Poems</dc:title>
+		<dc:creator id="c1">Christina Rossetti</dc:creator>
+		<meta property="role" refines="#c1" scheme="marc:relators">aut</meta>
+		<dc:language>en</dc:language>
+		<dc:rights>Public domain worldwide. Markup changes by the Lore Reader project are dedicated to the public domain under CC0 1.0.</dc:rights>
+		<meta property="dcterms:modified">2026-12-13T00:00:00Z</meta>
+	</metadata>
+  <manifest>
+    <!--Image: 1600 x 2400 size=84928 -->
+    <item href="pgepub.css" id="item2" media-type="text/css"/>
+    <item href="0.css" id="item3" media-type="text/css"/>
+    <item href="1.css" id="item4" media-type="text/css"/>
+    <!--Chunk: size=229741 Split on h2-->
+    <item href="8071614008492120406_16950-0.txt.xhtml" id="pg-header" media-type="application/xhtml+xml"/>
+    <!--Chunk: size=215582 Split on h2-->
+    <item href="8071614008492120406_16950-1.txt.xhtml" id="id00561" media-type="application/xhtml+xml"/>
+    <!--Chunk: size=63023 Split on footer-->
+    <item href="8071614008492120406_16950-2.txt.xhtml" id="id01089" media-type="application/xhtml+xml"/>
+    <!--Chunk: size=19684-->
+    <item href="toc.xhtml" id="ncx" media-type="application/xhtml+xml" properties="nav"/>
+    <item href="toc.ncx" id="ncx2" media-type="application/x-dtbncx+xml"/>
+  </manifest>
+  <spine toc="ncx2">
+    <itemref idref="pg-header"/>
+    <itemref idref="id00561"/>
+    <itemref idref="id01089"/>
+  </spine>
+</package>

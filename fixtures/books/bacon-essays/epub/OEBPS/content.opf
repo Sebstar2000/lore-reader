@@ -1,0 +1,33 @@
+<?xml version='1.0' encoding='UTF-8'?>
+
+<package xmlns:opf="http://www.idpf.org/2007/opf" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="uid" xml:lang="en">
+  <metadata>
+		<dc:identifier id="uid">urn:lore-fixture:bacon-essays</dc:identifier>
+		<dc:title>The Essays or Counsels, Civil and Moral</dc:title>
+		<dc:creator id="c1">Francis Bacon</dc:creator>
+		<meta property="role" refines="#c1" scheme="marc:relators">aut</meta>
+		<dc:language>en</dc:language>
+		<dc:rights>Public domain worldwide. Markup changes by the Lore Reader project are dedicated to the public domain under CC0 1.0.</dc:rights>
+		<meta property="dcterms:modified">2026-12-13T00:00:00Z</meta>
+	</metadata>
+  <manifest>
+    <!--Image: 1600 x 2400 size=67561 -->
+    <item href="pgepub.css" id="item2" media-type="text/css"/>
+    <item href="0.css" id="item3" media-type="text/css"/>
+    <item href="1.css" id="item4" media-type="text/css"/>
+    <!--Chunk: size=157936 Split on div-->
+    <item href="5118686269991886048_575-h-0.htm.xhtml" id="pg-header" media-type="application/xhtml+xml"/>
+    <!--Chunk: size=155777 Split on div-->
+    <item href="5118686269991886048_575-h-1.htm.xhtml" id="item5" media-type="application/xhtml+xml"/>
+    <!--Chunk: size=66398 Split on footer-->
+    <item href="5118686269991886048_575-h-2.htm.xhtml" id="item6" media-type="application/xhtml+xml"/>
+    <!--Chunk: size=19631-->
+    <item href="toc.xhtml" id="ncx" media-type="application/xhtml+xml" properties="nav"/>
+    <item href="toc.ncx" id="ncx2" media-type="application/x-dtbncx+xml"/>
+  </manifest>
+  <spine toc="ncx2">
+    <itemref idref="pg-header"/>
+    <itemref idref="item5"/>
+    <itemref idref="item6"/>
+  </spine>
+</package>

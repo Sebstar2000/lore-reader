@@ -9,4 +9,4 @@ Each source file is either fully stripped of its source's boilerplate and tradem
 
 Our markup and manifests are released under CC0-1.0 ([LICENSE](LICENSE)). The book texts themselves are in the public domain.
 
-The R1 fixture set (QA-10) is added in milestone M00b.
+The R1 fixture set (QA-10) is listed in [manifest.json](manifest.json). Books are stored as exploded EPUBs (`books/<id>/epub/`) so every change is reviewable and the hygiene scan can read them; tests zip them when they need a file. To refresh one, run `node tools/fixtures/fetch.ts <id>` (network; never in CI), review the diff, and update its pinned `sourceRevision` if the source changed.

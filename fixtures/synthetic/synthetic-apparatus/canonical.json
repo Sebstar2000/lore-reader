@@ -1,0 +1,814 @@
+{
+  "sections": [
+    {
+      "id": "sec-89ed77170fca0fee",
+      "ordinal": 0,
+      "role": "front",
+      "counts": false,
+      "title": "Preface",
+      "level": 1
+    },
+    {
+      "id": "sec-807b9d618bf61c30",
+      "ordinal": 1,
+      "role": "body",
+      "counts": true,
+      "title": "Chapter 1",
+      "level": 1
+    },
+    {
+      "id": "sec-276749d829813360",
+      "ordinal": 2,
+      "role": "body",
+      "counts": true,
+      "title": "Chapter 2",
+      "level": 1
+    },
+    {
+      "id": "sec-fcec8720eb87b028",
+      "ordinal": 3,
+      "role": "body",
+      "counts": true,
+      "title": "Chapter 3",
+      "level": 1
+    },
+    {
+      "id": "sec-413e7b1522afb803",
+      "ordinal": 4,
+      "role": "body",
+      "counts": true,
+      "title": "Chapter 4",
+      "level": 1
+    },
+    {
+      "id": "sec-0c8ac24357edfaa6",
+      "ordinal": 5,
+      "role": "body",
+      "counts": true,
+      "title": "Chapter 5",
+      "level": 1
+    },
+    {
+      "id": "sec-0442e2afad7afd4d",
+      "ordinal": 6,
+      "role": "body",
+      "counts": true,
+      "title": "Chapter 6",
+      "level": 1
+    },
+    {
+      "id": "sec-97b499f50d2b5994",
+      "ordinal": 7,
+      "role": "body",
+      "counts": true,
+      "title": "Chapter 7",
+      "level": 1
+    },
+    {
+      "id": "sec-1e909bda8f2339eb",
+      "ordinal": 8,
+      "role": "body",
+      "counts": true,
+      "title": "Chapter 8",
+      "level": 1
+    },
+    {
+      "id": "sec-579fad39ea1069c6",
+      "ordinal": 9,
+      "role": "back",
+      "counts": false,
+      "title": "Afterword",
+      "level": 1
+    },
+    {
+      "id": "sec-3320c081d8bdc49b",
+      "ordinal": 10,
+      "role": "notes",
+      "counts": false,
+      "title": "Notes",
+      "level": 1
+    }
+  ],
+  "blocks": [
+    {
+      "id": "blk-79dd94cd82b193c2",
+      "sectionId": "sec-89ed77170fca0fee",
+      "seq": 0,
+      "type": "heading",
+      "text": "Preface",
+      "marks": [],
+      "attrs": {}
+    },
+    {
+      "id": "blk-36a7d4ecd6c84d97",
+      "sectionId": "sec-89ed77170fca0fee",
+      "seq": 1,
+      "type": "paragraph",
+      "text": "Rain gathered on the slates and ran into the gutters.",
+      "marks": [],
+      "attrs": {}
+    },
+    {
+      "id": "blk-a5c5a09ffd72b816",
+      "sectionId": "sec-807b9d618bf61c30",
+      "seq": 2,
+      "type": "heading",
+      "text": "Chapter 1",
+      "marks": [],
+      "attrs": {}
+    },
+    {
+      "id": "blk-4c5cddc42e15937e",
+      "sectionId": "sec-807b9d618bf61c30",
+      "seq": 3,
+      "type": "paragraph",
+      "text": "A dog barked twice and then lost interest. The stairs creaked under a careful step.",
+      "marks": [],
+      "attrs": {},
+      "unitId": "unit-85887b428a94d808"
+    },
+    {
+      "id": "blk-6a324b26d13e497c",
+      "sectionId": "sec-807b9d618bf61c30",
+      "seq": 4,
+      "type": "paragraph",
+      "text": "The morning was grey and quiet along the canal. People spoke of Keldruthra, though nobody had met Keldruthra yet. People spoke of Falvortesk, though nobody had met Falvortesk yet. People spoke of Sevfalthra, though nobody had met Sevfalthra yet. The stairs creaked under a careful step.",
+      "marks": [],
+      "attrs": {},
+      "unitId": "unit-85887b428a94d808"
+    },
+    {
+      "id": "blk-b354d477c2350252",
+      "sectionId": "sec-807b9d618bf61c30",
+      "seq": 5,
+      "type": "paragraph",
+      "text": "Somewhere a door closed, and the house settled again. Nobody in the yard said much about the weather.",
+      "marks": [],
+      "attrs": {},
+      "unitId": "unit-85887b428a94d808"
+    },
+    {
+      "id": "blk-29da15fd03208dca",
+      "sectionId": "sec-807b9d618bf61c30",
+      "seq": 6,
+      "type": "paragraph",
+      "text": "A letter waited on the mantel, still unopened. A dog barked twice and then lost interest.",
+      "marks": [],
+      "attrs": {},
+      "unitId": "unit-85b505f3447b2f7e"
+    },
+    {
+      "id": "blk-1cc751b36d3c2aaa",
+      "sectionId": "sec-807b9d618bf61c30",
+      "seq": 7,
+      "type": "paragraph",
+      "text": "The ledger lay open on the table, its columns half filled. A dog barked twice and then lost interest.",
+      "marks": [],
+      "attrs": {},
+      "unitId": "unit-85b505f3447b2f7e"
+    },
+    {
+      "id": "blk-539f67322a43649a",
+      "sectionId": "sec-807b9d618bf61c30",
+      "seq": 8,
+      "type": "paragraph",
+      "text": "A letter waited on the mantel, still unopened. The kettle began to sing in the back kitchen.",
+      "marks": [],
+      "attrs": {},
+      "unitId": "unit-85b505f3447b2f7e"
+    },
+    {
+      "id": "blk-f60a9afa7ae36186",
+      "sectionId": "sec-276749d829813360",
+      "seq": 9,
+      "type": "heading",
+      "text": "Chapter 2",
+      "marks": [],
+      "attrs": {}
+    },
+    {
+      "id": "blk-84d0c15f6e25e23e",
+      "sectionId": "sec-276749d829813360",
+      "seq": 10,
+      "type": "paragraph",
+      "text": "A cart rolled past the bakery and turned the corner. The clock in the hall struck the half hour.",
+      "marks": [],
+      "attrs": {},
+      "unitId": "unit-2f0e93980a3b8012"
+    },
+    {
+      "id": "blk-27ba86e78bf2ed85",
+      "sectionId": "sec-276749d829813360",
+      "seq": 11,
+      "type": "paragraph",
+      "text": "The stairs creaked under a careful step. Kelixix came in out of the rain and sat by the window. A cart rolled past the bakery and turned the corner.",
+      "marks": [],
+      "attrs": {},
+      "unitId": "unit-2f0e93980a3b8012"
+    },
+    {
+      "id": "blk-19c01b1bb53fc535",
+      "sectionId": "sec-276749d829813360",
+      "seq": 12,
+      "type": "paragraph",
+      "text": "A dog barked twice and then lost interest. The lamps along the quay were lit one by one.",
+      "marks": [],
+      "attrs": {},
+      "unitId": "unit-2f0e93980a3b8012"
+    },
+    {
+      "id": "blk-20cb3a985c2d05fb",
+      "sectionId": "sec-276749d829813360",
+      "seq": 13,
+      "type": "paragraph",
+      "text": "Nobody in the yard said much about the weather. Rakpengor came in out of the rain and sat by the window. A cart rolled past the bakery and turned the corner.",
+      "marks": [],
+      "attrs": {},
+      "unitId": "unit-997776440a74e82d"
+    },
+    {
+      "id": "blk-bb02da338202b7a7",
+      "sectionId": "sec-276749d829813360",
+      "seq": 14,
+      "type": "paragraph",
+      "text": "A cart rolled past the bakery and turned the corner. Someone spoke of the Penrakquin for the first time. Someone spoke of the Brantesktesk for the first time. The stairs creaked under a careful step.",
+      "marks": [],
+      "attrs": {},
+      "unitId": "unit-997776440a74e82d"
+    },
+    {
+      "id": "blk-ba54456ae9f99812",
+      "sectionId": "sec-276749d829813360",
+      "seq": 15,
+      "type": "paragraph",
+      "text": "Two gulls argued over something on the wall. Rain gathered on the slates and ran into the gutters.",
+      "marks": [],
+      "attrs": {},
+      "unitId": "unit-997776440a74e82d"
+    },
+    {
+      "id": "blk-2d1c6c1232f6c0d7",
+      "sectionId": "sec-fcec8720eb87b028",
+      "seq": 16,
+      "type": "heading",
+      "text": "Chapter 3",
+      "marks": [],
+      "attrs": {}
+    },
+    {
+      "id": "blk-67bbad7af4972d81",
+      "sectionId": "sec-fcec8720eb87b028",
+      "seq": 17,
+      "type": "paragraph",
+      "text": "The morning was grey and quiet along the canal. Dexfalfal came in out of the rain and sat by the window. The clock in the hall struck the half hour.",
+      "marks": [],
+      "attrs": {},
+      "unitId": "unit-2164bead070fdedb"
+    },
+    {
+      "id": "blk-390ffbd36a447064",
+      "sectionId": "sec-fcec8720eb87b028",
+      "seq": 18,
+      "type": "paragraph",
+      "text": "Wind came off the river and rattled the shutters. The lamps along the quay were lit one by one.",
+      "marks": [],
+      "attrs": {},
+      "unitId": "unit-2164bead070fdedb"
+    },
+    {
+      "id": "blk-2756a9fcd2e17242",
+      "sectionId": "sec-fcec8720eb87b028",
+      "seq": 19,
+      "type": "paragraph",
+      "text": "Nobody in the yard said much about the weather. A cart rolled past the bakery and turned the corner.",
+      "marks": [],
+      "attrs": {},
+      "unitId": "unit-2164bead070fdedb"
+    },
+    {
+      "id": "blk-0424f199018d597b",
+      "sectionId": "sec-fcec8720eb87b028",
+      "seq": 20,
+      "type": "paragraph",
+      "text": "The ledger lay open on the table, its columns half filled. Smoke rose straight up from the chimneys in the still air.",
+      "marks": [],
+      "attrs": {},
+      "unitId": "unit-1ccc887df76c0f85"
+    },
+    {
+      "id": "blk-463f32e189a1f544",
+      "sectionId": "sec-fcec8720eb87b028",
+      "seq": 21,
+      "type": "paragraph",
+      "text": "Smoke rose straight up from the chimneys in the still air. Someone spoke of the Teskylsev for the first time. The ledger lay open on the table, its columns half filled.",
+      "marks": [],
+      "attrs": {},
+      "unitId": "unit-1ccc887df76c0f85"
+    },
+    {
+      "id": "blk-63ce38476a8ddbaf",
+      "sectionId": "sec-fcec8720eb87b028",
+      "seq": 22,
+      "type": "paragraph",
+      "text": "Smoke rose straight up from the chimneys in the still air. Someone spoke of the Ylixkel for the first time. The clock in the hall struck the half hour.",
+      "marks": [],
+      "attrs": {},
+      "unitId": "unit-1ccc887df76c0f85"
+    },
+    {
+      "id": "blk-d72c970f6b26680e",
+      "sectionId": "sec-413e7b1522afb803",
+      "seq": 23,
+      "type": "heading",
+      "text": "Chapter 4",
+      "marks": [],
+      "attrs": {}
+    },
+    {
+      "id": "blk-1546c29af3ee40c3",
+      "sectionId": "sec-413e7b1522afb803",
+      "seq": 24,
+      "type": "paragraph",
+      "text": "The stairs creaked under a careful step. Someone spoke of the Ixteskmor for the first time. The ledger lay open on the table, its columns half filled.",
+      "marks": [],
+      "attrs": {},
+      "unitId": "unit-ec5c37cbf9c09aab"
+    },
+    {
+      "id": "blk-95a252538d41e502",
+      "sectionId": "sec-413e7b1522afb803",
+      "seq": 25,
+      "type": "paragraph",
+      "text": "The kettle began to sing in the back kitchen. Thrathradru came in out of the rain and sat by the window. The street emptied as the light went out of the sky.",
+      "marks": [],
+      "attrs": {},
+      "unitId": "unit-ec5c37cbf9c09aab"
+    },
+    {
+      "id": "blk-25a1c425e4df48a4",
+      "sectionId": "sec-413e7b1522afb803",
+      "seq": 26,
+      "type": "paragraph",
+      "text": "Wind came off the river and rattled the shutters. Morsevix came in out of the rain and sat by the window. Somewhere a door closed, and the house settled again.",
+      "marks": [],
+      "attrs": {},
+      "unitId": "unit-ec5c37cbf9c09aab"
+    },
+    {
+      "id": "blk-c111419eed24da41",
+      "sectionId": "sec-413e7b1522afb803",
+      "seq": 27,
+      "type": "paragraph",
+      "text": "Wind came off the river and rattled the shutters. The street emptied as the light went out of the sky.",
+      "marks": [],
+      "attrs": {},
+      "unitId": "unit-84c7aa1ccf2f6931"
+    },
+    {
+      "id": "blk-b72817b1a1e548ad",
+      "sectionId": "sec-413e7b1522afb803",
+      "seq": 28,
+      "type": "paragraph",
+      "text": "Smoke rose straight up from the chimneys in the still air. The morning was grey and quiet along the canal.",
+      "marks": [],
+      "attrs": {},
+      "unitId": "unit-84c7aa1ccf2f6931"
+    },
+    {
+      "id": "blk-5970005b821cd15c",
+      "sectionId": "sec-413e7b1522afb803",
+      "seq": 29,
+      "type": "paragraph",
+      "text": "A cart rolled past the bakery and turned the corner. Smoke rose straight up from the chimneys in the still air.",
+      "marks": [],
+      "attrs": {},
+      "unitId": "unit-84c7aa1ccf2f6931"
+    },
+    {
+      "id": "blk-7a786a4ee700c833",
+      "sectionId": "sec-0c8ac24357edfaa6",
+      "seq": 30,
+      "type": "heading",
+      "text": "Chapter 5",
+      "marks": [],
+      "attrs": {}
+    },
+    {
+      "id": "blk-7c9e13d6dbbf18a3",
+      "sectionId": "sec-0c8ac24357edfaa6",
+      "seq": 31,
+      "type": "paragraph",
+      "text": "The street emptied as the light went out of the sky. The stairs creaked under a careful step.",
+      "marks": [],
+      "attrs": {},
+      "unitId": "unit-8918056b8bba0bd9"
+    },
+    {
+      "id": "blk-3f788a903058dab6",
+      "sectionId": "sec-0c8ac24357edfaa6",
+      "seq": 32,
+      "type": "paragraph",
+      "text": "The lamps along the quay were lit one by one. Two gulls argued over something on the wall.",
+      "marks": [],
+      "attrs": {},
+      "unitId": "unit-8918056b8bba0bd9"
+    },
+    {
+      "id": "blk-b851f7d8715e016f",
+      "sectionId": "sec-0c8ac24357edfaa6",
+      "seq": 33,
+      "type": "paragraph",
+      "text": "The street emptied as the light went out of the sky. The street emptied as the light went out of the sky.",
+      "marks": [],
+      "attrs": {},
+      "unitId": "unit-8918056b8bba0bd9"
+    },
+    {
+      "id": "blk-0faf0061e52362df",
+      "sectionId": "sec-0c8ac24357edfaa6",
+      "seq": 34,
+      "type": "paragraph",
+      "text": "Wind came off the river and rattled the shutters. Falvortesk came in out of the rain and sat by the window. Wind came off the river and rattled the shutters.",
+      "marks": [],
+      "attrs": {},
+      "unitId": "unit-805b05fd9ac284f2"
+    },
+    {
+      "id": "blk-90ef32cb94b1b283",
+      "sectionId": "sec-0c8ac24357edfaa6",
+      "seq": 35,
+      "type": "paragraph",
+      "text": "Wind came off the river and rattled the shutters. Two gulls argued over something on the wall.",
+      "marks": [],
+      "attrs": {},
+      "unitId": "unit-805b05fd9ac284f2"
+    },
+    {
+      "id": "blk-7fd9c7deea897c5c",
+      "sectionId": "sec-0c8ac24357edfaa6",
+      "seq": 36,
+      "type": "paragraph",
+      "text": "Nobody in the yard said much about the weather. A dog barked twice and then lost interest.",
+      "marks": [],
+      "attrs": {},
+      "unitId": "unit-805b05fd9ac284f2"
+    },
+    {
+      "id": "blk-a4b16e7a5b1a6958",
+      "sectionId": "sec-0442e2afad7afd4d",
+      "seq": 37,
+      "type": "heading",
+      "text": "Chapter 6",
+      "marks": [],
+      "attrs": {}
+    },
+    {
+      "id": "blk-f092909c1aadf301",
+      "sectionId": "sec-0442e2afad7afd4d",
+      "seq": 38,
+      "type": "paragraph",
+      "text": "The lamps along the quay were lit one by one. Somewhere a door closed, and the house settled again.",
+      "marks": [],
+      "attrs": {},
+      "unitId": "unit-2970c7d8e7fddf86"
+    },
+    {
+      "id": "blk-ecf0e483f0b6badb",
+      "sectionId": "sec-0442e2afad7afd4d",
+      "seq": 39,
+      "type": "paragraph",
+      "text": "Two gulls argued over something on the wall. Sevfalthra came in out of the rain and sat by the window. Rain gathered on the slates and ran into the gutters.",
+      "marks": [],
+      "attrs": {},
+      "unitId": "unit-2970c7d8e7fddf86"
+    },
+    {
+      "id": "blk-71dcd6b47ee7fde9",
+      "sectionId": "sec-0442e2afad7afd4d",
+      "seq": 40,
+      "type": "paragraph",
+      "text": "The morning was grey and quiet along the canal. Rain gathered on the slates and ran into the gutters.",
+      "marks": [],
+      "attrs": {},
+      "unitId": "unit-2970c7d8e7fddf86"
+    },
+    {
+      "id": "blk-41c78e7d94f0c583",
+      "sectionId": "sec-0442e2afad7afd4d",
+      "seq": 41,
+      "type": "paragraph",
+      "text": "The clock in the hall struck the half hour. Keldruthra came in out of the rain and sat by the window. Someone spoke of the Gorquinrak for the first time. The clock in the hall struck the half hour.",
+      "marks": [],
+      "attrs": {},
+      "unitId": "unit-2c3b2f8cb617349b"
+    },
+    {
+      "id": "blk-3a75e677b7d17122",
+      "sectionId": "sec-0442e2afad7afd4d",
+      "seq": 42,
+      "type": "paragraph",
+      "text": "The street emptied as the light went out of the sky. Two gulls argued over something on the wall.",
+      "marks": [],
+      "attrs": {},
+      "unitId": "unit-2c3b2f8cb617349b"
+    },
+    {
+      "id": "blk-a6148fd8fec0621b",
+      "sectionId": "sec-0442e2afad7afd4d",
+      "seq": 43,
+      "type": "paragraph",
+      "text": "The kettle began to sing in the back kitchen. Someone spoke of the Kelkelyl for the first time. A letter waited on the mantel, still unopened.",
+      "marks": [],
+      "attrs": {},
+      "unitId": "unit-2c3b2f8cb617349b"
+    },
+    {
+      "id": "blk-268ad2e8866bde02",
+      "sectionId": "sec-97b499f50d2b5994",
+      "seq": 44,
+      "type": "heading",
+      "text": "Chapter 7",
+      "marks": [],
+      "attrs": {}
+    },
+    {
+      "id": "blk-e151e6c7fe242d32",
+      "sectionId": "sec-97b499f50d2b5994",
+      "seq": 45,
+      "type": "paragraph",
+      "text": "A dog barked twice and then lost interest. Wind came off the river and rattled the shutters.",
+      "marks": [],
+      "attrs": {},
+      "unitId": "unit-94e0608adae2febb"
+    },
+    {
+      "id": "blk-f15cb748bbca7fa4",
+      "sectionId": "sec-97b499f50d2b5994",
+      "seq": 46,
+      "type": "paragraph",
+      "text": "Somewhere a door closed, and the house settled again. The lamps along the quay were lit one by one.",
+      "marks": [],
+      "attrs": {},
+      "unitId": "unit-94e0608adae2febb"
+    },
+    {
+      "id": "blk-b0199cd7b070f245",
+      "sectionId": "sec-97b499f50d2b5994",
+      "seq": 47,
+      "type": "paragraph",
+      "text": "Rain gathered on the slates and ran into the gutters. The street emptied as the light went out of the sky.",
+      "marks": [],
+      "attrs": {},
+      "unitId": "unit-94e0608adae2febb"
+    },
+    {
+      "id": "blk-5c83361e8caddecc",
+      "sectionId": "sec-97b499f50d2b5994",
+      "seq": 48,
+      "type": "paragraph",
+      "text": "The stairs creaked under a careful step. Someone spoke of the Zalquinrak for the first time. Someone spoke of the Othnimfal for the first time. Rain gathered on the slates and ran into the gutters.",
+      "marks": [],
+      "attrs": {},
+      "unitId": "unit-be9664841f317033"
+    },
+    {
+      "id": "blk-d9af0eff47053b38",
+      "sectionId": "sec-97b499f50d2b5994",
+      "seq": 49,
+      "type": "paragraph",
+      "text": "A dog barked twice and then lost interest. Someone spoke of the Morfaldru for the first time. The clock in the hall struck the half hour.",
+      "marks": [],
+      "attrs": {},
+      "unitId": "unit-be9664841f317033"
+    },
+    {
+      "id": "blk-c2fc7d78974fc66a",
+      "sectionId": "sec-97b499f50d2b5994",
+      "seq": 50,
+      "type": "paragraph",
+      "text": "Smoke rose straight up from the chimneys in the still air. The clock in the hall struck the half hour.",
+      "marks": [],
+      "attrs": {},
+      "unitId": "unit-be9664841f317033"
+    },
+    {
+      "id": "blk-1c4d9ff9d0801708",
+      "sectionId": "sec-1e909bda8f2339eb",
+      "seq": 51,
+      "type": "heading",
+      "text": "Chapter 8",
+      "marks": [],
+      "attrs": {}
+    },
+    {
+      "id": "blk-ccfeb59ef2619d07",
+      "sectionId": "sec-1e909bda8f2339eb",
+      "seq": 52,
+      "type": "paragraph",
+      "text": "The clock in the hall struck the half hour. The kettle began to sing in the back kitchen.",
+      "marks": [],
+      "attrs": {},
+      "unitId": "unit-77569f5fb916d45b"
+    },
+    {
+      "id": "blk-2b6e61bb00cd43db",
+      "sectionId": "sec-1e909bda8f2339eb",
+      "seq": 53,
+      "type": "paragraph",
+      "text": "The clock in the hall struck the half hour. A cart rolled past the bakery and turned the corner.",
+      "marks": [],
+      "attrs": {},
+      "unitId": "unit-77569f5fb916d45b"
+    },
+    {
+      "id": "blk-b96250c13aa3a196",
+      "sectionId": "sec-1e909bda8f2339eb",
+      "seq": 54,
+      "type": "paragraph",
+      "text": "A cart rolled past the bakery and turned the corner. The clock in the hall struck the half hour.",
+      "marks": [],
+      "attrs": {},
+      "unitId": "unit-77569f5fb916d45b"
+    },
+    {
+      "id": "blk-de8bbcb03bba644e",
+      "sectionId": "sec-1e909bda8f2339eb",
+      "seq": 55,
+      "type": "paragraph",
+      "text": "Two gulls argued over something on the wall. It came out at last that Falvortesk was the same person once known as Dexfalrak. Rain gathered on the slates and ran into the gutters.",
+      "marks": [],
+      "attrs": {},
+      "unitId": "unit-1bf0344785aa2ad8"
+    },
+    {
+      "id": "blk-a84b75815aba289c",
+      "sectionId": "sec-1e909bda8f2339eb",
+      "seq": 56,
+      "type": "paragraph",
+      "text": "The clock in the hall struck the half hour. It came out at last that Sevfalthra was the same person once known as Morraktesk. A letter waited on the mantel, still unopened.",
+      "marks": [],
+      "attrs": {},
+      "unitId": "unit-1bf0344785aa2ad8"
+    },
+    {
+      "id": "blk-8752da039b78cee3",
+      "sectionId": "sec-1e909bda8f2339eb",
+      "seq": 57,
+      "type": "paragraph",
+      "text": "Wind came off the river and rattled the shutters. It came out at last that Keldruthra was the same person once known as Mordexbran. Somewhere a door closed, and the house settled again.",
+      "marks": [],
+      "attrs": {},
+      "unitId": "unit-1bf0344785aa2ad8"
+    },
+    {
+      "id": "blk-9c85d100b9aea0ab",
+      "sectionId": "sec-579fad39ea1069c6",
+      "seq": 58,
+      "type": "heading",
+      "text": "Afterword",
+      "marks": [],
+      "attrs": {}
+    },
+    {
+      "id": "blk-5cc023f735c3a87a",
+      "sectionId": "sec-579fad39ea1069c6",
+      "seq": 59,
+      "type": "paragraph",
+      "text": "The ledger lay open on the table, its columns half filled.",
+      "marks": [],
+      "attrs": {}
+    },
+    {
+      "id": "blk-d875fb3fba926f24",
+      "sectionId": "sec-3320c081d8bdc49b",
+      "seq": 60,
+      "type": "heading",
+      "text": "Notes",
+      "marks": [],
+      "attrs": {}
+    },
+    {
+      "id": "blk-0f6a5c92bbba0837",
+      "sectionId": "sec-3320c081d8bdc49b",
+      "seq": 61,
+      "type": "note",
+      "text": "An editor's note: Mordexbran matters a great deal later on.",
+      "marks": [],
+      "attrs": {}
+    }
+  ],
+  "units": [
+    {
+      "id": "unit-85887b428a94d808",
+      "kind": "essay",
+      "label": "Chapter 1, part 1",
+      "startBlockId": "blk-4c5cddc42e15937e",
+      "endBlockId": "blk-b354d477c2350252"
+    },
+    {
+      "id": "unit-85b505f3447b2f7e",
+      "kind": "essay",
+      "label": "Chapter 1, part 2",
+      "startBlockId": "blk-29da15fd03208dca",
+      "endBlockId": "blk-539f67322a43649a"
+    },
+    {
+      "id": "unit-2f0e93980a3b8012",
+      "kind": "essay",
+      "label": "Chapter 2, part 1",
+      "startBlockId": "blk-84d0c15f6e25e23e",
+      "endBlockId": "blk-19c01b1bb53fc535"
+    },
+    {
+      "id": "unit-997776440a74e82d",
+      "kind": "essay",
+      "label": "Chapter 2, part 2",
+      "startBlockId": "blk-20cb3a985c2d05fb",
+      "endBlockId": "blk-ba54456ae9f99812"
+    },
+    {
+      "id": "unit-2164bead070fdedb",
+      "kind": "essay",
+      "label": "Chapter 3, part 1",
+      "startBlockId": "blk-67bbad7af4972d81",
+      "endBlockId": "blk-2756a9fcd2e17242"
+    },
+    {
+      "id": "unit-1ccc887df76c0f85",
+      "kind": "essay",
+      "label": "Chapter 3, part 2",
+      "startBlockId": "blk-0424f199018d597b",
+      "endBlockId": "blk-63ce38476a8ddbaf"
+    },
+    {
+      "id": "unit-ec5c37cbf9c09aab",
+      "kind": "essay",
+      "label": "Chapter 4, part 1",
+      "startBlockId": "blk-1546c29af3ee40c3",
+      "endBlockId": "blk-25a1c425e4df48a4"
+    },
+    {
+      "id": "unit-84c7aa1ccf2f6931",
+      "kind": "essay",
+      "label": "Chapter 4, part 2",
+      "startBlockId": "blk-c111419eed24da41",
+      "endBlockId": "blk-5970005b821cd15c"
+    },
+    {
+      "id": "unit-8918056b8bba0bd9",
+      "kind": "essay",
+      "label": "Chapter 5, part 1",
+      "startBlockId": "blk-7c9e13d6dbbf18a3",
+      "endBlockId": "blk-b851f7d8715e016f"
+    },
+    {
+      "id": "unit-805b05fd9ac284f2",
+      "kind": "essay",
+      "label": "Chapter 5, part 2",
+      "startBlockId": "blk-0faf0061e52362df",
+      "endBlockId": "blk-7fd9c7deea897c5c"
+    },
+    {
+      "id": "unit-2970c7d8e7fddf86",
+      "kind": "essay",
+      "label": "Chapter 6, part 1",
+      "startBlockId": "blk-f092909c1aadf301",
+      "endBlockId": "blk-71dcd6b47ee7fde9"
+    },
+    {
+      "id": "unit-2c3b2f8cb617349b",
+      "kind": "essay",
+      "label": "Chapter 6, part 2",
+      "startBlockId": "blk-41c78e7d94f0c583",
+      "endBlockId": "blk-a6148fd8fec0621b"
+    },
+    {
+      "id": "unit-94e0608adae2febb",
+      "kind": "essay",
+      "label": "Chapter 7, part 1",
+      "startBlockId": "blk-e151e6c7fe242d32",
+      "endBlockId": "blk-b0199cd7b070f245"
+    },
+    {
+      "id": "unit-be9664841f317033",
+      "kind": "essay",
+      "label": "Chapter 7, part 2",
+      "startBlockId": "blk-5c83361e8caddecc",
+      "endBlockId": "blk-c2fc7d78974fc66a"
+    },
+    {
+      "id": "unit-77569f5fb916d45b",
+      "kind": "essay",
+      "label": "Chapter 8, part 1",
+      "startBlockId": "blk-ccfeb59ef2619d07",
+      "endBlockId": "blk-b96250c13aa3a196"
+    },
+    {
+      "id": "unit-1bf0344785aa2ad8",
+      "kind": "essay",
+      "label": "Chapter 8, part 2",
+      "startBlockId": "blk-de8bbcb03bba644e",
+      "endBlockId": "blk-8752da039b78cee3"
+    }
+  ]
+}

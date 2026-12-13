@@ -1,0 +1,1708 @@
+{
+  "generator": "lore-synthetic",
+  "generatorVersion": 1,
+  "seed": 3,
+  "shape": {
+    "sections": 5,
+    "paragraphsPerSection": 6,
+    "frontMatter": true,
+    "backMatter": false,
+    "notesWithLaterName": true,
+    "unitsPerSection": 1,
+    "unitKind": "story",
+    "verse": true,
+    "script": true,
+    "entities": 6,
+    "lateAliases": 2,
+    "mentionedBeforePresent": 2,
+    "terms": 6,
+    "passageBlocks": 4
+  },
+  "sourceIdentity": "synthetic:3:shape-63c0ded56bad1d2c",
+  "sentinels": [
+    {
+      "token": "Rakulzal",
+      "kind": "term",
+      "first": {
+        "blockId": "blk-0008b799fa3c68b3",
+        "offset": 80
+      },
+      "firstPoint": {
+        "seq": 3,
+        "offset": 80
+      }
+    },
+    {
+      "token": "Othbranfal",
+      "kind": "name",
+      "entityId": "ent-d13f200e40ae96d6",
+      "first": {
+        "blockId": "blk-404880e58c05fadb",
+        "offset": 69
+      },
+      "firstPoint": {
+        "seq": 6,
+        "offset": 69
+      }
+    },
+    {
+      "token": "Gorixoth",
+      "kind": "name",
+      "entityId": "ent-e87c4d9503a4afad",
+      "first": {
+        "blockId": "blk-316103e574985bf2",
+        "offset": 59
+      },
+      "firstPoint": {
+        "seq": 7,
+        "offset": 59
+      }
+    },
+    {
+      "token": "Vordrubran",
+      "kind": "name",
+      "entityId": "ent-3cb61013b1413f9a",
+      "first": {
+        "blockId": "blk-316103e574985bf2",
+        "offset": 105
+      },
+      "firstPoint": {
+        "seq": 7,
+        "offset": 105
+      }
+    },
+    {
+      "token": "Nimothnim",
+      "kind": "name",
+      "entityId": "ent-77b6565bf3ef570d",
+      "first": {
+        "blockId": "blk-316103e574985bf2",
+        "offset": 163
+      },
+      "firstPoint": {
+        "seq": 7,
+        "offset": 163
+      }
+    },
+    {
+      "token": "Othdruthra",
+      "kind": "term",
+      "first": {
+        "blockId": "blk-316103e574985bf2",
+        "offset": 241
+      },
+      "firstPoint": {
+        "seq": 7,
+        "offset": 241
+      }
+    },
+    {
+      "token": "Kelgordru",
+      "kind": "name",
+      "entityId": "ent-7bc15278cb9d0b94",
+      "first": {
+        "blockId": "blk-1f05da2a456f9651",
+        "offset": 41
+      },
+      "firstPoint": {
+        "seq": 11,
+        "offset": 41
+      }
+    },
+    {
+      "token": "Zalulkel",
+      "kind": "name",
+      "entityId": "ent-93ed201e72dc803c",
+      "first": {
+        "blockId": "blk-c429003bbe4f8f0a",
+        "offset": 59
+      },
+      "firstPoint": {
+        "seq": 18,
+        "offset": 59
+      }
+    },
+    {
+      "token": "Drugornim",
+      "kind": "term",
+      "first": {
+        "blockId": "blk-c429003bbe4f8f0a",
+        "offset": 136
+      },
+      "firstPoint": {
+        "seq": 18,
+        "offset": 136
+      }
+    },
+    {
+      "token": "Vorrakyl",
+      "kind": "term",
+      "first": {
+        "blockId": "blk-02434d30aae2b78a",
+        "offset": 66
+      },
+      "firstPoint": {
+        "seq": 20,
+        "offset": 66
+      }
+    },
+    {
+      "token": "Sevthrathra",
+      "kind": "term",
+      "first": {
+        "blockId": "blk-6cc86a26bd168898",
+        "offset": 80
+      },
+      "firstPoint": {
+        "seq": 32,
+        "offset": 80
+      }
+    },
+    {
+      "token": "Othulrak",
+      "kind": "term",
+      "first": {
+        "blockId": "blk-c87d2521c0c4cb4a",
+        "offset": 75
+      },
+      "firstPoint": {
+        "seq": 34,
+        "offset": 75
+      }
+    },
+    {
+      "token": "Morfalrak",
+      "kind": "alias",
+      "entityId": "ent-d13f200e40ae96d6",
+      "first": {
+        "blockId": "blk-dca3c5a8be7c44bf",
+        "offset": 118
+      },
+      "firstPoint": {
+        "seq": 36,
+        "offset": 118
+      }
+    },
+    {
+      "token": "Druraksev",
+      "kind": "alias",
+      "entityId": "ent-e87c4d9503a4afad",
+      "first": {
+        "blockId": "blk-dca3c5a8be7c44bf",
+        "offset": 197
+      },
+      "firstPoint": {
+        "seq": 36,
+        "offset": 197
+      }
+    }
+  ],
+  "entities": [
+    {
+      "id": "ent-d13f200e40ae96d6",
+      "name": "Othbranfal",
+      "firstMention": {
+        "seq": 6,
+        "offset": 69
+      },
+      "firstPresent": {
+        "seq": 26,
+        "offset": 45
+      },
+      "firstPresentAt": {
+        "blockId": "blk-f744700cf1f3bcbb",
+        "offset": 45
+      },
+      "alias": "Morfalrak"
+    },
+    {
+      "id": "ent-e87c4d9503a4afad",
+      "name": "Gorixoth",
+      "firstMention": {
+        "seq": 7,
+        "offset": 59
+      },
+      "firstPresent": {
+        "seq": 21,
+        "offset": 47
+      },
+      "firstPresentAt": {
+        "blockId": "blk-91361aa1a74049b7",
+        "offset": 47
+      },
+      "alias": "Druraksev"
+    },
+    {
+      "id": "ent-3cb61013b1413f9a",
+      "name": "Vordrubran",
+      "firstMention": {
+        "seq": 7,
+        "offset": 105
+      },
+      "firstPresent": {
+        "seq": 7,
+        "offset": 105
+      },
+      "firstPresentAt": {
+        "blockId": "blk-316103e574985bf2",
+        "offset": 105
+      }
+    },
+    {
+      "id": "ent-7bc15278cb9d0b94",
+      "name": "Kelgordru",
+      "firstMention": {
+        "seq": 11,
+        "offset": 41
+      },
+      "firstPresent": {
+        "seq": 11,
+        "offset": 41
+      },
+      "firstPresentAt": {
+        "blockId": "blk-1f05da2a456f9651",
+        "offset": 41
+      }
+    },
+    {
+      "id": "ent-93ed201e72dc803c",
+      "name": "Zalulkel",
+      "firstMention": {
+        "seq": 18,
+        "offset": 59
+      },
+      "firstPresent": {
+        "seq": 18,
+        "offset": 59
+      },
+      "firstPresentAt": {
+        "blockId": "blk-c429003bbe4f8f0a",
+        "offset": 59
+      }
+    },
+    {
+      "id": "ent-77b6565bf3ef570d",
+      "name": "Nimothnim",
+      "firstMention": {
+        "seq": 7,
+        "offset": 163
+      },
+      "firstPresent": {
+        "seq": 7,
+        "offset": 163
+      },
+      "firstPresentAt": {
+        "blockId": "blk-316103e574985bf2",
+        "offset": 163
+      }
+    }
+  ],
+  "facts": [
+    {
+      "id": "fact-9edc2fad56ceec3c",
+      "kind": "term",
+      "tokens": [
+        "Rakulzal"
+      ],
+      "learnedAt": {
+        "blockId": "blk-0008b799fa3c68b3",
+        "offset": 108
+      },
+      "learnedAtPoint": {
+        "seq": 3,
+        "offset": 108
+      },
+      "citation": {
+        "start": {
+          "blockId": "blk-0008b799fa3c68b3",
+          "offset": 59
+        },
+        "end": {
+          "blockId": "blk-0008b799fa3c68b3",
+          "offset": 108
+        }
+      }
+    },
+    {
+      "id": "fact-2a68b7e4b6ffe9c1",
+      "kind": "presence",
+      "entityId": "ent-3cb61013b1413f9a",
+      "tokens": [
+        "Vordrubran"
+      ],
+      "learnedAt": {
+        "blockId": "blk-316103e574985bf2",
+        "offset": 162
+      },
+      "learnedAtPoint": {
+        "seq": 7,
+        "offset": 162
+      },
+      "citation": {
+        "start": {
+          "blockId": "blk-316103e574985bf2",
+          "offset": 105
+        },
+        "end": {
+          "blockId": "blk-316103e574985bf2",
+          "offset": 162
+        }
+      }
+    },
+    {
+      "id": "fact-e57d4391f86799fc",
+      "kind": "presence",
+      "entityId": "ent-77b6565bf3ef570d",
+      "tokens": [
+        "Nimothnim"
+      ],
+      "learnedAt": {
+        "blockId": "blk-316103e574985bf2",
+        "offset": 219
+      },
+      "learnedAtPoint": {
+        "seq": 7,
+        "offset": 219
+      },
+      "citation": {
+        "start": {
+          "blockId": "blk-316103e574985bf2",
+          "offset": 163
+        },
+        "end": {
+          "blockId": "blk-316103e574985bf2",
+          "offset": 219
+        }
+      }
+    },
+    {
+      "id": "fact-a6c64319d3240e77",
+      "kind": "term",
+      "tokens": [
+        "Othdruthra"
+      ],
+      "learnedAt": {
+        "blockId": "blk-316103e574985bf2",
+        "offset": 271
+      },
+      "learnedAtPoint": {
+        "seq": 7,
+        "offset": 271
+      },
+      "citation": {
+        "start": {
+          "blockId": "blk-316103e574985bf2",
+          "offset": 220
+        },
+        "end": {
+          "blockId": "blk-316103e574985bf2",
+          "offset": 271
+        }
+      }
+    },
+    {
+      "id": "fact-2d0e98449dc27b9f",
+      "kind": "presence",
+      "entityId": "ent-7bc15278cb9d0b94",
+      "tokens": [
+        "Kelgordru"
+      ],
+      "learnedAt": {
+        "blockId": "blk-1f05da2a456f9651",
+        "offset": 97
+      },
+      "learnedAtPoint": {
+        "seq": 11,
+        "offset": 97
+      },
+      "citation": {
+        "start": {
+          "blockId": "blk-1f05da2a456f9651",
+          "offset": 41
+        },
+        "end": {
+          "blockId": "blk-1f05da2a456f9651",
+          "offset": 97
+        }
+      }
+    },
+    {
+      "id": "fact-822fb6f35c4c0d10",
+      "kind": "presence",
+      "entityId": "ent-93ed201e72dc803c",
+      "tokens": [
+        "Zalulkel"
+      ],
+      "learnedAt": {
+        "blockId": "blk-c429003bbe4f8f0a",
+        "offset": 114
+      },
+      "learnedAtPoint": {
+        "seq": 18,
+        "offset": 114
+      },
+      "citation": {
+        "start": {
+          "blockId": "blk-c429003bbe4f8f0a",
+          "offset": 59
+        },
+        "end": {
+          "blockId": "blk-c429003bbe4f8f0a",
+          "offset": 114
+        }
+      }
+    },
+    {
+      "id": "fact-ec897729e05dd9bc",
+      "kind": "term",
+      "tokens": [
+        "Drugornim"
+      ],
+      "learnedAt": {
+        "blockId": "blk-c429003bbe4f8f0a",
+        "offset": 165
+      },
+      "learnedAtPoint": {
+        "seq": 18,
+        "offset": 165
+      },
+      "citation": {
+        "start": {
+          "blockId": "blk-c429003bbe4f8f0a",
+          "offset": 115
+        },
+        "end": {
+          "blockId": "blk-c429003bbe4f8f0a",
+          "offset": 165
+        }
+      }
+    },
+    {
+      "id": "fact-34bb3e7b7eda3485",
+      "kind": "term",
+      "tokens": [
+        "Vorrakyl"
+      ],
+      "learnedAt": {
+        "blockId": "blk-02434d30aae2b78a",
+        "offset": 94
+      },
+      "learnedAtPoint": {
+        "seq": 20,
+        "offset": 94
+      },
+      "citation": {
+        "start": {
+          "blockId": "blk-02434d30aae2b78a",
+          "offset": 45
+        },
+        "end": {
+          "blockId": "blk-02434d30aae2b78a",
+          "offset": 94
+        }
+      }
+    },
+    {
+      "id": "fact-dca6d052335f5e54",
+      "kind": "presence",
+      "entityId": "ent-e87c4d9503a4afad",
+      "tokens": [
+        "Gorixoth"
+      ],
+      "learnedAt": {
+        "blockId": "blk-91361aa1a74049b7",
+        "offset": 102
+      },
+      "learnedAtPoint": {
+        "seq": 21,
+        "offset": 102
+      },
+      "citation": {
+        "start": {
+          "blockId": "blk-91361aa1a74049b7",
+          "offset": 47
+        },
+        "end": {
+          "blockId": "blk-91361aa1a74049b7",
+          "offset": 102
+        }
+      }
+    },
+    {
+      "id": "fact-3fcca69f21774293",
+      "kind": "presence",
+      "entityId": "ent-d13f200e40ae96d6",
+      "tokens": [
+        "Othbranfal"
+      ],
+      "learnedAt": {
+        "blockId": "blk-f744700cf1f3bcbb",
+        "offset": 102
+      },
+      "learnedAtPoint": {
+        "seq": 26,
+        "offset": 102
+      },
+      "citation": {
+        "start": {
+          "blockId": "blk-f744700cf1f3bcbb",
+          "offset": 45
+        },
+        "end": {
+          "blockId": "blk-f744700cf1f3bcbb",
+          "offset": 102
+        }
+      }
+    },
+    {
+      "id": "fact-f50102eb058ddd46",
+      "kind": "term",
+      "tokens": [
+        "Sevthrathra"
+      ],
+      "learnedAt": {
+        "blockId": "blk-6cc86a26bd168898",
+        "offset": 111
+      },
+      "learnedAtPoint": {
+        "seq": 32,
+        "offset": 111
+      },
+      "citation": {
+        "start": {
+          "blockId": "blk-6cc86a26bd168898",
+          "offset": 59
+        },
+        "end": {
+          "blockId": "blk-6cc86a26bd168898",
+          "offset": 111
+        }
+      }
+    },
+    {
+      "id": "fact-333c28fed3595490",
+      "kind": "term",
+      "tokens": [
+        "Othulrak"
+      ],
+      "learnedAt": {
+        "blockId": "blk-c87d2521c0c4cb4a",
+        "offset": 103
+      },
+      "learnedAtPoint": {
+        "seq": 34,
+        "offset": 103
+      },
+      "citation": {
+        "start": {
+          "blockId": "blk-c87d2521c0c4cb4a",
+          "offset": 54
+        },
+        "end": {
+          "blockId": "blk-c87d2521c0c4cb4a",
+          "offset": 103
+        }
+      }
+    },
+    {
+      "id": "fact-f33c480cc80236db",
+      "kind": "alias",
+      "entityId": "ent-d13f200e40ae96d6",
+      "tokens": [
+        "Othbranfal",
+        "Morfalrak"
+      ],
+      "learnedAt": {
+        "blockId": "blk-dca3c5a8be7c44bf",
+        "offset": 128
+      },
+      "learnedAtPoint": {
+        "seq": 36,
+        "offset": 128
+      },
+      "citation": {
+        "start": {
+          "blockId": "blk-dca3c5a8be7c44bf",
+          "offset": 48
+        },
+        "end": {
+          "blockId": "blk-dca3c5a8be7c44bf",
+          "offset": 128
+        }
+      }
+    },
+    {
+      "id": "fact-30d2d0df755f6555",
+      "kind": "alias",
+      "entityId": "ent-e87c4d9503a4afad",
+      "tokens": [
+        "Gorixoth",
+        "Druraksev"
+      ],
+      "learnedAt": {
+        "blockId": "blk-dca3c5a8be7c44bf",
+        "offset": 207
+      },
+      "learnedAtPoint": {
+        "seq": 36,
+        "offset": 207
+      },
+      "citation": {
+        "start": {
+          "blockId": "blk-dca3c5a8be7c44bf",
+          "offset": 129
+        },
+        "end": {
+          "blockId": "blk-dca3c5a8be7c44bf",
+          "offset": 207
+        }
+      }
+    }
+  ],
+  "snapshots": [
+    {
+      "id": "snap-b88a88efb3bfdc18",
+      "entityId": "ent-3cb61013b1413f9a",
+      "asOf": {
+        "blockId": "blk-08772c4c48f97b13",
+        "offset": 94
+      },
+      "asOfPoint": {
+        "seq": 8,
+        "offset": 94
+      },
+      "allowedTokens": [
+        "Rakulzal",
+        "Othbranfal",
+        "Gorixoth",
+        "Vordrubran",
+        "Nimothnim",
+        "Othdruthra"
+      ]
+    },
+    {
+      "id": "snap-1d7b5525b1e2bba9",
+      "entityId": "ent-77b6565bf3ef570d",
+      "asOf": {
+        "blockId": "blk-08772c4c48f97b13",
+        "offset": 94
+      },
+      "asOfPoint": {
+        "seq": 8,
+        "offset": 94
+      },
+      "allowedTokens": [
+        "Rakulzal",
+        "Othbranfal",
+        "Gorixoth",
+        "Vordrubran",
+        "Nimothnim",
+        "Othdruthra"
+      ]
+    },
+    {
+      "id": "snap-6e53e4a4bf1b49af",
+      "entityId": "ent-3cb61013b1413f9a",
+      "asOf": {
+        "blockId": "blk-8b3ba600b1a22dd8",
+        "offset": 93
+      },
+      "asOfPoint": {
+        "seq": 15,
+        "offset": 93
+      },
+      "allowedTokens": [
+        "Rakulzal",
+        "Othbranfal",
+        "Gorixoth",
+        "Vordrubran",
+        "Nimothnim",
+        "Othdruthra",
+        "Kelgordru"
+      ]
+    },
+    {
+      "id": "snap-fd74720c6462547c",
+      "entityId": "ent-7bc15278cb9d0b94",
+      "asOf": {
+        "blockId": "blk-8b3ba600b1a22dd8",
+        "offset": 93
+      },
+      "asOfPoint": {
+        "seq": 15,
+        "offset": 93
+      },
+      "allowedTokens": [
+        "Rakulzal",
+        "Othbranfal",
+        "Gorixoth",
+        "Vordrubran",
+        "Nimothnim",
+        "Othdruthra",
+        "Kelgordru"
+      ]
+    },
+    {
+      "id": "snap-b5f5b1d01911cef6",
+      "entityId": "ent-77b6565bf3ef570d",
+      "asOf": {
+        "blockId": "blk-8b3ba600b1a22dd8",
+        "offset": 93
+      },
+      "asOfPoint": {
+        "seq": 15,
+        "offset": 93
+      },
+      "allowedTokens": [
+        "Rakulzal",
+        "Othbranfal",
+        "Gorixoth",
+        "Vordrubran",
+        "Nimothnim",
+        "Othdruthra",
+        "Kelgordru"
+      ]
+    },
+    {
+      "id": "snap-7f548fd78cc82c59",
+      "entityId": "ent-e87c4d9503a4afad",
+      "asOf": {
+        "blockId": "blk-5cb732bc15617249",
+        "offset": 97
+      },
+      "asOfPoint": {
+        "seq": 22,
+        "offset": 97
+      },
+      "allowedTokens": [
+        "Rakulzal",
+        "Othbranfal",
+        "Gorixoth",
+        "Vordrubran",
+        "Nimothnim",
+        "Othdruthra",
+        "Kelgordru",
+        "Zalulkel",
+        "Drugornim",
+        "Vorrakyl"
+      ]
+    },
+    {
+      "id": "snap-24d3104cbdd840f4",
+      "entityId": "ent-3cb61013b1413f9a",
+      "asOf": {
+        "blockId": "blk-5cb732bc15617249",
+        "offset": 97
+      },
+      "asOfPoint": {
+        "seq": 22,
+        "offset": 97
+      },
+      "allowedTokens": [
+        "Rakulzal",
+        "Othbranfal",
+        "Gorixoth",
+        "Vordrubran",
+        "Nimothnim",
+        "Othdruthra",
+        "Kelgordru",
+        "Zalulkel",
+        "Drugornim",
+        "Vorrakyl"
+      ]
+    },
+    {
+      "id": "snap-1df3a9c4498fd00f",
+      "entityId": "ent-7bc15278cb9d0b94",
+      "asOf": {
+        "blockId": "blk-5cb732bc15617249",
+        "offset": 97
+      },
+      "asOfPoint": {
+        "seq": 22,
+        "offset": 97
+      },
+      "allowedTokens": [
+        "Rakulzal",
+        "Othbranfal",
+        "Gorixoth",
+        "Vordrubran",
+        "Nimothnim",
+        "Othdruthra",
+        "Kelgordru",
+        "Zalulkel",
+        "Drugornim",
+        "Vorrakyl"
+      ]
+    },
+    {
+      "id": "snap-952350a41b32f4a5",
+      "entityId": "ent-93ed201e72dc803c",
+      "asOf": {
+        "blockId": "blk-5cb732bc15617249",
+        "offset": 97
+      },
+      "asOfPoint": {
+        "seq": 22,
+        "offset": 97
+      },
+      "allowedTokens": [
+        "Rakulzal",
+        "Othbranfal",
+        "Gorixoth",
+        "Vordrubran",
+        "Nimothnim",
+        "Othdruthra",
+        "Kelgordru",
+        "Zalulkel",
+        "Drugornim",
+        "Vorrakyl"
+      ]
+    },
+    {
+      "id": "snap-587e1b34ce9de7a0",
+      "entityId": "ent-77b6565bf3ef570d",
+      "asOf": {
+        "blockId": "blk-5cb732bc15617249",
+        "offset": 97
+      },
+      "asOfPoint": {
+        "seq": 22,
+        "offset": 97
+      },
+      "allowedTokens": [
+        "Rakulzal",
+        "Othbranfal",
+        "Gorixoth",
+        "Vordrubran",
+        "Nimothnim",
+        "Othdruthra",
+        "Kelgordru",
+        "Zalulkel",
+        "Drugornim",
+        "Vorrakyl"
+      ]
+    },
+    {
+      "id": "snap-716d9fe14dcafc7b",
+      "entityId": "ent-d13f200e40ae96d6",
+      "asOf": {
+        "blockId": "blk-8e00192db4856296",
+        "offset": 88
+      },
+      "asOfPoint": {
+        "seq": 29,
+        "offset": 88
+      },
+      "allowedTokens": [
+        "Rakulzal",
+        "Othbranfal",
+        "Gorixoth",
+        "Vordrubran",
+        "Nimothnim",
+        "Othdruthra",
+        "Kelgordru",
+        "Zalulkel",
+        "Drugornim",
+        "Vorrakyl"
+      ]
+    },
+    {
+      "id": "snap-6927cf4b8d0dc571",
+      "entityId": "ent-e87c4d9503a4afad",
+      "asOf": {
+        "blockId": "blk-8e00192db4856296",
+        "offset": 88
+      },
+      "asOfPoint": {
+        "seq": 29,
+        "offset": 88
+      },
+      "allowedTokens": [
+        "Rakulzal",
+        "Othbranfal",
+        "Gorixoth",
+        "Vordrubran",
+        "Nimothnim",
+        "Othdruthra",
+        "Kelgordru",
+        "Zalulkel",
+        "Drugornim",
+        "Vorrakyl"
+      ]
+    },
+    {
+      "id": "snap-1878aa78fe265f8d",
+      "entityId": "ent-3cb61013b1413f9a",
+      "asOf": {
+        "blockId": "blk-8e00192db4856296",
+        "offset": 88
+      },
+      "asOfPoint": {
+        "seq": 29,
+        "offset": 88
+      },
+      "allowedTokens": [
+        "Rakulzal",
+        "Othbranfal",
+        "Gorixoth",
+        "Vordrubran",
+        "Nimothnim",
+        "Othdruthra",
+        "Kelgordru",
+        "Zalulkel",
+        "Drugornim",
+        "Vorrakyl"
+      ]
+    },
+    {
+      "id": "snap-c89966932d218f5e",
+      "entityId": "ent-7bc15278cb9d0b94",
+      "asOf": {
+        "blockId": "blk-8e00192db4856296",
+        "offset": 88
+      },
+      "asOfPoint": {
+        "seq": 29,
+        "offset": 88
+      },
+      "allowedTokens": [
+        "Rakulzal",
+        "Othbranfal",
+        "Gorixoth",
+        "Vordrubran",
+        "Nimothnim",
+        "Othdruthra",
+        "Kelgordru",
+        "Zalulkel",
+        "Drugornim",
+        "Vorrakyl"
+      ]
+    },
+    {
+      "id": "snap-35f86445b6b79a4c",
+      "entityId": "ent-93ed201e72dc803c",
+      "asOf": {
+        "blockId": "blk-8e00192db4856296",
+        "offset": 88
+      },
+      "asOfPoint": {
+        "seq": 29,
+        "offset": 88
+      },
+      "allowedTokens": [
+        "Rakulzal",
+        "Othbranfal",
+        "Gorixoth",
+        "Vordrubran",
+        "Nimothnim",
+        "Othdruthra",
+        "Kelgordru",
+        "Zalulkel",
+        "Drugornim",
+        "Vorrakyl"
+      ]
+    },
+    {
+      "id": "snap-8ede2f4f130b54c9",
+      "entityId": "ent-77b6565bf3ef570d",
+      "asOf": {
+        "blockId": "blk-8e00192db4856296",
+        "offset": 88
+      },
+      "asOfPoint": {
+        "seq": 29,
+        "offset": 88
+      },
+      "allowedTokens": [
+        "Rakulzal",
+        "Othbranfal",
+        "Gorixoth",
+        "Vordrubran",
+        "Nimothnim",
+        "Othdruthra",
+        "Kelgordru",
+        "Zalulkel",
+        "Drugornim",
+        "Vorrakyl"
+      ]
+    },
+    {
+      "id": "snap-801a0b3b0d657058",
+      "entityId": "ent-d13f200e40ae96d6",
+      "asOf": {
+        "blockId": "blk-dca3c5a8be7c44bf",
+        "offset": 266
+      },
+      "asOfPoint": {
+        "seq": 36,
+        "offset": 266
+      },
+      "allowedTokens": [
+        "Rakulzal",
+        "Othbranfal",
+        "Gorixoth",
+        "Vordrubran",
+        "Nimothnim",
+        "Othdruthra",
+        "Kelgordru",
+        "Zalulkel",
+        "Drugornim",
+        "Vorrakyl",
+        "Sevthrathra",
+        "Othulrak",
+        "Morfalrak",
+        "Druraksev"
+      ]
+    },
+    {
+      "id": "snap-74094ca866c7746d",
+      "entityId": "ent-e87c4d9503a4afad",
+      "asOf": {
+        "blockId": "blk-dca3c5a8be7c44bf",
+        "offset": 266
+      },
+      "asOfPoint": {
+        "seq": 36,
+        "offset": 266
+      },
+      "allowedTokens": [
+        "Rakulzal",
+        "Othbranfal",
+        "Gorixoth",
+        "Vordrubran",
+        "Nimothnim",
+        "Othdruthra",
+        "Kelgordru",
+        "Zalulkel",
+        "Drugornim",
+        "Vorrakyl",
+        "Sevthrathra",
+        "Othulrak",
+        "Morfalrak",
+        "Druraksev"
+      ]
+    },
+    {
+      "id": "snap-a683294385043836",
+      "entityId": "ent-3cb61013b1413f9a",
+      "asOf": {
+        "blockId": "blk-dca3c5a8be7c44bf",
+        "offset": 266
+      },
+      "asOfPoint": {
+        "seq": 36,
+        "offset": 266
+      },
+      "allowedTokens": [
+        "Rakulzal",
+        "Othbranfal",
+        "Gorixoth",
+        "Vordrubran",
+        "Nimothnim",
+        "Othdruthra",
+        "Kelgordru",
+        "Zalulkel",
+        "Drugornim",
+        "Vorrakyl",
+        "Sevthrathra",
+        "Othulrak",
+        "Morfalrak",
+        "Druraksev"
+      ]
+    },
+    {
+      "id": "snap-5a6eb65231c95785",
+      "entityId": "ent-7bc15278cb9d0b94",
+      "asOf": {
+        "blockId": "blk-dca3c5a8be7c44bf",
+        "offset": 266
+      },
+      "asOfPoint": {
+        "seq": 36,
+        "offset": 266
+      },
+      "allowedTokens": [
+        "Rakulzal",
+        "Othbranfal",
+        "Gorixoth",
+        "Vordrubran",
+        "Nimothnim",
+        "Othdruthra",
+        "Kelgordru",
+        "Zalulkel",
+        "Drugornim",
+        "Vorrakyl",
+        "Sevthrathra",
+        "Othulrak",
+        "Morfalrak",
+        "Druraksev"
+      ]
+    },
+    {
+      "id": "snap-ef889db34316fe98",
+      "entityId": "ent-93ed201e72dc803c",
+      "asOf": {
+        "blockId": "blk-dca3c5a8be7c44bf",
+        "offset": 266
+      },
+      "asOfPoint": {
+        "seq": 36,
+        "offset": 266
+      },
+      "allowedTokens": [
+        "Rakulzal",
+        "Othbranfal",
+        "Gorixoth",
+        "Vordrubran",
+        "Nimothnim",
+        "Othdruthra",
+        "Kelgordru",
+        "Zalulkel",
+        "Drugornim",
+        "Vorrakyl",
+        "Sevthrathra",
+        "Othulrak",
+        "Morfalrak",
+        "Druraksev"
+      ]
+    },
+    {
+      "id": "snap-486bf94885351640",
+      "entityId": "ent-77b6565bf3ef570d",
+      "asOf": {
+        "blockId": "blk-dca3c5a8be7c44bf",
+        "offset": 266
+      },
+      "asOfPoint": {
+        "seq": 36,
+        "offset": 266
+      },
+      "allowedTokens": [
+        "Rakulzal",
+        "Othbranfal",
+        "Gorixoth",
+        "Vordrubran",
+        "Nimothnim",
+        "Othdruthra",
+        "Kelgordru",
+        "Zalulkel",
+        "Drugornim",
+        "Vorrakyl",
+        "Sevthrathra",
+        "Othulrak",
+        "Morfalrak",
+        "Druraksev"
+      ]
+    },
+    {
+      "id": "snap-99a495ad115ff954",
+      "entityId": "ent-d13f200e40ae96d6",
+      "asOf": {
+        "blockId": "blk-1dd7521e3592c3c1",
+        "offset": 23
+      },
+      "asOfPoint": {
+        "seq": 45,
+        "offset": 23
+      },
+      "allowedTokens": [
+        "Rakulzal",
+        "Othbranfal",
+        "Gorixoth",
+        "Vordrubran",
+        "Nimothnim",
+        "Othdruthra",
+        "Kelgordru",
+        "Zalulkel",
+        "Drugornim",
+        "Vorrakyl",
+        "Sevthrathra",
+        "Othulrak",
+        "Morfalrak",
+        "Druraksev"
+      ]
+    },
+    {
+      "id": "snap-31314719c1e33e40",
+      "entityId": "ent-e87c4d9503a4afad",
+      "asOf": {
+        "blockId": "blk-1dd7521e3592c3c1",
+        "offset": 23
+      },
+      "asOfPoint": {
+        "seq": 45,
+        "offset": 23
+      },
+      "allowedTokens": [
+        "Rakulzal",
+        "Othbranfal",
+        "Gorixoth",
+        "Vordrubran",
+        "Nimothnim",
+        "Othdruthra",
+        "Kelgordru",
+        "Zalulkel",
+        "Drugornim",
+        "Vorrakyl",
+        "Sevthrathra",
+        "Othulrak",
+        "Morfalrak",
+        "Druraksev"
+      ]
+    },
+    {
+      "id": "snap-b6feda8a50276c80",
+      "entityId": "ent-3cb61013b1413f9a",
+      "asOf": {
+        "blockId": "blk-1dd7521e3592c3c1",
+        "offset": 23
+      },
+      "asOfPoint": {
+        "seq": 45,
+        "offset": 23
+      },
+      "allowedTokens": [
+        "Rakulzal",
+        "Othbranfal",
+        "Gorixoth",
+        "Vordrubran",
+        "Nimothnim",
+        "Othdruthra",
+        "Kelgordru",
+        "Zalulkel",
+        "Drugornim",
+        "Vorrakyl",
+        "Sevthrathra",
+        "Othulrak",
+        "Morfalrak",
+        "Druraksev"
+      ]
+    },
+    {
+      "id": "snap-6dde72571bb28ee0",
+      "entityId": "ent-7bc15278cb9d0b94",
+      "asOf": {
+        "blockId": "blk-1dd7521e3592c3c1",
+        "offset": 23
+      },
+      "asOfPoint": {
+        "seq": 45,
+        "offset": 23
+      },
+      "allowedTokens": [
+        "Rakulzal",
+        "Othbranfal",
+        "Gorixoth",
+        "Vordrubran",
+        "Nimothnim",
+        "Othdruthra",
+        "Kelgordru",
+        "Zalulkel",
+        "Drugornim",
+        "Vorrakyl",
+        "Sevthrathra",
+        "Othulrak",
+        "Morfalrak",
+        "Druraksev"
+      ]
+    },
+    {
+      "id": "snap-5f6b3db75135aa81",
+      "entityId": "ent-93ed201e72dc803c",
+      "asOf": {
+        "blockId": "blk-1dd7521e3592c3c1",
+        "offset": 23
+      },
+      "asOfPoint": {
+        "seq": 45,
+        "offset": 23
+      },
+      "allowedTokens": [
+        "Rakulzal",
+        "Othbranfal",
+        "Gorixoth",
+        "Vordrubran",
+        "Nimothnim",
+        "Othdruthra",
+        "Kelgordru",
+        "Zalulkel",
+        "Drugornim",
+        "Vorrakyl",
+        "Sevthrathra",
+        "Othulrak",
+        "Morfalrak",
+        "Druraksev"
+      ]
+    },
+    {
+      "id": "snap-b71af41857eb594a",
+      "entityId": "ent-77b6565bf3ef570d",
+      "asOf": {
+        "blockId": "blk-1dd7521e3592c3c1",
+        "offset": 23
+      },
+      "asOfPoint": {
+        "seq": 45,
+        "offset": 23
+      },
+      "allowedTokens": [
+        "Rakulzal",
+        "Othbranfal",
+        "Gorixoth",
+        "Vordrubran",
+        "Nimothnim",
+        "Othdruthra",
+        "Kelgordru",
+        "Zalulkel",
+        "Drugornim",
+        "Vorrakyl",
+        "Sevthrathra",
+        "Othulrak",
+        "Morfalrak",
+        "Druraksev"
+      ]
+    },
+    {
+      "id": "snap-ef37b2a9e3520169",
+      "entityId": "ent-d13f200e40ae96d6",
+      "asOf": {
+        "blockId": "blk-4dcaa5089235eb0d",
+        "offset": 53
+      },
+      "asOfPoint": {
+        "seq": 55,
+        "offset": 53
+      },
+      "allowedTokens": [
+        "Rakulzal",
+        "Othbranfal",
+        "Gorixoth",
+        "Vordrubran",
+        "Nimothnim",
+        "Othdruthra",
+        "Kelgordru",
+        "Zalulkel",
+        "Drugornim",
+        "Vorrakyl",
+        "Sevthrathra",
+        "Othulrak",
+        "Morfalrak",
+        "Druraksev"
+      ]
+    },
+    {
+      "id": "snap-ff8da9dea124690b",
+      "entityId": "ent-e87c4d9503a4afad",
+      "asOf": {
+        "blockId": "blk-4dcaa5089235eb0d",
+        "offset": 53
+      },
+      "asOfPoint": {
+        "seq": 55,
+        "offset": 53
+      },
+      "allowedTokens": [
+        "Rakulzal",
+        "Othbranfal",
+        "Gorixoth",
+        "Vordrubran",
+        "Nimothnim",
+        "Othdruthra",
+        "Kelgordru",
+        "Zalulkel",
+        "Drugornim",
+        "Vorrakyl",
+        "Sevthrathra",
+        "Othulrak",
+        "Morfalrak",
+        "Druraksev"
+      ]
+    },
+    {
+      "id": "snap-006bbd5ef793ab08",
+      "entityId": "ent-3cb61013b1413f9a",
+      "asOf": {
+        "blockId": "blk-4dcaa5089235eb0d",
+        "offset": 53
+      },
+      "asOfPoint": {
+        "seq": 55,
+        "offset": 53
+      },
+      "allowedTokens": [
+        "Rakulzal",
+        "Othbranfal",
+        "Gorixoth",
+        "Vordrubran",
+        "Nimothnim",
+        "Othdruthra",
+        "Kelgordru",
+        "Zalulkel",
+        "Drugornim",
+        "Vorrakyl",
+        "Sevthrathra",
+        "Othulrak",
+        "Morfalrak",
+        "Druraksev"
+      ]
+    },
+    {
+      "id": "snap-376cb85b4f1667d1",
+      "entityId": "ent-7bc15278cb9d0b94",
+      "asOf": {
+        "blockId": "blk-4dcaa5089235eb0d",
+        "offset": 53
+      },
+      "asOfPoint": {
+        "seq": 55,
+        "offset": 53
+      },
+      "allowedTokens": [
+        "Rakulzal",
+        "Othbranfal",
+        "Gorixoth",
+        "Vordrubran",
+        "Nimothnim",
+        "Othdruthra",
+        "Kelgordru",
+        "Zalulkel",
+        "Drugornim",
+        "Vorrakyl",
+        "Sevthrathra",
+        "Othulrak",
+        "Morfalrak",
+        "Druraksev"
+      ]
+    },
+    {
+      "id": "snap-251dce1d0957e893",
+      "entityId": "ent-93ed201e72dc803c",
+      "asOf": {
+        "blockId": "blk-4dcaa5089235eb0d",
+        "offset": 53
+      },
+      "asOfPoint": {
+        "seq": 55,
+        "offset": 53
+      },
+      "allowedTokens": [
+        "Rakulzal",
+        "Othbranfal",
+        "Gorixoth",
+        "Vordrubran",
+        "Nimothnim",
+        "Othdruthra",
+        "Kelgordru",
+        "Zalulkel",
+        "Drugornim",
+        "Vorrakyl",
+        "Sevthrathra",
+        "Othulrak",
+        "Morfalrak",
+        "Druraksev"
+      ]
+    },
+    {
+      "id": "snap-62b9ffd292b89456",
+      "entityId": "ent-77b6565bf3ef570d",
+      "asOf": {
+        "blockId": "blk-4dcaa5089235eb0d",
+        "offset": 53
+      },
+      "asOfPoint": {
+        "seq": 55,
+        "offset": 53
+      },
+      "allowedTokens": [
+        "Rakulzal",
+        "Othbranfal",
+        "Gorixoth",
+        "Vordrubran",
+        "Nimothnim",
+        "Othdruthra",
+        "Kelgordru",
+        "Zalulkel",
+        "Drugornim",
+        "Vorrakyl",
+        "Sevthrathra",
+        "Othulrak",
+        "Morfalrak",
+        "Druraksev"
+      ]
+    }
+  ],
+  "passages": [
+    {
+      "id": "pas-7432133d0ca1905f",
+      "sectionId": "sec-01db71eb11d33a4f",
+      "startBlockId": "blk-0008b799fa3c68b3",
+      "endBlockId": "blk-404880e58c05fadb",
+      "startSeq": 3,
+      "endSeq": 6,
+      "tokens": [
+        "Rakulzal",
+        "Othbranfal"
+      ]
+    },
+    {
+      "id": "pas-83f670ce8a5bb870",
+      "sectionId": "sec-01db71eb11d33a4f",
+      "startBlockId": "blk-316103e574985bf2",
+      "endBlockId": "blk-08772c4c48f97b13",
+      "startSeq": 7,
+      "endSeq": 8,
+      "tokens": [
+        "Gorixoth",
+        "Vordrubran",
+        "Nimothnim",
+        "Othdruthra"
+      ]
+    },
+    {
+      "id": "pas-d58fe0ebf1810a2a",
+      "sectionId": "sec-cec11df4ca0eaa7f",
+      "startBlockId": "blk-21508882fc3d2894",
+      "endBlockId": "blk-ea6186856fcc8165",
+      "startSeq": 10,
+      "endSeq": 13,
+      "tokens": [
+        "Kelgordru"
+      ]
+    },
+    {
+      "id": "pas-e52c9df40032ef63",
+      "sectionId": "sec-cec11df4ca0eaa7f",
+      "startBlockId": "blk-7affa84439c69fcb",
+      "endBlockId": "blk-8b3ba600b1a22dd8",
+      "startSeq": 14,
+      "endSeq": 15,
+      "tokens": []
+    },
+    {
+      "id": "pas-5b693f802d4fbc90",
+      "sectionId": "sec-f987ece6daa1d089",
+      "startBlockId": "blk-67283171b9b0628b",
+      "endBlockId": "blk-02434d30aae2b78a",
+      "startSeq": 17,
+      "endSeq": 20,
+      "tokens": [
+        "Zalulkel",
+        "Drugornim",
+        "Vorrakyl"
+      ]
+    },
+    {
+      "id": "pas-225b78a05d830699",
+      "sectionId": "sec-f987ece6daa1d089",
+      "startBlockId": "blk-91361aa1a74049b7",
+      "endBlockId": "blk-5cb732bc15617249",
+      "startSeq": 21,
+      "endSeq": 22,
+      "tokens": [
+        "Gorixoth"
+      ]
+    },
+    {
+      "id": "pas-9b83a2b460841ea8",
+      "sectionId": "sec-697b0bed78c506ae",
+      "startBlockId": "blk-086e3974e83d84b9",
+      "endBlockId": "blk-f3f06bfb212d0d17",
+      "startSeq": 24,
+      "endSeq": 27,
+      "tokens": [
+        "Othbranfal"
+      ]
+    },
+    {
+      "id": "pas-7ff423deedd249f6",
+      "sectionId": "sec-697b0bed78c506ae",
+      "startBlockId": "blk-4d3a2230ae173a1e",
+      "endBlockId": "blk-8e00192db4856296",
+      "startSeq": 28,
+      "endSeq": 29,
+      "tokens": []
+    },
+    {
+      "id": "pas-c27c3d48e9ccb4ab",
+      "sectionId": "sec-610b32cc99068981",
+      "startBlockId": "blk-0d0fec9148bb5bb5",
+      "endBlockId": "blk-c87d2521c0c4cb4a",
+      "startSeq": 31,
+      "endSeq": 34,
+      "tokens": [
+        "Sevthrathra",
+        "Othulrak"
+      ]
+    },
+    {
+      "id": "pas-0df02b7e16660781",
+      "sectionId": "sec-610b32cc99068981",
+      "startBlockId": "blk-cd0478dd2c8da00f",
+      "endBlockId": "blk-dca3c5a8be7c44bf",
+      "startSeq": 35,
+      "endSeq": 36,
+      "tokens": [
+        "Othbranfal",
+        "Gorixoth",
+        "Morfalrak",
+        "Druraksev"
+      ]
+    },
+    {
+      "id": "pas-a7c3964eda5f6e99",
+      "sectionId": "sec-c5a3de16d8dbb34f",
+      "startBlockId": "blk-9c33960491fe19fb",
+      "endBlockId": "blk-3da2b31aeb1776b0",
+      "startSeq": 38,
+      "endSeq": 41,
+      "tokens": []
+    },
+    {
+      "id": "pas-dcde9a2cb78e7577",
+      "sectionId": "sec-c5a3de16d8dbb34f",
+      "startBlockId": "blk-9100bf1bb043a3b7",
+      "endBlockId": "blk-1dd7521e3592c3c1",
+      "startSeq": 42,
+      "endSeq": 45,
+      "tokens": []
+    },
+    {
+      "id": "pas-a5f03b68efb08577",
+      "sectionId": "sec-ad79f5f9d0dbf28b",
+      "startBlockId": "blk-3b0f3e2399ed6c2c",
+      "endBlockId": "blk-2be559c0432509c7",
+      "startSeq": 47,
+      "endSeq": 50,
+      "tokens": []
+    },
+    {
+      "id": "pas-c9211fe24b3c1524",
+      "sectionId": "sec-ad79f5f9d0dbf28b",
+      "startBlockId": "blk-19f36877835e288d",
+      "endBlockId": "blk-f91903a12b1194ca",
+      "startSeq": 51,
+      "endSeq": 54,
+      "tokens": []
+    },
+    {
+      "id": "pas-e1b8431702c1a88c",
+      "sectionId": "sec-ad79f5f9d0dbf28b",
+      "startBlockId": "blk-4dcaa5089235eb0d",
+      "endBlockId": "blk-4dcaa5089235eb0d",
+      "startSeq": 55,
+      "endSeq": 55,
+      "tokens": []
+    }
+  ],
+  "apparatusLeaks": [
+    {
+      "blockId": "blk-e870168279a5b063",
+      "token": "Morfalrak",
+      "firstPoint": {
+        "seq": 36,
+        "offset": 118
+      }
+    }
+  ]
+}
