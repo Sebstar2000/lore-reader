@@ -331,7 +331,11 @@ export class ImporterService {
     });
     const start = page.cursor?.o ?? 0;
     const slice = hits.slice(start, start + page.limit).map((i) => cat.entries[i]!);
-    const books = this.booksFor(a.id, userId, slice.map((e) => e.id));
+    const books = this.booksFor(
+      a.id,
+      userId,
+      slice.map((e) => e.id),
+    );
     return {
       items: slice.map((e) => ({ ...e, bookId: books.get(e.id) ?? null })),
       nextCursor: start + page.limit < hits.length ? encodeCursor({ o: start + page.limit }) : null,
@@ -371,7 +375,12 @@ export class ImporterService {
     const cat = await this.catalog(a.id);
     const entry = cat?.entries.find((e) => e.id === id);
     if (!entry)
-      throw new ProblemError(404, "importer.book-not-found", "No such book in the catalogue", "Refresh or search again.");
+      throw new ProblemError(
+        404,
+        "importer.book-not-found",
+        "No such book in the catalogue",
+        "Refresh or search again.",
+      );
     if (this.excluded(a.id).has(id))
       throw new ProblemError(
         422,
@@ -393,8 +402,7 @@ export class ImporterService {
 
   job(jobId: string, userId: string): JobView {
     const r = this.d.db.prepare(`SELECT * FROM importer_jobs WHERE id = ? AND requested_by = ?`).get(jobId, userId) as
-      | JobRow
-      | undefined;
+      JobRow | undefined;
     if (!r) throw new ProblemError(404, "importer.job-not-found", "No such importer job");
     const title = this.catalogs.get(r.source)?.entries.find((e) => e.id === r.source_book_id)?.title ?? null;
     return {
@@ -418,7 +426,10 @@ export class ImporterService {
       .catch((e: unknown) => this.d.log.error("importer job failed", { jobId, error: e as Error }));
   }
 
-  private set(jobId: string, fields: Partial<Pick<JobRow, "status" | "import_id" | "error_code" | "error_message" | "existing_book_id">>): void {
+  private set(
+    jobId: string,
+    fields: Partial<Pick<JobRow, "status" | "import_id" | "error_code" | "error_message" | "existing_book_id">>,
+  ): void {
     const keys = Object.keys(fields) as (keyof typeof fields)[];
     this.d.db
       .prepare(`UPDATE importer_jobs SET ${keys.map((k) => `${k} = ?`).join(", ")}, updated_at = ? WHERE id = ?`)
@@ -430,14 +441,15 @@ export class ImporterService {
     const r = this.d.db.prepare(`SELECT * FROM importer_jobs WHERE id = ?`).get(jobId) as JobRow | undefined;
     if (!r || (r.status !== "queued" && r.status !== "fetching")) return;
     const a = this.d.adapters.find((x) => x.id === r.source);
-    if (!a) return this.set(jobId, { status: "failed", error_code: "importer.not-found", error_message: "Unknown source." });
+    if (!a)
+      return this.set(jobId, { status: "failed", error_code: "importer.not-found", error_message: "Unknown source." });
     const role = (
       this.d.db.prepare(`SELECT role FROM users WHERE id = ?`).get(r.requested_by) as { role: string } | undefined
     )?.role as "admin" | "member" | "supervised" | undefined;
     if (!role) return this.set(jobId, { status: "failed", error_code: "importer.failed", error_message: "No user." });
     this.set(jobId, { status: "fetching" });
     try {
-      const fetched = await a.fetch(this.clients.get(a.id)!, r.source_book_id);
+      const fetched = await a.fetchBook(this.clients.get(a.id)!, r.source_book_id);
       const retrievedAt = this.d.clock.now().toISOString();
       const staged = await this.d.imports.receive(
         (async function* () {

@@ -131,9 +131,15 @@ export function importerRoutes(d: {
         const before = adminView();
         transaction(d.db, () => {
           if (typeof b["autoConfirm"] === "boolean") d.settings.set("importers.autoConfirm", b["autoConfirm"], by);
-          d.accounts.audit(by, "settings.importers", [], { autoConfirm: before["autoConfirm"] }, {
-            autoConfirm: d.settings.get("importers.autoConfirm"),
-          });
+          d.accounts.audit(
+            by,
+            "settings.importers",
+            [],
+            { autoConfirm: before["autoConfirm"] },
+            {
+              autoConfirm: d.settings.get("importers.autoConfirm"),
+            },
+          );
         });
         return { status: 200, json: adminView() };
       },

@@ -173,8 +173,7 @@ export class LibraryService {
     if (b["rights_source_id"]) rights.sourceId = b["rights_source_id"] as string;
     if (b["rights_note"]) rights.note = b["rights_note"] as string;
     const src = db.prepare(`SELECT * FROM book_sources WHERE book_id = ?`).get(bookId) as
-      | Record<string, string>
-      | undefined;
+      Record<string, string> | undefined;
     const importedFrom: BookView["importedFrom"] = src
       ? {
           source: src["source"]!,

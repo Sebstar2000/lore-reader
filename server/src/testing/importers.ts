@@ -19,7 +19,7 @@ export const catalogCsv = [
   "Text#,Type,Issued,Title,Language,Authors,Subjects,LoCC,Bookshelves",
   '575,Text,1996-06-01,"The Essays or Counsels, Civil and Moral",en,"Bacon, Francis, 1561-1626","English essays -- Early modern, 1500-1700",PR,"Category: Essays"',
   '16950,Text,2005-10-29,"Goblin Market, The Prince\'s Progress, and Other Poems",en,"Rossetti, Christina Georgina, 1830-1894",Poetry,PR,"Category: Poetry"',
-  "20000,Sound,2006-01-01,A Recording,en,\"Reader, A.\",,,",
+  '20000,Sound,2006-01-01,A Recording,en,"Reader, A.",,,',
   '43,Text,1992-10-01,"The Strange Case of Dr. Jekyll and Mr. Hyde",en,"Stevenson, Robert Louis, 1850-1894",Fiction,PR,"Category: Novels"',
   '99999,Text,2020-01-01,"A Synthetic Work Shared ""By Permission""",en,"Example, Invented",Testing,,',
 ].join("\n");
@@ -54,9 +54,15 @@ export function sourceShapedEpub(
   const firstRef = /<itemref idref="([^"]+)"/.exec(opf)![1]!;
   const firstHref = new RegExp(`<item href="([^"]+)" id="${firstRef}"`).exec(opf)![1]!;
   opf = opf
-    .replace(/<dc:identifier id="uid">[^<]*<\/dc:identifier>/, `<dc:identifier id="uid">http://www.gutenberg.org/${sourceId}</dc:identifier>`)
+    .replace(
+      /<dc:identifier id="uid">[^<]*<\/dc:identifier>/,
+      `<dc:identifier id="uid">http://www.gutenberg.org/${sourceId}</dc:identifier>`,
+    )
     .replace(/<dc:rights>[^<]*<\/dc:rights>/, `<dc:rights>${opts.rights ?? "Public domain in the USA."}</dc:rights>`)
-    .replace("</metadata>", `${opts.subject ? `<dc:subject>${opts.subject}</dc:subject>\n` : ""}<dc:source>https://www.gutenberg.org/files/${sourceId}/</dc:source>\n<meta name="cover" content="cover-img"/>\n</metadata>`)
+    .replace(
+      "</metadata>",
+      `${opts.subject ? `<dc:subject>${opts.subject}</dc:subject>\n` : ""}<dc:source>https://www.gutenberg.org/files/${sourceId}/</dc:source>\n<meta name="cover" content="cover-img"/>\n</metadata>`,
+    )
     .replace(
       "</manifest>",
       `<!--Chunk from Project Gutenberg-->\n<item href="cover.png" id="cover-img" media-type="image/png" properties="cover-image"/>\n` +
@@ -103,7 +109,10 @@ export function sourceShapedEpub(
         f
           .get(navPath)!
           .toString("utf8")
-          .replace(/<\/ol>\s*<\/nav>/, `<li>\n<a href="pg-footer.xhtml#pg-footer-heading">THE FULL PROJECT GUTENBERG LICENSE</a>\n</li>\n</ol>\n</nav>`),
+          .replace(
+            /<\/ol>\s*<\/nav>/,
+            `<li>\n<a href="pg-footer.xhtml#pg-footer-heading">THE FULL PROJECT GUTENBERG LICENSE</a>\n</li>\n</ol>\n</nav>`,
+          ),
       ),
     );
   }
@@ -128,9 +137,18 @@ export interface FakeSource {
 export function fakeSource(): FakeSource {
   const routes = new Map<string, Buffer>();
   routes.set(testCatalogUrl, gzipSync(Buffer.from(catalogCsv)));
-  const book = (id: string, fixture: string, rights = "Public domain in the USA.", mention = false, subject?: string): void => {
+  const book = (
+    id: string,
+    fixture: string,
+    rights = "Public domain in the USA.",
+    mention = false,
+    subject?: string,
+  ): void => {
     routes.set(`${testMirrorUrl}cache/epub/${id}/pg${id}.rdf`, Buffer.from(catalogRecord(id, rights)));
-    routes.set(`${testMirrorUrl}cache/epub/${id}/pg${id}-images-3.epub`, sourceShapedEpub(fixture, id, { rights, mention, ...(subject ? { subject } : {}) }));
+    routes.set(
+      `${testMirrorUrl}cache/epub/${id}/pg${id}-images-3.epub`,
+      sourceShapedEpub(fixture, id, { rights, mention, ...(subject ? { subject } : {}) }),
+    );
   };
   book("575", "bacon-essays");
   book("43", "stevenson-jekyll-hyde", "Public domain in the USA.", false, "Horror tales; Fiction");

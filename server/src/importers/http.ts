@@ -85,7 +85,8 @@ export class SourceClient {
    * a copy fetched within the cache's age is used instead of asking the source again.
    */
   async get(url: string, maxBytes: number, cached = false): Promise<Buffer> {
-    const file = cached && this.o.cache ? path.join(this.o.cache.dir, createHash("sha256").update(url).digest("hex")) : null;
+    const file =
+      cached && this.o.cache ? path.join(this.o.cache.dir, createHash("sha256").update(url).digest("hex")) : null;
     if (file) {
       const s = await stat(file).catch(() => null);
       if (s && s.size <= maxBytes && this.o.now() - s.mtimeMs < this.o.cache!.maxAgeMs) return readFile(file);

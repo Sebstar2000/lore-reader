@@ -100,7 +100,7 @@ export function gutenbergAdapter(o: GutenbergOptions): ImporterAdapter {
       return parseGutenbergCatalog(bytes.toString("utf8"));
     },
 
-    async fetch(client: SourceClient, id: string): Promise<FetchedBook> {
+    async fetchBook(client: SourceClient, id: string): Promise<FetchedBook> {
       if (!/^\d{1,7}$/.test(id)) throw new ImporterRefusal("importer.not-found", "No such book in the catalogue.");
       const base = `${mirror}cache/epub/${id}/`;
       let record: string;

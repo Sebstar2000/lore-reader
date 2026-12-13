@@ -143,7 +143,11 @@ export function stripGutenbergEpub(input: Buffer, sourceId: string, limits: Arch
 
   // The generated cover image and the page that wraps it.
   for (const it of items) {
-    if (/\bcover-image\b/.test(it.properties) || it.id === "coverpage-wrapper" || /(^|\/)wrap\d+\.x?html$/.test(it.path)) {
+    if (
+      /\bcover-image\b/.test(it.properties) ||
+      it.id === "coverpage-wrapper" ||
+      /(^|\/)wrap\d+\.x?html$/.test(it.path)
+    ) {
       removedPaths.add(it.path);
       note("generated cover and cover page");
     }
@@ -159,13 +163,10 @@ export function stripGutenbergEpub(input: Buffer, sourceId: string, limits: Arch
       note("source header (licence notice, catalogue details and producer credits)");
       return "";
     });
-    t = t.replace(
-      /<(footer|section|div)\b[^>]*\bid="pg-footer"[^>]*>[\s\S]*<\/\1>\s*(?=<\/body>)/,
-      () => {
-        note("source licence footer");
-        return "";
-      },
-    );
+    t = t.replace(/<(footer|section|div)\b[^>]*\bid="pg-footer"[^>]*>[\s\S]*<\/\1>\s*(?=<\/body>)/, () => {
+      note("source licence footer");
+      return "";
+    });
     t = t.replace(/[ \t]*<meta\s+name="(?:dtb:)?generator"[^>]*\/>\n?/g, () => {
       note("generator metadata");
       return "";

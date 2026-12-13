@@ -63,5 +63,5 @@ export interface ImporterAdapter {
   /** Download and parse the whole offline catalogue. */
   readCatalog(client: SourceClient): Promise<CatalogEntry[]>;
   /** Fetch one book. Throws ImporterRefusal when the source's rules exclude it. */
-  fetch(client: SourceClient, id: string): Promise<FetchedBook>;
+  fetchBook(client: SourceClient, id: string): Promise<FetchedBook>;
 }

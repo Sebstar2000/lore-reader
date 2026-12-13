@@ -104,7 +104,11 @@ describe("Project Gutenberg importer (M20)", { tags: ["integration"] }, () => {
     const all = await api(w.member, "GET", "/api/v1/importers/gutenberg/catalog?limit=2");
     expect(all.json.total).toBe(4);
     expect(all.json.items).toHaveLength(2);
-    const next = await api(w.member, "GET", `/api/v1/importers/gutenberg/catalog?limit=2&cursor=${all.json.nextCursor}`);
+    const next = await api(
+      w.member,
+      "GET",
+      `/api/v1/importers/gutenberg/catalog?limit=2&cursor=${all.json.nextCursor}`,
+    );
     expect(next.json.items).toHaveLength(2);
     expect(next.json.nextCursor).toBeNull();
     expect((await api(w.member, "GET", "/api/v1/importers/gutenberg/catalog?q=recording")).json.items).toEqual([]);
@@ -250,7 +254,11 @@ describe("automatic confirmation of importer jobs (LIB-26)", { tags: ["integrati
 describe("importer pieces", { tags: ["unit"] }, () => {
   it("reads quoted CSV fields with commas, quotes and line breaks", () => {
     const rows = [...csvRows('a,b\r\n1,"x, ""y""\nz"\n2,')];
-    expect(rows).toEqual([["a", "b"], ["1", 'x, "y"\nz'], ["2", ""]]);
+    expect(rows).toEqual([
+      ["a", "b"],
+      ["1", 'x, "y"\nz'],
+      ["2", ""],
+    ]);
     const cat = parseGutenbergCatalog('Text#,Type,Title,Authors\n1,Text,"A\n Title","B, C"\n2,Sound,D,E\nx,Text,F,G\n');
     expect(cat).toEqual([{ id: "1", title: "A Title", authors: "B, C", language: "", issued: "", subjects: "" }]);
   });
