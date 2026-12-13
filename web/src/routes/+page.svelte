@@ -31,60 +31,64 @@
   </div>
 {/each}
 
-<form method="GET" class="filters" role="search">
-  <div class="search">
-    <label for="q">{messages.searchLabel}</label>
-    <div class="row">
-      <input id="q" name="q" type="search" value={f["q"] ?? ""} />
-      <button type="submit">{messages.search}</button>
+<!-- defaultValue, not value: text typed before scripts load survives hydration. The key gives fresh fields
+     when the filters change by navigation (such as "Clear filters"). -->
+{#key data.filters}
+  <form method="GET" class="filters" role="search">
+    <div class="search">
+      <label for="q">{messages.searchLabel}</label>
+      <div class="row">
+        <input id="q" name="q" type="search" defaultValue={f["q"] ?? ""} />
+        <button type="submit">{messages.search}</button>
+      </div>
     </div>
-  </div>
-  <div class="selects">
-    <label>
-      {messages.sortLabel}
-      <select name="sort">
-        <option value="added" selected={!f["sort"] || f["sort"] === "added"}>{messages.sortAdded}</option>
-        <option value="title" selected={f["sort"] === "title"}>{messages.sortTitle}</option>
-        <option value="author" selected={f["sort"] === "author"}>{messages.sortAuthor}</option>
-        <option value="series" selected={f["sort"] === "series"}>{messages.sortSeries}</option>
-      </select>
-    </label>
-    <label>
-      {messages.filterVisibility}
-      <select name="visibility">
-        <option value="">{messages.filterAny}</option>
-        <option value="library" selected={f["visibility"] === "library"}>{messages.visibilityLibrary}</option>
-        <option value="private" selected={f["visibility"] === "private"}>{messages.visibilityPrivate}</option>
-        <option value="shared" selected={f["visibility"] === "shared"}>{messages.visibilityShared}</option>
-      </select>
-    </label>
-    <label>
-      {messages.filterProfile}
-      <select name="profile">
-        <option value="">{messages.filterAny}</option>
-        {#each data.profiles as p (p.id)}
-          <option value={p.id} selected={f["profile"] === p.id}>{p.label}</option>
-        {/each}
-        <option value="none" selected={f["profile"] === "none"}>{messages.profileNone}</option>
-      </select>
-    </label>
-    <label>
-      {messages.filterContributor}
-      <select name="contributorId">
-        <option value="">{messages.filterAny}</option>
-        {#each data.contributors as c (c.id)}
-          <option value={c.id} selected={f["contributorId"] === c.id}>{c.sortName}</option>
-        {/each}
-      </select>
-    </label>
-    <label>
-      {messages.filterLanguage}
-      <input name="language" value={f["language"] ?? ""} size="6" />
-    </label>
-    <button type="submit">{messages.applyFilters}</button>
-    {#if data.filtered}<a href="/">{messages.clearFilters}</a>{/if}
-  </div>
-</form>
+    <div class="selects">
+      <label>
+        {messages.sortLabel}
+        <select name="sort">
+          <option value="added" selected={!f["sort"] || f["sort"] === "added"}>{messages.sortAdded}</option>
+          <option value="title" selected={f["sort"] === "title"}>{messages.sortTitle}</option>
+          <option value="author" selected={f["sort"] === "author"}>{messages.sortAuthor}</option>
+          <option value="series" selected={f["sort"] === "series"}>{messages.sortSeries}</option>
+        </select>
+      </label>
+      <label>
+        {messages.filterVisibility}
+        <select name="visibility">
+          <option value="">{messages.filterAny}</option>
+          <option value="library" selected={f["visibility"] === "library"}>{messages.visibilityLibrary}</option>
+          <option value="private" selected={f["visibility"] === "private"}>{messages.visibilityPrivate}</option>
+          <option value="shared" selected={f["visibility"] === "shared"}>{messages.visibilityShared}</option>
+        </select>
+      </label>
+      <label>
+        {messages.filterProfile}
+        <select name="profile">
+          <option value="">{messages.filterAny}</option>
+          {#each data.profiles as p (p.id)}
+            <option value={p.id} selected={f["profile"] === p.id}>{p.label}</option>
+          {/each}
+          <option value="none" selected={f["profile"] === "none"}>{messages.profileNone}</option>
+        </select>
+      </label>
+      <label>
+        {messages.filterContributor}
+        <select name="contributorId">
+          <option value="">{messages.filterAny}</option>
+          {#each data.contributors as c (c.id)}
+            <option value={c.id} selected={f["contributorId"] === c.id}>{c.sortName}</option>
+          {/each}
+        </select>
+      </label>
+      <label>
+        {messages.filterLanguage}
+        <input name="language" defaultValue={f["language"] ?? ""} size="6" />
+      </label>
+      <button type="submit">{messages.applyFilters}</button>
+      {#if data.filtered}<a href="/">{messages.clearFilters}</a>{/if}
+    </div>
+  </form>
+{/key}
 
 <form method="POST" action="?/view" use:enhance class="view" aria-label={messages.viewLabel}>
   <span>{messages.viewLabel}:</span>
