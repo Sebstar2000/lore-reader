@@ -1,0 +1,93 @@
+/* SPDX-License-Identifier: AGPL-3.0-only */
+/* Base styles: system fonts only, nothing fetched from another origin (WEB-5). Logical properties throughout
+   so right-to-left layouts stay possible (WEB-54). Light and dark follow the system until reader themes
+   arrive (WEB-20). */
+:root {
+  color-scheme: light dark;
+  --text: #1c1b1a;
+  --muted: #55524d;
+  --surface: #ffffff;
+  --page: #f7f5f2;
+  --border: #8a857d;
+  --accent: #1f5f8b;
+  --on-accent: #ffffff;
+  --accent-surface: #e6f0f7;
+  --danger: #a4161a;
+  --danger-surface: #fbeaea;
+  --focus: #1f5f8b;
+  font-family:
+    system-ui,
+    -apple-system,
+    "Segoe UI",
+    Roboto,
+    "Helvetica Neue",
+    Arial,
+    sans-serif;
+  line-height: 1.5;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --text: #ecebe8;
+    --muted: #b9b5ae;
+    --surface: #1d1c1a;
+    --page: #121110;
+    --border: #8f8a82;
+    --accent: #8cc4ec;
+    --on-accent: #0b1a26;
+    --accent-surface: #16293a;
+    --danger: #ff9b9b;
+    --danger-surface: #3a1616;
+    --focus: #8cc4ec;
+  }
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background: var(--page);
+  color: var(--text);
+}
+
+a {
+  color: var(--accent);
+}
+
+:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
+
+h1 {
+  font-size: 1.75rem;
+  line-height: 1.2;
+  margin-block: 0 1rem;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* Account pages: one narrow column of fields. */
+.narrow {
+  max-inline-size: 28rem;
+  margin-inline: auto;
+}
+.narrow form {
+  display: flex;
+  flex-direction: column;
+  gap: 1.25rem;
+  margin-block: 1.5rem;
+}
+.help {
+  color: var(--muted);
+}

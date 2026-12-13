@@ -60,11 +60,24 @@ async function main(): Promise<void> {
   const base = await start(first);
   check(true, "starts on an empty volume with a read-only root filesystem");
   check((await (await fetch(`${base}/healthz`)).text()) === "ok", "/healthz answers 200 ok");
-  const waiting = await fetch(`${base}/api/v1/meta`);
+  const waiting = await fetch(`${base}/api/v1/books`);
   check(
     waiting.status === 503 && ((await waiting.json()) as { code: string }).code === "setup.required",
-    "routes other than health and setup wait for first-run setup",
+    "API routes other than health, meta and setup wait for first-run setup",
   );
+  // The web app is in the image and mounted in the same process (WEB-O1).
+  const page = await fetch(`${base}/`, { redirect: "manual" });
+  check(page.status === 303 && page.headers.get("location") === "/setup", "the web app sends a new instance to setup");
+  const setupPage = await fetch(`${base}/setup`);
+  const setupHtml = await setupPage.text();
+  check(
+    setupPage.status === 200 &&
+      setupHtml.includes("Set up Lore") &&
+      /nonce-/.test(setupPage.headers.get("content-security-policy") ?? ""),
+    "the setup page renders with a nonce-based Content Security Policy",
+  );
+  const asset = /href="\.?(\/_app\/immutable\/[^"]+\.js)"/.exec(setupHtml)?.[1];
+  check(asset !== undefined && (await fetch(`${base}${asset}`)).status === 200, "serves the web app's scripts");
   const setupLine = run(["logs", first])
     .out.split("\n")
     .find((l) => l.includes("first-run setup: open"));

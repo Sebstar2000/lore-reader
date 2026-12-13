@@ -25,7 +25,20 @@ RUN --mount=type=secret,id=ca,required=false \
   if [ -f /run/secrets/ca ]; then export NODE_EXTRA_CA_CERTS=/run/secrets/ca; fi \
   && pnpm install --frozen-lockfile --prod --filter @lore/server
 
+# The web app is built here and only its output is shipped: the SvelteKit build bundles everything it
+# needs, so the image holds no web sources or build tools (SRV-2).
+FROM deps AS web
+RUN --mount=type=secret,id=ca,required=false \
+  if [ -f /run/secrets/ca ]; then export NODE_EXTRA_CA_CERTS=/run/secrets/ca; fi \
+  && pnpm install --frozen-lockfile --filter @lore/web
+COPY tsconfig.base.json ./
+COPY web ./web
+RUN pnpm --filter @lore/web build
+
 FROM ${NODE_IMAGE}
+# The source revision this image is built from, for the source code link on every page (WEB-4).
+ARG SOURCE_REVISION
+ENV LORE_SOURCE__REVISION=${SOURCE_REVISION}
 ENV NODE_ENV=production
 # Package managers are not needed to run, and are not shipped.
 RUN rm -rf /usr/local/lib/node_modules /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack /opt/yarn* \
@@ -36,6 +49,8 @@ COPY --from=deps /src/node_modules ./node_modules
 COPY --from=deps /src/server/node_modules ./server/node_modules
 COPY server/package.json server/LICENSE ./server/
 COPY server/src ./server/src
+COPY --from=web /src/web/build ./web/build
+COPY web/package.json web/LICENSE ./web/
 USER node
 VOLUME ["/data"]
 EXPOSE 3000

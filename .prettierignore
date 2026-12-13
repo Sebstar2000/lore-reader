@@ -4,3 +4,5 @@ fixtures/books/
 fixtures/synthetic/
 **/LICENSE
 CODE_OF_CONDUCT.md
+web/test-results/
+web/playwright-report/

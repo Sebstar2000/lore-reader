@@ -59,8 +59,8 @@ export function accountRoutes(d: AccountDeps): RouteDef[] {
       handler: () => ({
         status: 200,
         json: accounts.setupComplete()
-          ? { setupRequired: false, checks: [] }
-          : { setupRequired: true, checks: d.warnings },
+          ? { setupRequired: false, checks: [], publicUrl: d.config.publicUrl }
+          : { setupRequired: true, checks: d.warnings, publicUrl: d.config.publicUrl },
       }),
     },
     {
@@ -100,6 +100,18 @@ export function accountRoutes(d: AccountDeps): RouteDef[] {
       access: "public",
       operationId: "acceptInvite",
       handler: async (ctx) => signedIn(201, await accounts.acceptInvite(await object(ctx))),
+    },
+    {
+      // What an invite or reset link grants, before it is used (WEB-11). Only the link's holder can ask:
+      // the token is the key. The token travels in the body so it stays out of URLs and logs.
+      method: "POST",
+      path: "/api/v1/auth/links/inspect",
+      access: "public",
+      operationId: "inspectLink",
+      handler: async (ctx) => {
+        const b = await object(ctx);
+        return { status: 200, json: accounts.inspectLink(b["token"], b["kind"]) };
+      },
     },
     {
       method: "POST",

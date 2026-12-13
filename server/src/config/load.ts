@@ -30,6 +30,7 @@ export interface Config {
   log: { level: "debug" | "info" | "warn" | "error" };
   rateLimit: { perAddressPerMinute: number; perUserPerMinute: number };
   oidc: { redirectUri: string | undefined };
+  source: { url: string; revision: string | undefined };
   setupToken: string | undefined;
   sessions: { cookieIdleDays: number; cookieMaxDays: number; deviceIdleDays: number; deviceMaxDays: number };
   dev: { agentLogin: boolean; agentToken: string | undefined };
@@ -164,6 +165,7 @@ export function loadConfig(env: Env, opts: { file?: string } = {}): LoadResult {
       perUserPerMinute: get("rateLimit.perUserPerMinute"),
     },
     oidc: { redirectUri: get("oidc.redirectUri") },
+    source: { url: get("source.url"), revision: get("source.revision") },
     setupToken: get("setupToken"),
     sessions: {
       cookieIdleDays: get("sessions.cookieIdleDays"),

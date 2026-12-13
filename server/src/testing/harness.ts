@@ -172,6 +172,7 @@ export function startTestApp(
     attachSink: (s) => (t.logs.sink.current = s),
     scheduler: false,
     mountinfo: "",
+    webDir: null,
     ...rest,
     beforeServe: async (instance: Instance, accounts: Accounts) => {
       if (setup === "complete" && !accounts.setupComplete()) await completeTestSetup(instance.db, t);

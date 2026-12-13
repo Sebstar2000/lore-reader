@@ -183,11 +183,15 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [setupRequired, checks]
+                required: [setupRequired, checks, publicUrl]
                 additionalProperties: false
                 properties:
                   setupRequired: { type: boolean }
                   checks: { type: array, items: { type: string }, description: Boot validation warnings. }
+                  publicUrl:
+                    type: string
+                    format: uri
+                    description: The configured public URL, for the setup page to confirm against the address the browser used.
         default: { $ref: "#/components/responses/Problem" }
     post:
       operationId: completeSetup
@@ -275,6 +279,42 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/SignedIn" }
+        default: { $ref: "#/components/responses/Problem" }
+  /api/v1/auth/links/inspect:
+    post:
+      operationId: inspectLink
+      tags: [auth]
+      x-lore-access: public
+      summary: What an invite or reset link grants, and whether it can still be used
+      description: The token is sent in the body so it stays out of URLs and logs. Unknown tokens answer `invite.invalid`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token, kind]
+              additionalProperties: false
+              properties:
+                token: { type: string }
+                kind: { type: string, enum: [invite, reset] }
+      responses:
+        "200":
+          description: The link.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [kind, status, role, expiresAt, username]
+                additionalProperties: false
+                properties:
+                  kind: { type: string, enum: [invite, reset] }
+                  status: { type: string, enum: [pending, used, revoked, expired] }
+                  role: { type: [string, "null"], enum: [admin, member, supervised, null] }
+                  expiresAt: { type: string, format: date-time }
+                  username:
+                    type: [string, "null"]
+                    description: For a reset link, the account whose password it sets.
         default: { $ref: "#/components/responses/Problem" }
   /api/v1/auth/reset:
     post:
@@ -727,6 +767,7 @@ components:
           signInMethods,
           aiConversationConfigured,
           webSignInUrl,
+          sourceCodeUrl,
         ]
       additionalProperties: false
       properties:
@@ -746,6 +787,10 @@ components:
           items: { type: string, enum: [passkey, password, oidc] }
         aiConversationConfigured: { type: boolean }
         webSignInUrl: { type: string, format: uri }
+        sourceCodeUrl:
+          type: string
+          format: uri
+          description: The source code of the exact version this instance runs (AGPL-3.0 section 13).
     Backup:
       type: object
       required: [id, kind, reason, startedAt, finishedAt, appVersion, schemaVersion, pinned, sizeBytes]

@@ -1,0 +1,116 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// End-to-end fixtures (WEB-57): every test gets its own Lore server, started in process from the built web
+// app with a fresh data directory, seeded by the server's test harness. The browser may talk only to that
+// instance (WEB-5, P6), every page is checked with axe-core (web-app section 10 item 6), and no console
+// error (a Content Security Policy violation included) goes unnoticed.
+import { createServer } from "node:net";
+import path from "node:path";
+import AxeBuilder from "@axe-core/playwright";
+import { test as base, expect, type Page } from "@playwright/test";
+import type { App } from "../../server/src/app.ts";
+import { completeTestSetup, seedUser, startTestApp, testEnv, testPassword } from "../../server/src/testing/harness.ts";
+
+export { expect, testPassword };
+
+export const setupToken = "e2e-setup-token-0123456789abcdef";
+
+async function freePort(): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const s = createServer();
+    s.once("error", reject);
+    s.listen(0, "127.0.0.1", () => {
+      const port = (s.address() as { port: number }).port;
+      s.close(() => resolve(port));
+    });
+  });
+}
+
+export interface Lore {
+  app: App;
+  origin: string;
+  /** Create a live invite as the admin and return its link. */
+  invite(role?: "member" | "admin"): Promise<string>;
+}
+
+interface Options {
+  /** Whether first-run setup is already done (an admin `admin` and a member `reader` exist). */
+  setupDone: boolean;
+}
+
+export const test = base.extend<Options & { lore: Lore; axe: (page: Page) => Promise<void> }>({
+  setupDone: [true, { option: true }],
+  lore: async ({ setupDone }, use) => {
+    const port = await freePort();
+    const origin = `http://localhost:${port}`;
+    const t = testEnv(
+      { LORE_PUBLIC_URL: origin, LORE_SERVER__PORT: String(port), LORE_SETUP_TOKEN: setupToken },
+      new Date().toISOString(),
+    );
+    const app = await startTestApp(t, {
+      setup: "pending",
+      webDir: path.resolve(import.meta.dirname, "../build"),
+      beforeServe: async (instance) => {
+        if (!setupDone) return;
+        await completeTestSetup(instance.db, t);
+        await seedUser(instance.db, t, "reader", "member", "reader@example.org");
+      },
+    });
+    const admin = () => {
+      const id = (app.instance.db.prepare(`SELECT id FROM users WHERE username = 'admin'`).get() as { id: string }).id;
+      return app.accounts.sessions.create(id, "cookie").token;
+    };
+    const lore: Lore = {
+      app,
+      origin,
+      invite: async (role = "member") => {
+        const res = await fetch(`${origin}/api/v1/admin/invites`, {
+          method: "POST",
+          headers: {
+            cookie: `${app.accounts.sessions.cookieName}=${admin()}`,
+            origin,
+            "content-type": "application/json",
+          },
+          body: JSON.stringify({ role }),
+        });
+        expect(res.status).toBe(201);
+        return ((await res.json()) as { url: string }).url;
+      },
+    };
+    await use(lore);
+    await app.stop("test");
+    t.cleanup();
+  },
+  baseURL: async ({ lore }, use) => use(lore.origin),
+  page: async ({ page, lore }, use) => {
+    const foreign: string[] = [];
+    const errors: string[] = [];
+    page.on("request", (r) => {
+      const u = new URL(r.url());
+      if (u.protocol !== "data:" && u.protocol !== "blob:" && u.origin !== lore.origin) foreign.push(r.url());
+    });
+    // Refused form posts answer 4xx by design; failed responses are checked below instead.
+    page.on("console", (m) => {
+      if (m.type() === "error" && !m.text().startsWith("Failed to load resource")) errors.push(m.text());
+    });
+    page.on("response", (r) => {
+      if (r.request().method() === "GET" && r.status() >= 400) errors.push(`${r.status()} ${r.url()}`);
+    });
+    page.on("pageerror", (e) => errors.push(e.message));
+    await use(page);
+    expect(foreign, "requests to another origin (WEB-5)").toEqual([]);
+    expect(errors, "console errors").toEqual([]);
+  },
+  // axe runs inside the page, so only where scripts run; the noscript projects render the same markup.
+  axe: async ({ javaScriptEnabled }, use) => {
+    await use(async (page) => {
+      if (javaScriptEnabled === false) return;
+      const results = await new AxeBuilder({ page })
+        .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])
+        .analyze();
+      const serious = results.violations.filter((v) => v.impact === "serious" || v.impact === "critical");
+      expect(serious.map((v) => `${v.id}: ${v.help} (${v.nodes.map((n) => n.target.join(" ")).join(", ")})`)).toEqual(
+        [],
+      );
+    });
+  },
+});

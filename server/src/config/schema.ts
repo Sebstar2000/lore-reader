@@ -162,6 +162,19 @@ export const configSchema = [
     description: "Development only: the token the dev-agent sign-in requires, at least 32 characters.",
   },
   {
+    key: "source.url",
+    type: "string",
+    default: "https://github.com/Sebstar2000/lore-reader",
+    description:
+      "Where the source code of the version this instance runs is published. Every page links to it (AGPL-3.0 section 13). If you run a modified version, publish your changes and point this at them.",
+  },
+  {
+    key: "source.revision",
+    type: "string",
+    description:
+      "The source revision (commit) this instance runs. The container image sets it when it is built; the source link then points at that exact revision.",
+  },
+  {
     key: "oidc.redirectUri",
     type: "string",
     description:

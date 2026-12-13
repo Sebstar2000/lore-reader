@@ -14,8 +14,16 @@ const tags = [
 export default defineConfig({
   test: {
     tags,
-    projects: ["server", "web", "engine", "api", "evals", "tools"].map((name) => ({
-      test: { name, root: `./${name}`, include: ["**/*.test.ts"], tags },
-    })),
+    projects: [
+      ...["server", "engine", "api", "evals", "tools"].map((name) => ({
+        test: { name, root: `./${name}`, include: ["**/*.test.ts"], tags },
+      })),
+      // Web component and unit tests run with the app's own Vite config (Svelte compiler) in jsdom (WEB-57).
+      {
+        extends: "./web/vite.config.ts",
+        resolve: { conditions: ["browser"] },
+        test: { name: "web", root: "./web", include: ["src/**/*.test.ts"], environment: "jsdom", tags },
+      },
+    ],
   },
 });

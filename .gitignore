@@ -33,3 +33,7 @@ evals/cassettes/local/
 # Apple build output
 apple/**/xcuserdata/
 apple/**/DerivedData/
+
+# Playwright output
+test-results/
+playwright-report/

@@ -60,7 +60,7 @@ Not in scope: rendering book text (the [engine](reading-engine.md) does that), b
 - **WEB-3** MUST create and change user-owned records (reading state, annotations, notebook cards, preferences, user collections) through the sync protocol with client-generated ids, holding unsent changes in memory only. A web offline mode can then be added later without server changes.
 - **WEB-4** MUST show, on every page, a "Source code" link to the exact running version (AGPL-3.0 section 13).
 - **WEB-5** MUST make no request to any origin other than the instance (no CDNs, web fonts, analytics or error reporters) (P6).
-- **WEB-6** MUST render model output and user text as a sanitised Markdown subset (paragraphs, emphasis, lists, quotations, citation markers). Raw HTML from any source is never inserted.
+- **WEB-6** MUST render model output and user text as a sanitised Markdown subset (paragraphs, emphasis, lists, quotations, citation markers). Raw HTML from any source is never inserted. Built at M03 without citation markers: citations arrive as structured stream events (CONV section 6.3), and the conversation dock renders them with the turn at M14.
 - **WEB-7** MUST work with no AI provider configured (RL1). AI entry points are hidden or disabled with a one-line reason ("AI isn't set up on this instance", "This book isn't processed for this yet").
 - **WEB-8** MUST show each refusal the server returns (budget RL3, boundary fail-closed B12, voice unavailable B9, safety) as a visible, plain message, never as an empty reply or a spinner.
 
@@ -169,7 +169,7 @@ Paths are illustrative; the building session fixes them once and keeps them stab
 | Route | Purpose | Public |
 |---|---|---|
 | `/setup` | first-run setup (only while no admin exists) | yes |
-| `/sign-in`, `/invite/{token}` | sign-in, invite acceptance | yes |
+| `/sign-in`, `/invite?token={token}`, `/reset?token={token}` | sign-in, invite acceptance, reset link (fixed at M03; the server issues these links) | yes |
 | `/` , `/collections/{id}`, `/books/{id}` | library, collection, book page | |
 | `/read/{bookId}?at={blockId}.{offset}` | reader at a locator | |
 | `/read/{bookId}?range={start}..{end}` | reader with a range highlighted (citations) | |
@@ -222,9 +222,12 @@ The web app owns almost no data. Refinements:
 - **WEB-D3 Sanitised Markdown subset for rendered text** (WEB-6). Closes model-output injection without losing lists and emphasis.
 - **WEB-D4 Citation peek before navigation** (WEB-29). Jumping to an earlier citation would move the position and, under progressive policy, lower the boundary and collapse turns mid-conversation. A peek shows the text first and makes the jump a deliberate choice.
 
+- **WEB-O1 Framework: SvelteKit** (made at M03 after the spike, 2026-12-13). SvelteKit 3 with Svelte 5 (MIT), built with its Node adapter for the build output only: the Lore server loads the built app and mounts it as the handler for every path outside `/api/` and `/healthz`, in the same process (`server/src/web/mount.ts`). The spike confirmed: server rendering with per-request state (`locals`, no module-level stores); forms that work with scripts off (SvelteKit form actions with progressive enhancement); a custom element hosted cleanly; an SSE stream consumed with `EventSource`; code split per route (about 50 KB of compressed JavaScript for every M03 route together). Page code reaches data only through the public API (WEB-1): the server hands each page request a caller that reaches its own API on loopback with the browser's cookie, origin and address. Findings that changed other specs: SvelteKit's bootstrap is one inline script, allowed by a per-response nonce, and its route announcer has one inline style attribute, allowed by its hash (SRV-73); the referrer policy is `same-origin` rather than `no-referrer`, because browsers send `Origin: null` on form posts under `no-referrer`, which the CSRF rule (SRV-27) must refuse.
+- **WEB-O2 Component primitives** (M03). The M03 pages need only fields, buttons and alerts, which are Lore's own small components (`web/src/lib/components/`). The headless primitives library for dialogs, menus, sheets and popovers is added with the first of those (M05 or M07): Bits UI (MIT) is the first candidate, checked then against the Content Security Policy (no inline style elements) and the accessibility gate.
+
 **Open**
 
-- **WEB-O1 Framework.** Criteria: TypeScript throughout; server rendering with streaming and hydration that never shares per-request state; runs as a request handler inside the Lore Node server process (one container, one process; no edge runtime or second server); SSE consumption; forms that work before scripts load (sign-in, setup); hosts a web component (the engine) cleanly; code splitting per route and per panel; permissive licence (D05); active maintenance; small runtime. Candidates: SvelteKit with its Node adapter (MIT, verify), React Router framework mode (MIT, verify), SolidStart (MIT, verify). **Recommendation:** SvelteKit, mounted as a handler in the server, for its small bundles and the team's experience; confirm with a one-day spike that mounts it in the server, hosts the engine and streams a turn.
+- **WEB-O1 Framework** (made above; kept for the record). Criteria: TypeScript throughout; server rendering with streaming and hydration that never shares per-request state; runs as a request handler inside the Lore Node server process (one container, one process; no edge runtime or second server); SSE consumption; forms that work before scripts load (sign-in, setup); hosts a web component (the engine) cleanly; code splitting per route and per panel; permissive licence (D05); active maintenance; small runtime. Candidates: SvelteKit with its Node adapter (MIT, verify), React Router framework mode (MIT, verify), SolidStart (MIT, verify). **Recommendation:** SvelteKit, mounted as a handler in the server, for its small bundles and the team's experience; confirm with a one-day spike that mounts it in the server, hosts the engine and streams a turn.
 - **WEB-O2 Component primitives.** Recommendation: a headless, accessible primitives library for dialogs, menus, sheets and popovers (licence permissive, verify), with Lore's own styling; no heavy design kit.
 - **WEB-O3 Server rendering of book text.** Recommendation: server-render the reader chrome and table of contents only; the engine renders text on the client. Revisit if the engine supports server output and LCP misses its budget.
 
@@ -281,7 +284,7 @@ Which [roadmap](../roadmap.md) milestone builds each requirement (owner decision
 
 | Milestone | Requirements |
 |---|---|
-| M03 Web shell (framework chosen) | WEB-1 to WEB-11, WEB-56, WEB-57 |
+| M03 Web shell (framework chosen) | WEB-1 to WEB-11, WEB-56, WEB-57 (WEB-9's optional steps and WEB-10's other sign-in methods join with what they configure, as SRV-16 says: sample book M05, provider bindings M10, importers M20, passkeys M28, OIDC after Release 1; until then setup, sign-in and invites use a password) |
 | M05 Metadata, profile detection and the library | WEB-12 to WEB-17 |
 | M07 Web reader | WEB-18 to WEB-25 |
 | M14 Conversation and the book voice (first bounded answer) | WEB-26 to WEB-35 |

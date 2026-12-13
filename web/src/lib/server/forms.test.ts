@@ -1,0 +1,35 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import { describe, expect, it } from "vitest";
+import { problemMessage, fieldErrors } from "#lib/problem.ts";
+import { safeNext } from "./forms.ts";
+
+describe("form helpers", { tags: ["unit"] }, () => {
+  it("returns only to same-site paths after sign-in", () => {
+    expect(safeNext("/books/1?x=2")).toBe("/books/1?x=2");
+    for (const bad of [null, "", "https://evil.example/", "//evil.example/", "/\\evil.example", "books"]) {
+      expect(safeNext(bad)).toBe("/");
+    }
+  });
+
+  it("shows every refusal as a plain message (WEB-8)", () => {
+    expect(problemMessage({ status: 429, code: "rate.limited", title: "Too many requests" })).toMatch(/Wait a minute/);
+    expect(
+      problemMessage({ status: 401, code: "auth.sign-in-failed", title: "Sign-in failed", detail: "Not right." }),
+    ).toBe("Not right.");
+    expect(problemMessage({ status: 418, code: "x.unknown", title: "Short and stout" })).toBe("Short and stout");
+    expect(
+      fieldErrors({
+        status: 400,
+        code: "validation.invalid",
+        title: "Invalid",
+        fields: [
+          { path: "password", code: "too-common" },
+          { path: "username", code: "invalid" },
+        ],
+      }),
+    ).toEqual({
+      password: "That password is too common. Choose a less guessable one.",
+      username: "2 to 40 letters, digits, dots, dashes or underscores.",
+    });
+  });
+});

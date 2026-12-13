@@ -83,6 +83,18 @@ describe("accounts", { tags: ["integration"] }, () => {
       invite.body["token"],
     );
 
+    // The invite page shows what the link grants before it is used (WEB-11).
+    const inspect = (token: unknown, kind = "invite") =>
+      api("POST", "/api/v1/auth/links/inspect", { body: { token, kind } });
+    expect((await inspect(invite.body["token"])).body).toMatchObject({
+      kind: "invite",
+      status: "pending",
+      role: "member",
+      username: null,
+    });
+    expect((await inspect(invite.body["token"], "reset")).body["code"]).toBe("invite.invalid");
+    expect((await inspect("nope")).status).toBe(404);
+
     const accepted = await api("POST", "/api/v1/auth/invites/accept", {
       body: {
         token: invite.body["token"],
@@ -112,6 +124,7 @@ describe("accounts", { tags: ["integration"] }, () => {
     });
     expect(again.status).toBe(404);
     expect(again.body["code"]).toBe("invite.invalid");
+    expect((await inspect(invite.body["token"])).body["status"]).toBe("used");
 
     // Username or email, either case.
     for (const identifier of ["reader.one", "READER.ONE", "reader@example.org", " Reader@EXAMPLE.org "]) {
@@ -136,9 +149,11 @@ describe("accounts", { tags: ["integration"] }, () => {
     });
 
     expect((await api("GET", "/healthz")).status).toBe(200);
-    const meta = await api("GET", "/api/v1/meta");
-    expect(meta.status).toBe(503);
-    expect(meta.body["code"]).toBe("setup.required");
+    // Meta answers before setup: the setup page shows the instance name and source link (WEB-4).
+    expect((await api("GET", "/api/v1/meta")).status).toBe(200);
+    const books = await api("GET", "/api/v1/books");
+    expect(books.status).toBe(503);
+    expect(books.body["code"]).toBe("setup.required");
     expect((await api("POST", "/api/v1/auth/sign-in", { body: {} })).status).toBe(503);
     expect((await api("GET", "/api/v1/setup")).body).toMatchObject({ setupRequired: true });
 
@@ -159,7 +174,11 @@ describe("accounts", { tags: ["integration"] }, () => {
     expect(done.body["user"]).toMatchObject({ username: "owner", role: "admin" });
     expect((await api("GET", "/api/v1/admin/diagnostics", { cookie: done.cookie! })).status).toBe(200);
     expect((await api("GET", "/api/v1/meta")).status).toBe(200);
-    expect((await api("GET", "/api/v1/setup")).body).toEqual({ setupRequired: false, checks: [] });
+    expect((await api("GET", "/api/v1/setup")).body).toEqual({
+      setupRequired: false,
+      checks: [],
+      publicUrl: testOrigin,
+    });
     const twice = await api("POST", "/api/v1/setup", {
       body: { setupToken: token, username: "x2", password: testPassword },
     });

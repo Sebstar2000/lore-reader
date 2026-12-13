@@ -111,7 +111,7 @@ Each contract has one owning area spec that defines it precisely. Consumers use 
 | Server language and runtime | TypeScript on Node LTS | decided (D09) |
 | Database | SQLite in WAL mode, one file, plus sqlite-vec for vectors | decided (D09) |
 | API style | HTTP JSON, SSE for streaming, OpenAPI description in `api/` | decided |
-| Web framework | chosen at bootstrap; a server-rendering TypeScript framework is recommended | open, low risk |
+| Web framework | SvelteKit, built ahead and mounted as a request handler in the server process | decided (M03, [web-app](../areas/web-app.md) WEB-O1) |
 | Reading engine base | Readium ts-toolkit or foliate-js, chosen by a spike against Lore's canonical format | open (D13) |
 | Embedding model bundled | a small MIT- or Apache-licensed English model run in-process; model id recorded with every vector | decided in principle; model chosen at build after licence check |
 | Read-aloud | device speech voices (browser speech synthesis; the Apple system synthesiser) with word highlighting from speech callbacks; no provider, no download | decided (D18) |

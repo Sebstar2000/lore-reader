@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // The HTTP pipeline: request id, client address, rate limit, security headers, route match, the guard,
 // body limits, the handler, problem-shaped errors and one structured log line per request.
+import { timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { BlockList } from "node:net";
 import type { Clock, Ids } from "../determinism.ts";
@@ -9,6 +10,7 @@ import { bookNotFound } from "../access/books.ts";
 import { clientAddress } from "./client-ip.ts";
 import { ProblemError, problems } from "./problem.ts";
 import type { RateLimiter } from "./rate-limit.ts";
+import type { WebApp, WebRequestInfo } from "../web/mount.ts";
 import { authorize, type Principal, type Reply, type RequestContext, type Router } from "./router.ts";
 
 export interface HttpOptions {
@@ -29,7 +31,22 @@ export interface HttpOptions {
   /** The public URL's origin, which unsafe browser requests must come from (SRV-27). */
   publicOrigin: string;
   shutdown: AbortSignal;
+  /** The built web app, mounted for every path outside the API (WEB-O1). Absent in API-only tests. */
+  web?: WebApp | null;
+  /**
+   * A per-process secret the web app's own API calls carry, with the browser's address, so throttles and
+   * logs see the real client rather than loopback. It never leaves the process.
+   */
+  internalKey?: string;
+  /** The loopback origin the web app's API calls go to. */
+  apiOrigin?: () => string;
 }
+
+const internalKeyHeader = "x-lore-internal";
+const internalAddressHeader = "x-lore-client-address";
+
+/** Browser headers the web app forwards when it calls the API for a page request. */
+const forwardedToApi = ["cookie", "origin", "sec-fetch-site", "user-agent", "accept-language"];
 
 const safeMethods = new Set(["GET", "HEAD", "OPTIONS"]);
 
@@ -52,7 +69,9 @@ export const securityHeaders: Record<string, string> = {
   "content-security-policy":
     "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; media-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'self'",
   "x-content-type-options": "nosniff",
-  "referrer-policy": "no-referrer",
+  // same-origin, not no-referrer: with no-referrer, browsers send `Origin: null` on form posts, which the
+  // CSRF rule must refuse, and forms must work before scripts load (WEB-9, WEB-10).
+  "referrer-policy": "same-origin",
   "x-frame-options": "SAMEORIGIN",
   "cross-origin-opener-policy": "same-origin",
   "cross-origin-resource-policy": "same-origin",
@@ -74,11 +93,11 @@ async function handle(opts: HttpOptions, req: IncomingMessage, res: ServerRespon
   const started = process.hrtime.bigint();
   const requestId = opts.ids.hex(8);
   const url = new URL(req.url ?? "/", "http://placeholder");
-  const address = clientAddress(
-    req.socket.remoteAddress,
-    headerValue(req.headers["x-forwarded-for"]),
-    opts.trustedProxies,
-  );
+  const internal =
+    opts.internalKey !== undefined && sameKey(headerValue(req.headers[internalKeyHeader]), opts.internalKey);
+  const address = internal
+    ? (headerValue(req.headers[internalAddressHeader]) ?? "unknown")
+    : clientAddress(req.socket.remoteAddress, headerValue(req.headers["x-forwarded-for"]), opts.trustedProxies);
   let routePattern = "(unmatched)";
   let principal: Principal | null = null;
   const log = opts.log.child({ requestId });
@@ -100,9 +119,18 @@ async function handle(opts: HttpOptions, req: IncomingMessage, res: ServerRespon
 
   try {
     if (opts.shutdown.aborted) throw problems.unavailable();
-    if (!quietPaths.has(url.pathname)) {
+    // The web app's own API calls were counted when the page request came in.
+    if (!quietPaths.has(url.pathname) && !internal) {
       const wait = opts.rateLimiter.hit(`addr:${address}`, opts.limits.perAddressPerMinute);
       if (wait > 0) throw problems.rateLimited(wait);
+    }
+    if (opts.web?.owns(url.pathname)) {
+      routePattern = "(web)";
+      if (crossOriginRefused(req, opts.publicOrigin)) throw problems.crossOrigin();
+      if (Number(req.headers["content-length"] ?? "0") > opts.maxBodyBytes)
+        throw problems.bodyTooLarge(opts.maxBodyBytes);
+      await opts.web.handle(req, res, { clientAddress: address, api: apiCaller(opts, req, address) });
+      return;
     }
     const match = opts.router.match(req.method ?? "GET", url.pathname);
     if (!match) throw problems.notFound();
@@ -110,7 +138,8 @@ async function handle(opts: HttpOptions, req: IncomingMessage, res: ServerRespon
     const { route, params } = match;
     routePattern = route.path;
     if (!route.beforeSetup && !opts.setupComplete()) throw problems.setupRequired();
-    if (crossOriginRefused(req, opts.publicOrigin)) throw problems.crossOrigin();
+    // The web app's own calls were checked as the page request they serve (above); page loads only read.
+    if (!internal && crossOriginRefused(req, opts.publicOrigin)) throw problems.crossOrigin();
 
     principal = await opts.authenticate(req);
     authorize(route.access, principal);
@@ -174,6 +203,28 @@ function send(res: ServerResponse, reply: Exclude<Reply, { streamed: true }>, he
   } else {
     res.end();
   }
+}
+
+/** Calls the public API over loopback as the browser behind `req` (WEB-1). */
+function apiCaller(opts: HttpOptions, req: IncomingMessage, address: string): WebRequestInfo["api"] {
+  return (path, init = {}) => {
+    if (!path.startsWith("/api/")) return Promise.reject(new Error(`not an API path: ${path}`));
+    const headers = new Headers(init.headers);
+    for (const name of forwardedToApi) {
+      const v = headerValue(req.headers[name]);
+      if (v !== undefined && !headers.has(name)) headers.set(name, v);
+    }
+    if (opts.internalKey !== undefined) {
+      headers.set(internalKeyHeader, opts.internalKey);
+      headers.set(internalAddressHeader, address);
+    }
+    return fetch(new URL(path, opts.apiOrigin?.() ?? opts.publicOrigin), { ...init, headers, redirect: "manual" });
+  };
+}
+
+function sameKey(given: string | undefined, key: string): boolean {
+  if (given === undefined || given.length !== key.length) return false;
+  return timingSafeEqual(Buffer.from(given), Buffer.from(key));
 }
 
 function headerValue(v: string | string[] | undefined): string | undefined {

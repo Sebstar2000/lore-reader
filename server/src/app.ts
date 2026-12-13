@@ -25,6 +25,8 @@ import { bookRoutes } from "./routes/books.ts";
 import { devLoginConfigProblem, devRoutes } from "./routes/dev.ts";
 import { systemRoutes } from "./routes/system.ts";
 import { serverVersion } from "./version.ts";
+import { defaultWebBuild, loadWebApp } from "./web/mount.ts";
+import { randomBytes } from "node:crypto";
 
 export interface AppOptions {
   config: Config;
@@ -43,6 +45,8 @@ export interface AppOptions {
   mountinfo?: string;
   /** Runs after the instance opens and before the server listens (tests: seed users). */
   beforeServe?: (instance: Instance, accounts: Accounts) => void | Promise<void>;
+  /** The built web app's directory (default `web/build`); null serves the API only. */
+  webDir?: string | null;
 }
 
 export interface App {
@@ -108,7 +112,15 @@ export async function startApp(opts: AppOptions): Promise<App> {
     ...(opts.extraRoutes?.({ instance }) ?? []),
   ];
   const router = new Router(routes);
+  const publicOrigin = derive(config).publicOrigin;
+  const webDir = opts.webDir === undefined ? defaultWebBuild : opts.webDir;
+  const web = webDir === null ? null : await loadWebApp(webDir, publicOrigin, config.server.maxBodyBytes);
+  if (webDir !== null && !web) log.warn("the web app is not built: serving the API only", { code: "boot.no-web" });
+  let apiOrigin = publicOrigin;
   const server = createHttpServer({
+    web,
+    internalKey: randomBytes(32).toString("base64url"),
+    apiOrigin: () => apiOrigin,
     router,
     log,
     clock,
@@ -120,7 +132,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     authenticate: opts.authenticate ?? ((req) => sessions.authenticate(req)),
     setupComplete: () => accounts.setupComplete(),
     canAccessBook: (userId, bookId) => canAccess(instance.db, userId, bookId),
-    publicOrigin: derive(config).publicOrigin,
+    publicOrigin,
     shutdown: shutdown.signal,
   });
 
@@ -131,6 +143,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
       resolve();
     });
   });
+  apiOrigin = loopbackOrigin(server.address() as AddressInfo);
   if (opts.scheduler !== false) instance.backups.startScheduler();
   // Expired sessions and finished throttle windows are purged hourly (SRV-22).
   const purge = (): void => {
@@ -191,4 +204,11 @@ export async function startApp(opts: AppOptions): Promise<App> {
     })());
 
   return { instance, server, router, health, accounts, port: () => (server.address() as AddressInfo).port, stop };
+}
+
+/** The origin that reaches this server from inside the process. */
+function loopbackOrigin(a: AddressInfo): string {
+  if (a.address === "0.0.0.0") return `http://127.0.0.1:${a.port}`;
+  if (a.address === "::") return `http://[::1]:${a.port}`;
+  return a.family === "IPv6" ? `http://[${a.address}]:${a.port}` : `http://${a.address}:${a.port}`;
 }

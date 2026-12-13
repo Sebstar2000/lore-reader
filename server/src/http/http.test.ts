@@ -71,6 +71,7 @@ describe("HTTP server", { tags: ["integration"] }, () => {
       signInMethods: ["password"],
       aiConversationConfigured: false,
       webSignInUrl: "http://localhost:3000/sign-in",
+      sourceCodeUrl: "https://github.com/Sebstar2000/lore-reader",
     });
     expect(res.headers.get("content-security-policy")).toContain("frame-ancestors 'self'");
     expect(res.headers.get("x-content-type-options")).toBe("nosniff");

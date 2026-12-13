@@ -20,6 +20,7 @@ Run from the repository root with Node 26 and pnpm (`corepack enable`, then `pnp
 | TypeScript in one package | `pnpm typecheck` and `pnpm test <package>/`                                       |
 | One test or area          | `pnpm test <path>` or `pnpm test -t "<name>"`, or `pnpm test --tags-filter <tag>` |
 | Dependencies              | `pnpm check:licences`                                                             |
+| The web app (`web/`)      | `pnpm --filter @lore/web build`, then `pnpm --filter @lore/web e2e`               |
 | Docs or spec              | `pnpm check:links` and `pnpm check:hygiene`                                       |
 | Fixtures                  | `pnpm check:hygiene` (provenance and C2 dates)                                    |
 
