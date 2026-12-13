@@ -1,0 +1,28 @@
+{
+  "allowed": [
+    "MIT",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "Apache-2.0",
+    "MPL-2.0",
+    "ISC",
+    "0BSD",
+    "Unlicense",
+    "Zlib",
+    "BlueOak-1.0.0",
+    "OFL-1.1",
+    "CC0-1.0"
+  ],
+  "dataOnly": ["CC-BY-4.0"],
+  "dataOnlyPackages": [],
+  "exceptions": [],
+  "manualReview": [],
+  "directories": {
+    "server": "AGPL-3.0-only",
+    "web": "AGPL-3.0-only",
+    "evals": "AGPL-3.0-only",
+    "engine": "MPL-2.0",
+    "api": "MPL-2.0",
+    "apple": "MPL-2.0"
+  }
+}

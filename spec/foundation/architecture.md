@@ -41,7 +41,7 @@ One monorepo.
 | `api/` | OpenAPI description and shared types | MPL-2.0 |
 | `fixtures/` | worldwide public-domain sample books, with provenance | public domain (text), CC0 (our markup) |
 | `evals/` | eval scenarios and harness | AGPL-3.0 |
-| `spec/` | this pack | CC BY 4.0 (recommended; confirm at bootstrap) |
+| `spec/` | this pack | CC BY 4.0 (confirmed by the owner at bootstrap, 2026-12-13) |
 
 Contributions are under a lightweight contributor licence agreement (decision D05). Dependencies in `server/`, `web/` and `engine/` must be permissively licensed (MIT, BSD, Apache-2.0, MPL-2.0, ISC, OFL for fonts). GPL tools (Calibre, Pandoc, espeak-ng) may only be optional external programs that the admin installs.
 

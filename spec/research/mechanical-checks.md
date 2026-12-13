@@ -123,7 +123,7 @@ Scope: every `.md` under `spec/` (including `research/`) and `README.md`, case-i
 - Email addresses: none.
 - URLs containing fly.dev, ts.net or personal-looking hosts: none. Hosts present are public sources (github.com, raw.githubusercontent.com, registry.npmjs.org, standardebooks.org, huggingface.co, gutenberg.org, arxiv.org and similar) plus the placeholder `https://<your-domain` (`areas/server-and-admin.md:63, 70`). GitHub URLs are third-party projects (research landscape files only).
 - The owner's name, private network hosts and personal email domains: none.
-- A list of in-copyright titles and character names: none.
+- A list of in-copyright titles and character names (now kept only as salted hashes in `tools/checks/hygiene-policy.json`, so the list itself names nothing): none.
 - Quoted sentences from 1984: none. A search for distinctive terms coined in that book found nothing. "1984" and "Orwell" appear only as a named reference (`README.md` of spec:133, `genres/fiction.md:198`, `areas/quality-and-evals.md:51, 73, 282`, research files), consistent with the stated policy.
 
 Other findings from the scan (not in the requested list):

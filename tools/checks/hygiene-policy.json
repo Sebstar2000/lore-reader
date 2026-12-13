@@ -1,0 +1,54 @@
+{
+  "salt": "lore-reader-hygiene-v1",
+  "forbidden": [
+    "4ffdf15d5052dfcd3e59db51",
+    "f94ab317e3cfbf7cdb8285d7",
+    "608f734b6c78d816290811e6",
+    "3c67d3c4a47dd6cf33f2d613",
+    "cb4b4408484cecd75865c96c",
+    "137af7c090eb1496526c53b6",
+    "7ca7c0f2f8206a9a2f743152",
+    "9a43aed4f61b53dae76884c8",
+    "fab6f992c07f6937c60bc9e9",
+    "05a4b13b17d8a0a0ca4373e1",
+    "114c95afba95070fd595b24a",
+    "08d6a1244b6f9f72cf1cd3d3",
+    "64a181762105a42478ca4321",
+    "9f42f0d9d014a59aab5854ff",
+    "4ec5bf88d25eab69792668e4",
+    "be504d2fa3f6d1ff0a453523",
+    "f44517ec0ae109bee5d9eabc",
+    "56a0a37191a6803324929fc0",
+    "3f4178793ffe25b78b22f88f",
+    "863d004c3f5285a778c8eb96",
+    "76b6ccdb4f5de8b571f4e365",
+    "05118376d2a3c7d99051ce53",
+    "593d48072aa604c3f8679d2e",
+    "5063876e9137a9736d1f7805",
+    "5457d894a264add8a7f9c22a",
+    "fcd07cc1fb36b90a8eef2544",
+    "345a46be8d65131081a1d9bb",
+    "80919005f867d5c73b437e3d",
+    "6c3ebd0fa29c6ee895ac0871",
+    "75c8d297ac888896f8d4980a",
+    "bccb34f5578f9c88ab8c2e5b",
+    "91a9032ad0e8556029aceeaa"
+  ],
+  "restricted": [
+    {
+      "hash": "8811c66632a90a3868f4100b",
+      "allowedIn": ["LICENSING.md", "CLA.md"]
+    },
+    {
+      "hash": "1a99e1e17efcc5da62b5bf9c",
+      "allowedIn": []
+    }
+  ],
+  "allowedEmails": [
+    "^noreply@anthropic\\.com$",
+    "^noreply@github\\.com$",
+    "@users\\.noreply\\.github\\.com$",
+    "@example\\.(com|org|net)$"
+  ],
+  "knownDebt": []
+}

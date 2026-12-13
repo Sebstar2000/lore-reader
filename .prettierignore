@@ -1,0 +1,6 @@
+pnpm-lock.yaml
+spec/
+fixtures/books/
+fixtures/synthetic/
+**/LICENSE
+CODE_OF_CONDUCT.md

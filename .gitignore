@@ -1,0 +1,35 @@
+# Dependencies and build output
+node_modules/
+dist/
+build/
+.svelte-kit/
+coverage/
+*.tsbuildinfo
+
+# Instance data: never committed (C1, P5)
+/data/
+lore-data/
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+instance.key
+.env
+.env.*
+!.env.example
+
+# Local corpora and eval output (C5, QA-13)
+local-corpus/
+evals/runs/
+evals/cassettes/local/
+
+# Editors and OS
+.DS_Store
+.idea/
+.vscode/*
+!.vscode/extensions.json
+
+# Apple build output
+apple/**/xcuserdata/
+apple/**/DerivedData/

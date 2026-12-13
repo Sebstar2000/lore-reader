@@ -4,7 +4,7 @@ Re-planned 2026-12-13 from the owner's answers to the independent review ([D17](
 
 Every session reads the five foundation docs first; the **Read** line lists what to read on top of them. The **Delivers** line names the requirement ids the milestone builds; each area spec has a matching "Milestones" section, and requirements not listed for a milestone up to M36 are after Release 1. Every milestone depends only on earlier ones.
 
-**Sequence.** Foundations (M00 to M03) → **web alpha** (M04 to M19: import, reader, annotations, the first bounded answer at M14, character voices) → **household beta** on the web (M20 to M29) → **Apple** (M30 to M35) → **Release 1** (M36) → genres and later work.
+**Sequence.** Foundations (M00a to M03) → **web alpha** (M04 to M19: import, reader, annotations, the first bounded answer at M14, character voices) → **household beta** on the web (M20 to M29) → **Apple** (M30 to M35) → **Release 1** (M36) → genres and later work.
 
 **Rules that apply throughout:** backups before every migration and bulk operation from M01 (RL6); the deterministic suites gate every commit from the milestone that adds them, and paid re-records never gate (QA-35); one fixture list, in [quality-and-evals](areas/quality-and-evals.md) QA-10.
 
@@ -12,11 +12,12 @@ Every session reads the five foundation docs first; the **Read** line lists what
 
 | Id | Milestone | Depends on | Stage |
 |---|---|---|---|
-| M00 | Repository bootstrap | | Foundations |
-| M01 | Server skeleton and backups | M00 | Foundations |
+| M00a | Repository bootstrap: layout, licences, CI | | Foundations |
+| M00b | Fixtures and synthetic book | M00a | Foundations |
+| M01 | Server skeleton and backups | M00a | Foundations |
 | M02 | Accounts, sessions and shelves | M01 | Foundations |
 | M03 | Web shell (framework chosen) | M02 | Foundations |
-| M04 | EPUB and TXT import to canonical text | M01 | Alpha |
+| M04 | EPUB and TXT import to canonical text | M00b, M01 | Alpha |
 | M05 | Metadata, profile detection and the library | M03, M04 | Alpha |
 | M06 | Reading engine spike and engine API | M04 | Alpha |
 | M07 | Web reader | M05, M06 | Alpha |
@@ -53,11 +54,18 @@ Every session reads the five foundation docs first; the **Read** line lists what
 
 ## Foundations
 
-### M00: Repository bootstrap
-- **Read**: [server-and-admin](areas/server-and-admin.md) (bootstrap), [quality-and-evals](areas/quality-and-evals.md) (fixtures, CI gates), [D05](decisions/D05-licence.md), [landscape-08](research/landscape-08-public-domain-examples.md).
-- **Scope**: monorepo layout ([architecture §2](foundation/architecture.md)); licence files and map; README, CONTRIBUTING with the CLA to the copyright holder, CODE_OF_CONDUCT, SECURITY, AGENTS.md, CONTENT-POLICY.md; CI with lint, type check, test runner (QO1), licence gate across every package directory (C1), copyright hygiene scan, link check; `fixtures/` with the QA-10 list and provenance, plus the synthetic book.
-- **Delivers**: SRV-81, QA-1 to QA-13, QA-42 to QA-45.
+### M00a: Repository bootstrap: layout, licences, CI
+Split from M00 on 2026-12-13 (owner decision): gates that test a server, storage or providers cannot exist before them, and fixtures with the synthetic generator are a session of their own.
+- **Read**: [server-and-admin](areas/server-and-admin.md) (bootstrap), [quality-and-evals](areas/quality-and-evals.md) (CI gates), [D05](decisions/D05-licence.md).
+- **Scope**: monorepo layout ([architecture §2](foundation/architecture.md)); licence files and map; README, CONTRIBUTING with the CLA to the copyright holder, CODE_OF_CONDUCT, SECURITY, AGENTS.md, CONTENT-POLICY.md; CI with lint, type check, test runner (QO1), licence gate across every package directory (C1), copyright hygiene scan, link check, secret scan; ignore rules for instance data, local corpora and eval output; the later gates (smoke, OpenAPI contract, route guard) listed with the milestone that makes them blocking.
+- **Delivers**: SRV-81, QA-1, QA-2, QA-5, QA-8, QA-42, QA-44, QA-45.
 - **Done when**: CI is green on the skeleton; licence, hygiene and link checks fail on a planted violation.
+
+### M00b: Fixtures and synthetic book
+- **Read**: [quality-and-evals](areas/quality-and-evals.md) (fixtures), [data-model §2](foundation/data-model.md), [landscape-08](research/landscape-08-public-domain-examples.md).
+- **Scope**: `fixtures/` with the QA-10 list and provenance; the synthetic book generator with its truth manifest, emitting canonical text in the data model's shape (the types it defines are adopted by M04); the synthetic story.
+- **Delivers**: QA-9 to QA-12.
+- **Done when**: every QA-10 fixture is committed with a manifest entry that passes the C2 gate; the generator is deterministic for a seed and its truth manifest lists every sentinel's first point.
 
 ### M01: Server skeleton and backups
 - **Read**: [server-and-admin](areas/server-and-admin.md), [architecture](foundation/architecture.md).

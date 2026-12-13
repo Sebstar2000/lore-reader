@@ -1,0 +1,6 @@
+packages:
+  - server
+  - web
+  - engine
+  - api
+  - evals

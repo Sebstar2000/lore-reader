@@ -214,6 +214,8 @@ services:
   - CI on Linux with the image's Node LTS and a frozen lockfile: type check, build, tests, docs link check, the route guard test (SRV-35), the OpenAPI contract test (SRV-59), and a blocking smoke test that builds the image, starts it on an empty volume, checks `/healthz` and completes first-run setup;
   - a short contributor guide, a security policy with a private reporting route, and a short agent guide.
 
+  Gates that test something not yet built (the route guard test, the OpenAPI contract test, the container smoke test) are listed in CI from the bootstrap and become blocking in the milestone that adds what they test: M01 for the smoke and contract tests, M02 for the route guard (owner decision 2026-12-13).
+
 ## 5. Invariants
 
 This area owns the main tests for **P1**, **P2**, **P4**, **P6** and **S6**, and provides the backup service that **RL6** needs. It provides the secret store behind **P5** (main test in ai-providers) and the repository checks behind **C1**, **C2** and **C5**.
@@ -371,7 +373,7 @@ Which [roadmap](../roadmap.md) milestone builds each requirement (owner decision
 
 | Milestone | Requirements |
 |---|---|
-| M00 Repository bootstrap | SRV-81 |
+| M00a Repository bootstrap | SRV-81 (its smoke and OpenAPI contract gates become blocking at M01, the route guard test at M02) |
 | M01 Server skeleton and backups | SRV-1 to SRV-14, SRV-29 to SRV-32, SRV-48 to SRV-51, SRV-58 to SRV-69, SRV-79 |
 | M02 Accounts, sessions and shelves | SRV-15 to SRV-18, SRV-20 to SRV-24, SRV-26 to SRV-28, SRV-33 to SRV-37, SRV-39, SRV-56, SRV-57, SRV-70 to SRV-75 |
 | M05 Metadata, profile detection and the library | SRV-40 to SRV-42 |

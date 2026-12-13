@@ -317,7 +317,11 @@ Which [roadmap](../roadmap.md) milestone builds each requirement (owner decision
 
 | Milestone | Requirements |
 |---|---|
-| M00 Repository bootstrap | QA-1 to QA-13, QA-42 to QA-45 |
-| M11 Eval harness, handcrafted cases and prompt-tuning environment | QA-14 to QA-20, QA-20a, QA-20b, QA-21 to QA-32, QA-35 to QA-40, QA-40a |
+| M00a Repository bootstrap | QA-1, QA-2, QA-5, QA-8, QA-42 (smoke, OpenAPI and route-guard gates from M01 and M02), QA-44, QA-45 |
+| M00b Fixtures and synthetic book | QA-9 to QA-12 |
+| M01 Server skeleton and backups | QA-3, QA-7 |
+| M10 Provider layer and searchable tier | QA-4, QA-6 |
+| M11 Eval harness, handcrafted cases and prompt-tuning environment | QA-13 (the local-corpus ignore rules land in M00a), QA-14 to QA-20, QA-20a, QA-20b, QA-21 to QA-32, QA-35 to QA-40, QA-40a |
 | M29 Beta hardening and first live baseline | QA-33, QA-34 |
+| M30 Device sign-in and the Apple app shell | QA-43 |
 | M36 Release 1 hardening and App Store | QA-41 |

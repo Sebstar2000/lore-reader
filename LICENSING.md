@@ -1,0 +1,28 @@
+# Licensing
+
+Lore Reader is open source. Different parts of the repository use different licences, chosen so that the server stays open while the apps, the reading engine and the API can be used more widely (decision [D05](spec/decisions/D05-licence.md)).
+
+Copyright © 2026 Sebastian Samuel McConkey Greene, the project's copyright holder, and contributors under the [contributor licence agreement](CLA.md).
+
+| Path                                                     | Contents                                                        | Licence                                                          | Licence file                         |
+| -------------------------------------------------------- | --------------------------------------------------------------- | ---------------------------------------------------------------- | ------------------------------------ |
+| `server/`                                                | server, jobs, worker mode                                       | AGPL-3.0-only                                                    | [server/LICENSE](server/LICENSE)     |
+| `web/`                                                   | web app                                                         | AGPL-3.0-only                                                    | [web/LICENSE](web/LICENSE)           |
+| `evals/`                                                 | eval scenarios and harness                                      | AGPL-3.0-only                                                    | [evals/LICENSE](evals/LICENSE)       |
+| `engine/`                                                | shared reading engine                                           | MPL-2.0                                                          | [engine/LICENSE](engine/LICENSE)     |
+| `api/`                                                   | OpenAPI description and shared types                            | MPL-2.0                                                          | [api/LICENSE](api/LICENSE)           |
+| `apple/`                                                 | SwiftUI apps for iOS and macOS                                  | MPL-2.0                                                          | [apple/LICENSE](apple/LICENSE)       |
+| `fixtures/`                                              | public-domain sample books and the project's synthetic fixtures | text: public domain worldwide; our markup and manifests: CC0-1.0 | [fixtures/LICENSE](fixtures/LICENSE) |
+| `spec/`                                                  | the specification pack                                          | CC-BY-4.0                                                        | [spec/LICENSE](spec/LICENSE)         |
+| everything else (`tools/`, CI configuration, root files) | repository tooling                                              | AGPL-3.0-only                                                    | [LICENSE](LICENSE)                   |
+
+A `views/` package (MPL-2.0) will be added when the explorer view framework is built.
+
+## Rules that keep this map true
+
+- **Permissive dependencies only.** Packages may depend only on MIT, BSD, Apache-2.0, MPL-2.0, ISC, 0BSD, Unlicense, Zlib, BlueOak-1.0.0 or, for fonts, OFL-1.1 code, and on CC0-1.0 or CC-BY-4.0 data. CI fails on anything else unless it is on the reviewed exception list in [`tools/checks/licence-policy.json`](tools/checks/licence-policy.json). GPL tools (for example Calibre, Pandoc or espeak-ng) may only ever be optional external programs an admin installs.
+- **MPL code never imports AGPL code.** `engine/`, `api/` and `apple/` must not depend on `server/`, `web/` or `evals/`. CI checks this.
+- **No copyrighted books.** The project ships software, never content. See [CONTENT-POLICY.md](CONTENT-POLICY.md).
+- **Contributions** are accepted under the [CLA](CLA.md), which lets the copyright holder offer the code under other licences (for example to schools) as well as the licences above.
+
+Each source file starts with an `SPDX-License-Identifier` comment that matches its directory.
