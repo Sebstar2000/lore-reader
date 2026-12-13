@@ -34,6 +34,15 @@ export interface Config {
   setupToken: string | undefined;
   sessions: { cookieIdleDays: number; cookieMaxDays: number; deviceIdleDays: number; deviceMaxDays: number };
   dev: { agentLogin: boolean; agentToken: string | undefined };
+  library: {
+    maxUploadBytes: number;
+    maxUnpackedBytes: number;
+    maxArchiveEntries: number;
+    maxCompressionRatio: number;
+    maxImagePixels: number;
+    conversionTimeoutSeconds: number;
+    importExpiryDays: number;
+  };
   /** Derived: NODE_ENV is `production` (the image sets it). The dev-agent sign-in never works then (SRV-28). */
   production: boolean;
 }
@@ -175,6 +184,15 @@ export function loadConfig(env: Env, opts: { file?: string } = {}): LoadResult {
       deviceMaxDays: get("sessions.deviceMaxDays"),
     },
     dev: { agentLogin: get("dev.agentLogin"), agentToken: get("dev.agentToken") },
+    library: {
+      maxUploadBytes: get("library.maxUploadBytes"),
+      maxUnpackedBytes: get("library.maxUnpackedBytes"),
+      maxArchiveEntries: get("library.maxArchiveEntries"),
+      maxCompressionRatio: get("library.maxCompressionRatio"),
+      maxImagePixels: get("library.maxImagePixels"),
+      conversionTimeoutSeconds: get("library.conversionTimeoutSeconds"),
+      importExpiryDays: get("library.importExpiryDays"),
+    },
     production: env["NODE_ENV"] === "production",
   };
   return { config, problems, sources };

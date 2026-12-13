@@ -52,6 +52,9 @@ COPY server/package.json server/LICENSE ./server/
 COPY server/src ./server/src
 COPY --from=web /src/web/build ./web/build
 COPY web/package.json web/LICENSE ./web/
+# The server imports the shared canonical-text types and helpers from the API package (MPL-2.0).
+COPY api/package.json api/LICENSE ./api/
+COPY api/src ./api/src
 USER node
 VOLUME ["/data"]
 EXPOSE 3000

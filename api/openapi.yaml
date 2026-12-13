@@ -27,6 +27,8 @@ tags:
   - name: auth
   - name: account
   - name: books
+  - name: imports
+  - name: text
   - name: admin
 paths:
   /healthz:
@@ -539,6 +541,204 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Book" }
         default: { $ref: "#/components/responses/Problem" }
+  /api/v1/imports:
+    post:
+      operationId: startImport
+      tags: [imports]
+      x-lore-access: user
+      summary: Upload a book file (EPUB or plain text) and start converting it
+      description: >-
+        The body is the file itself, one file per request. Nothing becomes visible until the import is
+        confirmed. Refused with 409 import.duplicate (and the existing book's id) when a book you can open
+        came from the same file, unless allowDuplicate is set.
+      parameters:
+        - { name: fileName, in: query, required: true, schema: { type: string, maxLength: 255 } }
+        - {
+            name: visibility,
+            in: query,
+            required: false,
+            schema: { type: string, enum: [library, private], default: library },
+          }
+        - { name: allowDuplicate, in: query, required: false, schema: { type: string, enum: ["true", "false"] } }
+        - name: targetBookId
+          in: query
+          required: false
+          description: Replace this book's text (re-import). Its owner or an admin only.
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/octet-stream:
+            schema: { type: string, contentMediaType: application/octet-stream }
+      responses:
+        "202":
+          description: Received; conversion runs in the background.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ImportRecord" }
+        default: { $ref: "#/components/responses/Problem" }
+  /api/v1/imports/{importId}:
+    get:
+      operationId: getImport
+      tags: [imports]
+      x-lore-access: user
+      summary: One of your imports, with its preflight report while it awaits confirmation
+      parameters:
+        - $ref: "#/components/parameters/ImportId"
+      responses:
+        "200":
+          description: The import.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ImportRecord" }
+        default: { $ref: "#/components/responses/Problem" }
+  /api/v1/imports/{importId}/preflight:
+    post:
+      operationId: updatePreflight
+      tags: [imports]
+      x-lore-access: user
+      summary: Edit preflight choices (title, section roles, exclusions, merges, splits at headings)
+      parameters:
+        - $ref: "#/components/parameters/ImportId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [revision, edits]
+              additionalProperties: false
+              properties:
+                revision: { type: integer, minimum: 1, description: The report revision the edits apply to. }
+                edits: { $ref: "#/components/schemas/PreflightEdits" }
+      responses:
+        "200":
+          description: The import with its new report and revision.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ImportRecord" }
+        default: { $ref: "#/components/responses/Problem" }
+  /api/v1/imports/{importId}/confirm:
+    post:
+      operationId: confirmImport
+      tags: [imports]
+      x-lore-access: user
+      summary: Confirm the preflight report; the book (or its new text) becomes readable
+      parameters:
+        - $ref: "#/components/parameters/ImportId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [revision]
+              additionalProperties: false
+              properties:
+                revision: { type: integer, minimum: 1 }
+      responses:
+        "200":
+          description: Confirmed; `result` names the book and content version.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ImportRecord" }
+        default: { $ref: "#/components/responses/Problem" }
+  /api/v1/imports/{importId}/cancel:
+    post:
+      operationId: cancelImport
+      tags: [imports]
+      x-lore-access: user
+      summary: Cancel an import that is not yet confirmed; its files are removed
+      parameters:
+        - $ref: "#/components/parameters/ImportId"
+      responses:
+        "200":
+          description: Cancelled.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ImportRecord" }
+        default: { $ref: "#/components/responses/Problem" }
+  /api/v1/books/{bookId}/reconvert:
+    post:
+      operationId: reconvertBook
+      tags: [imports]
+      x-lore-access: user
+      summary: Convert the book's stored source again, optionally with new preflight choices
+      description: Starts an import against the stored source file; confirming it creates a new content version. The book's owner or an admin only.
+      parameters:
+        - $ref: "#/components/parameters/BookId"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                edits: { $ref: "#/components/schemas/PreflightEdits" }
+      responses:
+        "202":
+          description: Received; conversion runs in the background.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ImportRecord" }
+        default: { $ref: "#/components/responses/Problem" }
+  /api/v1/books/{bookId}/text:
+    get:
+      operationId: getTextManifest
+      tags: [text]
+      x-lore-access: user
+      summary: The book's canonical text manifest (sections, units, assets, stats)
+      parameters:
+        - $ref: "#/components/parameters/BookId"
+        - $ref: "#/components/parameters/ContentVersion"
+      responses:
+        "200":
+          description: The manifest.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TextManifest" }
+        default: { $ref: "#/components/responses/Problem" }
+  /api/v1/books/{bookId}/text/sections/{sectionId}:
+    get:
+      operationId: getTextSection
+      tags: [text]
+      x-lore-access: user
+      summary: One section's blocks
+      parameters:
+        - $ref: "#/components/parameters/BookId"
+        - { name: sectionId, in: path, required: true, schema: { type: string } }
+        - $ref: "#/components/parameters/ContentVersion"
+      responses:
+        "200":
+          description: The section and its blocks, in reading order.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [contentVersion, section, blocks]
+                additionalProperties: false
+                properties:
+                  contentVersion: { type: string }
+                  section: { $ref: "#/components/schemas/TextSection" }
+                  blocks: { type: array, items: { $ref: "#/components/schemas/Block" } }
+        default: { $ref: "#/components/responses/Problem" }
+  /api/v1/books/{bookId}/assets/{assetId}:
+    get:
+      operationId: getAsset
+      tags: [text]
+      x-lore-access: user
+      summary: A sanitised image of the book (content-addressed, served so that it cannot run)
+      parameters:
+        - $ref: "#/components/parameters/BookId"
+        - { name: assetId, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: The image.
+          content:
+            image/*:
+              schema: { type: string, contentMediaType: image/* }
+        default: { $ref: "#/components/responses/Problem" }
   /api/v1/admin/users:
     get:
       operationId: listUsers
@@ -710,6 +910,17 @@ components:
       in: path
       required: true
       schema: { type: string }
+    ImportId:
+      name: importId
+      in: path
+      required: true
+      schema: { type: string }
+    ContentVersion:
+      name: version
+      in: query
+      required: false
+      description: A content version id; the book's current version when left out. Never falls back.
+      schema: { type: string }
     UserId:
       name: userId
       in: path
@@ -755,6 +966,8 @@ components:
             properties:
               path: { type: string }
               code: { type: string }
+        bookId:
+          { type: string, description: "import.duplicate: the book you can already open that came from the same file." }
     Meta:
       type: object
       required:
@@ -924,10 +1137,13 @@ components:
         url: { type: string, format: uri }
     Book:
       type: object
-      required: [id, createdAt, ownedByMe, private, shelves]
+      required: [id, title, language, contentVersion, createdAt, ownedByMe, private, shelves]
       additionalProperties: false
       properties:
         id: { type: string }
+        title: { type: [string, "null"] }
+        language: { type: [string, "null"] }
+        contentVersion: { type: [string, "null"], description: The content version readers get by default. }
         createdAt: { type: string, format: date-time }
         ownedByMe: { type: boolean }
         private: { type: boolean, description: Only on its owner's personal shelf. }
@@ -942,3 +1158,292 @@ components:
               id: { type: string }
               kind: { type: string, enum: [library, personal, shared] }
               name: { type: string }
+
+    PreflightEdits:
+      type: object
+      additionalProperties: false
+      description: Changes to the preflight choices. Section keys and heading block keys come from the report.
+      properties:
+        title: { type: string, maxLength: 500 }
+        splits:
+          {
+            type: array,
+            items: { type: string },
+            description: Heading block keys to split sections at (replaces the list).,
+          }
+        sections:
+          type: object
+          additionalProperties:
+            type: object
+            additionalProperties: false
+            properties:
+              role: { type: [string, "null"], enum: [front, body, part, back, notes, null] }
+              exclude: { type: boolean }
+              mergeWithPrevious: { type: boolean }
+    ImportRecord:
+      type: object
+      required: [id, kind, status, fileName, format, size, targetBookId, createdAt, expiresAt, error, report, result]
+      additionalProperties: false
+      properties:
+        id: { type: string }
+        kind: { type: string, enum: [upload, reconvert] }
+        status:
+          { type: string, enum: [received, converting, awaiting-confirmation, confirmed, failed, cancelled, expired] }
+        fileName: { type: string }
+        format: { type: string, enum: [epub, txt] }
+        size: { type: integer }
+        targetBookId: { type: [string, "null"] }
+        createdAt: { type: string, format: date-time }
+        expiresAt: { type: string, format: date-time }
+        error:
+          oneOf:
+            - type: "null"
+            - type: object
+              required: [code, message]
+              additionalProperties: false
+              properties:
+                code:
+                  {
+                    type: string,
+                    enum:
+                      [
+                        drm-protected,
+                        invalid-archive,
+                        archive-limits,
+                        invalid-epub,
+                        empty-book,
+                        unsupported-format,
+                        conversion-timeout,
+                        conversion-failed,
+                        invalid-choices,
+                      ],
+                  }
+                message: { type: string }
+        report:
+          oneOf:
+            - type: "null"
+            - $ref: "#/components/schemas/PreflightReport"
+        result:
+          oneOf:
+            - type: "null"
+            - type: object
+              required: [bookId, contentVersion]
+              additionalProperties: false
+              properties:
+                bookId: { type: string }
+                contentVersion: { type: string }
+    PreflightReport:
+      type: object
+      description: The import summary to confirm (library-and-import §6.2). Metadata editing, profile and collections arrive with M05.
+      required: [revision, source, metadata, sections, structure, txt, warnings, contentVersion, stats, reimport]
+      additionalProperties: false
+      properties:
+        revision: { type: integer }
+        source:
+          type: object
+          required: [format, fileName, size, sha256, converter, duplicates]
+          additionalProperties: false
+          properties:
+            format: { type: string }
+            fileName: { type: string }
+            size: { type: integer }
+            sha256: { type: string }
+            converter:
+              { type: object, required: [id, version], properties: { id: { type: string }, version: { type: string } } }
+            duplicates: { type: array, items: { type: string } }
+        metadata:
+          type: object
+          required: [title, language, identifiers]
+          additionalProperties: false
+          properties:
+            title: { type: [string, "null"] }
+            language: { type: [string, "null"] }
+            identifiers:
+              type: array
+              items:
+                {
+                  type: object,
+                  required: [scheme, value],
+                  properties: { scheme: { type: string }, value: { type: string } },
+                }
+        sections:
+          type: array
+          items:
+            type: object
+            required:
+              [
+                key,
+                ordinal,
+                title,
+                level,
+                proposedRole,
+                confidence,
+                reason,
+                role,
+                words,
+                blocks,
+                preselectedExclusion,
+                excluded,
+                mergeWithPrevious,
+                splitAt,
+                splitPoints,
+              ]
+            additionalProperties: false
+            properties:
+              key: { type: string }
+              ordinal: { type: integer }
+              title: { type: [string, "null"] }
+              level: { type: integer }
+              proposedRole: { type: string, enum: [front, body, part, back, notes] }
+              confidence: { type: number }
+              reason: { type: string }
+              role: { type: string, enum: [front, body, part, back, notes] }
+              words: { type: integer }
+              blocks: { type: integer }
+              preselectedExclusion: { type: [string, "null"] }
+              excluded: { type: boolean }
+              mergeWithPrevious: { type: boolean }
+              splitAt:
+                type: [string, "null"]
+                description: For a section split off at a heading, that heading's block key; remove it from `splits` to undo the split.
+              splitPoints:
+                type: array
+                items:
+                  {
+                    type: object,
+                    required: [blockKey, text],
+                    properties: { blockKey: { type: string }, text: { type: string } },
+                  }
+        structure:
+          { type: object, required: [units, note], properties: { units: { type: integer }, note: { type: string } } }
+        txt:
+          oneOf:
+            - type: "null"
+            - type: object
+              required: [encoding, wrapWidth, headings, paragraphs]
+              properties:
+                encoding: { type: string }
+                wrapWidth: { type: integer }
+                paragraphs: { type: integer }
+                headings:
+                  type: array
+                  items:
+                    {
+                      type: object,
+                      required: [text, pattern, line],
+                      properties: { text: { type: string }, pattern: { type: string }, line: { type: integer } },
+                    }
+        warnings:
+          type: array
+          items:
+            type: object
+            required: [code, message]
+            properties:
+              code: { type: string }
+              message: { type: string }
+              section: { type: string }
+        contentVersion: { type: string, description: The content version confirming would create. }
+        stats: { $ref: "#/components/schemas/TextStats" }
+        reimport:
+          oneOf:
+            - type: "null"
+            - type: object
+              required: [fromVersion, sections, blocks, anchors]
+              properties:
+                fromVersion: { type: string }
+                sections:
+                  {
+                    type: object,
+                    required: [unchanged, changed, added, removed],
+                    additionalProperties: { type: integer },
+                  }
+                blocks: { type: object, required: [unchanged, added, removed], additionalProperties: { type: integer } }
+                anchors:
+                  type: object
+                  description: Predicted anchor outcomes, as counts across all users.
+                  required: [exact, moved, fuzzy, orphaned]
+                  additionalProperties: { type: integer }
+    TextStats:
+      type: object
+      required: [sections, blocks, words, countingLength]
+      additionalProperties: false
+      properties:
+        sections: { type: integer }
+        blocks: { type: integer }
+        words: { type: integer }
+        countingLength: { type: integer, description: UTF-16 length of the text that counts for position. }
+    TextSection:
+      type: object
+      required: [id, ordinal, role, counts, title, level, firstSeq, lastSeq, unitIds]
+      additionalProperties: false
+      properties:
+        id: { type: string }
+        ordinal: { type: integer }
+        role: { type: string, enum: [front, body, part, back, notes] }
+        counts: { type: boolean, description: Body and part sections count for position; the rest are apparatus. }
+        title: { type: [string, "null"] }
+        level: { type: [integer, "null"] }
+        firstSeq: { type: integer }
+        lastSeq: { type: integer }
+        unitIds: { type: array, items: { type: string } }
+    TextManifest:
+      type: object
+      required:
+        [bookId, contentVersion, currentVersion, converter, normalisationVersion, sections, units, assets, stats]
+      additionalProperties: false
+      properties:
+        bookId: { type: string }
+        contentVersion: { type: string }
+        currentVersion: { type: string }
+        converter:
+          { type: object, required: [id, version], properties: { id: { type: string }, version: { type: string } } }
+        normalisationVersion: { type: integer }
+        sections: { type: array, items: { $ref: "#/components/schemas/TextSection" } }
+        units:
+          type: array
+          items:
+            type: object
+            required: [id, kind, label, startSeq, endSeq]
+            properties:
+              id: { type: string }
+              kind: { type: string }
+              label: { type: [string, "null"] }
+              startSeq: { type: integer }
+              endSeq: { type: integer }
+        assets:
+          type: array
+          items:
+            type: object
+            required: [id, mediaType, size, width, height]
+            additionalProperties: false
+            properties:
+              id: { type: string }
+              mediaType: { type: string }
+              size: { type: integer }
+              width: { type: [integer, "null"] }
+              height: { type: [integer, "null"] }
+        stats: { $ref: "#/components/schemas/TextStats" }
+    Block:
+      type: object
+      description: A block of canonical text (data model §2). Offsets count UTF-16 code units into `text`.
+      required: [id, sectionId, seq, type, text, marks, attrs]
+      additionalProperties: false
+      properties:
+        id: { type: string }
+        sectionId: { type: string }
+        seq: { type: integer }
+        type: { type: string, enum: [heading, paragraph, line, speaker, stage, figure, table, quote, note, separator] }
+        text: { type: string }
+        unitId: { type: string }
+        marks:
+          type: array
+          items:
+            type: object
+            required: [kind, start, end]
+            additionalProperties: false
+            properties:
+              kind: { type: string, enum: [emphasis, strong, smallcaps, link, noteref, lang, linebreak, pagebreak] }
+              start: { type: integer }
+              end: { type: integer }
+              value: { type: string }
+        attrs: { type: object }

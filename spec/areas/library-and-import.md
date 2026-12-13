@@ -344,8 +344,27 @@ Which [roadmap](../roadmap.md) milestone builds each requirement (owner decision
 | Milestone | Requirements |
 |---|---|
 | M02 Accounts, sessions and shelves | LIB-36 to LIB-38 |
-| M04 EPUB and TXT import to canonical text | LIB-1, LIB-2, LIB-5 to LIB-17, LIB-23 to LIB-27, LIB-41 to LIB-46 |
+| M04 EPUB and TXT import to canonical text | LIB-1, LIB-2, LIB-5 to LIB-17, LIB-23 to LIB-27, LIB-41 to LIB-46, with the parts listed under "Built at M04" below arriving later |
 | M05 Metadata, profile detection and the library | LIB-18 to LIB-22, LIB-28, LIB-28a, LIB-29 to LIB-35, LIB-39, LIB-40 (moved from M02 on 2026-12-13: deleting a book and downloading its source need stored books and source files), LIB-61, LIB-62 |
 | M20 Project Gutenberg importer | LIB-53 to LIB-57 |
 | M23 Collections and collection-scoped voices | LIB-47 to LIB-52 |
 | After Release 1 | LIB-3, LIB-4, LIB-58 to LIB-60 |
+
+### Built at M04 (2026-12-13)
+
+How M04 met its requirements, and the parts that arrive with later milestones because the things they act on do not exist yet.
+
+- **LIB-8** is met by the import API taking one file per request: a client uploading several files sends one request each, and each produces its own import record.
+- **LIB-9** units are empty until the structure-detection hook (LIB-18, M05) and the `units` facet (M21) produce them.
+- **LIB-11**: PNG and JPEG are re-encoded; GIF is re-encoded as PNG (first frame); other raster formats (WebP, TIFF, BMP) are dropped with a warning, since there is no permissive pure-JavaScript re-encoder for them yet.
+- **LIB-23**: M04's preflight edits cover the title, section roles, merges, splits at headings, exclusions and visibility (chosen at upload). Structures and unit boundaries (M05, M21), other metadata, cover and rights (M05), profile, facets and policy (M05) and collection memberships (M23) are added with those milestones.
+- **LIB-25**: the profile is written from M05. **LIB-26** applies to importer jobs, which start at M20.
+- **LIB-37**: supervised readers are refused uploads until supervised accounts and the guardian setting exist (M27).
+- **LIB-43**: cancelling running jobs for the old version and marking facets `stale` start with the job table (M15); M04 has no jobs or facets to act on.
+- **Remap (section 6.4)**, refinements found while building the remap suite:
+  - When a re-import reorders sections, a reader point rounds down to the last surviving block that is before it in **both** versions, so a chapter moved later cannot carry a reader forward. When no such block exists, the point is the start of the book (offset 0 of its first block).
+  - A stamp whose block survives stays where it is. A stamp that has to leave its block rounds up past every surviving block that was before it in the old version, so text moved earlier cannot pull it back; if no block is left after that, the stamp is `unresolved`.
+  - A `moved` match of short text (under 32 UTF-16 units) needs its stored context to agree. Exact text found without that agreement is `orphaned` and is not passed on to the fuzzy search, so a common phrase is never attached elsewhere in the book on text alone.
+  - `exact` checks the anchor's context only within its own sections, so an edit in a neighbouring section does not demote it.
+  - A quote may cross a section boundary: its selector's context and the exact-text search use the whole book's text, blocks joined with a line break, the same text a range reads as.
+- **B6 in the Canonical Text API**: a locator in apparatus maps to the point just after the last counting block before it; a note maps to the point of its earliest reference (LD2).

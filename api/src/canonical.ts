@@ -20,15 +20,30 @@ export interface Section {
 export type BlockType =
   "heading" | "paragraph" | "line" | "speaker" | "stage" | "figure" | "table" | "quote" | "note" | "separator";
 
-export type MarkKind = "emphasis" | "strong" | "smallcaps" | "link" | "noteref" | "lang";
+export type MarkKind = "emphasis" | "strong" | "smallcaps" | "link" | "noteref" | "lang" | "linebreak" | "pagebreak";
 
-/** An inline range over a block's normalised text, in UTF-16 code units. */
+/**
+ * An inline range over a block's normalised text, in UTF-16 code units. `linebreak` and `pagebreak` are
+ * zero-length (`start === end`): a hard line break in prose before `start`, and a print page boundary.
+ */
 export interface Mark {
   kind: MarkKind;
   start: number;
   end: number;
-  /** For `link` and `noteref`: the target block id. For `lang`: a BCP 47 tag. */
+  /**
+   * `noteref`: the note block's id. `link`: the target block id for an internal link, or the URL for an
+   * external one (kept as text, never fetched). `lang`: a BCP 47 tag. `pagebreak`: the page label.
+   */
   value?: string;
+}
+
+/** A table cell: a range of the table block's text. */
+export interface TableCell {
+  row: number;
+  col: number;
+  start: number;
+  end: number;
+  header?: boolean;
 }
 
 export interface BlockAttrs {
@@ -45,6 +60,12 @@ export interface BlockAttrs {
   alt?: string;
   caption?: string;
   lang?: string;
+  /** Note blocks: the label shown at the reference, and the blocks that refer to the note. */
+  note?: { label?: string; refs: string[] };
+  /** Table blocks: the cells, as ranges of the block's text. */
+  table?: { cells: TableCell[] };
+  /** The print page the block starts on, where the source says. */
+  sourcePage?: string;
 }
 
 export interface Block {
