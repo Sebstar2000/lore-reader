@@ -137,9 +137,8 @@ export function rebase(local: LocalEdit, server: Body, strategies: Record<string
 
 /** Apply a patch to a body (what the server does for an applied update). */
 export function applyPatch(body: Body, patch: Patch): Body {
-  const out: Body = { ...body, ...patch.set };
-  for (const k of patch.clear) delete out[k];
-  return out;
+  const cleared = new Set(patch.clear);
+  return Object.fromEntries(Object.entries({ ...body, ...patch.set }).filter(([k]) => !cleared.has(k)));
 }
 
 // ---- Reading state (sync-and-offline §4.3) ----

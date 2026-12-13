@@ -5,7 +5,7 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { type Body, type Envelope, type MutationResult, rebase } from "@lore/api";
+import { applyPatch, type Body, type Envelope, type MutationResult, rebase } from "@lore/api";
 import type { App } from "../app.ts";
 import { cookieFor, seedUser, startTestApp, testEnv, testSeed, type TestEnv } from "../testing/harness.ts";
 import { api, type Client, type Json } from "../testing/library.ts";
@@ -123,8 +123,9 @@ describe("sync conformance (sync-and-offline §10.1)", { tags: ["integration", "
         }
         if (step.pull) {
           const user = users[step.as]!;
+          const from = cursors[step.pull.from];
           const r = await pull(user, {
-            ...(cursors[step.pull.from] ? { cursor: cursors[step.pull.from] } : {}),
+            ...(from ? { cursor: from } : {}),
             ...(step.pull.limit ? { limit: step.pull.limit } : {}),
           });
           if (step.expectError) {
@@ -422,9 +423,7 @@ describe("multi-device convergence (§10.3)", { tags: ["integration", "determini
             losing.set(id, set);
           }
           const p = rebase({ base: l.base!, working: l.working! }, server, strategies);
-          let working: Body = { ...server, ...p.set };
-          for (const k of p.clear) delete working[k];
-          working = JSON.parse(JSON.stringify(working)) as Body;
+          const working = JSON.parse(JSON.stringify(applyPatch(server, p))) as Body;
           d.store.set(id, {
             base: server,
             working,

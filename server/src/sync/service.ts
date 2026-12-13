@@ -7,7 +7,15 @@
 // mutation id (SYNC-I4); absent is not erase (SYNC-I3); no clock orders writes (SYNC-I2).
 import { EventEmitter } from "node:events";
 import type { DatabaseSync } from "node:sqlite";
-import type { Body, Envelope, HistoryEntry, Json, Mutation, MutationResult } from "@lore/api";
+import {
+  applyPatch,
+  type Body,
+  type Envelope,
+  type HistoryEntry,
+  type Json,
+  type Mutation,
+  type MutationResult,
+} from "@lore/api";
 import { transaction } from "../db/database.ts";
 import type { Clock } from "../determinism.ts";
 import { ProblemError, problems } from "../http/problem.ts";
@@ -267,8 +275,7 @@ export class SyncService {
       const clearable = f ? f.clearable === true : !!t.open?.pattern.test(k);
       if (!clearable) return reject("not-clearable");
     }
-    const next: Body = { ...current, ...set };
-    for (const k of m.clear ?? []) delete next[k];
+    const next = applyPatch(current, { set, clear: m.clear ?? [] });
     const invalid = validate(t, next, "update");
     if (invalid) return reject(invalid);
 

@@ -294,7 +294,9 @@ export class ReadingService {
       const before = this.current(w, bookId);
       const base = before.env.revision;
       const cur = this.text.currentVersion(bookId);
-      let { env, body } = this.ensure(w, bookId);
+      const ensured = this.ensure(w, bookId);
+      const body = ensured.body;
+      let env = ensured.env;
       const next: ReadingStateBody = { ...body, reachedUnits: [...body.reachedUnits] };
       // The stored state is on the current version unless carrying it forward failed (B12): then nothing moves.
       const stateUsable = next.contentVersion === cur;
@@ -506,7 +508,9 @@ export class ReadingService {
     const out = transaction(this.db, () => {
       const cur = this.text.currentVersion(bookId);
       const point = this.resolve(bookId, loc, version, cur);
-      let { env, body } = this.ensure(w, bookId);
+      const ensured = this.ensure(w, bookId);
+      const body = ensured.body;
+      let env = ensured.env;
       if (body.contentVersion !== cur) throw readingProblems.remapFailed();
       const frontier = body.frontier ? this.text.toPoint(bookId, body.frontier, cur) : null;
       const next: ReadingStateBody = { ...body, reachedUnits: [...body.reachedUnits] };

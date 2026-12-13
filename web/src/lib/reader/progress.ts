@@ -1,0 +1,193 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Reading progress on the server (WEB-24, SYNC-19, SYNC-21 to SYNC-29). The reader reports movement, not
+// only position: a page turned forward in order is a reading span, contents, search, links and the
+// scrubber are jumps; opening, restoring, reflowing and popovers send nothing (B6, SYNC-22). Reports are
+// batched and flushed every few seconds and when the page is hidden. The server computes the frontier;
+// the reader only shows what the server returns.
+import type { Envelope, Locator, ReadingReport, ReadingStateBody, TextRange } from "@lore/api";
+import type { PositionReport } from "@lore/engine";
+import { SyncClient } from "../sync/client.svelte.ts";
+
+export type ReadingState = Envelope & { body: ReadingStateBody };
+
+export interface ReportResponse {
+  state: ReadingState;
+  results: { reportId: string; status: string; advanced?: boolean }[];
+  position: "applied" | "conflict" | "none" | "kept";
+}
+
+/** Turns position reports into reading reports; pure, so it is tested without a server. */
+export function toReport(r: PositionReport, previous: Locator | null, id: () => string): ReadingReport | null {
+  if (r.movement === "read" || r.movement === "follow-audio") {
+    if (!r.readingSpan) return null;
+    return {
+      reportId: id(),
+      kind: "span",
+      from: r.readingSpan.start,
+      to: r.readingSpan.end,
+      via: r.movement === "follow-audio" ? "listening" : "reading",
+    };
+  }
+  if (r.movement === "jump" || r.movement === "assistive") {
+    return { reportId: id(), kind: "jump", from: previous ?? r.locator, to: r.locator, via: "reading" };
+  }
+  // open, restore, reflow: not reading (B6).
+  return null;
+}
+
+export class ReadingProgress {
+  state: ReadingState;
+  private readonly client: SyncClient;
+  private readonly bookId: string;
+  private readonly contentVersion: string;
+  private queue: ReadingReport[] = [];
+  private position: { locator: Locator; visibleRange: TextRange } | null = null;
+  private last: Locator | null = null;
+  private timer: ReturnType<typeof setTimeout> | null = null;
+  private flushing: Promise<void> | null = null;
+  private rerun = false;
+  private readonly onState: (s: ReadingState, advancedNone: boolean) => void;
+  private readonly onHide = (): void => {
+    if (document.visibilityState === "hidden") void this.flush(true);
+  };
+  /** Flush this long after the latest movement (SYNC-19). */
+  static readonly delayMs = 3000;
+
+  constructor(d: {
+    client: SyncClient;
+    bookId: string;
+    contentVersion: string;
+    state: ReadingState;
+    /** Called with every state the server returns; `stalled` when spans were sent and none advanced. */
+    onState: (s: ReadingState, stalled: boolean) => void;
+  }) {
+    this.client = d.client;
+    this.bookId = d.bookId;
+    this.contentVersion = d.contentVersion;
+    this.state = d.state;
+    this.onState = d.onState;
+    this.last = d.state.body.position;
+    if (typeof document !== "undefined") document.addEventListener("visibilitychange", this.onHide);
+  }
+
+  close(): void {
+    if (typeof document !== "undefined") document.removeEventListener("visibilitychange", this.onHide);
+    void this.flush(true);
+  }
+
+  /** Record one engine position report. */
+  record(r: PositionReport): void {
+    const rep = toReport(r, this.last, () => SyncClient.id("r"));
+    if (!rep) return;
+    this.queue.push(rep);
+    this.position = { locator: r.locator, visibleRange: r.visibleRange };
+    this.last = r.locator;
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = setTimeout(() => void this.flush(), ReadingProgress.delayMs);
+  }
+
+  /** Send what is queued. Single-flight: a call during a flush runs once more after it (SYNC-15). */
+  flush(keepalive = false): Promise<void> {
+    if (this.timer) {
+      clearTimeout(this.timer);
+      this.timer = null;
+    }
+    if (this.flushing) {
+      this.rerun = true;
+      return this.flushing;
+    }
+    this.flushing = this.run(keepalive).finally(() => {
+      this.flushing = null;
+      if (this.rerun) {
+        this.rerun = false;
+        void this.flush();
+      }
+    });
+    return this.flushing;
+  }
+
+  private async run(keepalive: boolean): Promise<void> {
+    if (!this.queue.length && !this.position) return;
+    const reports = this.queue.splice(0);
+    const position = this.position;
+    this.position = null;
+    let attempt = 0;
+    let base = this.state.revision;
+    for (;;) {
+      const res = await this.client
+        .send(
+          "POST",
+          `/api/v1/books/${encodeURIComponent(this.bookId)}/reading/reports`,
+          {
+            expectedOwner: this.client.ownerId,
+            contentVersion: this.contentVersion,
+            reports,
+            ...(position ? { position: { baseRevision: base, ...position } } : {}),
+          },
+          { keepalive },
+        )
+        .catch(() => null);
+      if (!res || !res.ok) {
+        // Keep the reports for the next flush; ids make resending harmless.
+        if (!res || res.status >= 500) this.queue.unshift(...reports);
+        return;
+      }
+      const out = (await res.json()) as ReportResponse;
+      this.state = out.state;
+      const spans = out.results.filter((x, i) => reports[i]?.kind === "span" && x.status === "applied");
+      this.onState(out.state, spans.length > 0 && spans.every((x) => !x.advanced));
+      // The book is open here and the reader moved since that base: rebase the position once (SYNC-29).
+      if (out.position === "conflict" && position && attempt++ < 1) {
+        base = out.state.revision;
+        reports.length = 0;
+        continue;
+      }
+      return;
+    }
+  }
+
+  /** "Mark as read up to here" (SYNC-24). */
+  async markRead(locator: Locator): Promise<void> {
+    await this.flush();
+    const res = await this.client.send("POST", `/api/v1/books/${encodeURIComponent(this.bookId)}/reading/mark-read`, {
+      expectedOwner: this.client.ownerId,
+      contentVersion: this.contentVersion,
+      locator,
+    });
+    if (res.ok) {
+      this.state = (await res.json()) as ReadingState;
+      this.onState(this.state, false);
+    }
+  }
+
+  /** "Move my progress back to here" (SYNC-25), after the reader confirmed. */
+  async moveBack(locator: Locator): Promise<boolean> {
+    await this.flush();
+    const res = await this.client.send("POST", `/api/v1/books/${encodeURIComponent(this.bookId)}/reading/move-back`, {
+      expectedOwner: this.client.ownerId,
+      contentVersion: this.contentVersion,
+      locator,
+      baseRevision: this.state.revision,
+      confirmed: true,
+    });
+    const body = (await res.json()) as ReadingState | { record?: ReadingState };
+    if (res.ok) this.state = body as ReadingState;
+    else if ("record" in body && body.record) this.state = body.record;
+    this.onState(this.state, false);
+    return res.ok;
+  }
+
+  /** Re-read the server's state (another device or tab moved it). */
+  async refresh(): Promise<void> {
+    const res = await fetch(
+      `/api/v1/books/${encodeURIComponent(this.bookId)}/reading?expectedOwner=${encodeURIComponent(this.client.ownerId)}`,
+      { credentials: "same-origin" },
+    );
+    if (!res.ok) return;
+    const s = (await res.json()) as ReadingState;
+    if (s.revision !== this.state.revision) {
+      this.state = s;
+      this.onState(s, false);
+    }
+  }
+}

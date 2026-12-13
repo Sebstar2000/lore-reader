@@ -35,7 +35,17 @@
       {#if rights}<span class="tag">{rights}</span>{/if}
     </p>
     {#if book.contentVersion}
-      <p><a class="read" href="/read/{book.id}">{messages.bookRead}</a></p>
+      <p>
+        <a class="read" href="/read/{book.id}">
+          {data.reading?.body.passId ? messages.bookContinue : messages.bookRead}
+        </a>
+      </p>
+      {#if data.reading?.body.passId}
+        <p class="progress">
+          {messages.bookProgress(data.reading.body.frontierPercent)}
+          {#if !data.startAgain}<a href="/books/{book.id}?startAgain=1">{messages.bookStartAgain}</a>{/if}
+        </p>
+      {/if}
     {:else}
       <p class="hint">{messages.bookNotReadable}</p>
     {/if}
@@ -44,6 +54,18 @@
 
 {#if form?.message}<Alert>{form.message}</Alert>{/if}
 {#if form?.saved}<Alert tone="info">{messages.bookSaved}</Alert>{/if}
+
+{#if data.startAgain && data.reading?.body.passId}
+  <section aria-labelledby="start-again">
+    <h2 id="start-again">{messages.bookStartAgainTitle}</h2>
+    <p>{messages.bookStartAgainBody}</p>
+    <form method="POST" action="?/startAgain" class="row">
+      <input type="hidden" name="revision" value={data.reading.revision} />
+      <Button>{messages.bookStartAgainConfirm}</Button>
+      <a href="/books/{book.id}">{messages.cancel}</a>
+    </form>
+  </section>
+{/if}
 
 {#if data.deletion}
   <section class="danger" aria-labelledby="delete">

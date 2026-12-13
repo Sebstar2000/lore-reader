@@ -55,25 +55,30 @@ export function apiLoaders(bookId: string, contentVersion: string): HostLoaders 
 export type Order = (loc: Locator) => number;
 
 /**
- * The reader's local point (BND-2) until the sync protocol keeps reading state on the server (M08): it
- * starts at the opening point only when that is the start of the book, moves forward with reading spans,
- * and moves to a jump target only when the reader answers "Mark as read up to here?" (WEB-24, B6). It is
- * kept in memory only (WEB-3, WEB-I4).
+ * The reader's point (BND-2) as the reader shows it. The server computes the frontier from reading reports
+ * (M08, B1) and the reader sets it from every state the server returns; until an answer arrives the point
+ * runs ahead locally by the same rule, an in-order span that starts at or before it (SYNC-23), so the
+ * boundary marker and hidden titles follow the reading without waiting. Kept in memory only (WEB-I4).
  */
 export class ReaderPoint {
   frontier: Locator;
+  /** The start of the book's counting text, where a reader who has read nothing stands (B6). */
+  readonly start: Locator;
   private readonly order: Order;
 
   constructor(start: Locator, order: Order) {
     this.frontier = start;
+    this.start = start;
     this.order = order;
   }
 
-  /** Moves the frontier for a report; returns true when it moved. Only reading spans move it. */
+  /** Moves the frontier for a report; returns true when it moved. Only reading spans that start in reach move it. */
   advance(report: PositionReport): boolean {
-    const end = report.readingSpan?.end;
-    if (!end || this.order(end) <= this.order(this.frontier)) return false;
-    this.frontier = end;
+    const span = report.readingSpan;
+    if (!span) return false;
+    if (this.order(span.start) > this.order(this.frontier)) return false;
+    if (this.order(span.end) <= this.order(this.frontier)) return false;
+    this.frontier = span.end;
     return true;
   }
 
