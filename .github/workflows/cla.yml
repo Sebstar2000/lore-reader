@@ -1,34 +1,135 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Contributor licence agreement check on every pull request (D05, SRV-81).
-# Uses CLA Assistant Lite: signatures are stored in this repository on the cla-signatures branch.
+#
+# Self-contained: no third-party action, only the GitHub CLI and jq that the runner ships with.
+# Signatures live in this repository on the cla-signatures branch, in signatures/cla-v1.json
+# (the same file and format CLA Assistant Lite used, so existing signatures carry over).
+#
+# Security: this runs on pull_request_target and issue_comment with write access, so it never
+# checks out or runs code from the pull request. Comment text and logins reach the script only
+# through environment variables, never through ${{ }} expansion inside the script.
 name: CLA
 
 on:
   issue_comment:
     types: [created]
   pull_request_target:
-    types: [opened, closed, synchronize]
+    types: [opened, reopened, synchronize]
 
 permissions:
-  actions: write
-  contents: write
-  pull-requests: write
-  statuses: write
+  contents: write # commit new signatures to the cla-signatures branch
+  pull-requests: write # comment on the pull request
+  issues: write
+  statuses: write # set the "CLA" commit status on the pull request head
+
+concurrency:
+  # One run per pull request at a time, so two signatures never race on the same file.
+  group: cla-${{ github.event.pull_request.number || github.event.issue.number }}
+  cancel-in-progress: false
 
 jobs:
   cla:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     if: >-
       github.event_name == 'pull_request_target' ||
-      github.event.comment.body == 'recheck' ||
-      github.event.comment.body == 'I have read the CLA Document and I hereby sign the CLA'
+      (github.event.issue.pull_request &&
+       (github.event.comment.body == 'recheck' ||
+        github.event.comment.body == 'I have read the CLA Document and I hereby sign the CLA'))
     steps:
-      - uses: contributor-assistant/github-action@ca4a40a7d1004f18d9960b404b97e5f30a505a08 # v2.6.1
+      - name: Check signatures
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        with:
-          path-to-signatures: signatures/cla-v1.json
-          path-to-document: https://github.com/Sebstar2000/lore-reader/blob/main/CLA.md
-          branch: cla-signatures
-          # The copyright holder, and commits made by AI assistants or bots on the holder's behalf.
-          allowlist: Sebstar2000,Claude,claude,*[bot]
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number || github.event.issue.number }}
+          EVENT: ${{ github.event_name }}
+          COMMENT_BODY: ${{ github.event.comment.body }}
+          COMMENT_ID: ${{ github.event.comment.id }}
+          COMMENT_AT: ${{ github.event.comment.created_at }}
+          COMMENTER: ${{ github.event.comment.user.login }}
+          COMMENTER_ID: ${{ github.event.comment.user.id }}
+          REPO_ID: ${{ github.event.repository.id }}
+          SERVER_URL: ${{ github.server_url }}
+        run: |
+          set -euo pipefail
+          BRANCH=cla-signatures
+          FILE=signatures/cla-v1.json
+          SIGN_PHRASE='I have read the CLA Document and I hereby sign the CLA'
+          DOC_URL="$SERVER_URL/$REPO/blob/main/CLA.md"
+          MARKER='<!-- lore-reader-cla -->'
+          # The copyright holder, AI assistants committing on the holder's behalf, and bots.
+          is_allowlisted() { case "$1" in Sebstar2000|claude|Claude|*\[bot\]) return 0 ;; esac; return 1; }
+
+          head_sha=$(gh api "repos/$REPO/pulls/$PR" --jq .head.sha)
+
+          # Who wrote the commits. A commit whose email is not linked to a GitHub account has no
+          # login; it cannot sign, so it blocks until the author links the address or rewrites it.
+          commits=$(gh api "repos/$REPO/pulls/$PR/commits?per_page=100")
+          authors=$(jq -r '[.[] | (.author.login // ("unlinked:" + .commit.author.name))] | unique | .[]' <<<"$commits")
+
+          # Current signatures (the branch and file already exist).
+          file_json=$(gh api "repos/$REPO/contents/$FILE?ref=$BRANCH")
+          file_sha=$(jq -r .sha <<<"$file_json")
+          signatures=$(jq -r .content <<<"$file_json" | base64 -d)
+
+          # Record a new signature when a commit author posts the sign phrase.
+          if [ "$EVENT" = issue_comment ] && [ "$COMMENT_BODY" = "$SIGN_PHRASE" ] \
+             && grep -qxF "$COMMENTER" <<<"$authors" \
+             && ! jq -e --argjson id "$COMMENTER_ID" '.signedContributors | any(.id == $id)' <<<"$signatures" >/dev/null; then
+            signatures=$(jq --arg name "$COMMENTER" --argjson id "$COMMENTER_ID" \
+              --argjson cid "$COMMENT_ID" --arg at "$COMMENT_AT" \
+              --argjson repoId "$REPO_ID" --argjson pr "$PR" \
+              '.signedContributors += [{name: $name, id: $id, comment_id: $cid, created_at: $at, repoId: $repoId, pullRequestNo: $pr}]' \
+              <<<"$signatures")
+            gh api -X PUT "repos/$REPO/contents/$FILE" \
+              -f branch="$BRANCH" -f sha="$file_sha" \
+              -f message="CLA signed by @$COMMENTER in #$PR" \
+              -f content="$(printf '%s\n' "$signatures" | base64 -w0)" >/dev/null
+            echo "Recorded signature for $COMMENTER"
+          fi
+
+          # Who still has to sign.
+          missing=()
+          while IFS= read -r who; do
+            [ -z "$who" ] && continue
+            is_allowlisted "$who" && continue
+            if [[ "$who" != unlinked:* ]] \
+               && jq -e --arg n "$who" '.signedContributors | any(.name == $n)' <<<"$signatures" >/dev/null; then
+              continue
+            fi
+            missing+=("$who")
+          done <<<"$authors"
+
+          # Keep one bot comment per pull request, updated in place.
+          comment_id=$(gh api "repos/$REPO/issues/$PR/comments?per_page=100" \
+            --jq "[.[] | select(.body | startswith(\"$MARKER\"))][0].id // empty")
+          if [ ${#missing[@]} -eq 0 ]; then
+            body="$MARKER"$'\n'"All contributors have signed the [Contributor Licence Agreement]($DOC_URL). Thank you."
+            state=success
+            description="All contributors have signed the CLA"
+          else
+            list=""
+            for who in "${missing[@]}"; do
+              if [[ "$who" == unlinked:* ]]; then
+                list+="- ${who#unlinked:} (commit email not linked to a GitHub account: link it, or re-author the commit)"$'\n'
+              else
+                list+="- @$who"$'\n'
+              fi
+            done
+            body="$MARKER"$'\n'"Thank you for your contribution. Before we can merge it, each contributor needs to sign our [Contributor Licence Agreement]($DOC_URL) by posting this exact comment on this pull request:"$'\n\n'"\`\`\`"$'\n'"$SIGN_PHRASE"$'\n'"\`\`\`"$'\n\n'"Still to sign:"$'\n'"$list"$'\n'"Post \`recheck\` to run the check again."
+            state=failure
+            description="${#missing[@]} contributor(s) still need to sign the CLA"
+          fi
+          if [ -n "$comment_id" ]; then
+            gh api -X PATCH "repos/$REPO/issues/comments/$comment_id" -f body="$body" >/dev/null
+          elif [ "$state" = failure ]; then
+            gh api "repos/$REPO/issues/$PR/comments" -f body="$body" >/dev/null
+          fi
+
+          # A commit status on the head, so the result shows on the pull request even when a
+          # comment (which runs against the default branch) triggered this run.
+          gh api "repos/$REPO/statuses/$head_sha" -f state="$state" -f context=CLA \
+            -f description="$description" -f target_url="$DOC_URL" >/dev/null
+
+          echo "$description"
+          [ "$state" = success ]
