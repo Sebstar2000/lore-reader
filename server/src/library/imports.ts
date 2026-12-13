@@ -53,6 +53,7 @@ import {
   getProfile,
   listProfiles,
   type ProfileProposal,
+  PROFILE_THRESHOLD,
   proposeProfile,
   resolveProfile,
   type StructureResult,
@@ -97,14 +98,18 @@ export interface SourceProvenance {
   removed: string[];
 }
 
-/** Every confidence an importer job must reach to confirm itself (LIB-26). */
-export const AUTO_CONFIRM_THRESHOLD = 0.8;
+/**
+ * Every confidence an importer job must reach to confirm itself (LIB-26): the same bar as a profile
+ * proposal (LIB-21), for the profile and for each section's role.
+ */
+export const AUTO_CONFIRM_THRESHOLD = PROFILE_THRESHOLD;
 
 /** Whether a preflight report may be confirmed without a person (LIB-26). */
 export function confidentReport(r: PreflightReport): boolean {
   return (
     r.warnings.length === 0 &&
     r.source.duplicates.length === 0 &&
+    r.profile.profileId !== null &&
     r.profile.confidence >= AUTO_CONFIRM_THRESHOLD &&
     r.sections.every((s) => s.confidence >= AUTO_CONFIRM_THRESHOLD)
   );

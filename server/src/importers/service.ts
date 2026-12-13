@@ -12,6 +12,7 @@ import { existsSync } from "node:fs";
 import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { DatabaseSync } from "node:sqlite";
+import { accessibleBookSql } from "../access/books.ts";
 import type { Clock, Ids } from "../determinism.ts";
 import { uuid7 } from "../determinism.ts";
 import { encodeCursor, type Page, type PageRequest } from "../http/pagination.ts";
@@ -345,8 +346,7 @@ export class ImporterService {
       .prepare(
         `SELECT s.source_book_id AS sid, b.id FROM book_sources s JOIN books b ON b.id = s.book_id
          WHERE s.source = ? AND b.status = 'ready' AND s.source_book_id IN (${ids.map(() => "?").join(",")})
-           AND (b.owner_user_id = ? OR EXISTS (SELECT 1 FROM book_shelves bs JOIN shelf_members m ON m.shelf_id = bs.shelf_id
-             WHERE bs.book_id = b.id AND m.user_id = ?))
+           AND ${accessibleBookSql("b")}
          ORDER BY b.created_at`,
       )
       .all(source, ...ids, userId, userId) as { sid: string; id: string }[];

@@ -23,6 +23,10 @@ import { derive } from "./config/validate.ts";
 import { accountRoutes } from "./routes/accounts.ts";
 import { bookRoutes } from "./routes/books.ts";
 import { importRoutes } from "./routes/imports.ts";
+import { importerRoutes } from "./routes/importers.ts";
+import { gutenbergAdapter } from "./importers/gutenberg.ts";
+import { fetchTransport, type Transport } from "./importers/http.ts";
+import { ImporterService } from "./importers/service.ts";
 import { ImportService, LibraryEvents } from "./library/imports.ts";
 import { collectBookFiles } from "./library/gc.ts";
 import { LibraryService } from "./library/library.ts";
@@ -53,6 +57,10 @@ export interface AppOptions {
   conversionTimeoutMs?: number;
   /** Runs after the instance opens and before the server listens (tests: seed users). */
   beforeServe?: (instance: Instance, accounts: Accounts) => void | Promise<void>;
+  /** Replaces network access for public-domain importers (tests never reach a source). */
+  importerTransport?: Transport;
+  /** Replaces waiting between importer requests (tests). */
+  importerSleep?: (ms: number) => Promise<void>;
   /** The built web app's directory (default `web/build`); null serves the API only. */
   webDir?: string | null;
 }
@@ -66,6 +74,7 @@ export interface App {
   imports: ImportService;
   library: LibraryService;
   samples: SampleBooks;
+  importers: ImporterService;
   text: CanonicalText;
   events: LibraryEvents;
   /** The bound port (useful with port 0). */
@@ -141,6 +150,31 @@ export async function startApp(opts: AppOptions): Promise<App> {
     events,
   });
   const samples = new SampleBooks(imports);
+  const importers = new ImporterService({
+    db: instance.db,
+    dataDir: config.paths.data,
+    clock,
+    ids,
+    log,
+    settings: instance.settings,
+    imports,
+    adapters: [
+      gutenbergAdapter({
+        catalogUrl: config.importers.gutenbergCatalogUrl,
+        mirrorUrl: config.importers.gutenbergMirrorUrl,
+        maxBookBytes: () => imports.uploadLimit(),
+        archiveLimits: () => ({
+          maxEntries: config.library.maxArchiveEntries,
+          maxTotalBytes: config.library.maxUnpackedBytes,
+          maxRatio: config.library.maxCompressionRatio,
+        }),
+      }),
+    ],
+    transport: opts.importerTransport ?? fetchTransport,
+    ...(opts.importerSleep ? { sleep: opts.importerSleep } : {}),
+  });
+  await importers.loadCatalogs();
+  importers.resume();
 
   const shutdown = new AbortController();
   const idempotency = new IdempotencyStore(instance.db, clock);
@@ -157,6 +191,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
       maxImagePixels: config.library.maxImagePixels,
       maxUploadBytes: config.library.maxUploadBytes,
     }),
+    ...importerRoutes({ db: instance.db, importers, settings: instance.settings, accounts }),
     ...importRoutes({ imports, text, dataDir: config.paths.data, maxUploadBytes: config.library.maxUploadBytes }),
     ...devRoutes({ config, db: instance.db, sessions }),
     ...(opts.extraRoutes?.({ instance }) ?? []),
@@ -250,6 +285,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
         }, config.server.shutdownGraceSeconds * 1000).unref(),
       );
       await Promise.race([closed, grace]);
+      await importers.close();
       await imports.close();
       await instance.backups.idle();
       try {
@@ -270,6 +306,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     imports,
     library,
     samples,
+    importers,
     text,
     events,
     port: () => (server.address() as AddressInfo).port,
