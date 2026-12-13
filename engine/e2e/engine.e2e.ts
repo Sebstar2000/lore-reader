@@ -380,7 +380,17 @@ test("figures load through the host, show alt text when missing, and zoom (ENG-1
   await expect(img).toHaveAttribute("alt", "A stone wall");
   await expect.poll(() => img.evaluate((i) => (i as HTMLImageElement).naturalWidth)).toBe(120);
   await expect(f.locator('[data-lore-block="b-f2"] .lore-figure-alt')).toHaveText("A lighthouse");
-  await f.getByRole("button", { name: "A stone wall" }).click();
+  // In paged mode the figure may be on a later page; bring it on screen before clicking it.
+  await page.evaluate(() => (window as unknown as Win).engine.goTo({ locator: { blockId: "b-f1", offset: 0 } }));
+  const button = f.getByRole("button", { name: "A stone wall" });
+  // The box of the figure button, so a browser that lays it out differently says how.
+  const box = await button.evaluate((b) => {
+    const r = b.getBoundingClientRect();
+    const i = b.querySelector("img")!.getBoundingClientRect();
+    return { button: [r.x, r.y, r.width, r.height], img: [i.x, i.y, i.width, i.height] };
+  });
+  expect(box.button[2]! * box.button[3]!, JSON.stringify(box)).toBeGreaterThan(0);
+  await button.click();
   await expect(f.getByRole("dialog", { name: "A stone wall" })).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(f.getByRole("dialog")).toHaveCount(0);
@@ -746,13 +756,15 @@ test("page turns from keys, taps report zones, and opening makes no network requ
 }) => {
   const book = fixture("wilde-earnest");
   await open(page, { book });
-  const f = frame(page);
-  await f.locator("main").click({ position: { x: 5, y: 5 } });
+  // A plain pointer click in the middle of the frame (no actionability checks on the paged content).
+  const box = (await page.locator("#reader iframe").boundingBox())!;
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  const events = () => page.evaluate(() => (window as unknown as Win).events);
+  await expect.poll(async () => (await events()).some((e) => e.name === "tap")).toBe(true);
   await page.keyboard.press("ArrowRight");
   await page.keyboard.press("t");
-  const events = await page.evaluate(() => (window as unknown as Win).events);
-  const positions = events.filter((e) => e.name === "position").map((e) => e.p.movement);
-  expect(positions).toEqual(["open", "read"]);
-  expect(events.find((e) => e.name === "key")?.p).toMatchObject({ key: "t" });
-  expect(events.some((e) => e.name === "tap")).toBe(true);
+  await expect.poll(async () => (await events()).some((e) => e.name === "key")).toBe(true);
+  const seen = await events();
+  expect(seen.filter((e) => e.name === "position").map((e) => e.p.movement)).toEqual(["open", "read"]);
+  expect(seen.find((e) => e.name === "key")?.p).toMatchObject({ key: "t" });
 });

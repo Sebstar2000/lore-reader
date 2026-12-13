@@ -132,10 +132,11 @@ body{margin:0;}
 .lore-margin{position:absolute;inset:0;z-index:2;pointer-events:none;}
 .lore-margin button{position:absolute;pointer-events:auto;width:1.4rem;height:1.4rem;padding:0;border:0;border-radius:50%;background:var(--lore-tok-marker-bg);color:var(--lore-bg);font:inherit;font-size:.7rem;line-height:1.4rem;cursor:pointer;}
 :root.lore-scroll .lore-root,:root:not(.lore-paged) .lore-root{max-width:calc(var(--lore-measure) + 2 * var(--lore-m));margin:0 auto;padding:2rem var(--lore-m) 4rem;}
+:root{overflow-anchor:none;} /* scroll mode keeps its own anchor (keepWindow); browser anchoring would apply it twice */
 :root.lore-paged,:root.lore-paged body{height:100%;overflow:hidden;}
 :root.lore-paged .lore-root{height:100%;padding:1.25rem var(--lore-m);will-change:transform;}
 :root.lore-paged .lore-content{height:100%;column-count:var(--lore-cols);column-gap:calc(2 * var(--lore-m));column-fill:auto;}
-:root.lore-paged .lore-figure-image img{max-height:calc(var(--lore-page-h,100vh) - 7rem);}
+:root.lore-paged .lore-figure-image img{max-height:max(8rem, calc(var(--lore-page-h,100vh) - 7rem));}
 :root.lore-images-hidden .lore-figure-image{display:none;}
 :root::after{content:"";position:fixed;inset:0;pointer-events:none;z-index:5;background:rgb(255 140 40);opacity:var(--lore-warmth,0);mix-blend-mode:multiply;}
 .lore-section{margin:0 0 3em;}

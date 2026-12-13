@@ -150,6 +150,8 @@ interface OpenState {
   lastTop: number;
   /** Scroll events before this time come from the engine's own moves. */
   quietUntil: number;
+  /** The font faces the engine loaded itself, ready before layout. */
+  faces: WeakSet<FontFace>;
   /** The last selection the engine reported or the host set, so neither repeats. */
   selectionKey: string | null;
   cleanup: (() => void)[];
@@ -243,6 +245,13 @@ export class InProcessEngine implements Engine {
     const doc = frame.contentDocument;
     const win = frame.contentWindow;
     if (!doc || !win) throw new EngineError("unsupported", "The engine could not create its frame.");
+    // The frame's first document is a quirks-mode about:blank. Writing a doctype puts it in standards mode,
+    // so the viewport, line boxes and image sizing measure the same in every browser.
+    if (doc.compatMode !== "CSS1Compat") {
+      doc.open();
+      doc.write("<!DOCTYPE html><html><head></head><body></body></html>");
+      doc.close();
+    }
     if (!doc.head) doc.documentElement.prepend(doc.createElement("head"));
     if (!doc.body) doc.documentElement.append(doc.createElement("body"));
     // The frame's own content security policy (ENG-2), in addition to the host page's: no network sources;
@@ -344,6 +353,7 @@ export class InProcessEngine implements Engine {
       scrolled: 0,
       lastTop: 0,
       quietUntil: 0,
+      faces: new WeakSet(),
       selectionKey: null,
       cleanup: [],
     };
@@ -564,10 +574,17 @@ export class InProcessEngine implements Engine {
     listen(s.win, "resize", () => {
       if (s.layout.resized) reflowSoon();
     });
+    // Faces the engine loads itself are ready before it lays out, so their loadingdone events (which WebKit
+    // fires late) change nothing; any other font load re-paginates.
+    const fontsDone = (e: Event): void => {
+      const faces = (e as Event & { fontfaces?: readonly FontFace[] }).fontfaces ?? [];
+      if (faces.length && faces.every((f) => s.faces.has(f))) return;
+      reflowSoon();
+    };
     const fonts = (s.doc as Document & { fonts?: FontFaceSet }).fonts;
     if (fonts) {
-      fonts.addEventListener("loadingdone", reflowSoon);
-      s.cleanup.push(() => fonts.removeEventListener("loadingdone", reflowSoon));
+      fonts.addEventListener("loadingdone", fontsDone);
+      s.cleanup.push(() => fonts.removeEventListener("loadingdone", fontsDone));
     }
     s.cleanup.push(() => s.win.cancelAnimationFrame(frame));
   }
@@ -709,6 +726,7 @@ export class InProcessEngine implements Engine {
           const ff = new FF(family.family, source, descriptors);
           await ff.load();
           if (this.state !== s) return;
+          s.faces.add(ff);
           set.add(ff);
           s.fonts.add(key);
         } catch {
