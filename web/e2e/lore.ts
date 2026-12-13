@@ -93,26 +93,24 @@ export const test = base.extend<Options & { lore: Lore; axe: (page: Page) => Pro
       if (u.protocol !== "data:" && u.protocol !== "blob:" && u.origin !== instance) foreign.push(r.url());
     });
     // Leaving a page while its scripts still load aborts their imports, which WebKit and Firefox report as
-    // console errors. Those are ignored only when an aborted script request explains them; any other failed
-    // request, and any failed response for a page's resources, is an error. Refused form posts answer 4xx by
-    // design, and each test checks the status of the pages it opens.
-    let abortedScript = false;
-    const importAborted = [
-      /^TypeError: Importing a module script failed\.$/,
-      /^error loading dynamically imported module/,
-    ];
+    // console errors without always reporting the request as aborted. Such a message is accepted only if the
+    // module it names really loads (checked after the test), so a missing or broken script still fails. Any
+    // other failed request, and any failed response for a page's resources, is an error. Refused form posts
+    // answer 4xx by design, and each test checks the status of the pages it opens.
+    const importFailed =
+      /^(?:TypeError: Importing a module script failed\.|error loading dynamically imported module: (\S+))$/;
+    const importsToCheck: (string | undefined)[] = [];
     const report = (text: string): void => {
       if (text.startsWith("Failed to load resource")) return;
-      if (abortedScript && importAborted.some((r) => r.test(text))) return;
-      errors.push(text);
+      const m = importFailed.exec(text);
+      if (m) importsToCheck.push(m[1]);
+      else errors.push(text);
     };
     page.on("requestfailed", (r) => {
       const failure = r.failure()?.errorText ?? "";
       // With scripts off, the browser refuses the page's script preloads by design.
       if (javaScriptEnabled === false && r.resourceType() === "script") return;
-      if (/abort|cancel/i.test(failure)) {
-        if (r.resourceType() === "script") abortedScript = true;
-      } else errors.push(`request failed: ${r.url()} ${failure}`);
+      if (!/abort|cancel/i.test(failure)) errors.push(`request failed: ${r.url()} ${failure}`);
     });
     page.on("console", (m) => {
       if (m.type() === "error") report(m.text());
@@ -124,6 +122,12 @@ export const test = base.extend<Options & { lore: Lore; axe: (page: Page) => Pro
       }
     });
     await use(page);
+    for (const url of importsToCheck) {
+      // WebKit's message names no module; a script that is really missing shows as a failed response.
+      if (url === undefined) continue;
+      const r = await page.request.get(url);
+      if (!r.ok()) errors.push(`module failed to load: ${url} (${r.status()})`);
+    }
     expect(foreign, "requests to another origin (WEB-5)").toEqual([]);
     expect(errors, "console errors").toEqual([]);
   },
