@@ -35,7 +35,10 @@ function writeSome(db: import("node:sqlite").DatabaseSync, n: number, prefix: st
   const stmt = db.prepare(
     `INSERT INTO instance_settings (key, value, updated_at) VALUES (?, ?, '2026-01-01T00:00:00Z')`,
   );
+  // One transaction per group: the backup runs off the main thread and can land between statements.
+  db.exec("BEGIN");
   for (let i = 0; i < n; i++) stmt.run(`${prefix}.${i}`, JSON.stringify(i));
+  db.exec("COMMIT");
 }
 
 describe("backups", { tags: ["integration"] }, () => {

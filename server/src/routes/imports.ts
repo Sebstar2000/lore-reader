@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Import and canonical text routes (LIB §6.1, §6.3). Uploads are the raw file as the request body, one
 // file per request (LIB-8: several files are several requests, each with its own import record).
-import { createReadStream } from "node:fs";
+import { open } from "node:fs/promises";
 import path from "node:path";
 import { ProblemError, problems } from "../http/problem.ts";
 import type { RouteDef } from "../http/router.ts";
@@ -149,9 +149,11 @@ export function importRoutes(d: {
       path: "/api/v1/books/{bookId}/assets/{assetId}",
       access: "user",
       operationId: "getAsset",
-      handler: (ctx) => {
+      handler: async (ctx) => {
         const a = text.getAsset(ctx.params["bookId"]!, ctx.params["assetId"]!);
         if (!a) throw new ProblemError(404, "text.unknown-asset", "Unknown asset");
+        // Open before answering, so a missing file is a server error, not a broken stream.
+        const file = await open(path.join(d.dataDir, a.file));
         const res = ctx.res;
         res.statusCode = 200;
         res.setHeader("content-type", a.mediaType);
@@ -160,7 +162,9 @@ export function importRoutes(d: {
         res.setHeader("content-security-policy", "default-src 'none'; style-src 'unsafe-inline'; sandbox");
         res.setHeader("x-content-type-options", "nosniff");
         res.setHeader("cache-control", "private, max-age=31536000, immutable");
-        createReadStream(path.join(d.dataDir, a.file)).pipe(res);
+        const stream = file.createReadStream();
+        stream.on("error", () => res.destroy());
+        stream.pipe(res);
         return { streamed: true };
       },
     },

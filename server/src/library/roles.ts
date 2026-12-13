@@ -103,6 +103,16 @@ export interface Proposal {
   preselectExclude?: string;
 }
 
+/**
+ * A section is the source's licence text only when that is what it mostly is: it names the licence,
+ * and at least half its words are in paragraphs about the source (a quoted licence line is not enough).
+ */
+function isLicenceText(blocks: SectionSignals["blocks"], words: number): boolean {
+  if (!blocks.some((b) => LICENCE.test(b.text))) return false;
+  const about = wordCount(blocks.filter((b) => /project gutenberg/i.test(b.text)));
+  return words > 0 && about / words >= 0.5;
+}
+
 export function proposeRoles(sections: SectionSignals[]): Proposal[] {
   const out: Proposal[] = sections.map((s) => {
     const words = wordCount(s.blocks);
@@ -121,7 +131,7 @@ export function proposeRoles(sections: SectionSignals[]): Proposal[] {
     const p: Proposal = proposal ? { proposal } : { proposal: { role: "body", confidence: 0.5, reason: "default" } };
     const contents = s.types.some((l) => l.includes("toc")) || (linkShare(s.blocks) >= 0.8 && s.blocks.length >= 3);
     if (contents || /^(table of )?contents$/i.test(title)) p.preselectExclude = "the source's own table of contents";
-    else if (LICENCE.test(title) || s.blocks.some((b) => LICENCE.test(b.text))) {
+    else if (LICENCE.test(title) || isLicenceText(s.blocks, words)) {
       p.preselectExclude = "the source's licence text";
     }
     (p as Proposal & { words: number; heuristic: boolean }).words = words;

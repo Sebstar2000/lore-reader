@@ -334,10 +334,12 @@ export class CanonicalText {
     const l = this.load(bookId, version);
     const exact = this.textOf(bookId, range, l.version);
     const idx = this.indexOf(l);
-    const s = idx.sections.find((x) => x.id === l.byId.get(range.start.blockId)!.sectionId)!;
-    const start = s.starts[s.blocks.findIndex((b) => b.id === range.start.blockId)]! + range.start.offset;
+    // Context comes from the whole book's joined text, the same text textOf uses, so a quote that
+    // crosses a section boundary still gets a suffix.
+    const book = idx.book.text;
+    const start = idx.bookOffset(range.start)!;
     const end = start + exact.length;
-    return { exact, prefix: s.text.slice(Math.max(0, start - 32), start), suffix: s.text.slice(end, end + 32) };
+    return { exact, prefix: book.slice(Math.max(0, start - 32), start), suffix: book.slice(end, end + 32) };
   }
 
   /** Candidate ranges for a selector, scored by context match (1 = exact text and full context). */
@@ -351,8 +353,7 @@ export class CanonicalText {
     const idx = this.indexOf(l);
     const out: { range: TextRange; score: number }[] = [];
     const ctx = (selector.prefix?.length ?? 0) + (selector.suffix?.length ?? 0);
-    for (const s of idx.sections) {
-      if (scope && s.id !== scope.sectionId) continue;
+    for (const s of scope ? idx.sections.filter((x) => x.id === scope.sectionId) : [idx.book]) {
       for (
         let i = s.text.indexOf(selector.exact);
         i >= 0 && selector.exact;

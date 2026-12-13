@@ -51,6 +51,8 @@ function edited(): Chapters {
   c["c6"]!.splice(2, 1); // delete
   c["c7"]!.splice(0, 0, "Yes."); // an identical paragraph inserted before the original
   c["c8"]![2] = "Later, by the river, the bell rang; at dusk the bell rang.";
+  // A short phrase from the deleted paragraph reappears once, in a different context.
+  c["c8"]!.push("Far away it ends at mile 603, or so the carters said.");
   return c;
 }
 
@@ -109,6 +111,7 @@ describe("remap (LIB-44, LIB-45, LIB-I5)", { tags: ["integration", "deterministi
     const bell = find("the bell rang twice");
     const c3p2 = find("Chapter 3 paragraph 2");
     const c2p1 = find("Chapter 2 paragraph 1");
+    const headingOf = (ch: number): (typeof old)[number] => old.find((b) => b.text === `Chapter ${ch}`)!;
     const cases: { name: string; range: TextRange; expect: AnchorStatus }[] = [
       { name: "unchanged paragraph", range: whole(c1p2), expect: "exact" },
       { name: "paragraph with a typo fixed", range: whole(c2p2), expect: "fuzzy" },
@@ -141,6 +144,27 @@ describe("remap (LIB-44, LIB-45, LIB-I5)", { tags: ["integration", "deterministi
         expect: "exact",
       },
       { name: "paragraph next to an edit", range: whole(c2p1), expect: "exact" },
+      {
+        name: "short phrase found once elsewhere, context differs",
+        range: sub(c6p3, "ends at mile 603"),
+        expect: "orphaned",
+      },
+      {
+        name: "range across a section boundary, unchanged",
+        range: {
+          start: { blockId: find("Chapter 1 paragraph 4").id, offset: 20 },
+          end: { blockId: headingOf(2).id, offset: 9 },
+        },
+        expect: "exact",
+      },
+      {
+        name: "range across a section boundary into a merged paragraph",
+        range: {
+          start: { blockId: find("Chapter 3 paragraph 4").id, offset: 20 },
+          end: { blockId: find("Chapter 4 paragraph 1").id, offset: 21 },
+        },
+        expect: "moved",
+      },
     ];
     const anchors: Anchor[] = cases.map((c) => ({
       range: c.range,

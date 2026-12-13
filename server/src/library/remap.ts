@@ -242,10 +242,15 @@ interface SectionText {
   blocks: VersionBlock[];
 }
 
-/** Section texts are the blocks joined with "\n", so a range may cross blocks. */
+/**
+ * Section texts are the blocks joined with "\n", so a range may cross blocks. `book` joins every block
+ * the same way, so a quote that crosses a section boundary can be found and given context.
+ */
 export class TextIndex {
   readonly sections: SectionText[];
+  readonly book: SectionText;
   private readonly byId: Map<string, VersionBlock>;
+  private readonly bookStart = new Map<string, number>();
 
   constructor(v: VersionText) {
     const map = new Map<string, SectionText>();
@@ -263,42 +268,50 @@ export class TextIndex {
       s.blocks.push(b);
     }
     this.sections = order;
+    const book: SectionText = { id: "", text: "", starts: [], blocks: [] };
+    for (const sec of order) {
+      if (book.blocks.length) book.text += "\n";
+      const base = book.text.length;
+      for (const start of sec.starts) book.starts.push(base + start);
+      book.text += sec.text;
+      book.blocks.push(...sec.blocks);
+    }
+    this.book = book;
+    book.blocks.forEach((b, i) => this.bookStart.set(b.id, book.starts[i]!));
     this.byId = new Map(v.blocks.map((b) => [b.id, b]));
+  }
+
+  /** Where a section's text starts and ends in the whole book's joined text. */
+  sectionStart(id: string): number {
+    const s = this.sections.find((x) => x.id === id);
+    return s ? this.bookStart.get(s.blocks[0]!.id)! : 0;
+  }
+
+  sectionEnd(id: string): number {
+    const s = this.sections.find((x) => x.id === id);
+    return s ? this.sectionStart(id) + s.text.length : this.book.text.length;
+  }
+
+  /** A locator as an offset into the whole book's joined text. */
+  bookOffset(loc: Locator): number | undefined {
+    const start = this.bookStart.get(loc.blockId);
+    return start === undefined ? undefined : start + loc.offset;
   }
 
   block(id: string): VersionBlock | undefined {
     return this.byId.get(id);
   }
 
-  /** The text of a range, blocks joined with "\n"; undefined if it does not resolve. */
+  /** The text of a range, blocks joined with "\n" (across sections too); undefined if it does not resolve. */
   textOf(r: TextRange): string | undefined {
     const a = this.byId.get(r.start.blockId);
     const b = this.byId.get(r.end.blockId);
-    if (!a || !b || a.seq > b.seq) return undefined;
+    if (!a || !b) return undefined;
     if (r.start.offset < 0 || r.start.offset > a.text.length || r.end.offset < 0 || r.end.offset > b.text.length)
       return undefined;
-    if (a.id === b.id) return r.start.offset <= r.end.offset ? a.text.slice(r.start.offset, r.end.offset) : undefined;
-    const s = this.sections.find((x) => x.id === a.sectionId);
-    if (!s || a.sectionId !== b.sectionId) {
-      // Across sections: join every block in between.
-      const all = [...this.byId.values()].filter((x) => x.seq >= a.seq && x.seq <= b.seq).sort((x, y) => x.seq - y.seq);
-      return all
-        .map((x, i) =>
-          i === 0 ? x.text.slice(r.start.offset) : i === all.length - 1 ? x.text.slice(0, r.end.offset) : x.text,
-        )
-        .join("\n");
-    }
-    const ia = s.blocks.indexOf(a);
-    const ib = s.blocks.indexOf(b);
-    return s.text.slice(s.starts[ia]! + r.start.offset, s.starts[ib]! + r.end.offset);
-  }
-
-  /** A locator as a section and an offset into its joined text. */
-  positionOf(loc: Locator): { s: SectionText; offset: number } | undefined {
-    const b = this.byId.get(loc.blockId);
-    if (!b) return undefined;
-    const s = this.sections.find((x) => x.id === b.sectionId)!;
-    return { s, offset: s.starts[s.blocks.indexOf(b)]! + loc.offset };
+    const from = this.bookOffset(r.start)!;
+    const to = this.bookOffset(r.end)!;
+    return from <= to ? this.book.text.slice(from, to) : undefined;
   }
 
   /** A section offset back to a locator. */
@@ -403,14 +416,20 @@ export function remapAnchors(
     const r = { start: a.range.start, end: a.range.end };
     const kept = (id: string): boolean => !!index.block(id) && chain.every((t) => survivesIn(t, id));
     if (kept(r.start.blockId) && kept(r.end.blockId)) {
-      const pos = index.positionOf(r.start);
-      // The context must still match too: an identical block inserted earlier can take over an id.
-      const pre = a.selector.prefix ?? "";
-      const suf = a.selector.suffix ?? "";
-      const inContext =
-        !!pos &&
-        pos.s.text.slice(Math.max(0, pos.offset - pre.length), pos.offset) === pre &&
-        pos.s.text.slice(pos.offset + exact.length, pos.offset + exact.length + suf.length) === suf;
+      // The context must still match within the anchor's sections: an identical block inserted earlier
+      // in the same section can take over an id. Text in neighbouring sections may change freely.
+      const at = index.bookOffset(r.start);
+      const first = index.block(r.start.blockId);
+      const last = index.block(r.end.blockId);
+      let inContext = false;
+      if (at !== undefined && first && last) {
+        const text = index.book.text;
+        const from = Math.max(at - (a.selector.prefix ?? "").length, index.sectionStart(first.sectionId));
+        const to = Math.min(at + exact.length + (a.selector.suffix ?? "").length, index.sectionEnd(last.sectionId));
+        const pre = text.slice(from, at);
+        const suf = text.slice(at + exact.length, to);
+        inContext = (a.selector.prefix ?? "").endsWith(pre) && (a.selector.suffix ?? "").startsWith(suf);
+      }
       if (index.textOf(r) === exact && inContext) return { status: "exact", range: r, score: 1 };
     }
     if (!exact) return { status: "orphaned", score: 0 };
@@ -423,26 +442,27 @@ export function remapAnchors(
     const near = index.sections.filter((s) => s.id === oldSection);
     const scopes = near.length ? [near, index.sections] : [index.sections];
 
-    // 2. Exact text, found once (or once with its context).
-    for (const scope of scopes) {
+    // 2. Exact text: in the anchor's section, then the whole book (where it may cross sections).
+    // A short quote is only trusted when its stored context agrees; a long one found once stands alone.
+    // Exact text found without that agreement is orphaned: never handed on to the fuzzy step.
+    const context = (a.selector.prefix?.length ?? 0) + (a.selector.suffix?.length ?? 0);
+    let foundExact = false;
+    for (const scope of near.length ? [near, [index.book]] : [[index.book]]) {
       const found = exactCandidates(scope, exact);
       if (found.length === 0) continue;
-      const context = (a.selector.prefix?.length ?? 0) + (a.selector.suffix?.length ?? 0);
+      foundExact = true;
       const scored = found
         .map((f) => ({ ...f, c: contextScore(f.s, f.start, f.start + exact.length, a.selector) }))
         .sort((x, y) => y.c - x.c);
-      // A short quote found once elsewhere is only trusted if its context agrees; a long one stands alone.
-      if (scored.length === 1 && (exact.length >= 32 || context === 0 || scored[0]!.c >= context / 2)) {
+      const agrees = context > 0 && scored[0]!.c >= context / 2;
+      const unique = scored.length === 1 || scored[0]!.c > scored[1]!.c;
+      if (unique && (agrees || (scored.length === 1 && exact.length >= 32))) {
         const f = scored[0]!;
         return { status: "moved", range: index.rangeIn(f.s, f.start, f.start + exact.length), score: 1 };
       }
-      if (scored.length === 1) continue;
-      if (scored[0]!.c > scored[1]!.c && context > 0 && scored[0]!.c >= context / 2) {
-        const f = scored[0]!;
-        return { status: "moved", range: index.rangeIn(f.s, f.start, f.start + exact.length), score: 1 };
-      }
-      return { status: "orphaned", score: 0 };
+      if (scored.length > 1) return { status: "orphaned", score: 0 };
     }
+    if (foundExact) return { status: "orphaned", score: 0 };
 
     // 3. Fuzzy: one best match above the threshold, clearly ahead of the runner-up.
     const maxDist = Math.floor(exact.length * (1 - threshold));

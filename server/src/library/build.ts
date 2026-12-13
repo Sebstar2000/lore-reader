@@ -63,20 +63,7 @@ export function applyChoices(raw: RawBook, choices: PreflightChoices): (RawSecti
     if (b.type !== "heading") throw new InvalidChoiceError(`splits`, `block ${k} is not a heading`);
   }
 
-  // Splits.
-  const split: RawSection[] = [];
-  for (const s of raw.sections) {
-    let cur: RawSection = { ...s, blocks: [] };
-    split.push(cur);
-    s.blocks.forEach((b, i) => {
-      if (i > 0 && splits.has(b.key)) {
-        const key = `${s.key}@${b.key}`;
-        cur = { key, sourceRef: key, title: b.text.slice(0, 200), level: s.level, proposal: s.proposal, blocks: [] };
-        split.push(cur);
-      }
-      cur.blocks.push(b);
-    });
-  }
+  const split = splitSections(raw, splits);
   const splitKeys = new Set(split.map((s) => s.key));
   for (const k of Object.keys(choices.sections)) {
     if (!keys.has(k) && !splitKeys.has(k)) throw new InvalidChoiceError(`sections.${k}`, `no section ${k}`);
@@ -106,6 +93,35 @@ export function applyChoices(raw: RawBook, choices: PreflightChoices): (RawSecti
     throw new InvalidChoiceError("sections", "every section is excluded");
   }
   return out;
+}
+
+/**
+ * The sections after splits at headings, before merges and exclusions: what the preflight report lists.
+ * A section split off at a heading has the key `<section key>@<block key>` and `splitAt` set.
+ */
+export function splitSections(raw: RawBook, splits: ReadonlySet<string>): (RawSection & { splitAt?: string })[] {
+  const split: (RawSection & { splitAt?: string })[] = [];
+  for (const s of raw.sections) {
+    let cur: RawSection & { splitAt?: string } = { ...s, blocks: [] };
+    split.push(cur);
+    s.blocks.forEach((b, i) => {
+      if (i > 0 && splits.has(b.key)) {
+        const key = `${s.key}@${b.key}`;
+        cur = {
+          key,
+          sourceRef: key,
+          title: b.text.slice(0, 200),
+          level: s.level,
+          proposal: s.proposal,
+          blocks: [],
+          splitAt: b.key,
+        };
+        split.push(cur);
+      }
+      cur.blocks.push(b);
+    });
+  }
+  return split;
 }
 
 /** Match new sections to the previous version's (LD1): source reference, then title, then block overlap. */

@@ -9,6 +9,7 @@ import { buildEpub } from "../testing/zip.ts";
 import { buildCanonical } from "./build.ts";
 import { convertEpub } from "./epub.ts";
 import { normaliseText, TextBuilder } from "./normalise.ts";
+import { proposeRoles } from "./roles.ts";
 import { convertTxt } from "./txt.ts";
 import { emptyChoices, type RawBook } from "./types.ts";
 
@@ -320,5 +321,62 @@ describe("normalisation (LIB-10)", { tags: ["unit"] }, () => {
     tb.closeMark(m);
     tb.append("end");
     expect(tb.finish()).toEqual({ text: "é word end", marks: [{ kind: "emphasis", start: 2, end: 6 }] });
+  });
+});
+
+describe("EPUB 2 guide (LIB-12)", { tags: ["unit"] }, () => {
+  it("takes section roles from the guide's types before titles and position", () => {
+    const body = (t: string) => `<p>${t} The road ran on past the mill and over the hill to the harbour.</p>`.repeat(8);
+    const bytes = buildEpub({
+      chapters: [
+        { id: "c1", title: "Chapter One", body: body("One.") },
+        { id: "c2", title: "Chapter Two", body: body("Two.") },
+        { id: "c3", title: "Remarks", body: body("Remarks.") },
+        { id: "c4", title: "Chapter Three", body: body("Three.") },
+      ],
+      guide: [
+        ["text", "c1"],
+        ["preface", "c3"],
+        ["colophon", "c4"],
+      ],
+    });
+    const { book } = convertEpub(bytes, limits);
+    expect(book.sections.map((s) => `${s.title}:${s.proposal.role}`)).toEqual([
+      "Chapter One:body",
+      "Chapter Two:body",
+      "Remarks:front",
+      "Chapter Three:back",
+    ]);
+  });
+});
+
+describe("licence preselection (LIB-24)", { tags: ["unit"] }, () => {
+  const para = (key: string, text: string) => ({ key, type: "paragraph" as const, text, marks: [], attrs: {} });
+  const filler = "The road ran on past the mill and over the hill to the harbour where the boats lay.";
+
+  it("preselects a section that is the licence, not one that quotes a line of it", () => {
+    const [licence, chapter] = proposeRoles([
+      {
+        title: "Colophon",
+        types: [],
+        blocks: [
+          para("a", "*** START OF THE PROJECT GUTENBERG LICENSE ***"),
+          para("b", "To protect the Project Gutenberg mission of promoting free distribution, you agree to the terms."),
+          para("c", "Project Gutenberg volunteers and employees expend considerable effort."),
+        ],
+      },
+      {
+        title: "Chapter One",
+        types: [],
+        blocks: [
+          para("d", filler),
+          para("e", "She read aloud from the Full Project Gutenberg License at the back of the book."),
+          para("f", filler),
+          para("g", filler),
+        ],
+      },
+    ]);
+    expect(licence!.preselectExclude).toBe("the source's licence text");
+    expect(chapter!.preselectExclude).toBeUndefined();
   });
 });

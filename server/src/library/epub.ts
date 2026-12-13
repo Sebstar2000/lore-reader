@@ -34,6 +34,26 @@ import { ArchiveError, type ArchiveLimits, ZipReader } from "./zip.ts";
 export type ConversionErrorCode =
   "drm-protected" | "invalid-archive" | "archive-limits" | "invalid-epub" | "empty-book" | "unsupported-format";
 
+/** EPUB 2 guide reference types, as EPUB 3 structural semantics. */
+const GUIDE_TYPES: Record<string, string> = {
+  cover: "cover",
+  "title-page": "titlepage",
+  toc: "toc",
+  index: "index",
+  glossary: "glossary",
+  acknowledgements: "acknowledgments",
+  bibliography: "bibliography",
+  colophon: "colophon",
+  "copyright-page": "copyright-page",
+  dedication: "dedication",
+  epigraph: "epigraph",
+  foreword: "foreword",
+  loi: "loi",
+  lot: "lot",
+  notes: "endnotes",
+  preface: "preface",
+};
+
 export class ConversionError extends Error {
   readonly code: ConversionErrorCode;
 
@@ -225,6 +245,8 @@ class EpubConverter {
   private readonly noteIds = new Set<string>();
   private readonly noterefAnchors = new Set<string>();
   private landmarkBody: string | undefined;
+  /** Semantic types from the EPUB 2 guide, by file. */
+  private readonly guideTypes = new Map<string, string>();
   private landmarkBack: string | undefined;
   private bodyStarted = false;
   private backStarted = false;
@@ -341,12 +363,15 @@ class EpubConverter {
         ? `isbn:${isbnDigits(isbn10.value)}`
         : (unique ?? identifiers[0]?.value);
 
-    // Landmarks: EPUB 3 nav landmarks, else the EPUB 2 guide.
+    // The EPUB 2 guide: where the body starts, and the semantic type of each file it names (cover,
+    // title page, contents, notes, appendix...). EPUB 3 nav landmarks are read with the nav, below.
     for (const ref of findAll(opf, "reference")) {
       const type = (attr(ref, "type") ?? "").toLowerCase();
       const r = resolveHref(this.opfPath, attr(ref, "href") ?? "");
       if (!r) continue;
       if ((type === "text" || type === "bodymatter") && !this.landmarkBody) this.landmarkBody = r.path;
+      const semantic = GUIDE_TYPES[type];
+      if (semantic && !this.guideTypes.has(r.path)) this.guideTypes.set(r.path, semantic);
     }
     const metadata: RawBook["metadata"] = { identifiers };
     if (title) metadata.title = title;
@@ -700,10 +725,14 @@ class EpubConverter {
     const full: RawBlock = { key, ...block };
     for (const id of this.pendingIds) this.anchorBlock.set(id, key);
     this.pendingIds = [];
-    if (!this.docFirstBlock.has(this.path)) this.docFirstBlock.set(this.path, key);
+    const firstInDoc = !this.docFirstBlock.has(this.path);
+    if (firstInDoc) this.docFirstBlock.set(this.path, key);
     const s = this.current!;
     if (s.blocks.length === 0 && !s.signals.types.length) {
       s.signals.types = this.stack.map((e) => semanticTypes(e)).reverse();
+      // The guide's type for a file applies to a section that starts with that file, as the outermost type.
+      const guide = firstInDoc ? this.guideTypes.get(this.path) : undefined;
+      if (guide) s.signals.types.push([guide]);
       s.isNotes =
         s.signals.types.some((l) => l.some((t) => t === "endnotes" || t === "footnotes" || t === "rearnotes")) ||
         /^(notes|endnotes|footnotes)$/i.test(s.title ?? "");

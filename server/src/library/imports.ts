@@ -11,7 +11,7 @@ import { createHash } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { existsSync } from "node:fs";
 import { copyFile, mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
-import { createWriteStream } from "node:fs";
+import { createReadStream, createWriteStream } from "node:fs";
 import path from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { Worker } from "node:worker_threads";
@@ -23,7 +23,13 @@ import { transaction } from "../db/database.ts";
 import { type Clock, type Ids, uuid7 } from "../determinism.ts";
 import { ProblemError, problems } from "../http/problem.ts";
 import type { Logger } from "../log/logger.ts";
-import { buildCanonical, type CanonicalBook, InvalidChoiceError, type PreviousSections } from "./build.ts";
+import {
+  buildCanonical,
+  type CanonicalBook,
+  InvalidChoiceError,
+  type PreviousSections,
+  splitSections,
+} from "./build.ts";
 import type { ConvertJob, ConvertResult } from "./convert-worker.ts";
 import { checkDrm, ConversionError, looksLikeEpub, openEpub } from "./epub.ts";
 import { type Anchor, type AnchorStatus, buildRemapTable, remapAnchors, type RemapTable } from "./remap.ts";
@@ -96,6 +102,8 @@ export interface PreflightReport {
     preselectedExclusion: string | null;
     excluded: boolean;
     mergeWithPrevious: boolean;
+    /** For a section split off at a heading, that heading's block key (remove it from `splits` to undo). */
+    splitAt: string | null;
     /** Headings inside the section where it can be split. */
     splitPoints: { blockKey: string; text: string }[];
   }[];
@@ -159,6 +167,7 @@ function refused(status: number, code: string, title: string, detail: string): P
 export class ImportService {
   private readonly d: ImportServiceDeps;
   private queue: Promise<void> = Promise.resolve();
+  private confirmQueue: Promise<unknown> = Promise.resolve();
   private readonly running = new Set<Worker>();
   private closed = false;
 
@@ -188,6 +197,7 @@ export class ImportService {
     this.closed = true;
     for (const w of this.running) await w.terminate();
     await this.queue.catch(() => undefined);
+    await this.confirmQueue;
   }
 
   /** Wait until every queued conversion has finished (tests and shutdown). */
@@ -605,7 +615,8 @@ export class ImportService {
         language: raw.metadata.language ?? null,
         identifiers: raw.metadata.identifiers,
       },
-      sections: raw.sections.flatMap((s, ordinal) => {
+      // The sections as split by the choices, so a split-off section can be given a role or excluded.
+      sections: splitSections(raw, new Set(choices.splits)).flatMap((s, ordinal) => {
         const c = choices.sections[s.key] ?? {};
         const splitPoints = s.blocks
           .slice(1)
@@ -626,6 +637,7 @@ export class ImportService {
             preselectedExclusion: s.preselectExclude ?? null,
             excluded: c.exclude ?? s.preselectExclude !== undefined,
             mergeWithPrevious: c.mergeWithPrevious ?? false,
+            splitAt: s.splitAt ?? null,
             splitPoints,
           },
         ];
@@ -676,7 +688,18 @@ export class ImportService {
 
   // ---- Confirm ----
 
-  async confirm(id: string, userId: string, revision: number): Promise<ImportRecordView> {
+  /**
+   * Confirms run one at a time. The server is the only process on its database (exclusive lock, M01),
+   * so this queue is the claim: a second confirm of the same import (a double click) only starts once
+   * the first has committed, and is then refused before it touches any file.
+   */
+  confirm(id: string, userId: string, revision: number): Promise<ImportRecordView> {
+    const run = this.confirmQueue.then(() => this.confirmNow(id, userId, revision));
+    this.confirmQueue = run.catch(() => undefined);
+    return run;
+  }
+
+  private async confirmNow(id: string, userId: string, revision: number): Promise<ImportRecordView> {
     const row = this.ownRow(id, userId);
     if (row.status !== "awaiting-confirmation")
       throw refused(
@@ -709,9 +732,13 @@ export class ImportService {
     const versionExists =
       db.prepare(`SELECT 1 FROM content_versions WHERE book_id = ? AND id = ?`).get(bookId, cv) !== undefined;
     try {
-      if (!existsSync(path.join(data, sourceRel))) {
+      // A file already at the final path is kept only if it is this exact source (a crash can leave a
+      // truncated copy behind); otherwise it is written to a temporary file and renamed into place.
+      const sourcePath = path.join(data, sourceRel);
+      if (!existsSync(sourcePath) || (await fileSha256(sourcePath)) !== row.source_hash) {
         await mkdir(path.join(data, "books", bookId, cv), { recursive: true });
-        await copyFile(path.join(this.dir(id), "source"), path.join(data, sourceRel));
+        await copyFile(path.join(this.dir(id), "source"), sourcePath + ".partial");
+        await rename(sourcePath + ".partial", sourcePath);
         written.push(sourceRel);
       }
       for (const a of built.assets) {
@@ -806,7 +833,13 @@ export class ImportService {
         ).run(bookId, cv, now, id);
       });
     } catch (e) {
-      for (const rel of written) await rm(path.join(data, rel), { force: true });
+      // Remove only what no committed content version or asset names (LIB-7).
+      for (const rel of written) {
+        const used =
+          db.prepare(`SELECT 1 FROM content_versions WHERE source_file = ?`).get(rel) !== undefined ||
+          db.prepare(`SELECT 1 FROM assets WHERE file = ?`).get(rel) !== undefined;
+        if (!used) await rm(path.join(data, rel), { force: true });
+      }
       throw e;
     }
     await rm(this.dir(id), { recursive: true, force: true });
@@ -900,7 +933,14 @@ export class ImportService {
 
   // ---- Cancel, reconvert, expire ----
 
-  async cancel(id: string, userId: string): Promise<ImportRecordView> {
+  /** Runs in the confirm queue, so a cancel never removes files a confirm is reading. */
+  cancel(id: string, userId: string): Promise<ImportRecordView> {
+    const run = this.confirmQueue.then(() => this.cancelNow(id, userId));
+    this.confirmQueue = run.catch(() => undefined);
+    return run;
+  }
+
+  private async cancelNow(id: string, userId: string): Promise<ImportRecordView> {
     const row = this.ownRow(id, userId);
     if (!ACTIVE.includes(row.status))
       throw refused(409, "import.not-awaiting-confirmation", "The import cannot be cancelled", `It is ${row.status}.`);
@@ -952,16 +992,31 @@ export class ImportService {
   }
 
   /** Expire unconfirmed imports and remove their files (LIB-27). Returns how many expired. */
-  async expire(): Promise<number> {
+  /** Expire unconfirmed imports (LIB-27). Runs in the confirm queue, so it never removes files a confirm is reading. */
+  expire(): Promise<number> {
+    const run = this.confirmQueue.then(() => this.expireNow());
+    this.confirmQueue = run.catch(() => undefined);
+    return run;
+  }
+
+  private async expireNow(): Promise<number> {
     const now = this.d.clock.now().toISOString();
     const rows = this.d.db
       .prepare(`SELECT id FROM imports WHERE status IN ('awaiting-confirmation', 'failed') AND expires_at <= ?`)
       .all(now) as { id: string }[];
+    let expired = 0;
     for (const r of rows) {
-      this.d.db.prepare(`UPDATE imports SET status = 'expired', updated_at = ? WHERE id = ?`).run(now, r.id);
+      const changed = this.d.db
+        .prepare(
+          `UPDATE imports SET status = 'expired', updated_at = ?
+           WHERE id = ? AND status IN ('awaiting-confirmation', 'failed')`,
+        )
+        .run(now, r.id);
+      if (changed.changes !== 1) continue;
+      expired++;
       await rm(this.dir(r.id), { recursive: true, force: true });
     }
-    return rows.length;
+    return expired;
   }
 
   // ---- Reads ----
@@ -1034,4 +1089,10 @@ export function mergeChoices(base: PreflightChoices, edits: unknown): PreflightC
     }
   }
   return out;
+}
+
+async function fileSha256(p: string): Promise<string> {
+  const hash = createHash("sha256");
+  for await (const chunk of createReadStream(p)) hash.update(chunk as Buffer);
+  return hash.digest("hex");
 }

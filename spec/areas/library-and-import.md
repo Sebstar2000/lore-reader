@@ -361,8 +361,10 @@ How M04 met its requirements, and the parts that arrive with later milestones be
 - **LIB-25**: the profile is written from M05. **LIB-26** applies to importer jobs, which start at M20.
 - **LIB-37**: supervised readers are refused uploads until supervised accounts and the guardian setting exist (M27).
 - **LIB-43**: cancelling running jobs for the old version and marking facets `stale` start with the job table (M15); M04 has no jobs or facets to act on.
-- **Remap rounding (section 6.4)**, two refinements found while building the remap suite:
-  - When a re-import reorders sections, a reader point rounds down to the last surviving block that is before it in **both** versions, so a chapter moved later cannot carry a reader forward.
-  - A stamp rounds up past every surviving block that was before it in the old version, so text moved earlier cannot pull a stamp back; if none exists the stamp is `unresolved`.
-  - A `moved` match of short text (under 32 UTF-16 units) needs its stored context to agree, so a common phrase is never attached elsewhere in the book on text alone.
+- **Remap (section 6.4)**, refinements found while building the remap suite:
+  - When a re-import reorders sections, a reader point rounds down to the last surviving block that is before it in **both** versions, so a chapter moved later cannot carry a reader forward. When no such block exists, the point is the start of the book (offset 0 of its first block).
+  - A stamp whose block survives stays where it is. A stamp that has to leave its block rounds up past every surviving block that was before it in the old version, so text moved earlier cannot pull it back; if no block is left after that, the stamp is `unresolved`.
+  - A `moved` match of short text (under 32 UTF-16 units) needs its stored context to agree. Exact text found without that agreement is `orphaned` and is not passed on to the fuzzy search, so a common phrase is never attached elsewhere in the book on text alone.
+  - `exact` checks the anchor's context only within its own sections, so an edit in a neighbouring section does not demote it.
+  - A quote may cross a section boundary: its selector's context and the exact-text search use the whole book's text, blocks joined with a line break, the same text a range reads as.
 - **B6 in the Canonical Text API**: a locator in apparatus maps to the point just after the last counting block before it; a note maps to the point of its earliest reference (LD2).

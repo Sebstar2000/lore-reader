@@ -1240,6 +1240,7 @@ components:
                 preselectedExclusion,
                 excluded,
                 mergeWithPrevious,
+                splitAt,
                 splitPoints,
               ]
             additionalProperties: false
@@ -1257,6 +1258,9 @@ components:
               preselectedExclusion: { type: [string, "null"] }
               excluded: { type: boolean }
               mergeWithPrevious: { type: boolean }
+              splitAt:
+                type: [string, "null"]
+                description: For a section split off at a heading, that heading's block key; remove it from `splits` to undo the split.
               splitPoints:
                 type: array
                 items:

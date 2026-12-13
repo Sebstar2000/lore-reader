@@ -2,13 +2,15 @@
 // M04 done-when checks, through the HTTP API with real conversions: every fixture imports; the same file
 // on two instances yields identical content ids; plus preflight edits, duplicates, visibility, expiry,
 // re-import with remap, and that a failed or cancelled import leaves nothing visible (LIB-25).
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { App } from "../app.ts";
 import { cookieFor, seedUser, startTestApp, testEnv, type TestEnv } from "../testing/harness.ts";
 import { api, type Client, fixtureEpub, fixturesDir, importBook, upload } from "../testing/library.ts";
 import { buildEpub } from "../testing/zip.ts";
+import { PNG } from "pngjs";
 
 const fixtureIds = readdirSync(path.join(fixturesDir, "books")).sort();
 const storyTxt = readFileSync(
@@ -189,13 +191,22 @@ describe("import (M04)", { tags: ["integration"] }, () => {
     });
     expect(edited.status).toBe(200);
     expect(edited.json.report.revision).toBe(2);
-    const done = await api(alice, "POST", `/api/v1/imports/${up.json.id}/confirm`, { revision: 2 });
+    // The report lists the split-off section, so it can be given its own role before confirming.
+    const splitRow = edited.json.report.sections.find((s: { splitAt: string | null }) => s.splitAt !== null);
+    expect(splitRow.splitAt).toBe(c1.splitPoints[0].blockKey);
+    expect(splitRow.title).toBe("An inner heading");
+    const roled = await api(alice, "POST", `/api/v1/imports/${up.json.id}/preflight`, {
+      revision: 2,
+      edits: { sections: { [splitRow.key]: { role: "back" } } },
+    });
+    expect(roled.status).toBe(200);
+    const done = await api(alice, "POST", `/api/v1/imports/${up.json.id}/confirm`, { revision: 3 });
     expect(done.status).toBe(200);
     const m = (await api(alice, "GET", `/api/v1/books/${done.json.result.bookId}/text`)).json;
     expect(m.sections.map((s: { title: string; role: string }) => `${s.role}:${s.title}`)).toEqual([
       "back:Preface",
       "body:Chapter One",
-      "body:An inner heading",
+      "back:An inner heading",
     ]);
     const merged = (
       await api(alice, "GET", `/api/v1/books/${done.json.result.bookId}/text/sections/${m.sections[2].id}`)
@@ -223,6 +234,78 @@ describe("import (M04)", { tags: ["integration"] }, () => {
     expect(await app.imports.expire()).toBe(1);
     expect(existsSync(dir)).toBe(false);
     expect((await api(alice, "GET", `/api/v1/imports/${up.json.id}`)).json.status).toBe("expired");
+  });
+
+  it("keeps the stored source when one re-import is confirmed twice at once (LIB-7, LIB-25)", async () => {
+    const chapters = (word: string) => [
+      { id: "c1", title: "One", body: `<p>The ${word} lamp was lit at dusk by the keeper of the hill road.</p>` },
+      { id: "c2", title: "Two", body: "<p>The second chapter stays the same in both editions.</p>" },
+    ];
+    const first = await importBook(
+      alice,
+      buildEpub({ identifier: "urn:lore-test:double", chapters: chapters("old") }),
+      "d.epub",
+    );
+    const bookId = first.result!.bookId;
+    const second = buildEpub({ identifier: "urn:lore-test:double", chapters: chapters("new") });
+    const up = await upload(alice, second, "d2.epub", { targetBookId: bookId });
+    expect(up.json.status).toBe("awaiting-confirmation");
+    const path_ = `/api/v1/imports/${up.json.id}/confirm`;
+    const body = { revision: up.json.report.revision };
+    const [a, b] = await Promise.all([api(alice, "POST", path_, body), api(alice, "POST", path_, body)]);
+    expect([a.status, b.status].sort()).toEqual([200, 409]);
+    const cv = (a.status === 200 ? a : b).json.result.contentVersion as string;
+    const row = app.instance.db
+      .prepare(`SELECT source_file, source_hash FROM content_versions WHERE book_id = ? AND id = ?`)
+      .get(bookId, cv) as { source_file: string; source_hash: string };
+    const stored = readFileSync(path.join(app.instance.config.paths.data, row.source_file));
+    expect(createHash("sha256").update(stored).digest("hex")).toBe(row.source_hash);
+    expect(stored.equals(second)).toBe(true);
+  });
+
+  it("replaces a truncated source left at the final path by a crash (LIB-7)", async () => {
+    const chapters = (word: string) => [
+      { id: "c1", title: "One", body: `<p>The ${word} bell rang twice over the harbour wall.</p>` },
+    ];
+    const first = await importBook(
+      alice,
+      buildEpub({ identifier: "urn:lore-test:trunc", chapters: chapters("old") }),
+      "t.epub",
+    );
+    const bookId = first.result!.bookId;
+    const second = buildEpub({ identifier: "urn:lore-test:trunc", chapters: chapters("new") });
+    const up = await upload(alice, second, "t2.epub", { targetBookId: bookId });
+    const cv = up.json.report.contentVersion as string;
+    const dir = path.join(app.instance.config.paths.data, "books", bookId, cv);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(path.join(dir, "source.epub"), second.subarray(0, 100));
+    const r = await api(alice, "POST", `/api/v1/imports/${up.json.id}/confirm`, { revision: up.json.report.revision });
+    expect(r.status).toBe(200);
+    expect(r.json.result.contentVersion).toBe(cv);
+    expect(readFileSync(path.join(dir, "source.epub")).equals(second)).toBe(true);
+  });
+
+  it("answers a missing asset file with a server error and keeps serving (LIB-7)", async () => {
+    const png = PNG.sync.write(new PNG({ width: 2, height: 2 }));
+    const rec = await importBook(
+      alice,
+      buildEpub({
+        identifier: "urn:lore-test:asset",
+        chapters: [{ id: "c1", title: "One", body: `<p>Text.</p><p><img src="a.png" alt="A"/></p>` }],
+        extra: [{ name: "OEBPS/a.png", data: png }],
+        manifestExtra: `<item id="a" href="a.png" media-type="image/png"/>`,
+      }),
+      "asset.epub",
+    );
+    const bookId = rec.result!.bookId;
+    const asset = app.instance.db.prepare(`SELECT id, file FROM assets WHERE book_id = ?`).get(bookId) as {
+      id: string;
+      file: string;
+    };
+    rmSync(path.join(app.instance.config.paths.data, asset.file));
+    const r = await api(alice, "GET", `/api/v1/books/${bookId}/assets/${asset.id}`);
+    expect(r.status).toBe(500);
+    expect((await api(alice, "GET", `/api/v1/books/${bookId}`)).status).toBe(200);
   });
 
   it("leaves nothing visible when an import fails or is cancelled (LIB-25)", async () => {

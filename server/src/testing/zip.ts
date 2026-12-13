@@ -98,6 +98,8 @@ export function buildEpub(opts: {
   chapters: TestChapter[];
   extra?: ZipEntryInput[];
   manifestExtra?: string;
+  /** EPUB 2 guide references: [type, chapter id]. */
+  guide?: [string, string][];
 }): Buffer {
   const lang = opts.language ?? "en";
   const items = opts.chapters
@@ -113,7 +115,11 @@ export function buildEpub(opts: {
 <dc:title>${opts.title ?? "A Test Book"}</dc:title><dc:language>${lang}</dc:language>
 </metadata>
 <manifest><item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>${items}${opts.manifestExtra ?? ""}</manifest>
-<spine>${spine}</spine></package>`;
+<spine>${spine}</spine>${
+    opts.guide
+      ? `<guide>${opts.guide.map(([type, id]) => `<reference type="${type}" href="${id}.xhtml" title="${type}"/>`).join("")}</guide>`
+      : ""
+  }</package>`;
   const nav = `<?xml version="1.0" encoding="utf-8"?>
 <html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><head><title>Contents</title></head>
 <body><nav epub:type="toc"><ol>${opts.chapters
