@@ -11,6 +11,8 @@ import { cookieFor, seedUser, startTestApp, testEnv, type TestEnv } from "../tes
 import { api, type Client, fixtureEpub, importBook, type Json, upload } from "../testing/library.ts";
 import { buildEpub } from "../testing/zip.ts";
 import { generatedCoverSvg, makeCover } from "./covers.ts";
+import { libraryDataFiles } from "./files.ts";
+import { collectBookFiles } from "./gc.ts";
 import { readOpfMetadata } from "./opf-metadata.ts";
 import { parseXml, findFirst } from "./xml.ts";
 import { convertTxt } from "./txt.ts";
@@ -504,7 +506,30 @@ describe("delete a book and download its source (LIB-39, LIB-40, SRV-42)", { tag
     const del = await api(alice, "DELETE", `/api/v1/books/${id}`);
     expect(del.status).toBe(200);
     expect(del.json).toEqual({ usersWithData: 0 });
-    expect((await app.instance.backups.list()).length).toBe(backups + 1);
+    const list = await app.instance.backups.list();
+    expect(list.length).toBe(backups + 1);
+    // The files stay while a retained backup names them, so that backup can still be restored (SRV-O1 b).
+    const pre = list[0]!;
+    const named = pre.dataFiles.filter((f) => f.path.startsWith(`books/${id}/`));
+    expect(named.length).toBeGreaterThan(0);
+    for (const f of named) expect(existsSync(path.join(t.config.paths.data, f.path))).toBe(true);
+    const later = new Date(Date.now() + 2 * 3600_000); // file times are real, not the test clock
+    const kept = await collectBookFiles({
+      db: app.instance.db,
+      dataDir: t.config.paths.data,
+      backupsDir: t.config.paths.backups,
+      now: later,
+    });
+    expect(kept.removed.filter((r) => r.startsWith(`books/${id}/`))).toEqual([]);
+    // Once no backup names them, the garbage pass removes them, and nothing a live book needs.
+    const gone = await collectBookFiles({
+      db: app.instance.db,
+      dataDir: t.config.paths.data,
+      backupsDir: path.join(t.dir, "no-backups"),
+      now: later,
+    });
+    expect(gone.removed.length).toBeGreaterThan(0);
+    expect(gone.removed.every((r) => !libraryDataFiles(app.instance.db).includes(r))).toBe(true);
     expect(existsSync(path.join(t.config.paths.data, "books", id))).toBe(false);
     expect((await api(alice, "GET", `/api/v1/books/${id}`)).status).toBe(404);
     expect((await api(alice, "GET", "/api/v1/books?q=delete%20me")).json.items).toEqual([]);

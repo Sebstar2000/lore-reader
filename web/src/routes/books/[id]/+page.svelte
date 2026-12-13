@@ -183,7 +183,7 @@
       <Button>{messages.bookCoverUploadSubmit}</Button>
     </form>
     <div class="row">
-      {#if book.cover.kind !== "source"}
+      {#if book.cover.kind !== "source" && book.cover.hasSourceCover}
         <form method="POST" action="?/coverChoice">
           <input type="hidden" name="use" value="source" />
           <Button variant="quiet">{messages.bookUseSourceCover}</Button>

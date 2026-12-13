@@ -72,7 +72,7 @@ export interface Book extends BookMetadataFields {
   id: string;
   contributors: { id: string; name: string; sortName: string; role: ContributorRole }[];
   rights: Rights;
-  cover: { kind: "source" | "upload" | "generated"; url: string };
+  cover: { kind: "source" | "upload" | "generated"; url: string; hasSourceCover: boolean };
   profile: {
     profileId: string | null;
     label: string | null;

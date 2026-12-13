@@ -124,5 +124,11 @@ export const m0004: Migration = {
 
 /** Case- and diacritic-insensitive form for search (LIB-62). Kept here so the migration never changes. */
 function foldForSearch(s: string): string {
-  return s.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase().replace(/\s+/g, " ").trim();
+  return s
+    .normalize("NFKD")
+    .replace(/\p{M}/gu, "")
+    .toLowerCase()
+    .replace(/[\u2018\u2019]/g, "'")
+    .replace(/\s+/g, " ")
+    .trim();
 }

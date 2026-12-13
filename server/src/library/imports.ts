@@ -1034,7 +1034,8 @@ export class ImportService {
             ...book.profile,
             confidence: book.proposal.confidence,
             signals: book.proposal.signals,
-            confirmedBy: choices.book?.profile ? userId : null,
+            // Confirming the report confirms the profile in it (WEB-15); server-made imports leave it unconfirmed.
+            confirmedBy: options.preset ? null : userId,
             at: now,
           });
         }

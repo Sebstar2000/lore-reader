@@ -91,13 +91,19 @@
   value={m.editionNote ?? ""}
   error={fields["editionNote"]}
 />
-<TextField
-  name="subjects"
-  label={messages.fieldSubjects}
-  value={m.subjects.join(", ")}
-  hint={messages.fieldSubjectsHint}
-  error={fields["subjects"]}
-/>
+<div class="field">
+  <label for="field-subjects">{messages.fieldSubjects}</label>
+  <p class="hint" id="field-subjects-hint">{messages.fieldSubjectsHint}</p>
+  <!-- One per line: library subject headings often contain commas ("Philosophy, Ancient"). -->
+  <textarea
+    id="field-subjects"
+    name="subjects"
+    rows="3"
+    aria-describedby="field-subjects-hint"
+    aria-invalid={fields["subjects"] ? "true" : undefined}>{m.subjects.join("\n")}</textarea
+  >
+  {#if fields["subjects"]}<p class="error">{fields["subjects"]}</p>{/if}
+</div>
 <TextField name="seriesName" label={messages.fieldSeries} value={m.series?.name ?? ""} error={fields["series"]} />
 <TextField
   name="seriesIndex"
@@ -130,7 +136,8 @@
     gap: 0.25rem;
   }
   .label,
-  label[for="field-description"] {
+  label[for="field-description"],
+  label[for="field-subjects"] {
     font-weight: 600;
   }
   .hint {

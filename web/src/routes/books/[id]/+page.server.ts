@@ -67,9 +67,14 @@ export const actions: Actions = {
   },
   profile: async (event) => {
     const f = await event.request.formData();
+    const current = await api<Book>(event, "GET", path(event));
+    if (!current.ok) return failed(current);
+    // An unchanged policy with a new profile means "the new profile's default policy".
+    const policy = text(f, "policy");
+    const policyChanged = policy !== "" && policy !== current.data.profile.policy;
     const r = await api<Book>(event, "PUT", `${path(event)}/profile`, {
       profileId: text(f, "profileId") || null,
-      policy: text(f, "policy") || undefined,
+      ...(policyChanged ? { policy } : {}),
     });
     if (!r.ok) return failed(r);
     return { saved: true };

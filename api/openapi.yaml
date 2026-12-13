@@ -1737,10 +1737,11 @@ components:
         rights: { $ref: "#/components/schemas/Rights" }
         cover:
           type: object
-          required: [kind, url]
+          required: [kind, url, hasSourceCover]
           additionalProperties: false
           properties:
             kind: { type: string, enum: [source, upload, generated] }
+            hasSourceCover: { type: boolean, description: The book's file has a cover of its own to go back to. }
             url: { type: string, description: Versioned; changes whenever the cover would look different. }
         profile:
           type: object

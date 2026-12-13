@@ -52,7 +52,7 @@ export interface BookView extends Omit<BookMetadata, "contributors"> {
     treatment: "stripped" | "unchanged";
     removed: string[];
   } | null;
-  cover: { kind: "source" | "upload" | "generated"; url: string };
+  cover: { kind: "source" | "upload" | "generated"; url: string; hasSourceCover: boolean };
   profile: {
     profileId: string | null;
     label: string | null;
@@ -110,6 +110,9 @@ export interface LibraryDeps {
   settings: Settings;
   events: LibraryEvents;
 }
+
+/** About 12 megapixels: any real cover, decoded in well under a second. */
+const COVER_UPLOAD_MAX_PIXELS = 12_000_000;
 
 const notAllowed = (detail: string): ProblemError => new ProblemError(403, "book.not-allowed", "Not allowed", detail);
 
@@ -192,7 +195,13 @@ export class LibraryService {
       provenance,
       rights,
       importedFrom,
-      cover: { kind: b["cover_kind"] as BookView["cover"]["kind"], url: this.coverUrl(bookId) },
+      cover: {
+        kind: b["cover_kind"] as BookView["cover"]["kind"],
+        url: this.coverUrl(bookId),
+        hasSourceCover:
+          db.prepare(`SELECT 1 FROM book_covers WHERE book_id = ? AND kind = 'source' LIMIT 1`).get(bookId) !==
+          undefined,
+      },
       profile: {
         profileId: prof?.profile_id ?? null,
         label: prof?.profile_id ? (getProfile(prof.profile_id)?.label ?? prof.profile_id) : null,
@@ -420,7 +429,8 @@ export class LibraryService {
 
   async uploadCover(bookId: string, p: Principal, bytes: Buffer, maxPixels: number): Promise<BookView> {
     this.checkEdit(bookId, p);
-    const r = makeCover(bytes, maxPixels);
+    // Decoding runs on the main thread, so uploaded covers get a lower pixel limit than book images.
+    const r = makeCover(bytes, Math.min(maxPixels, COVER_UPLOAD_MAX_PIXELS));
     if (!r.ok) throw new ProblemError(422, "book.cover-invalid", "The image cannot be used as a cover", `${r.reason}.`);
     const { db } = this.d;
     const written: string[] = [];
@@ -460,7 +470,7 @@ export class LibraryService {
       for (const f of written) await rm(f, { force: true });
       throw e;
     }
-    await this.pruneCovers(bookId);
+    this.pruneCovers(bookId);
     return this.view(bookId, p);
   }
 
@@ -478,23 +488,19 @@ export class LibraryService {
     } else {
       db.prepare(`UPDATE books SET cover_kind = 'generated', cover_id = NULL WHERE id = ?`).run(bookId);
     }
-    await this.pruneCovers(bookId);
+    this.pruneCovers(bookId);
     return this.view(bookId, p);
   }
 
-  /** Remove uploaded covers that are no longer current; source covers stay so the reader can go back. */
-  private async pruneCovers(bookId: string): Promise<void> {
+  /**
+   * Forget uploaded covers that are no longer current; source covers stay so the reader can go back. The
+   * files go with the garbage pass (gc.ts), once no retained backup names them.
+   */
+  private pruneCovers(bookId: string): void {
     const { db } = this.d;
-    const stale = db
-      .prepare(
-        `SELECT file FROM book_covers WHERE book_id = ? AND kind = 'upload'
-         AND cover_id IS NOT (SELECT cover_id FROM books WHERE id = ?)`,
-      )
-      .all(bookId, bookId) as { file: string }[];
     db.prepare(
       `DELETE FROM book_covers WHERE book_id = ? AND kind = 'upload' AND cover_id IS NOT (SELECT cover_id FROM books WHERE id = ?)`,
     ).run(bookId, bookId);
-    for (const s of stale) await rm(path.join(this.d.dataDir, s.file), { force: true });
   }
 
   /** The cover to serve: a stored image file, or the generated SVG. */
@@ -522,8 +528,8 @@ export class LibraryService {
   }
 
   /**
-   * Delete a book: a backup first (RL6), then the book leaves every shelf and its text, assets, covers and
-   * files are removed. The book record stays as a tombstone so user data on it is kept as `orphaned` with
+   * Delete a book: a backup first (RL6), then the book leaves every shelf. Its text, assets, covers and
+   * files are removed later by collectBookFiles, once no retained backup names them. The book record stays as a tombstone so user data on it is kept as `orphaned` with
    * its quote selectors and stays in user export (P3, P4).
    */
   async deleteBook(bookId: string, p: Principal): Promise<{ usersWithData: number }> {
@@ -547,6 +553,11 @@ export class LibraryService {
         .run(now, now, bookId);
       if (changed.changes !== 1) throw new ProblemError(404, "book.not-found", "Book not found");
       db.prepare(`DELETE FROM book_shelves WHERE book_id = ?`).run(bookId);
+      // Open re-imports of the book end with it; their staged files go with import expiry.
+      db.prepare(
+        `UPDATE imports SET status = 'cancelled', updated_at = ?
+         WHERE target_book_id = ? AND status IN ('received', 'converting', 'awaiting-confirmation')`,
+      ).run(now, bookId);
       for (const t of ["blocks", "sections", "units", "assets", "book_covers"]) {
         db.prepare(`DELETE FROM ${t} WHERE book_id = ?`).run(bookId);
       }
@@ -564,7 +575,7 @@ export class LibraryService {
         );
       }
     });
-    await rm(path.join(this.d.dataDir, "books", bookId), { recursive: true, force: true });
+    // Files are removed later by the garbage pass (gc.ts), once no retained backup names them.
     this.d.events.emit("book.deleted", { bookId });
     this.d.log.info("book deleted", { bookId, usersWithData, byAdmin: p.role === "admin" });
     return { usersWithData };
@@ -585,7 +596,8 @@ export class LibraryService {
     return {
       file: path.join(this.d.dataDir, cv.source_file),
       fileName: `${safe}.${cv.source_format}`,
-      mediaType: cv.source_format === "epub" ? "application/epub+zip" : "text/plain; charset=utf-8",
+      // The original bytes, in whatever encoding the file had: no charset is claimed.
+      mediaType: cv.source_format === "epub" ? "application/epub+zip" : "text/plain",
     };
   }
 
