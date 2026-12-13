@@ -9,6 +9,18 @@
     ".": "./src/index.ts"
   },
   "scripts": {
-    "typecheck": "tsc -p tsconfig.json"
+    "typecheck": "tsc -p tsconfig.json",
+    "start": "node src/cli.ts serve",
+    "config:reference": "node src/cli.ts config-reference > docs/configuration.md && prettier --write docs/configuration.md"
+  },
+  "dependencies": {
+    "smol-toml": "^1.9.1"
+  },
+  "devDependencies": {
+    "ajv": "^8.20.0",
+    "yaml": "^2.9.1"
+  },
+  "bin": {
+    "lore": "./src/cli.ts"
   }
 }

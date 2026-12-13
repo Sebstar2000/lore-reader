@@ -1,0 +1,138 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// The typed instance config schema (SRV-10, SRV-12). Every boot-level option is declared here, once.
+// The config reference in server/docs/configuration.md is generated from this table, and a test
+// fails if server code reads a config key or LORE_ environment variable not declared here.
+
+export type FieldType = "string" | "integer" | "boolean" | "string[]";
+
+export interface FieldSpec {
+  /** Dotted key, as written in lore.toml (`server.port` is `port` under `[server]`). */
+  key: string;
+  type: FieldType;
+  description: string;
+  /** Default value; `undefined` means the option is unset unless given. */
+  default?: string | number | boolean | string[];
+  /** Must be given (by file or environment). */
+  required?: boolean;
+  /** Secret: may also come from `<ENV>_FILE`, and is redacted in every summary. */
+  secret?: boolean;
+  /** Allowed values, for strings. */
+  oneOf?: readonly string[];
+  /** Inclusive range, for integers. */
+  min?: number;
+  max?: number;
+}
+
+export const configSchema = [
+  {
+    key: "publicUrl",
+    type: "string",
+    required: true,
+    description:
+      "The URL readers use to reach this instance, for example `https://lore.example.org`. Must be `https` unless the host is loopback or `allowInsecureHttp` is set. Lore is served at the root of the host only.",
+  },
+  {
+    key: "allowInsecureHttp",
+    type: "boolean",
+    default: false,
+    description:
+      "Allow an `http` public URL on a non-loopback host, for example on a trusted home network. Cookies are then sent without the `Secure` flag.",
+  },
+  { key: "server.host", type: "string", default: "0.0.0.0", description: "Address the HTTP server listens on." },
+  {
+    key: "server.port",
+    type: "integer",
+    default: 3000,
+    min: 0,
+    max: 65535,
+    description: "Port the HTTP server listens on (0 picks a free port).",
+  },
+  {
+    key: "server.trustedProxies",
+    type: "string[]",
+    default: [],
+    description:
+      "Reverse proxies whose `X-Forwarded-For` header is trusted for the client address, as IP addresses or CIDR ranges. Forwarded headers from any other peer are ignored. The scheme and host always come from `publicUrl`.",
+  },
+  {
+    key: "server.maxBodyBytes",
+    type: "integer",
+    default: 1_048_576,
+    min: 1024,
+    description:
+      "Largest JSON request body, in bytes. Larger bodies are refused before they are read. Upload routes set their own limits.",
+  },
+  {
+    key: "server.shutdownGraceSeconds",
+    type: "integer",
+    default: 10,
+    min: 1,
+    max: 600,
+    description: "How long a graceful shutdown (SIGTERM) may take before the process exits anyway.",
+  },
+  {
+    key: "paths.data",
+    type: "string",
+    default: "/data",
+    description: "The data directory: database, books, audio, backups and config.",
+  },
+  {
+    key: "paths.backups",
+    type: "string",
+    description:
+      "Where backups are written. Defaults to `<paths.data>/backups`. Point it at another disk so a disk failure does not take the backups with it.",
+  },
+  {
+    key: "paths.instanceKeyFile",
+    type: "string",
+    description:
+      "The instance key file that encrypts stored secrets. Defaults to `<paths.data>/config/instance.key`. It is never included in backups: keep a copy somewhere safe.",
+  },
+  {
+    key: "log.level",
+    type: "string",
+    default: "info",
+    oneOf: ["debug", "info", "warn", "error"],
+    description: "Lowest log level written to stdout.",
+  },
+  {
+    key: "rateLimit.perAddressPerMinute",
+    type: "integer",
+    default: 600,
+    min: 1,
+    description: "Requests per minute allowed from one client address before 429 responses.",
+  },
+  {
+    key: "rateLimit.perUserPerMinute",
+    type: "integer",
+    default: 600,
+    min: 1,
+    description: "Requests per minute allowed for one signed-in user before 429 responses.",
+  },
+  {
+    key: "oidc.redirectUri",
+    type: "string",
+    description:
+      "Override for the OIDC redirect URI. It is derived as `<publicUrl>/auth/oidc/callback`; if you set it, it must match.",
+  },
+] as const satisfies readonly FieldSpec[];
+
+export type ConfigKey = (typeof configSchema)[number]["key"];
+
+/** `server.trustedProxies` -> `LORE_SERVER__TRUSTED_PROXIES`. */
+export function envName(key: string): string {
+  return (
+    "LORE_" +
+    key
+      .split(".")
+      .map((part) => part.replace(/([a-z0-9])([A-Z])/g, "$1_$2").toUpperCase())
+      .join("__")
+  );
+}
+
+/** Every environment variable the schema declares, including `_FILE` forms of secrets. */
+export function declaredEnvNames(): string[] {
+  return configSchema.flatMap((f: FieldSpec) =>
+    f.secret ? [envName(f.key), envName(f.key) + "_FILE"] : [envName(f.key)],
+  );
+}

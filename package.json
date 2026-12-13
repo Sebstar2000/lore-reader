@@ -16,7 +16,8 @@
     "check:licences": "node tools/checks/licences.ts",
     "check:hygiene": "node tools/checks/hygiene.ts",
     "check:links": "node tools/checks/links.ts",
-    "check": "pnpm lint && pnpm typecheck && pnpm test && pnpm check:licences && pnpm check:hygiene && pnpm check:links"
+    "check": "pnpm lint && pnpm typecheck && pnpm test && pnpm check:licences && pnpm check:hygiene && pnpm check:links",
+    "smoke": "node tools/smoke/container.ts"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

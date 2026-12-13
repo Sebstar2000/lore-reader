@@ -1,0 +1,306 @@
+# SPDX-License-Identifier: MPL-2.0
+# The Lore Reader HTTP API contract (SRV-59). Server routes and this description must agree; the
+# contract test in server/src/http/openapi.contract.test.ts fails when they do not.
+#
+# Conventions (server-and-admin §4.13): everything under /api/v1, additive changes only within a
+# version; camelCase JSON; ISO 8601 UTC times; errors as problem details with a stable dotted code;
+# cursor pagination; Idempotency-Key on non-idempotent operations. Each operation declares its access
+# level in `x-lore-access` (public, user, admin, worker), which must match the server's route table.
+openapi: 3.1.0
+info:
+  title: Lore Reader API
+  version: 1.0.0
+  license:
+    name: MPL-2.0
+    identifier: MPL-2.0
+  description: >-
+    The API of a self-hosted Lore Reader instance. Sign-in arrives in a later version; until then
+    every route that is not public answers 401.
+servers:
+  - url: /
+tags:
+  - name: system
+  - name: admin
+paths:
+  /healthz:
+    get:
+      operationId: health
+      tags: [system]
+      x-lore-access: public
+      summary: Health check
+      description: 200 only while the server is serving and the database opens, with no other detail.
+      responses:
+        "200":
+          description: Serving.
+          content:
+            text/plain:
+              schema: { type: string, const: ok }
+        "503":
+          description: Not serving.
+          content:
+            text/plain:
+              schema: { type: string }
+  /api/v1/meta:
+    get:
+      operationId: getMeta
+      tags: [system]
+      x-lore-access: public
+      summary: Instance information for clients
+      responses:
+        "200":
+          description: Instance information.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Meta" }
+        default: { $ref: "#/components/responses/Problem" }
+  /api/v1/admin/diagnostics:
+    get:
+      operationId: getDiagnostics
+      tags: [admin]
+      x-lore-access: admin
+      summary: Diagnostics report
+      description: Version, uptime, schema, boot warnings, redacted config, disk, database, backups, health checks and recent errors. Never secrets, book text or user content.
+      responses:
+        "200":
+          description: The report.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Diagnostics" }
+        default: { $ref: "#/components/responses/Problem" }
+  /api/v1/admin/diagnostics/bundle:
+    get:
+      operationId: getDiagnosticsBundle
+      tags: [admin]
+      x-lore-access: admin
+      summary: Redacted diagnostics bundle to attach to a bug report
+      responses:
+        "200":
+          description: The bundle, as a JSON download.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [format, formatVersion, createdAt, report]
+                properties:
+                  format: { const: lore-diagnostics }
+                  formatVersion: { type: string }
+                  createdAt: { type: string, format: date-time }
+                  report: { $ref: "#/components/schemas/Diagnostics" }
+        default: { $ref: "#/components/responses/Problem" }
+  /api/v1/admin/backups:
+    get:
+      operationId: listBackups
+      tags: [admin]
+      x-lore-access: admin
+      summary: List backups, newest first
+      description: Backups are listed and managed here but never downloadable through the web; restore is a command run in the container.
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: A page of backups.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, nextCursor]
+                additionalProperties: false
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/Backup" }
+                  nextCursor: { type: [string, "null"] }
+        default: { $ref: "#/components/responses/Problem" }
+    post:
+      operationId: createBackup
+      tags: [admin]
+      x-lore-access: admin
+      summary: Take a backup now
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                reason: { type: string, maxLength: 200 }
+      responses:
+        "201":
+          description: The backup was taken.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Backup" }
+        default: { $ref: "#/components/responses/Problem" }
+  /api/v1/admin/backups/{backupId}/pin:
+    put:
+      operationId: pinBackup
+      tags: [admin]
+      x-lore-access: admin
+      summary: Pin or unpin a backup (pinned backups are never removed by retention)
+      parameters:
+        - name: backupId
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [pinned]
+              additionalProperties: false
+              properties:
+                pinned: { type: boolean }
+      responses:
+        "200":
+          description: The backup.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Backup" }
+        default: { $ref: "#/components/responses/Problem" }
+components:
+  parameters:
+    Limit:
+      name: limit
+      in: query
+      required: false
+      schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+    Cursor:
+      name: cursor
+      in: query
+      required: false
+      description: Opaque; pass the previous page's nextCursor.
+      schema: { type: string }
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: false
+      description: Repeating a request with the same key replays the first response for 24 hours; a different request under the same key gets 422 idempotency.mismatch.
+      schema: { type: string, maxLength: 200 }
+  responses:
+    Problem:
+      description: An error, as problem details. See api/errors.md for every code.
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+  schemas:
+    Problem:
+      type: object
+      required: [type, title, status, code]
+      additionalProperties: false
+      properties:
+        type: { type: string, format: uri }
+        title: { type: string }
+        status: { type: integer, minimum: 400, maximum: 599 }
+        code:
+          type: string
+          pattern: "^[a-z]+(\\.[a-z][a-z-]*)+$"
+          description: Stable machine code, documented in api/errors.md.
+        detail: { type: string }
+        requestId: { type: string }
+        fields:
+          type: array
+          items:
+            type: object
+            required: [path, code]
+            additionalProperties: false
+            properties:
+              path: { type: string }
+              code: { type: string }
+    Meta:
+      type: object
+      required:
+        [
+          instanceId,
+          displayName,
+          serverVersion,
+          apiVersions,
+          minimumClientVersion,
+          signInMethods,
+          aiConversationConfigured,
+          webSignInUrl,
+        ]
+      additionalProperties: false
+      properties:
+        instanceId: { type: string, format: uuid, description: A UUIDv7. }
+        displayName: { type: string }
+        serverVersion: { type: string }
+        apiVersions:
+          type: object
+          required: [min, max]
+          additionalProperties: false
+          properties:
+            min: { type: integer }
+            max: { type: integer }
+        minimumClientVersion: { type: string }
+        signInMethods:
+          type: array
+          items: { type: string, enum: [passkey, password, oidc] }
+        aiConversationConfigured: { type: boolean }
+        webSignInUrl: { type: string, format: uri }
+    Backup:
+      type: object
+      required: [id, kind, reason, startedAt, finishedAt, appVersion, schemaVersion, pinned, sizeBytes]
+      additionalProperties: false
+      properties:
+        id: { type: string }
+        kind: { type: string, enum: [scheduled, manual, pre-migration, pre-destructive] }
+        reason: { type: string }
+        startedAt: { type: string, format: date-time }
+        finishedAt: { type: string, format: date-time }
+        appVersion: { type: string }
+        schemaVersion: { type: integer }
+        pinned: { type: boolean }
+        sizeBytes: { type: integer }
+    Diagnostics:
+      type: object
+      required:
+        [
+          version,
+          instanceId,
+          uptimeSeconds,
+          schemaVersion,
+          bootWarnings,
+          config,
+          disk,
+          database,
+          backups,
+          checks,
+          recentErrors,
+        ]
+      properties:
+        version: { type: string }
+        instanceId: { type: string }
+        uptimeSeconds: { type: integer }
+        schemaVersion: { type: integer }
+        bootWarnings: { type: array, items: { type: string } }
+        config: { type: object, description: Redacted config summary. }
+        disk: { type: object }
+        database:
+          type: object
+          required: [sizeBytes, walSizeBytes]
+          properties:
+            sizeBytes: { type: integer }
+            walSizeBytes: { type: integer }
+        backups:
+          type: object
+          required: [count, last, next, lastFailure]
+          properties:
+            count: { type: integer }
+            last: { type: [object, "null"] }
+            next: { type: string, format: date-time }
+            lastFailure: { type: [object, "null"] }
+        checks:
+          type: object
+          additionalProperties:
+            type: object
+            required: [status]
+            properties:
+              status: { type: string, enum: [ok, warn, fail] }
+              detail: { type: string }
+        recentErrors: { type: array, items: { type: object } }

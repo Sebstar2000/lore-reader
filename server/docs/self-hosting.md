@@ -1,0 +1,156 @@
+# Running a Lore Reader instance
+
+Lore Reader runs as one container with one data volume at `/data` and one HTTP port (3000). It needs no other database, queue or service. This guide covers starting it, putting it behind a reverse proxy, upgrades, backups and restore. Every config option is in the [configuration reference](configuration.md).
+
+Lore is still being built. This version serves the API skeleton, health and backups; sign-in, the library and the reader arrive in later versions.
+
+## Start it
+
+```
+docker run -d --name lore -p 3000:3000 -v lore-data:/data \
+  -e LORE_PUBLIC_URL=https://<your-domain> <registry>/lore-reader:<version>
+```
+
+Or with Compose:
+
+```
+services:
+  lore:
+    image: <registry>/lore-reader:<version>
+    ports: ["3000:3000"]
+    volumes: ["lore-data:/data"]
+    environment: { LORE_PUBLIC_URL: "https://<your-domain>" }
+    restart: unless-stopped
+```
+
+To build the image yourself from a checkout: `docker build -t lore-reader .`
+
+`LORE_PUBLIC_URL` is the address readers type into their browser. It must be `https`, except on `localhost` (or with `LORE_ALLOW_INSECURE_HTTP=true` on a trusted home network). Lore must be served at the root of a host: use a subdomain such as `lore.example.org`, not a path such as `example.org/lore`. Lore does not manage TLS certificates; your reverse proxy does.
+
+The container runs as a non-root user and can run with a read-only root filesystem: add `--read-only --tmpfs /tmp`. It declares its own health check, which calls `GET /healthz`.
+
+At start, Lore checks its config and exits with one line per problem, naming the option and its environment variable. Run `docker run --rm -v lore-data:/data -e LORE_PUBLIC_URL=… <image> check-config` to check a config without starting the server.
+
+Keep `/data` on a local disk. SQLite does not work reliably on network filesystems (NFS, SMB), and Lore warns at start if it finds one. Only one Lore process may use a data directory; a second one refuses to start.
+
+## Behind a reverse proxy
+
+The proxy terminates TLS and forwards to port 3000. It must:
+
+- forward `Host`, `X-Forwarded-For` and `X-Forwarded-Proto`;
+- not buffer `text/event-stream` responses, and allow long idle times on them (answers stream as server-sent events, with a heartbeat every 15 seconds);
+- allow request bodies at least as large as your upload limit.
+
+Tell Lore which proxies to trust, so it reads the real client address from `X-Forwarded-For` (used for rate limits and logs). Headers from any other address are ignored:
+
+```
+LORE_SERVER__TRUSTED_PROXIES=172.16.0.0/12
+```
+
+### Caddy
+
+```
+lore.example.org {
+    reverse_proxy lore:3000 {
+        flush_interval -1
+        transport http {
+            read_timeout 1h
+        }
+    }
+    request_body {
+        max_size 200MB
+    }
+}
+```
+
+Caddy sets the forwarded headers itself. Set `LORE_SERVER__TRUSTED_PROXIES` to the address Caddy connects from (for example the Docker network's range), or every reader shares one rate-limit bucket.
+
+### nginx
+
+```
+server {
+    listen 443 ssl;
+    server_name lore.example.org;
+    # ssl_certificate and ssl_certificate_key as usual
+
+    client_max_body_size 200m;
+
+    location / {
+        proxy_pass http://127.0.0.1:3000;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_buffering off;
+        proxy_read_timeout 1h;
+    }
+}
+```
+
+With nginx on the same host, set `LORE_SERVER__TRUSTED_PROXIES=127.0.0.1` (or the Docker bridge range if nginx runs in a container).
+
+### Traefik
+
+```
+services:
+  lore:
+    image: <registry>/lore-reader:<version>
+    volumes: ["lore-data:/data"]
+    environment:
+      LORE_PUBLIC_URL: "https://lore.example.org"
+      LORE_SERVER__TRUSTED_PROXIES: "172.16.0.0/12"
+    labels:
+      - traefik.enable=true
+      - traefik.http.routers.lore.rule=Host(`lore.example.org`)
+      - traefik.http.routers.lore.tls.certresolver=letsencrypt
+      - traefik.http.services.lore.loadbalancer.server.port=3000
+      - traefik.http.services.lore.loadbalancer.responseforwarding.flushinterval=-1
+```
+
+## Upgrades
+
+Pull the new image and restart the container. On start, if the database schema is older, Lore takes a backup, then migrates, then serves. If a migration fails, the database is left exactly as it was (which is also the state of that backup) and Lore exits with the reason. If the database is newer than the image (you went back a version), Lore refuses to start: run the newer image, or restore a backup taken by this version. Release notes say when a migration may take long or needs you to do something.
+
+## Backups
+
+Lore backs itself up:
+
+- every day at 03:00 UTC (scheduled);
+- before every migration and before every bulk or destructive operation;
+- on demand, from the admin API, or with the `backup` command while the server is stopped.
+
+A backup is a directory under `/data/backups/` holding a consistent snapshot of the database, the config file and a manifest with the SHA-256 of every file. Scheduled backups are kept for 7 days, plus one per week for 4 weeks. Other backups are kept for 30 days, and the newest 3 of each kind are always kept. A pinned backup is never removed.
+
+Some things to know:
+
+- **Backups hold every reader's data.** They are never downloadable through the web. Anyone with file access to the server can read them.
+- **The instance key is not in backups.** Once Lore stores secrets such as AI provider keys (from a later version), they are encrypted with the instance key at `/data/config/instance.key`. Keep a copy of it somewhere safe and separate. Restoring without it will work except that stored secrets must be entered again; that marking arrives with the secret store, and this version has no secrets to lose.
+- **Backups on the same disk do not protect against losing that disk.** Point `LORE_PATHS__BACKUPS` at another disk, and copy the backup directory off the machine with your own tools.
+- Deleted data stays in backups until they expire.
+
+## Restore
+
+Restore runs with the server stopped, in a one-off container on the same volume:
+
+```
+docker stop lore
+docker run --rm -v lore-data:/data -e LORE_PUBLIC_URL=https://<your-domain> <image> list-backups
+docker run --rm -v lore-data:/data -e LORE_PUBLIC_URL=https://<your-domain> <image> restore <backup-id>
+docker start lore
+```
+
+Restore checks every hash in the backup's manifest and the database's integrity, takes a backup of the current state first, puts the backup in place, then migrates it if it is older than the image. If the current database is damaged and will not open, restore moves it aside (to `lore.db.corrupt-<time>`, kept for inspection) and goes on. `list-backups` only reads the backup directory, so it is safe to run at any time. To restore onto a new machine, copy the backup directory there and pass its path instead of the id (mount it into the container, for example with `-v /path/to/backups:/restore:ro` and `restore /restore/<backup-id>`).
+
+## Commands
+
+The image's entry point is the `lore` command:
+
+| Command                | What it does                                                                 |
+| ---------------------- | ---------------------------------------------------------------------------- |
+| `serve`                | Start the server (the default).                                              |
+| `check-config`         | Validate the config and print it, with secrets redacted.                     |
+| `backup [reason]`      | Take a backup. The server must be stopped; while it runs, use the admin API. |
+| `list-backups`         | List backups, newest first.                                                  |
+| `restore <id or path>` | Restore a backup. The server must be stopped.                                |
+| `config-reference`     | Print the configuration reference.                                           |
+| `healthcheck`          | Exit 0 when the local server answers `/healthz`.                             |

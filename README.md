@@ -2,7 +2,7 @@
 
 Lore Reader is an open-source, self-hosted e-reader where you can talk with your books: pause anywhere and talk to a character, the author or the book itself, with answers grounded in the text and never past what you have read.
 
-It is being built milestone by milestone from the specification in [spec/](spec/README.md). Nothing runs yet; the first milestones set up the repository, the server and accounts. See [spec/roadmap.md](spec/roadmap.md) for the plan.
+It is being built milestone by milestone from the specification in [spec/](spec/README.md). The server skeleton runs (health, instance info, backups and restore); accounts, the library and the reader come next. See [spec/roadmap.md](spec/roadmap.md) for the plan, and [server/docs/self-hosting.md](server/docs/self-hosting.md) to run it.
 
 ## Repository layout
 

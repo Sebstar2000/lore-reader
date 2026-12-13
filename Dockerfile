@@ -1,0 +1,45 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# The Lore Reader image (SRV-1, SRV-2): one container, one data volume at /data, one HTTP port.
+# Runs as the non-root `node` user, works with a read-only root filesystem, and holds no dev sources,
+# compilers, package managers or test fixtures. Node runs the TypeScript sources directly.
+#
+#   docker build -t lore-reader .
+#   docker run -d --name lore -p 3000:3000 -v lore-data:/data \
+#     -e LORE_PUBLIC_URL=https://lore.example.org lore-reader
+ARG NODE_IMAGE=node:26-bookworm-slim@sha256:4a5807762790d6e489c993634938788d597859e636be4c5219f4f3690119ba2f
+
+# Dependencies are pure JavaScript, so they install on the build machine's platform for every target.
+FROM --platform=$BUILDPLATFORM ${NODE_IMAGE} AS deps
+WORKDIR /src
+# Builds behind a TLS-inspecting proxy can pass its CA: --secret id=ca,src=/path/to/ca.crt
+RUN --mount=type=secret,id=ca,required=false \
+  if [ -f /run/secrets/ca ]; then export NODE_EXTRA_CA_CERTS=/run/secrets/ca; fi \
+  && npm install --global --no-fund --no-audit pnpm@12.29.0
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+COPY server/package.json server/
+COPY api/package.json api/
+COPY web/package.json web/
+COPY engine/package.json engine/
+COPY evals/package.json evals/
+RUN --mount=type=secret,id=ca,required=false \
+  if [ -f /run/secrets/ca ]; then export NODE_EXTRA_CA_CERTS=/run/secrets/ca; fi \
+  && pnpm install --frozen-lockfile --prod --filter @lore/server
+
+FROM ${NODE_IMAGE}
+ENV NODE_ENV=production
+# Package managers are not needed to run, and are not shipped.
+RUN rm -rf /usr/local/lib/node_modules /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack /opt/yarn* \
+  && mkdir -p /data && chown node:node /data
+WORKDIR /app
+COPY LICENSE LICENSING.md ./
+COPY --from=deps /src/node_modules ./node_modules
+COPY --from=deps /src/server/node_modules ./server/node_modules
+COPY server/package.json server/LICENSE ./server/
+COPY server/src ./server/src
+USER node
+VOLUME ["/data"]
+EXPOSE 3000
+HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --start-interval=1s --retries=3 \
+  CMD ["node", "/app/server/src/cli.ts", "healthcheck"]
+ENTRYPOINT ["node", "/app/server/src/cli.ts"]
+CMD ["serve"]
