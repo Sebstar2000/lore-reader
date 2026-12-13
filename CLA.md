@@ -4,7 +4,7 @@ Version 1.0
 
 Thank you for contributing to Lore Reader. This agreement makes clear what rights you give the project when you contribute. You keep the copyright in your contribution; you give the project a licence to use it.
 
-You accept this agreement by commenting on your first pull request with the sentence the CLA bot asks for. It then covers every contribution you make to this project.
+You accept this agreement by commenting on your first pull request with the sentence the CLA check asks for. It then covers every contribution you make to this project.
 
 ## 1. Definitions
 
@@ -44,4 +44,4 @@ You are not expected to provide support for your Contributions. Unless required 
 
 ## 8. Recording acceptance
 
-The CLA bot records your GitHub username, the pull request and the date you accepted, in the `cla-signatures` branch of this repository. Nothing else is recorded.
+The CLA check records your GitHub username and account number, the pull request, the comment in which you accepted and its date, in the `cla-signatures` branch of this repository. Nothing else is recorded.
