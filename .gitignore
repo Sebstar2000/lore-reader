@@ -37,3 +37,6 @@ apple/**/DerivedData/
 # Playwright output
 test-results/
 playwright-report/
+
+# Engine browser-test build and generated canonical fixtures
+engine/e2e/.generated/
