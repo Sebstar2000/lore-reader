@@ -147,8 +147,9 @@ export class AnnotationStore {
     const start = this.records.get(id);
     if (!start?.body) return "failed";
     const base = start.body;
-    const working = { ...base, ...patch.set };
-    for (const k of patch.clear) delete working[k];
+    const working = Object.fromEntries(
+      Object.entries({ ...base, ...patch.set }).filter(([k]) => !patch.clear.includes(k)),
+    ) as Body;
     let current: Envelope = start;
     let out: Outcome = "failed";
     for (let attempt = 0; attempt < 3; attempt++) {

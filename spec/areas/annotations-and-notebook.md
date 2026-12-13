@@ -300,6 +300,24 @@ Judged (through [quality-and-evals](quality-and-evals.md)):
 
 Apple apps: a real-device pass covering offline capture, background and foreground transitions, and a network flap during sync.
 
+### Built at M09 (2026-12-14)
+
+Code in `server/src/notebook/` (record types, re-anchoring, list, export), `server/src/routes/notebook.ts`, `api/src/annotations.ts`, `api/export/` and `web/src/lib/notebook/`; tests in `server/src/notebook/annotations.test.ts` and `web/e2e/notebook.spec.ts`.
+
+- **NOTE-42, §6.1**: annotations and tags are the synced types `annotation` and `tag`; create, update and delete are sync pushes, so there are no per-type write routes. The `annotation` body is `bookId`, `kind`, `audience` (`private`), `anchor` (`contentVersion`, `range`, `quote`), `colour`, `noteText`, `title`, `tagIds`, `detached`, `restoredFrom`, and the server-only `status`, `confidence`, `original`, `repaired` and `checkedVersion`. The anchor's status sits beside it rather than inside it, because the client writes the anchor and only the server writes the status. A type's new `prepare` hook in the sync registry resolves anchors inside the push transaction.
+- **NOTE-1**: colour is required on highlights and refused on notes and bookmarks (`colour-required`, `colour-not-allowed`); a title only on bookmarks; a bookmark's range is collapsed. A highlight with note text shows a note marker too.
+- **NOTE-3**: each colour has a name in the toolbar, lists and exports. The reader setting for an underline style instead of colour is not built yet: the engine's `underline` token is used for fuzzy anchors (ND1), so the setting needs a second style first.
+- **NOTE-7, NOTE-12**: the server builds the quote itself with `makeSelector` whenever it holds the version's text, so clients cannot disagree on context. A bookmark's quote is the run of up to 32 units after its point, within its section. A range that does not fit the version it names is refused (`invalid-anchor`); an unknown version is stored `orphaned`; a pruned version is remapped from the client's quote.
+- **NOTE-8, RL4**: the job runs when `book.contentVersionChanged` fires and at start-up, in batches of 200 per transaction; each record's `checkedVersion` says where it stopped. It writes through `serverUpdate`, so clients see the change in their feed. A fuzzy anchor stays fuzzy through later re-imports until the reader confirms it (NOTE-I1); `original` keeps the anchor as the reader made it once anything rewrites it. Only counts per status are logged.
+- **NOTE-9, NOTE-10**: "Needs repair" holds fuzzy and orphaned items that are not detached; the count is badged on the reader's Notebook button and the book page. Confirm is writing the anchor back unchanged; reattach is writing a new anchor from a selection; both come back `exact` with `repaired: true`. "Keep as a note without a place" sets `detached`.
+- **NOTE-13**: the web reader paints only anchors on the version it shows, and lists the rest with "reload to see it in place".
+- **NOTE-14**: `GET /api/v1/annotations?bookId=` (filters `kind`, `colour`, `tag` with merged tags counted as their target, `status` including `needs-repair`, sort `book` or `date`) returns items with locations and counts. The book is a query parameter so a reader keeps access to their notes on a book they lost (NOTE-40); locations are only computed for books they can open.
+- **NOTE-28**: tag names are unique per owner, case-insensitively (the sync scope moves on rename, `scope-taken`). Merge is one change: the merged tag gets `mergedInto` and gives its name up. Tag deletion leaves ids on items, which then show no name.
+- **NOTE-30 to NOTE-32**: `GET /api/v1/annotations/export?format=json|markdown|web-annotation` for one book (`bookId`), a filtered result or everything. JSON is `lore.notebook` 1.0.0, schema `api/export/lore.notebook-1.schema.json`. Web Annotation is an `AnnotationCollection`; ND9's Lore selector is a `RangeSelector` of two `FragmentSelector`s conforming to `urn:lore:locator:1` with value `version=…&block=…&offset=…`. The generated section is empty until the generated store exists (ND5).
+- **NOTE-41**: records go with the account (`sync_records` cascades on the user). Admin APIs read no notebook content.
+- **NOTE-43, NOTE-44**: the web store rebases a conflicted edit with `rebasedFrom`, so the replaced text lands in history; the notebook shows "Earlier versions" with Restore. An edit with note text against a remote delete is recreated as a new record with `restoredFrom`; any other edit lets the delete stand. A delete whose base is stale is retried only when the note text did not change meanwhile.
+- **Later**: NOTE-15 to NOTE-27, NOTE-29, NOTE-33 to NOTE-36, NOTE-45, NOTE-47 to NOTE-49 are other milestones' (M24 cards and cross-book view, M14 saving answers, M32 offline). Importing a JSON export (NOTE-33) is not built; acceptance 10's round trip waits for it.
+
 ## 11. Out of scope, or later
 
 | Item | When |

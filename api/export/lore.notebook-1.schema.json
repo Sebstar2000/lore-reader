@@ -16,7 +16,10 @@
         "required": ["id", "title", "available", "contentVersion"],
         "properties": {
           "id": { "type": "string" },
-          "title": { "type": ["string", "null"], "description": "Null when the reader can no longer open the book (NOTE-40)." },
+          "title": {
+            "type": ["string", "null"],
+            "description": "Null when the reader can no longer open the book (NOTE-40)."
+          },
           "available": { "type": "boolean" },
           "contentVersion": { "type": ["string", "null"] }
         }
@@ -70,7 +73,20 @@
     },
     "annotation": {
       "type": "object",
-      "required": ["id", "bookId", "kind", "audience", "anchor", "status", "tagIds", "tags", "createdAt", "updatedAt", "revision", "history"],
+      "required": [
+        "id",
+        "bookId",
+        "kind",
+        "audience",
+        "anchor",
+        "status",
+        "tagIds",
+        "tags",
+        "createdAt",
+        "updatedAt",
+        "revision",
+        "history"
+      ],
       "properties": {
         "id": { "type": "string" },
         "bookId": { "type": "string" },
@@ -79,7 +95,10 @@
         "anchor": { "$ref": "#/$defs/anchor" },
         "status": { "enum": ["exact", "moved", "fuzzy", "orphaned"] },
         "confidence": { "type": "number", "minimum": 0, "maximum": 1 },
-        "original": { "$ref": "#/$defs/anchor", "description": "The anchor as the reader made it, before re-anchoring or repair rewrote it." },
+        "original": {
+          "$ref": "#/$defs/anchor",
+          "description": "The anchor as the reader made it, before re-anchoring or repair rewrote it."
+        },
         "repaired": { "type": "boolean" },
         "detached": { "type": "boolean", "description": "Kept as an unanchored note." },
         "colour": { "enum": ["yellow", "green", "blue", "pink", "purple"] },
