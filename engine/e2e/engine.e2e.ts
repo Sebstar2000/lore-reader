@@ -40,8 +40,12 @@ const requests = new WeakMap<Page, string[]>();
 test.beforeEach(async ({ page }) => {
   const seen: string[] = [];
   requests.set(page, seen);
-  page.on("request", (r) => seen.push(r.url()));
+  // WebKit reports reads of blob URLs as requests; they stay in the page and never reach the network.
+  page.on("request", (r) => {
+    if (!r.url().startsWith("blob:")) seen.push(r.url());
+  });
   await page.route("**/*", (route) => {
+    if (route.request().url().startsWith("blob:")) return route.continue();
     const url = new URL(route.request().url());
     const f = url.origin === ORIGIN ? files[url.pathname] : undefined;
     if (!f) return route.abort();
