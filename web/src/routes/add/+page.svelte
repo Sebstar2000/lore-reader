@@ -8,7 +8,7 @@
   import { problemMessage } from "#lib/problem.ts";
   import type { ImportRecord, Problem } from "#lib/types.ts";
 
-  let { form } = $props();
+  let { data, form } = $props();
 
   interface Row {
     file: File;
@@ -108,6 +108,13 @@
 <div class="narrow">
   <h1>{messages.addTitle}</h1>
   <p>{messages.addIntro}</p>
+  {#if data.sources.length > 0}
+    <ul class="sources">
+      {#each data.sources as s (s.id)}
+        <li><a href="/add/{s.id}">{messages.addFromSource(s.displayName)}</a></li>
+      {/each}
+    </ul>
+  {/if}
 
   {#if form?.message}<Alert>{form.message}</Alert>{/if}
 
@@ -187,6 +194,14 @@
 </div>
 
 <style>
+  .sources {
+    padding-inline-start: 1.25rem;
+  }
+  .sources a {
+    min-block-size: 2.75rem;
+    display: inline-flex;
+    align-items: center;
+  }
   .field {
     display: flex;
     flex-direction: column;

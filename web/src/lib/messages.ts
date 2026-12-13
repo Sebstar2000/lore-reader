@@ -280,6 +280,50 @@ export const messages = {
   notFound: "There is nothing at this address.",
   errorTitle: "Something went wrong",
   errorRequestId: (id: string) => `Request id: ${id}`,
+
+  // Public-domain importers (M20: LIB-53 to LIB-57, WEB-17, SRV-45).
+  adminImporters: "Public-domain sources",
+  importersIntro:
+    "Let readers add free public-domain books from these sources. Each source is off until you turn it on. Lore uses only the source's offline catalogue and official mirror, as its terms ask, and labels every book it fetches.",
+  importerEnabled: (name: string) => `Readers can add books from ${name}`,
+  importerTerms: "The source's terms",
+  importerTermsChecked: (date: string) => `checked ${date}`,
+  importerCatalog: (entries: number, when: string) =>
+    `Catalogue: ${entries.toLocaleString("en")} books, downloaded ${when}.`,
+  importerNoCatalog: "The catalogue has not been downloaded yet. Download it to let readers search.",
+  importerRefreshing: "Downloading the catalogue…",
+  importerRefreshFailed: (why: string) => `The last download failed: ${why}`,
+  importerRefresh: "Download the catalogue now",
+  importerRefreshStarted: "The catalogue is downloading. Reload this page in a minute.",
+  importerSave: "Save",
+  importerSaved: "Saved.",
+  importerAutoConfirm:
+    "Add books from these sources without the review step when Lore is confident about the book's sections and kind, and the report has no warnings",
+  addFromSource: (name: string) => `Find a free book from ${name}`,
+  addFromSourceIntro: (name: string) =>
+    `Search ${name}'s catalogue and add a public-domain book. You review it before it is added, as with a file.`,
+  sourceSearchLabel: "Search titles, authors and subjects, or enter a book number",
+  sourceNoMatch: "No books match.",
+  sourceNoCatalog: "The catalogue isn't available yet. Ask an admin to download it.",
+  sourceResults: (n: number) => (n === 1 ? "1 book" : `${n.toLocaleString("en")} books`),
+  sourceAddLibrary: "Add to the library",
+  sourceAddPrivate: "Add privately",
+  sourceAlready: "Already here: open it",
+  sourceNumber: (id: string) => `No. ${id}`,
+  sourceMore: "More results",
+  jobTitle: "Fetching a book",
+  jobWaiting: (name: string) => `Fetching the book from ${name}. This page updates by itself.`,
+  jobReload: "Check again",
+  jobFailed: "The book could not be added.",
+  jobDuplicate: "You already have this book.",
+  jobOpenBook: "Open it",
+  jobBackToSearch: "Back to the search",
+  bookImportedFrom: "Imported from",
+  bookImportedFromLine: (source: string, id: string, edition: string, date: string) =>
+    `${source} no. ${id} (${edition}), fetched ${date}`,
+  bookSourceRemoved: "Removed from the file",
+  bookSourceUnchanged: "Nothing: the file is kept as the source published it, with its licence.",
+  setupImporters: "Let readers add free public-domain books from Project Gutenberg (you can change this later)",
   backToLibrary: "Back to the library",
 };
 

@@ -9,6 +9,7 @@ import AxeBuilder from "@axe-core/playwright";
 import { test as base, expect, type Page } from "@playwright/test";
 import type { App } from "../../server/src/app.ts";
 import { completeTestSetup, seedUser, startTestApp, testEnv, testPassword } from "../../server/src/testing/harness.ts";
+import { fakeSource, importerEnv } from "../../server/src/testing/importers.ts";
 
 export { expect, testPassword };
 
@@ -46,11 +47,14 @@ export const test = base.extend<Options & { lore: Lore; axe: (page: Page) => Pro
     const port = await freePort();
     const origin = `http://${publicHost}:${port}`;
     const t = testEnv(
-      { LORE_PUBLIC_URL: origin, LORE_SERVER__PORT: String(port), LORE_SETUP_TOKEN: setupToken },
+      // Public-domain importers reach a fake source in process, never the network.
+      { LORE_PUBLIC_URL: origin, LORE_SERVER__PORT: String(port), LORE_SETUP_TOKEN: setupToken, ...importerEnv },
       new Date().toISOString(),
     );
     const app = await startTestApp(t, {
       setup: "pending",
+      importerTransport: fakeSource().transport,
+      importerSleep: () => Promise.resolve(),
       webDir: path.resolve(import.meta.dirname, "../build"),
       beforeServe: async (instance) => {
         if (!setupDone) return;

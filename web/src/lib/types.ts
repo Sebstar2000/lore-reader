@@ -72,6 +72,7 @@ export interface Book extends BookMetadataFields {
   id: string;
   contributors: { id: string; name: string; sortName: string; role: ContributorRole }[];
   rights: Rights;
+  importedFrom: ImportedFrom | null;
   cover: { kind: "source" | "upload" | "generated"; url: string; hasSourceCover: boolean };
   profile: {
     profileId: string | null;
@@ -97,6 +98,69 @@ export interface Book extends BookMetadataFields {
     moveToLibrary: boolean;
     makePrivate: boolean;
   };
+}
+
+/** Where a public-domain importer fetched a book and what it removed (LIB-55). */
+export interface ImportedFrom {
+  source: string;
+  sourceBookId: string;
+  sourceUrl: string;
+  edition: string;
+  retrievedAt: string;
+  treatment: "stripped" | "unchanged";
+  removed: string[];
+}
+
+export interface ImporterTerms {
+  url: string;
+  checked: string;
+  summary: string;
+}
+
+/** A public-domain source as an admin sees it (SRV-45). */
+export interface ImporterSource {
+  id: string;
+  displayName: string;
+  enabled: boolean;
+  terms: ImporterTerms;
+  access: string;
+  minRequestIntervalMs: number;
+  boilerplate: string;
+  rightsNote: string;
+  catalog: { entries: number; refreshedAt: string | null; refreshing: boolean; lastError: string | null };
+}
+
+/** An enabled source as any reader sees it (WEB-17). */
+export interface EnabledImporter {
+  id: string;
+  displayName: string;
+  rightsNote: string;
+  terms: ImporterTerms;
+  catalog: { entries: number; refreshedAt: string | null };
+}
+
+export interface CatalogEntry {
+  id: string;
+  title: string;
+  authors: string;
+  language: string;
+  issued: string;
+  subjects: string;
+  bookId: string | null;
+}
+
+export interface ImporterJob {
+  id: string;
+  source: string;
+  sourceBookId: string;
+  title: string | null;
+  status: "queued" | "fetching" | "imported" | "failed";
+  visibility: "library" | "private";
+  importId: string | null;
+  error: { code: string; message: string } | null;
+  existingBookId: string | null;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface Page<T> {

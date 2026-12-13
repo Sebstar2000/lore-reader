@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // First-run setup (WEB-9, SRV-15, SRV-16): confirm the instance address, see the configuration checks and
 // create the first admin with a password, and add the public-domain sample book (M05) unless unticked.
-// Provider bindings (M10), importers (M20) and passkeys (M28) join this page with the milestones that build them.
+// Optionally it turns on the Project Gutenberg importer and downloads its catalogue (M20). Provider bindings
+// (M10) and passkeys (M28) join this page with the milestones that build them.
 import { redirect } from "@sveltejs/kit";
 import { api, cookiesSetSoFar } from "#lib/server/api.ts";
 import { failWith, keep, optional, readForm } from "#lib/server/forms.ts";
@@ -32,7 +33,7 @@ export const load: PageServerLoad = async (event) => {
 
 export const actions: Actions = {
   default: async (event) => {
-    const f = await readForm(event.request, ["setupToken", ...kept, "password", "sample"]);
+    const f = await readForm(event.request, ["setupToken", ...kept, "password", "sample", "importers"]);
     const r = await api(event, "POST", "/api/v1/setup", {
       setupToken: f["setupToken"],
       username: f["username"],
@@ -52,6 +53,13 @@ export const actions: Actions = {
       await api(event, "POST", "/api/v1/admin/sample-books", { id: sampleBook }, cookiesSetSoFar(event)).catch(
         () => null,
       );
+    }
+    // So is turning on the public-domain importer (off unless ticked, LIB-53) and fetching its catalogue.
+    if (f["importers"] === "on") {
+      const as = cookiesSetSoFar(event);
+      const on = await api(event, "PUT", "/api/v1/admin/importers/gutenberg", { enabled: true }, as).catch(() => null);
+      if (on?.ok)
+        await api(event, "POST", "/api/v1/admin/importers/gutenberg/refresh", undefined, as).catch(() => null);
     }
     redirect(303, "/");
   },
