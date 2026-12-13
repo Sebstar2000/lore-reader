@@ -653,7 +653,9 @@
         }}
         aria-haspopup="dialog"
       >
-        {messages.readerNotebook}{#if notes.notebook?.counts.needsRepair}<span class="badge">
+        <span class="nb-icon" aria-hidden="true">✎</span><span class="nb-label">
+          {messages.readerNotebook}
+        </span>{#if notes.notebook?.counts.needsRepair}<span class="badge">
             {notes.notebook.counts.needsRepair}<span class="sr">
               {messages.readerNotebookRepairCount(notes.notebook.counts.needsRepair)}
             </span>
@@ -1009,6 +1011,9 @@
   .swatch.purple {
     background: #ddd6fe;
   }
+  .nb-icon {
+    display: none;
+  }
   .badge {
     display: inline-block;
     margin-inline-start: 0.3rem;
@@ -1096,6 +1101,18 @@
     }
     .tools button {
       padding-inline: 0.4rem;
+    }
+    /* Phones: the notebook button is an icon, so the toolbar fits a 375-pixel screen. */
+    .nb-label {
+      position: absolute;
+      inline-size: 1px;
+      block-size: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+      white-space: nowrap;
+    }
+    .nb-icon {
+      display: inline !important;
     }
   }
   @media (prefers-reduced-motion: reduce) {
