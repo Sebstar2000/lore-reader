@@ -59,7 +59,9 @@ test.describe("the web reader (M07)", () => {
     const first = at(page);
     await page.getByRole("button", { name: "Next page" }).click();
     await expect.poll(() => at(page)).not.toBe(first);
+    const second = at(page);
     await page.keyboard.press("ArrowRight");
+    await expect.poll(() => at(page)).not.toBe(second);
     const third = at(page);
 
     // A reload opens the same place (the address carries the locator, WEB route map).

@@ -6,7 +6,15 @@
      The notebook, conversation and audio buttons join with the milestones that build them (M09, M14, M26). -->
 <script lang="ts">
   import { onMount } from "svelte";
-  import type { Engine, Locator, PositionReport, ProgressModel, SearchHit, SelectionEvent } from "@lore/engine";
+  import type {
+    Engine,
+    Locator,
+    PositionReport,
+    ProgressModel,
+    ReaderContext,
+    SearchHit,
+    SelectionEvent,
+  } from "@lore/engine";
   import { replaceState } from "$app/navigation";
   import { page } from "$app/state";
   import { messages } from "#lib/messages.ts";
@@ -172,19 +180,27 @@
     const startBlock = [...blockSeq.entries()].sort((a, b) => a[1] - b[1])[0]?.[0];
     point = new ReaderPoint({ blockId: startBlock ?? first!.locator.blockId, offset: 0 }, order);
     frontierSection = blockSection.get(point.frontier.blockId) ?? "";
-    await e.setReaderContext(point.context(policy, first?.visibleRange));
+    sentContext = "";
+    sendContext(point.context(policy, first?.visibleRange));
     model = await e.progressModel();
     status = "ready";
     if (compact()) chromeShown = false;
   }
 
+  // Sends the reading context only when it changes (the marker appears once the frontier leaves the screen).
+  let sentContext = "";
+  function sendContext(c: ReaderContext): void {
+    const key = JSON.stringify(c);
+    if (key === sentContext) return;
+    sentContext = key;
+    void engine?.setReaderContext(c);
+  }
+
   function onPosition(r: PositionReport): void {
     position = r;
     scrub = null;
-    if (point?.advance(r)) {
-      frontierSection = blockSection.get(point.frontier.blockId) ?? frontierSection;
-      void engine?.setReaderContext(point.context(policy, r.visibleRange));
-    }
+    if (point?.advance(r)) frontierSection = blockSection.get(point.frontier.blockId) ?? frontierSection;
+    if (point) sendContext(point.context(policy, r.visibleRange));
     if (r.movement === "jump" && r.jumpSource !== "back") canGoBack = true;
     if (r.movement === "jump" && r.pastFrontier) markRead = r;
     if (r.movement === "read" && compact()) chromeShown = false;
@@ -208,7 +224,7 @@
     if (yes && markRead && point) {
       point.markReadTo(markRead.locator);
       frontierSection = blockSection.get(point.frontier.blockId) ?? frontierSection;
-      void engine?.setReaderContext(point.context(policy, markRead.visibleRange));
+      sendContext(point.context(policy, markRead.visibleRange));
     }
     markRead = null;
   }
@@ -247,12 +263,18 @@
     search = { ...emptySearch(), ...s, running: true };
     await engine.clearDecorations("search");
     // The boundary includes the page on screen when the reader is at or behind their point (BND-2).
-    await engine.setReaderContext(point.context(policy, position?.visibleRange));
-    await engine.search(s.query, {
-      wholeWord: s.wholeWord,
-      caseSensitive: s.caseSensitive,
-      includeLater: s.includeLater,
-    });
+    // The engine copies the context when a search starts, so the reading context goes straight back after.
+    await engine.setReaderContext(point.searchContext(policy, position?.visibleRange));
+    try {
+      await engine.search(s.query, {
+        wholeWord: s.wholeWord,
+        caseSensitive: s.caseSensitive,
+        includeLater: s.includeLater,
+      });
+    } finally {
+      sentContext = "";
+      sendContext(point.context(policy, position?.visibleRange));
+    }
   }
 
   async function pickHit(h: SearchHit): Promise<void> {

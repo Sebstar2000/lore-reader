@@ -293,6 +293,44 @@ describe.each(variants)("Engine API contract, %s (ENG-4)", { tags: ["unit"] }, (
     });
   });
 
+  it("turns pages and returns along the jump stack (M07)", async () => {
+    const e = make();
+    await open(e);
+    const reports: { movement: string; jumpSource?: string }[] = [];
+    e.on("position", (r) => reports.push(r));
+    await e.next();
+    await e.previous();
+    await e.goTo({ sectionId: "sec-scene" });
+    expect((await e.getPosition())?.locator.blockId).toBe("b-st1");
+    await e.back();
+    expect((await e.getPosition())?.locator.blockId).not.toBe("b-st1");
+    await e.forward();
+    expect((await e.getPosition())?.locator.blockId).toBe("b-st1");
+    await vi.waitFor(() => expect(reports.filter((r) => r.jumpSource === "back")).toHaveLength(2));
+  });
+
+  it("gives a progress model with one entry per section (M07)", async () => {
+    const e = make();
+    await open(e);
+    const m = await e.progressModel();
+    expect(m.sections.map((x) => x.id)).toEqual(edgeManifest.sections.map((x) => x.id));
+  });
+
+  it("streams search hits within the boundary and a done event (M07)", async () => {
+    const e = make();
+    await open(e);
+    const hits: { later: boolean }[] = [];
+    const done: { shown: number; laterHidden: boolean }[] = [];
+    e.on("searchHit", (h) => hits.push(h));
+    e.on("searchDone", (d) => done.push(d));
+    await e.setReaderContext({ policy: "progressive", boundary: { blockId: "b-l1", offset: 0 } });
+    await e.search("light");
+    await vi.waitFor(() => expect(done).toHaveLength(1));
+    expect(hits.length).toBeGreaterThan(0);
+    expect(done[0]).toMatchObject({ shown: hits.length, laterHidden: true });
+    expect(hits.every((h) => !h.later)).toBe(true);
+  });
+
   it("reports capabilities and closes", async () => {
     const e = make();
     await open(e);

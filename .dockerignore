@@ -17,6 +17,12 @@ server/src/testing/
 api/src/**/*.test.ts
 !web/package.json
 !engine/package.json
+# The reading engine is bundled into the web build (not shipped as source).
+!engine/LICENSE
+!engine/tsconfig.json
+!engine/src/
+engine/src/**/*.test.ts
+engine/src/testing/
 !evals/package.json
 !tsconfig.base.json
 !web/LICENSE

@@ -93,7 +93,20 @@ export class ReaderPoint {
     return this.frontier;
   }
 
+  /**
+   * The context for reading. The engine draws the boundary marker only while the frontier is off screen, so the
+   * page being read for the first time is not marked on every turn.
+   */
   context(policy: Policy, visible: PositionReport["visibleRange"] | undefined): ReaderContext {
+    const onScreen =
+      visible &&
+      this.order(visible.start) <= this.order(this.frontier) &&
+      this.order(visible.end) >= this.order(this.frontier);
+    return onScreen ? { policy, frontier: this.frontier } : this.searchContext(policy, visible);
+  }
+
+  /** The context for a search: always carries the boundary, so search filters on it (BND-1, BND-2). */
+  searchContext(policy: Policy, visible: PositionReport["visibleRange"] | undefined): ReaderContext {
     return { policy, frontier: this.frontier, boundary: this.boundary(visible) };
   }
 }

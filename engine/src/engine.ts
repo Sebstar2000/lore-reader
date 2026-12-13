@@ -1211,7 +1211,6 @@ export class InProcessEngine implements Engine {
   }
 
   // ---- preferences, context, capabilities ----
-  // ---- preferences, context, capabilities ----
 
   async setPreferences(preferences: EnginePreferences): Promise<ResolvedPreferences> {
     const s = this.need();
