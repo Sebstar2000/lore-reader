@@ -382,7 +382,15 @@ test("figures load through the host, show alt text when missing, and zoom (ENG-1
   await expect(f.locator('[data-lore-block="b-f2"] .lore-figure-alt')).toHaveText("A lighthouse");
   // In paged mode the figure may be on a later page; bring it on screen before clicking it.
   await page.evaluate(() => (window as unknown as Win).engine.goTo({ locator: { blockId: "b-f1", offset: 0 } }));
-  await f.getByRole("button", { name: "A stone wall" }).click();
+  const button = f.getByRole("button", { name: "A stone wall" });
+  // The box of the figure button, so a browser that lays it out differently says how.
+  const box = await button.evaluate((b) => {
+    const r = b.getBoundingClientRect();
+    const i = b.querySelector("img")!.getBoundingClientRect();
+    return { button: [r.x, r.y, r.width, r.height], img: [i.x, i.y, i.width, i.height] };
+  });
+  expect(box.button[2]! * box.button[3]!, JSON.stringify(box)).toBeGreaterThan(0);
+  await button.click();
   await expect(f.getByRole("dialog", { name: "A stone wall" })).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(f.getByRole("dialog")).toHaveCount(0);

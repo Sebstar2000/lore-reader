@@ -150,6 +150,8 @@ interface OpenState {
   lastTop: number;
   /** Scroll events before this time come from the engine's own moves. */
   quietUntil: number;
+  /** The text's extent at the last placement, to tell font loads that move text from ones that do not. */
+  extent: string;
   /** The last selection the engine reported or the host set, so neither repeats. */
   selectionKey: string | null;
   cleanup: (() => void)[];
@@ -344,6 +346,7 @@ export class InProcessEngine implements Engine {
       scrolled: 0,
       lastTop: 0,
       quietUntil: 0,
+      extent: "",
       selectionKey: null,
       cleanup: [],
     };
@@ -564,10 +567,18 @@ export class InProcessEngine implements Engine {
     listen(s.win, "resize", () => {
       if (s.layout.resized) reflowSoon();
     });
+    // Faces the engine loaded itself were ready before layout; their late loadingdone events (WebKit) change
+    // nothing, so a font load reflows only when the text's extent actually changed.
+    const fontsDone = (): void => {
+      s.win.cancelAnimationFrame(frame);
+      frame = s.win.requestAnimationFrame(() => {
+        if (this.state === s && this.extent(s) !== s.extent) this.reflow(s);
+      });
+    };
     const fonts = (s.doc as Document & { fonts?: FontFaceSet }).fonts;
     if (fonts) {
-      fonts.addEventListener("loadingdone", reflowSoon);
-      s.cleanup.push(() => fonts.removeEventListener("loadingdone", reflowSoon));
+      fonts.addEventListener("loadingdone", fontsDone);
+      s.cleanup.push(() => fonts.removeEventListener("loadingdone", fontsDone));
     }
     s.cleanup.push(() => s.win.cancelAnimationFrame(frame));
   }
@@ -652,6 +663,13 @@ export class InProcessEngine implements Engine {
     s.layout.configure(s.preferences, FONT_SIZE_PX[s.preferences.fontSize - 1]!);
     this.showAt(s, loc);
     this.emitLayout(s);
+    s.extent = this.extent(s);
+  }
+
+  /** The laid-out extent of the attached text: changes when fonts change line breaks. */
+  private extent(s: OpenState): string {
+    const c = s.content;
+    return `${s.layout.mode}:${c.scrollWidth}x${c.scrollHeight}:${c.childElementCount}`;
   }
 
   private showAt(s: OpenState, loc: Locator): void {
