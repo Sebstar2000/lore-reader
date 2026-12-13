@@ -110,7 +110,13 @@ export function makeCover(bytes: Buffer, maxPixels: number): CoverResult {
 }
 
 function escapeXml(s: string): string {
-  return s.replace(/[<>&"']/g, (c) => `&#${c.charCodeAt(0)};`);
+  // Characters XML cannot hold are dropped, so a stray control character never breaks the image.
+  return (
+    s
+      // eslint-disable-next-line no-control-regex -- stripping control characters is the point
+      .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]/g, "")
+      .replace(/[<>&"']/g, (c) => `&#${c.charCodeAt(0)};`)
+  );
 }
 
 /** Break text into lines of at most `max` characters, at spaces where possible. */
@@ -118,7 +124,8 @@ function wrap(text: string, max: number, maxLines: number): string[] {
   const lines: string[] = [];
   let line = "";
   for (const word of text.split(/\s+/).filter(Boolean)) {
-    const w = word.length > max ? word.slice(0, max - 1) + "…" : word;
+    const chars = [...word];
+    const w = chars.length > max ? chars.slice(0, max - 1).join("") + "…" : word;
     if (!line) line = w;
     else if (line.length + 1 + w.length <= max) line += " " + w;
     else {

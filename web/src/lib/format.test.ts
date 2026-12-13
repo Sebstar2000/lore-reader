@@ -83,7 +83,7 @@ describe("metadata form", { tags: ["unit"] }, () => {
           title: "  A   New Title ",
           subtitle: "Sub",
           language: "",
-          subjects: "Drama, Comedy,",
+          subjects: "Drama\nComedy, Farce\n",
           seriesName: "Plays",
           seriesIndex: "2",
           contributorName1: "Eve",
@@ -95,7 +95,7 @@ describe("metadata form", { tags: ["unit"] }, () => {
       title: "A New Title",
       subtitle: "Sub",
       language: null,
-      subjects: ["Drama", "Comedy"],
+      subjects: ["Drama", "Comedy, Farce"],
       series: { name: "Plays", index: 2 },
       contributors: [
         { name: "Ann", role: "author" },

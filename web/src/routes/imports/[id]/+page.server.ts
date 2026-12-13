@@ -46,8 +46,11 @@ function editsFrom(f: FormData, report: PreflightReport, admin: boolean): Record
   const profileId = text(f, "profileId") || null;
   const policy = text(f, "policy");
   const chosen = report.profile.chosen;
-  if (profileId !== chosen.profileId || (policy && policy !== chosen.policy)) {
-    edits["profile"] = policy ? { profileId, policy } : { profileId };
+  // The policy select shows the current policy, so an unchanged policy with a new profile means "the new
+  // profile's default": a book corrected from an essay collection to fiction must not stay open.
+  const policyChanged = policy !== "" && policy !== chosen.policy;
+  if (profileId !== chosen.profileId || policyChanged) {
+    edits["profile"] = policyChanged ? { profileId, policy } : { profileId };
   }
 
   const sections: Record<string, Record<string, unknown>> = {};

@@ -31,9 +31,10 @@ export function metadataEdits(f: FormData, m: Current): Record<string, unknown> 
   const rawDescription = f.get("description");
   const description = (typeof rawDescription === "string" ? rawDescription : "").trim() || null;
   if (description !== (m.description ?? null)) out["description"] = description;
-  const subjects = text(f, "subjects")
-    .split(",")
-    .map((s) => s.trim())
+  const rawSubjects = f.get("subjects");
+  const subjects = (typeof rawSubjects === "string" ? rawSubjects : "")
+    .split(/\r?\n/)
+    .map((s) => s.replace(/\s+/g, " ").trim())
     .filter(Boolean);
   if (subjects.join("\u0000") !== m.subjects.join("\u0000")) out["subjects"] = subjects;
   const seriesName = text(f, "seriesName");

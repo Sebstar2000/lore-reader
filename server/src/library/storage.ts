@@ -28,9 +28,12 @@ function fileSize(dataDir: string, rel: string): number {
   }
 }
 
-/** True when a book is only on its owner's personal shelf (LIB-36). */
+/**
+ * True when a book is on no library or shared shelf (LIB-36): only on its owner's personal shelf, or, to
+ * be safe for P2, on no shelf at all.
+ */
 export const PRIVATE_SQL = (alias: string): string =>
-  `(EXISTS (SELECT 1 FROM book_shelves x WHERE x.book_id = ${alias}.id) AND NOT EXISTS (
+  `(NOT EXISTS (
      SELECT 1 FROM book_shelves x JOIN shelves s ON s.id = x.shelf_id WHERE x.book_id = ${alias}.id AND s.kind <> 'personal'))`;
 
 export function bookStorage(db: DatabaseSync, dataDir: string, where = "1 = 1", ...params: string[]): BookStorage[] {
