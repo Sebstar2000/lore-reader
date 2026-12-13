@@ -11,7 +11,15 @@ import type { Block, Locator, TextRange } from "@lore/api";
 import { choosePainter, Decorations, isGroup } from "./decorations.ts";
 import { type ResolvedHints, resolveHints } from "./hints.ts";
 import { domPoint, mapped, toDomRange, toLocator } from "./mapping.ts";
-import { BLOCK_ATTR, DISPLAY_ATTR, SECTION_ATTR, newRegistry, type RenderRegistry, renderBlock, renderSection } from "./render.ts";
+import {
+  BLOCK_ATTR,
+  DISPLAY_ATTR,
+  SECTION_ATTR,
+  newRegistry,
+  type RenderRegistry,
+  renderBlock,
+  renderSection,
+} from "./render.ts";
 import { BASE_CSS, themeCss } from "./styles.ts";
 import { BookText } from "./text.ts";
 import {
@@ -176,7 +184,9 @@ export class InProcessEngine implements Engine {
     doc.body.append(root);
 
     const registry = newRegistry();
-    const unitStarts = new Set<number>(hints["units.startOnNewPage"] ? (manifest.units ?? []).map((u) => u.startSeq) : []);
+    const unitStarts = new Set<number>(
+      hints["units.startOnNewPage"] ? (manifest.units ?? []).map((u) => u.startSeq) : [],
+    );
     const allBlocks: Block[] = [];
     sections.forEach((s, i) => {
       const blocks = payloads[i]!.blocks;

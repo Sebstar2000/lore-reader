@@ -33,7 +33,8 @@ const PRIORITY: Partial<Record<string, number>> = {
   "read-along-word": 4,
 };
 
-const GROUP_PATTERN = /^(highlight|note|bookmark|read-along-word|read-along-sentence|boundary|search|citation|facet:[a-z0-9-]{1,40})$/;
+const GROUP_PATTERN =
+  /^(highlight|note|bookmark|read-along-word|read-along-sentence|boundary|search|citation|facet:[a-z0-9-]{1,40})$/;
 
 export function isGroup(g: unknown): g is DecorationGroup {
   return typeof g === "string" && GROUP_PATTERN.test(g);
@@ -248,7 +249,9 @@ export class Decorations {
     layer.dataset["group"] = group;
     for (const s of items.values()) {
       const el = this.host.blockEl(s.anchor!.blockId)!;
-      const point = this.rects(segments([el], { start: s.anchor!, end: { ...s.anchor!, offset: s.anchor!.offset + 1 } }));
+      const point = this.rects(
+        segments([el], { start: s.anchor!, end: { ...s.anchor!, offset: s.anchor!.offset + 1 } }),
+      );
       const top = (point[0]?.y ?? el.getBoundingClientRect().top) - origin.top;
       const b = this.host.doc.createElement("button");
       b.type = "button";

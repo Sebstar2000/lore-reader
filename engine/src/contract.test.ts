@@ -51,7 +51,11 @@ const variants: [string, () => Engine][] = [
       document.body.append(el);
       const [hostPort, enginePort] = pipe();
       const client = connectEngine(hostPort, { platform: "test" });
-      const stop = serveEngine(new InProcessEngine(el, { painter: "overlay", warn: () => {} }), enginePort, ENGINE_VERSION);
+      const stop = serveEngine(
+        new InProcessEngine(el, { painter: "overlay", warn: () => {} }),
+        enginePort,
+        ENGINE_VERSION,
+      );
       disposers.push(stop, () => client.disconnect());
       return client;
     },
@@ -72,15 +76,27 @@ describe.each(variants)("Engine API contract, %s (ENG-4)", { tags: ["unit"] }, (
     const seen: { name: EngineEventName; payload: unknown }[] = [];
     for (const name of ["ready", "position"] as const) e.on(name, (payload) => seen.push({ name, payload }));
     const ready = await open(e);
-    expect(ready).toMatchObject({ locations: expect.any(Number), capabilities: { apiVersion: "1.0", painter: "overlay" } });
+    expect(ready).toMatchObject({
+      locations: expect.any(Number),
+      capabilities: { apiVersion: "1.0", painter: "overlay" },
+    });
     await vi.waitFor(() => expect(seen.map((s) => s.name)).toEqual(["ready", "position"]));
-    expect(seen[1]!.payload).toMatchObject({ movement: "open", sectionId: "sec-prose", locator: { blockId: "b-h1", offset: 0 } });
+    expect(seen[1]!.payload).toMatchObject({
+      movement: "open",
+      sectionId: "sec-prose",
+      locator: { blockId: "b-h1", offset: 0 },
+    });
     expect(await e.getPosition()).toMatchObject({ movement: "open" });
   });
 
   it("opens at a saved position with movement restore", async () => {
     const e = make();
-    await e.open({ manifest: edgeManifest, loaders: loaders(), locator: { blockId: "b-l2", offset: 4 }, restoring: true });
+    await e.open({
+      manifest: edgeManifest,
+      loaders: loaders(),
+      locator: { blockId: "b-l2", offset: 4 },
+      restoring: true,
+    });
     expect(await e.getPosition()).toMatchObject({ movement: "restore", sectionId: "sec-verse", counts: true });
   });
 
@@ -155,9 +171,21 @@ describe.each(variants)("Engine API contract, %s (ENG-4)", { tags: ["unit"] }, (
     const e = make();
     await open(e);
     const r = await e.decorate("highlight", [
-      { id: "ok", range: { start: { blockId: "b-p1", offset: 0 }, end: { blockId: "b-l2", offset: 3 } }, style: "yellow" },
-      { id: "colour", range: { start: { blockId: "b-p1", offset: 0 }, end: { blockId: "b-p1", offset: 3 } }, style: "#ff0" },
-      { id: "gone", range: { start: { blockId: "nope", offset: 0 }, end: { blockId: "b-p1", offset: 3 } }, style: "green" },
+      {
+        id: "ok",
+        range: { start: { blockId: "b-p1", offset: 0 }, end: { blockId: "b-l2", offset: 3 } },
+        style: "yellow",
+      },
+      {
+        id: "colour",
+        range: { start: { blockId: "b-p1", offset: 0 }, end: { blockId: "b-p1", offset: 3 } },
+        style: "#ff0",
+      },
+      {
+        id: "gone",
+        range: { start: { blockId: "nope", offset: 0 }, end: { blockId: "b-p1", offset: 3 } },
+        style: "green",
+      },
       { id: "far", point: { blockId: "b-p1", offset: 500 }, style: "green" },
     ]);
     expect(r.skipped).toEqual([
@@ -228,7 +256,11 @@ describe("message bridge (§6.5)", { tags: ["unit"] }, () => {
     hostPort.post(JSON.stringify({ v: 2, id: "x1", kind: "command", type: "capabilities", payload: [] }));
     await vi.waitFor(() =>
       expect(replies).toContainEqual(
-        expect.objectContaining({ id: "x1", kind: "reply", payload: expect.objectContaining({ ok: false, code: "unsupported" }) }),
+        expect.objectContaining({
+          id: "x1",
+          kind: "reply",
+          payload: expect.objectContaining({ ok: false, code: "unsupported" }),
+        }),
       ),
     );
   });

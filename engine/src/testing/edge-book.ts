@@ -75,7 +75,12 @@ const sections: { id: string; role: EngineManifest["sections"][number]["role"]; 
           },
         },
       },
-      { id: "b-f1", type: "figure", text: "The harbour wall at low tide.", attrs: { figure: "asset-1", alt: "A stone wall" } },
+      {
+        id: "b-f1",
+        type: "figure",
+        text: "The harbour wall at low tide.",
+        attrs: { figure: "asset-1", alt: "A stone wall" },
+      },
       { id: "b-f2", type: "figure", text: "", attrs: { figure: "asset-missing", alt: "A lighthouse" } },
     ],
   },
@@ -108,7 +113,14 @@ const sections: { id: string; role: EngineManifest["sections"][number]["role"]; 
     id: "sec-notes",
     role: "notes",
     title: "Notes",
-    blocks: [{ id: "b-n1", type: "note", text: "1. Forty lanterns, by her count.", attrs: { note: { label: "1", refs: ["b-p1"] } } }],
+    blocks: [
+      {
+        id: "b-n1",
+        type: "note",
+        text: "1. Forty lanterns, by her count.",
+        attrs: { note: { label: "1", refs: ["b-p1"] } },
+      },
+    ],
   },
 ];
 

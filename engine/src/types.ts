@@ -182,7 +182,7 @@ export interface LocateResult {
   decorations: { id: string; group: DecorationGroup }[];
 }
 
-export interface SelectionEvent extends RangeInfo {}
+export type SelectionEvent = RangeInfo;
 
 export interface EngineEvents {
   ready: ReadyEvent;

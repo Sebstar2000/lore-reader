@@ -18,7 +18,16 @@ function render(blocks: Block[], sections: ManifestSection[], hints = DEFAULT_HI
   const root = document.createElement("main");
   const reg = newRegistry();
   for (const s of sections) {
-    root.append(renderSection(document, s, blocks.filter((b) => b.sectionId === s.id), hints, reg, new Set()));
+    root.append(
+      renderSection(
+        document,
+        s,
+        blocks.filter((b) => b.sectionId === s.id),
+        hints,
+        reg,
+        new Set(),
+      ),
+    );
   }
   document.body.replaceChildren(root);
   return root;
@@ -39,15 +48,18 @@ function books(): { name: string; blocks: Block[]; sections: ManifestSection[] }
 }
 
 describe("generated DOM", { tags: ["unit"] }, () => {
-  it.each(books())("renders exactly each block's text in the mapping: $name (ENG-7, ENG-I2)", ({ blocks, sections }) => {
-    const root = render(blocks, sections);
-    const els = root.querySelectorAll(`[${BLOCK_ATTR}]`);
-    expect(els.length).toBe(blocks.length);
-    for (const b of blocks) {
-      const el = root.querySelector(`[${BLOCK_ATTR}="${b.id}"]`)!;
-      expect(renderedText(el)).toBe(b.text);
-    }
-  });
+  it.each(books())(
+    "renders exactly each block's text in the mapping: $name (ENG-7, ENG-I2)",
+    ({ blocks, sections }) => {
+      const root = render(blocks, sections);
+      const els = root.querySelectorAll(`[${BLOCK_ATTR}]`);
+      expect(els.length).toBe(blocks.length);
+      for (const b of blocks) {
+        const el = root.querySelector(`[${BLOCK_ATTR}="${b.id}"]`)!;
+        expect(renderedText(el)).toBe(b.text);
+      }
+    },
+  );
 
   it.each(books())("round-trips every offset of every block: $name (ENG-I1)", ({ blocks, sections }) => {
     const root = render(blocks, sections);
@@ -126,7 +138,10 @@ describe("generated DOM", { tags: ["unit"] }, () => {
 
   it("groups speeches by speech id (ENG-9)", () => {
     const blocks = edgeBlocks();
-    const root = render(blocks, edgeManifest.sections.filter((s) => s.id === "sec-scene"));
+    const root = render(
+      blocks,
+      edgeManifest.sections.filter((s) => s.id === "sec-scene"),
+    );
     const speeches = [...root.querySelectorAll(".lore-speech")];
     expect(speeches).toHaveLength(2);
     expect(speeches[1]!.children).toHaveLength(3);

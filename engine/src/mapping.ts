@@ -83,12 +83,7 @@ export function blockOffset(blockEl: Element, node: Node, offset: number): numbe
  * Converts a DOM point anywhere in the content to a locator. A point inside a block maps into it; a point
  * between blocks maps to the start of the next block (`start` bias) or the end of the previous one (`end`).
  */
-export function toLocator(
-  root: Element,
-  node: Node,
-  offset: number,
-  bias: "start" | "end",
-): Locator | null {
+export function toLocator(root: Element, node: Node, offset: number, bias: "start" | "end"): Locator | null {
   const el = node.nodeType === 1 ? (node as Element) : node.parentElement;
   const block = el?.closest(`[${BLOCK_ATTR}]`);
   if (block && root.contains(block)) {
@@ -129,10 +124,7 @@ export function toDomRange(doc: Document, startEl: Element, endEl: Element, r: T
  * pieces, never the whole range, so display-only nodes (line numbers, page labels) inside a range are not
  * painted and nothing inside the content changes (ENG-I3).
  */
-export function segments(
-  blocksInOrder: Element[],
-  r: TextRange,
-): { node: Text; start: number; end: number }[] {
+export function segments(blocksInOrder: Element[], r: TextRange): { node: Text; start: number; end: number }[] {
   const out: { node: Text; start: number; end: number }[] = [];
   let inside = false;
   for (const el of blocksInOrder) {

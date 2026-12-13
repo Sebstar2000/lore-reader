@@ -123,7 +123,11 @@ class Endpoint {
     if (!e || typeof e !== "object" || typeof e.id !== "string" || typeof e.type !== "string") return;
     if (e.v !== BRIDGE_VERSION) {
       if (e.kind === "command") {
-        this.reply(e.id, e.type, { ok: false, code: "unsupported", message: `Bridge version ${e.v} is not supported.` });
+        this.reply(e.id, e.type, {
+          ok: false,
+          code: "unsupported",
+          message: `Bridge version ${e.v} is not supported.`,
+        });
       }
       return;
     }
