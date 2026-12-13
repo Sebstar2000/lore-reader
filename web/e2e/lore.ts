@@ -88,18 +88,24 @@ export const test = base.extend<Options & { lore: Lore; axe: (page: Page) => Pro
       const u = new URL(r.url());
       if (u.protocol !== "data:" && u.protocol !== "blob:" && u.origin !== lore.origin) foreign.push(r.url());
     });
-    // Refused form posts answer 4xx by design; failed responses are checked below instead.
+    // Two kinds of console error are not the page's: refused form posts answer 4xx by design, and leaving a
+    // page while its scripts still load aborts their imports (WebKit and Firefox report that). A script or
+    // page that really fails to load is caught by the response check below instead.
+    const notThePages = [
+      /^Failed to load resource/,
+      /^TypeError: Importing a module script failed\.$/,
+      /^error loading dynamically imported module/,
+    ];
+    const report = (text: string): void => {
+      if (!notThePages.some((r) => r.test(text))) errors.push(text);
+    };
     page.on("console", (m) => {
-      if (m.type() === "error" && !m.text().startsWith("Failed to load resource")) errors.push(m.text());
+      if (m.type() === "error") report(m.text());
     });
     page.on("response", (r) => {
       if (r.request().method() === "GET" && r.status() >= 400) errors.push(`${r.status()} ${r.url()}`);
     });
-    page.on("pageerror", (e) => errors.push(e.message));
-    // Wait for a page's scripts to finish loading before the next step. Leaving a page mid-load aborts its
-    // module imports, which WebKit reports as a page error ("Importing a module script failed").
-    const goto = page.goto.bind(page);
-    page.goto = (url, options) => goto(url, { waitUntil: "networkidle", ...options });
+    page.on("pageerror", (e) => report(e.message));
     await use(page);
     expect(foreign, "requests to another origin (WEB-5)").toEqual([]);
     expect(errors, "console errors").toEqual([]);
