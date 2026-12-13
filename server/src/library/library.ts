@@ -525,6 +525,8 @@ export class LibraryService {
       for (const t of ["blocks", "sections", "units", "assets", "book_covers"]) {
         db.prepare(`DELETE FROM ${t} WHERE book_id = ?`).run(bookId);
       }
+      // The content version records stay (user data names them), marked pruned: their files are gone.
+      db.prepare(`UPDATE content_versions SET status = 'pruned' WHERE book_id = ?`).run(bookId);
       db.prepare(`UPDATE books SET cover_kind = 'generated', cover_id = NULL WHERE id = ?`).run(bookId);
       // SRV-42: an admin deleting someone's private book tells them.
       if (v.private && owner && owner !== p.userId) {

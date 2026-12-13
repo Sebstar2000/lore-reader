@@ -23,6 +23,8 @@ export function buildEpub(opts: {
   chapters: TestChapter[];
   extra?: ZipEntryInput[];
   manifestExtra?: string;
+  /** More OPF metadata elements (creators, subjects, series, cover meta...). */
+  metadataExtra?: string;
   /** EPUB 2 guide references: [type, chapter id]. */
   guide?: [string, string][];
 }): Buffer {
@@ -34,10 +36,10 @@ export function buildEpub(opts: {
     .map((c) => `<itemref idref="${c.id}"${c.linear === false ? ' linear="no"' : ""}/>`)
     .join("");
   const opf = `<?xml version="1.0" encoding="utf-8"?>
-<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="uid">
+<package xmlns="http://www.idpf.org/2007/opf" xmlns:opf="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="uid">
 <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
 <dc:identifier id="uid">${opts.identifier ?? "urn:lore-test:book"}</dc:identifier>
-<dc:title>${opts.title ?? "A Test Book"}</dc:title><dc:language>${lang}</dc:language>
+<dc:title>${opts.title ?? "A Test Book"}</dc:title><dc:language>${lang}</dc:language>${opts.metadataExtra ?? ""}
 </metadata>
 <manifest><item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>${items}${opts.manifestExtra ?? ""}</manifest>
 <spine>${spine}</spine>${
