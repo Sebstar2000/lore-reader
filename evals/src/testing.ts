@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Test helpers: a temp copy of the eval tree, a local OpenAI-compatible stand-in server (never a real
 // provider), and a scripted adapter whose answers a test chooses.
-import { cpSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -13,8 +13,12 @@ import type { Profile } from "./runtime.ts";
 /** A writable copy of the committed eval data in a temp directory. */
 export function tempTree(local = false): EvalTree & { cleanup(): void } {
   const root = realpathSync(mkdtempSync(path.join(tmpdir(), "lore-evals-tree-")));
-  for (const d of ["suites", "scenarios", "gold", "prompts", "cassettes", "snapshots", "baselines"])
-    cpSync(path.join(evalsDir, d), path.join(root, d), { recursive: true });
+  for (const d of ["suites", "scenarios", "gold", "prompts", "cassettes", "snapshots", "baselines"]) {
+    const from = path.join(evalsDir, d);
+    // A directory with nothing committed in it (no baseline yet) does not exist in a fresh clone.
+    if (existsSync(from)) cpSync(from, path.join(root, d), { recursive: true });
+    else mkdirSync(path.join(root, d), { recursive: true });
+  }
   return { root, local, cleanup: () => rmSync(root, { recursive: true, force: true }) };
 }
 
