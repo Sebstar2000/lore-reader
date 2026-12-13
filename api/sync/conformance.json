@@ -1,0 +1,693 @@
+{
+  "format": "lore-sync-conformance",
+  "formatVersion": 1,
+  "description": "Sync conformance scenarios (sync-and-offline \u00a710.1). Each runs against a fresh pair of users `a` and `b`. Steps push mutations, pull, or move the clock and purge tombstones; `expect` lists one result per mutation, matching only the keys given. Ids and mutation ids are literal; `$a` and `$b` stand for the users' ids. A string value \"@@N\" stands for N letters \"x\".",
+  "types": {
+    "conformanceNote": {
+      "clientCreate": true,
+      "clientWrite": true,
+      "fields": {
+        "text": {
+          "kind": "string",
+          "merge": "keep-both",
+          "clearable": true,
+          "max": 1000
+        },
+        "colour": {
+          "kind": "string",
+          "merge": "rebase",
+          "clearable": true,
+          "max": 20
+        },
+        "tags": {
+          "kind": "string[]",
+          "merge": "set-merge",
+          "clearable": true,
+          "max": 20
+        }
+      },
+      "maxBodyBytes": 4096
+    }
+  },
+  "scenarios": [
+    {
+      "name": "idempotent create",
+      "steps": [
+        {
+          "as": "a",
+          "push": [
+            {
+              "mutationId": "m-create-1",
+              "type": "conformanceNote",
+              "id": "note-0001",
+              "op": "create",
+              "set": {
+                "text": "one"
+              }
+            }
+          ],
+          "expect": [
+            {
+              "status": "applied",
+              "revision": 1
+            }
+          ]
+        },
+        {
+          "as": "a",
+          "push": [
+            {
+              "mutationId": "m-create-2",
+              "type": "conformanceNote",
+              "id": "note-0001",
+              "op": "create",
+              "set": {
+                "text": "other"
+              }
+            }
+          ],
+          "expect": [
+            {
+              "status": "applied",
+              "revision": 1,
+              "body": {
+                "text": "one"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "replayed mutation",
+      "steps": [
+        {
+          "as": "a",
+          "push": [
+            {
+              "mutationId": "m-create-1",
+              "type": "conformanceNote",
+              "id": "note-0001",
+              "op": "create",
+              "set": {
+                "text": "one"
+              }
+            },
+            {
+              "mutationId": "m-update-1",
+              "type": "conformanceNote",
+              "id": "note-0001",
+              "op": "update",
+              "baseRevision": 1,
+              "set": {
+                "text": "two"
+              }
+            }
+          ],
+          "expect": [
+            {
+              "status": "applied",
+              "revision": 1
+            },
+            {
+              "status": "applied",
+              "revision": 2
+            }
+          ]
+        },
+        {
+          "as": "a",
+          "push": [
+            {
+              "mutationId": "m-update-1",
+              "type": "conformanceNote",
+              "id": "note-0001",
+              "op": "update",
+              "baseRevision": 1,
+              "set": {
+                "text": "two"
+              }
+            }
+          ],
+          "expect": [
+            {
+              "status": "applied",
+              "revision": 2
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "stale update",
+      "steps": [
+        {
+          "as": "a",
+          "push": [
+            {
+              "mutationId": "m-create-1",
+              "type": "conformanceNote",
+              "id": "note-0001",
+              "op": "create",
+              "set": {
+                "text": "one"
+              }
+            },
+            {
+              "mutationId": "m-update-1",
+              "type": "conformanceNote",
+              "id": "note-0001",
+              "op": "update",
+              "baseRevision": 1,
+              "set": {
+                "text": "two"
+              }
+            },
+            {
+              "mutationId": "m-update-2",
+              "type": "conformanceNote",
+              "id": "note-0001",
+              "op": "update",
+              "baseRevision": 1,
+              "set": {
+                "text": "three"
+              }
+            }
+          ],
+          "expect": [
+            {
+              "status": "applied"
+            },
+            {
+              "status": "applied",
+              "revision": 2
+            },
+            {
+              "status": "conflict",
+              "revision": 2,
+              "body": {
+                "text": "two"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "update without a base revision",
+      "steps": [
+        {
+          "as": "a",
+          "push": [
+            {
+              "mutationId": "m-create-1",
+              "type": "conformanceNote",
+              "id": "note-0001",
+              "op": "create",
+              "set": {
+                "text": "one"
+              }
+            },
+            {
+              "mutationId": "m-update-1",
+              "type": "conformanceNote",
+              "id": "note-0001",
+              "op": "update",
+              "set": {
+                "text": "two"
+              }
+            }
+          ],
+          "expect": [
+            {
+              "status": "applied"
+            },
+            {
+              "status": "rejected",
+              "reason": "base-revision-required",
+              "permanent": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "delete versus edit",
+      "steps": [
+        {
+          "as": "a",
+          "push": [
+            {
+              "mutationId": "m-create-1",
+              "type": "conformanceNote",
+              "id": "note-0001",
+              "op": "create",
+              "set": {
+                "text": "one"
+              }
+            },
+            {
+              "mutationId": "m-delete-1",
+              "type": "conformanceNote",
+              "id": "note-0001",
+              "op": "delete",
+              "baseRevision": 1
+            },
+            {
+              "mutationId": "m-update-1",
+              "type": "conformanceNote",
+              "id": "note-0001",
+              "op": "update",
+              "baseRevision": 1,
+              "set": {
+                "text": "two"
+              }
+            }
+          ],
+          "expect": [
+            {
+              "status": "applied"
+            },
+            {
+              "status": "applied",
+              "revision": 2,
+              "deleted": true
+            },
+            {
+              "status": "conflict",
+              "revision": 2,
+              "deleted": true
+            }
+          ]
+        },
+        {
+          "as": "a",
+          "pull": {
+            "from": "start"
+          },
+          "expectChanges": [
+            {
+              "id": "note-0001",
+              "deleted": true,
+              "revision": 2
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "partial patch",
+      "steps": [
+        {
+          "as": "a",
+          "push": [
+            {
+              "mutationId": "m-create-1",
+              "type": "conformanceNote",
+              "id": "note-0001",
+              "op": "create",
+              "set": {
+                "text": "one",
+                "colour": "yellow"
+              }
+            },
+            {
+              "mutationId": "m-update-1",
+              "type": "conformanceNote",
+              "id": "note-0001",
+              "op": "update",
+              "baseRevision": 1,
+              "set": {
+                "colour": "blue"
+              }
+            }
+          ],
+          "expect": [
+            {
+              "status": "applied"
+            },
+            {
+              "status": "applied",
+              "body": {
+                "text": "one",
+                "colour": "blue"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "explicit clear",
+      "steps": [
+        {
+          "as": "a",
+          "push": [
+            {
+              "mutationId": "m-create-1",
+              "type": "conformanceNote",
+              "id": "note-0001",
+              "op": "create",
+              "set": {
+                "text": "one",
+                "colour": "yellow"
+              }
+            },
+            {
+              "mutationId": "m-update-1",
+              "type": "conformanceNote",
+              "id": "note-0001",
+              "op": "update",
+              "baseRevision": 1,
+              "set": {
+                "colour": null
+              }
+            },
+            {
+              "mutationId": "m-update-2",
+              "type": "conformanceNote",
+              "id": "note-0001",
+              "op": "update",
+              "baseRevision": 1,
+              "clear": ["colour"]
+            }
+          ],
+          "expect": [
+            {
+              "status": "applied"
+            },
+            {
+              "status": "rejected",
+              "reason": "null-not-allowed:colour",
+              "permanent": true
+            },
+            {
+              "status": "applied",
+              "revision": 2,
+              "body": {
+                "text": "one"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "server-owned fields are ignored",
+      "steps": [
+        {
+          "as": "a",
+          "push": [
+            {
+              "mutationId": "m-create-1",
+              "type": "conformanceNote",
+              "id": "note-0001",
+              "op": "create",
+              "set": {
+                "text": "one",
+                "ownerId": "$b",
+                "revision": 9,
+                "deleted": true
+              }
+            }
+          ],
+          "expect": [
+            {
+              "status": "applied",
+              "revision": 1,
+              "ownerId": "$a",
+              "deleted": false,
+              "body": {
+                "text": "one"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "another owner's id",
+      "steps": [
+        {
+          "as": "a",
+          "push": [
+            {
+              "mutationId": "m-create-1",
+              "type": "conformanceNote",
+              "id": "note-0001",
+              "op": "create",
+              "set": {
+                "text": "one"
+              }
+            }
+          ],
+          "expect": [
+            {
+              "status": "applied"
+            }
+          ]
+        },
+        {
+          "as": "b",
+          "push": [
+            {
+              "mutationId": "m-create-1",
+              "type": "conformanceNote",
+              "id": "note-0001",
+              "op": "create",
+              "set": {
+                "text": "mine"
+              }
+            }
+          ],
+          "expect": [
+            {
+              "status": "rejected",
+              "reason": "id-taken",
+              "permanent": true,
+              "noRecord": true
+            }
+          ]
+        },
+        {
+          "as": "b",
+          "pull": {
+            "from": "start"
+          },
+          "expectChanges": []
+        }
+      ]
+    },
+    {
+      "name": "owner mismatch",
+      "steps": [
+        {
+          "as": "a",
+          "expectedOwner": "$b",
+          "push": [
+            {
+              "mutationId": "m-create-1",
+              "type": "conformanceNote",
+              "id": "note-0001",
+              "op": "create",
+              "set": {
+                "text": "one"
+              }
+            }
+          ],
+          "expectError": "sync.owner-mismatch"
+        },
+        {
+          "as": "a",
+          "pull": {
+            "from": "start"
+          },
+          "expectChanges": []
+        },
+        {
+          "as": "b",
+          "pull": {
+            "from": "start"
+          },
+          "expectChanges": []
+        }
+      ]
+    },
+    {
+      "name": "cursor expiry",
+      "steps": [
+        {
+          "as": "a",
+          "push": [
+            {
+              "mutationId": "m-create-1",
+              "type": "conformanceNote",
+              "id": "note-0001",
+              "op": "create",
+              "set": {
+                "text": "one"
+              }
+            },
+            {
+              "mutationId": "m-create-2",
+              "type": "conformanceNote",
+              "id": "note-0002",
+              "op": "create",
+              "set": {
+                "text": "two"
+              }
+            }
+          ],
+          "expect": [
+            {
+              "status": "applied"
+            },
+            {
+              "status": "applied"
+            }
+          ]
+        },
+        {
+          "as": "a",
+          "pull": {
+            "from": "start",
+            "save": "early"
+          },
+          "expectChanges": [
+            {
+              "id": "note-0001"
+            },
+            {
+              "id": "note-0002"
+            }
+          ]
+        },
+        {
+          "as": "a",
+          "pull": {
+            "from": "early",
+            "limit": 1
+          },
+          "expectChanges": []
+        },
+        {
+          "as": "a",
+          "push": [
+            {
+              "mutationId": "m-delete-1",
+              "type": "conformanceNote",
+              "id": "note-0001",
+              "op": "delete",
+              "baseRevision": 1
+            }
+          ],
+          "expect": [
+            {
+              "status": "applied",
+              "deleted": true
+            }
+          ]
+        },
+        {
+          "as": "a",
+          "pull": {
+            "from": "start",
+            "limit": 1,
+            "save": "partial"
+          },
+          "expectChanges": [
+            {
+              "id": "note-0002"
+            }
+          ]
+        },
+        {
+          "advanceDays": 400,
+          "purge": true
+        },
+        {
+          "as": "a",
+          "pull": {
+            "from": "partial"
+          },
+          "expectError": "sync.cursor-expired"
+        },
+        {
+          "as": "a",
+          "pull": {
+            "from": "start"
+          },
+          "expectChanges": [
+            {
+              "id": "note-0002"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "unknown types, unknown fields and size limits",
+      "steps": [
+        {
+          "as": "a",
+          "push": [
+            {
+              "mutationId": "m-create-1",
+              "type": "nothing",
+              "id": "note-0001",
+              "op": "create",
+              "set": {}
+            },
+            {
+              "mutationId": "m-create-2",
+              "type": "conformanceNote",
+              "id": "note-0002",
+              "op": "create",
+              "set": {
+                "mystery": 1
+              }
+            },
+            {
+              "mutationId": "m-create-3",
+              "type": "conformanceNote",
+              "id": "note-0003",
+              "op": "create",
+              "set": {
+                "text": "@@1001"
+              }
+            },
+            {
+              "mutationId": "m-create-4",
+              "type": "readingState",
+              "id": "note-0004",
+              "op": "create",
+              "set": {}
+            }
+          ],
+          "expect": [
+            {
+              "status": "rejected",
+              "reason": "unknown-type",
+              "permanent": true
+            },
+            {
+              "status": "rejected",
+              "reason": "unknown-field:mystery",
+              "permanent": true
+            },
+            {
+              "status": "rejected",
+              "reason": "too-long:text",
+              "permanent": true
+            },
+            {
+              "status": "rejected",
+              "reason": "server-only-type",
+              "permanent": true
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

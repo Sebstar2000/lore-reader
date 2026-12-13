@@ -553,11 +553,14 @@ describe("delete a book and download its source (LIB-39, LIB-40, SRV-42)", { tag
     expect((await api(alice, "DELETE", `/api/v1/admin/private-books/${id}`)).status).toBe(403);
     const del = await api(admin, "DELETE", `/api/v1/admin/private-books/${id}`);
     expect(del.status, t.logs.lines.filter((l) => l.includes("error")).join("\n")).toBe(200);
+    // Every user also has the activity-log notice from their first sign-in (SRV-39a, M08).
     const notices = await api(alice, "GET", "/api/v1/me/notices");
-    expect(notices.json.items[0]).toMatchObject({ kind: "book.deleted-by-admin" });
-    expect(notices.json.items[0].message).toContain("Private Big");
-    expect((await api(alice, "DELETE", `/api/v1/me/notices/${notices.json.items[0].id}`)).status).toBe(204);
-    expect((await api(alice, "GET", "/api/v1/me/notices")).json.items).toEqual([]);
+    const deleted = notices.json.items.find((n: Json) => n.kind !== "activity-log");
+    expect(deleted).toMatchObject({ kind: "book.deleted-by-admin" });
+    expect(deleted.message).toContain("Private Big");
+    expect((await api(alice, "DELETE", `/api/v1/me/notices/${deleted.id}`)).status).toBe(204);
+    const left = (await api(alice, "GET", "/api/v1/me/notices")).json.items as Json[];
+    expect(left.map((n) => n.kind)).toEqual(["activity-log"]);
     expect((await api(admin, "DELETE", `/api/v1/admin/private-books/${id}`)).status).toBe(404);
   });
 });

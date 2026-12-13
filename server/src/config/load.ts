@@ -43,6 +43,8 @@ export interface Config {
     conversionTimeoutSeconds: number;
     importExpiryDays: number;
   };
+  sync: { tombstoneRetentionDays: number; frontierToleranceChars: number };
+  activity: { retentionDays: number };
   /** Derived: NODE_ENV is `production` (the image sets it). The dev-agent sign-in never works then (SRV-28). */
   production: boolean;
 }
@@ -193,6 +195,11 @@ export function loadConfig(env: Env, opts: { file?: string } = {}): LoadResult {
       conversionTimeoutSeconds: get("library.conversionTimeoutSeconds"),
       importExpiryDays: get("library.importExpiryDays"),
     },
+    sync: {
+      tombstoneRetentionDays: get("sync.tombstoneRetentionDays"),
+      frontierToleranceChars: get("sync.frontierToleranceChars"),
+    },
+    activity: { retentionDays: get("activity.retentionDays") },
     production: env["NODE_ENV"] === "production",
   };
   return { config, problems, sources };

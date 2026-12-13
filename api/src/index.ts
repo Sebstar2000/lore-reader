@@ -2,3 +2,4 @@
 /** Package marker until milestone work lands here. */
 export const packageName = "@lore/api";
 export * from "./canonical.ts";
+export * from "./sync.ts";

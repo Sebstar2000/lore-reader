@@ -30,6 +30,11 @@ import { SampleBooks } from "./library/samples.ts";
 import { CanonicalText } from "./library/text.ts";
 import { devLoginConfigProblem, devRoutes } from "./routes/dev.ts";
 import { systemRoutes } from "./routes/system.ts";
+import { syncRoutes } from "./routes/sync.ts";
+import { ActivityLog } from "./sync/activity.ts";
+import { ReadingService } from "./sync/reading.ts";
+import { defaultRegistry, type RecordType } from "./sync/registry.ts";
+import { SyncService } from "./sync/service.ts";
 import { serverVersion } from "./version.ts";
 import { defaultWebBuild, loadWebApp } from "./web/mount.ts";
 import { randomBytes } from "node:crypto";
@@ -53,6 +58,8 @@ export interface AppOptions {
   conversionTimeoutMs?: number;
   /** Runs after the instance opens and before the server listens (tests: seed users). */
   beforeServe?: (instance: Instance, accounts: Accounts) => void | Promise<void>;
+  /** Extra synced record types (tests: types later milestones own). */
+  syncTypes?: RecordType[];
   /** The built web app's directory (default `web/build`); null serves the API only. */
   webDir?: string | null;
 }
@@ -68,6 +75,9 @@ export interface App {
   samples: SampleBooks;
   text: CanonicalText;
   events: LibraryEvents;
+  sync: SyncService;
+  reading: ReadingService;
+  activity: ActivityLog;
   /** The bound port (useful with port 0). */
   port(): number;
   /** Graceful shutdown (SRV-5). Resolves when done; never rejects. */
@@ -141,6 +151,31 @@ export async function startApp(opts: AppOptions): Promise<App> {
     events,
   });
   const samples = new SampleBooks(imports);
+  const registry = defaultRegistry();
+  for (const t of opts.syncTypes ?? []) registry.register(t);
+  const sync = new SyncService({
+    db: instance.db,
+    clock,
+    registry,
+    canAccess: (userId, bookId) => canAccess(instance.db, userId, bookId),
+  });
+  const reading = new ReadingService({
+    db: instance.db,
+    sync,
+    text,
+    clock,
+    ids,
+    log,
+    settings: instance.settings,
+    toleranceChars: config.sync.frontierToleranceChars,
+  });
+  const activity = new ActivityLog({
+    db: instance.db,
+    dataDir: config.paths.data,
+    clock,
+    settings: instance.settings,
+    retentionDays: config.activity.retentionDays,
+  });
 
   const shutdown = new AbortController();
   const idempotency = new IdempotencyStore(instance.db, clock);
@@ -158,6 +193,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
       maxUploadBytes: config.library.maxUploadBytes,
     }),
     ...importRoutes({ imports, text, dataDir: config.paths.data, maxUploadBytes: config.library.maxUploadBytes }),
+    ...syncRoutes({ db: instance.db, sync, reading, activity, settings: instance.settings }),
     ...devRoutes({ config, db: instance.db, sessions }),
     ...(opts.extraRoutes?.({ instance }) ?? []),
   ];
@@ -207,6 +243,8 @@ export async function startApp(opts: AppOptions): Promise<App> {
         backupsDir: config.paths.backups,
         now: clock.now(),
       }).catch((e: unknown) => log.warn("book file collection failed", { error: (e as Error).message }));
+      sync.purgeTombstones(config.sync.tombstoneRetentionDays);
+      reading.purge(config.activity.retentionDays);
       if (n > 0) log.debug("purged sessions", { count: n });
     } catch (e) {
       log.warn("session purge failed", { error: (e as Error).message });
@@ -272,6 +310,9 @@ export async function startApp(opts: AppOptions): Promise<App> {
     samples,
     text,
     events,
+    sync,
+    reading,
+    activity,
     port: () => (server.address() as AddressInfo).port,
     stop,
   };

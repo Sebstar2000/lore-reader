@@ -235,3 +235,35 @@ Status rules: 401 when there is no valid session; 403 for a known resource the c
 ## server-unavailable
 
 `server.unavailable` (503): the server is shutting down.
+
+## sync-owner-mismatch
+
+`sync.owner-mismatch` (409): the signed-in user is not the owner the client named in `expectedOwner` (SYNC-9). Nothing was applied. Clients stop the flush and treat it as an account switch.
+
+## sync-cursor-expired
+
+`sync.cursor-expired` (410): the cursor is older than the tombstone retention period (SO1). Pull again without a cursor, keeping dirty local records.
+
+## reading-conflict
+
+`reading.conflict` (409): the reading state changed since the revision the request named. Nothing was applied; `record` carries the current state.
+
+## reading-confirmation-required
+
+`reading.confirmation-required` (400): moving progress back and starting again need `confirmed: true`, sent only after the reader confirmed.
+
+## reading-not-behind
+
+`reading.not-behind` (400): "Move my progress back" was given a point past the frontier. Use "Mark as read up to here" to move forward.
+
+## reading-unknown-content-version
+
+`reading.unknown-content-version` (404): the request names a content version the server no longer has (B12). Reopen the book; queued reports for that version are dropped.
+
+## reading-invalid-locator
+
+`reading.invalid-locator` (400): a locator does not resolve in the named content version.
+
+## reading-remap-failed
+
+`reading.remap-failed` (409): the book's text changed and the point, or the stored reading state, could not be carried to the current version (SYNC-26). Nothing moved.

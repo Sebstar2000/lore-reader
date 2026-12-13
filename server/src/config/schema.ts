@@ -202,6 +202,32 @@ export const configSchema = [
     description: "Unconfirmed imports expire after this many days and their files are removed (LIB-27).",
   },
   {
+    key: "sync.tombstoneRetentionDays",
+    type: "integer",
+    default: 365,
+    min: 1,
+    max: 3650,
+    description:
+      "Deleted synced records are kept as tombstones this many days, then purged. A device that has not synced for longer starts again from a full pull (SO1).",
+  },
+  {
+    key: "sync.frontierToleranceChars",
+    type: "integer",
+    default: 1500,
+    min: 0,
+    max: 20000,
+    description:
+      'About one screen of text, in characters: a reading span that starts within this distance past the frontier still advances it, and a jump further than this past it asks "Mark as read up to here?" (SO2).',
+  },
+  {
+    key: "activity.retentionDays",
+    type: "integer",
+    default: 365,
+    min: 1,
+    max: 3650,
+    description: "Reading sessions and activity log entries are kept this many days (SRV-39a).",
+  },
+  {
     key: "dev.agentLogin",
     type: "boolean",
     default: false,

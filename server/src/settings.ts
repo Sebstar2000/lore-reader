@@ -24,6 +24,8 @@ export const settingDefaults = {
   "library.privateQuotaBytes": 0,
   /** Warn admins when free disk space falls below this many bytes (SRV-40). */
   "storage.freeSpaceWarningBytes": 2_147_483_648,
+  /** The admin activity log (SRV-39a); when off, reading sessions are still kept for the reader but never logged. */
+  "activity.logEnabled": true,
 } as const;
 
 export type SettingKey = keyof typeof settingDefaults;
