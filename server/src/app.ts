@@ -147,7 +147,8 @@ export async function startApp(opts: AppOptions): Promise<App> {
       modelsDir: config.ai.modelsDir ?? defaultModelsDir,
       embedThreads: config.ai.embedThreads,
     },
-    opts.ai,
+    // The serving instance has no process cap; its jobs and turns carry their own (AI-20).
+    { processCap: null, ...opts.ai },
   );
   const passages = new PassageIndex({
     db: instance.db,
@@ -219,6 +220,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
       const n = sessions.purge();
       accounts.throttle.purge();
       ai.records.prune(config.ai.callRecordRetentionDays);
+      passages.pruneCache();
       void imports.expire().catch((e: unknown) => log.warn("import expiry failed", { error: (e as Error).message }));
       if (n > 0) log.debug("purged sessions", { count: n });
     } catch (e) {

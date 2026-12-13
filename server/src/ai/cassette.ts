@@ -32,8 +32,26 @@ type Entry =
       op: "error";
       adapter: string;
       model: string;
-      error: { code: AiError["code"]; message: string; retryAfterMs?: number };
+      error: StoredError;
     };
+
+interface StoredError {
+  code: AiError["code"];
+  message: string;
+  transient: boolean;
+  retryAfterMs?: number;
+  category?: string;
+  partial?: string;
+}
+
+function revive(e: StoredError): AiError {
+  return new AiError(e.code, e.message, {
+    transient: e.transient,
+    retryAfterMs: e.retryAfterMs,
+    category: e.category,
+    partial: e.partial,
+  });
+}
 
 /** The request hash a cassette entry is keyed by (also stored on call records). */
 export function requestHash(adapter: string, op: "stream" | "embed", req: ChatRequest | EmbedRequest): string {
@@ -90,11 +108,15 @@ export class Cassette {
   private next(key: string): Entry {
     const list = this.entries.get(key);
     const i = this.cursor.get(key) ?? 0;
-    const e = list?.[Math.min(i, (list?.length ?? 1) - 1)];
+    // Identical requests replay in recorded order; one more than was recorded is a miss, so a change
+    // that makes extra calls shows up rather than silently reusing an answer.
+    const e = list?.[i];
     if (!e)
       throw new AiError(
         "ReplayMiss",
-        `no cassette entry for this request (${key.slice(0, 12)}) in ${path.basename(this.file)}`,
+        list
+          ? `the cassette has only ${list.length} entries for this request (${key.slice(0, 12)}) in ${path.basename(this.file)}`
+          : `no cassette entry for this request (${key.slice(0, 12)}) in ${path.basename(this.file)}`,
         { transient: false },
       );
     this.cursor.set(key, i + 1);
@@ -125,7 +147,10 @@ export class Cassette {
           error: {
             code: e.code,
             message: e.message,
+            transient: e.transient,
             ...(e.retryAfterMs !== undefined ? { retryAfterMs: e.retryAfterMs } : {}),
+            ...(e.category !== undefined ? { category: e.category } : {}),
+            ...(e.partial !== undefined ? { partial: e.partial } : {}),
           },
         });
       }
@@ -137,12 +162,7 @@ export class Cassette {
         const key = requestHash(inner.id, "stream", req);
         if (mode === "replay") {
           const e = next(key);
-          if (e.op === "error")
-            throw new AiError(
-              e.error.code,
-              e.error.message,
-              e.error.retryAfterMs !== undefined ? { retryAfterMs: e.error.retryAfterMs } : {},
-            );
+          if (e.op === "error") throw revive(e.error);
           if (e.op !== "stream")
             throw new AiError("ReplayMiss", "the cassette entry is not a stream", { transient: false });
           for (const ev of e.events) {
@@ -166,7 +186,7 @@ export class Cassette {
         const key = requestHash(inner.id, "embed", req);
         if (mode === "replay") {
           const e = next(key);
-          if (e.op === "error") throw new AiError(e.error.code, e.error.message);
+          if (e.op === "error") throw revive(e.error);
           if (e.op !== "embed")
             throw new AiError("ReplayMiss", "the cassette entry is not an embedding", { transient: false });
           return { vectors: e.vectors.map((v) => Float32Array.from(v)), usage: e.usage, model: e.resultModel };

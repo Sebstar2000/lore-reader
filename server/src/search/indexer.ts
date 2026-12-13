@@ -13,6 +13,10 @@
 // zero money (ING-14, ING-D4), which the bundled model always is; otherwise it waits for an admin's
 // approval. The job table and leases arrive with the ingestion framework (M15).
 //
+// While a re-embedding into a new space runs, searches keep using the old vectors only when the old space
+// is the bundled model's, because a query can always be embedded there in process. A book whose old
+// vectors are in a provider's space reports "reindexing" until the new set is complete (AI-12).
+//
 // Search here is not a reader-facing read path: the bounded data layer (M12) wraps it and applies the
 // boundary to passages (B3). Nothing reader-facing calls it before then.
 import type { DatabaseSync } from "node:sqlite";
@@ -20,7 +24,7 @@ import { transaction } from "../db/database.ts";
 import type { Clock } from "../determinism.ts";
 import type { Logger } from "../log/logger.ts";
 import type { CanonicalText } from "../library/text.ts";
-import { isAiError } from "../ai/types.ts";
+import { CallCap, capSizes, isAiError } from "../ai/types.ts";
 import type { EmbeddingSpace, Estimate, ProviderLayer } from "../ai/layer.ts";
 import { buildPassages, type BuiltPassage } from "./passages.ts";
 
@@ -71,6 +75,7 @@ interface StatusRow {
   active_space: string | null;
   ready_through: number | null;
   stale_reasons: string;
+  approved_by: string | null;
 }
 
 export const reasons = {
@@ -240,7 +245,11 @@ export class PassageIndex {
     this.enqueue(bookId);
   }
 
-  /** The `embed` binding changed (AI-12): every book with vectors in another space is stale. */
+  /**
+   * The `embed` binding may have changed (AI-12): a book whose vectors are in another space is stale, and
+   * an approval given for another space no longer stands (its cost was for another model). Idempotent,
+   * so it is safe at every start and after any catalogue change.
+   */
   embedBindingChanged(): void {
     const space = ((): string | null => {
       try {
@@ -251,13 +260,28 @@ export class PassageIndex {
     })();
     const rows = this.db
       .prepare(
-        `SELECT book_id FROM facet_status WHERE facet = 'passages' AND (active_space IS NOT ? OR state != 'ready')`,
+        `SELECT * FROM facet_status WHERE facet = 'passages'
+           AND ((active_space IS NOT NULL AND active_space IS NOT ?) OR (active_space IS NULL AND state != 'ready'))`,
       )
-      .all(space) as { book_id: string }[];
+      .all(space) as unknown as (StatusRow & { book_id: string })[];
     for (const r of rows) {
-      this.write(r.book_id, { state: "stale", reason: null, staleReasons: ["embed-binding-changed"] });
+      const approvalLapsed = r.reason === reasons.approved && r.space_id !== space;
+      if (approvalLapsed) this.clearApproval(r.book_id);
+      if (r.active_space !== null) {
+        this.write(r.book_id, {
+          state: "stale",
+          staleReasons: ["embed-binding-changed"],
+          ...(approvalLapsed ? { reason: null } : {}),
+        });
+      } else if (approvalLapsed) {
+        this.write(r.book_id, { reason: null });
+      }
       this.enqueue(r.book_id);
     }
+  }
+
+  private clearApproval(bookId: string): void {
+    this.db.prepare(`UPDATE facet_status SET approved_by = NULL WHERE book_id = ? AND facet = 'passages'`).run(bookId);
   }
 
   /** Runs waiting for an admin's approval, with their estimates (ING-14). */
@@ -268,20 +292,26 @@ export class PassageIndex {
     return rows.map((r) => ({ bookId: r.book_id, state: r.state, estimate: this.estimateFor(r.book_id) ?? null }));
   }
 
-  /** An admin approves the waiting runs (ING-14). Returns the books approved. */
-  approve(bookIds?: string[]): string[] {
+  /** An admin approves the waiting runs (ING-14); the runs are charged to them. Returns the books approved. */
+  approve(bookIds: string[] | undefined, approvedBy: string): string[] {
     const rows = this.db
       .prepare(`SELECT book_id FROM facet_status WHERE facet = 'passages' AND reason = ?`)
       .all(reasons.awaitingApproval) as { book_id: string }[];
     const ids = rows.map((r) => r.book_id).filter((id) => !bookIds || bookIds.includes(id));
     for (const id of ids) {
       this.write(id, { reason: reasons.approved });
+      this.db
+        .prepare(`UPDATE facet_status SET approved_by = ? WHERE book_id = ? AND facet = 'passages'`)
+        .run(approvedBy, id);
       this.enqueue(id);
     }
     return ids;
   }
 
-  /** At start: queue every book whose passages are not ready for its current text and space. */
+  /**
+   * At start: queue every book whose passages are not ready for its current text, then check spaces in
+   * case the bundled model or the catalogue changed while the server was down.
+   */
   resume(): void {
     const rows = this.db
       .prepare(
@@ -364,6 +394,8 @@ export class PassageIndex {
       return;
     }
 
+    // An approved run is charged to the admin who approved it; a free one to the book's owner.
+    const payer = (cur?.reason === reasons.approved ? cur.approved_by : null) ?? book.owner;
     const passages = this.passagesFor(bookId, version);
     this.ensureSpace(space);
     this.storePassages(bookId, version, passages);
@@ -405,11 +437,19 @@ export class PassageIndex {
       return missing ? missing.startSeq - 1 : (passages[passages.length - 1]?.endSeq ?? null);
     };
     this.write(bookId, { readyThrough: firstMissing() });
+    // The run's hard call cap (AI-20), sized from its planned calls.
+    const cap = new CallCap("job", capSizes.job(Math.ceil(todo.length / batchSize)));
     while (todo.length > 0) {
       if (this.closed) return;
       const batch = todo.slice(0, batchSize);
       const r = await this.layer.embed(
-        { purpose: "passages", bookId, ...(book.owner ? { payerUserId: book.owner } : {}), signal: this.abort.signal },
+        {
+          purpose: "passages",
+          bookId,
+          ...(payer ? { payerUserId: payer } : {}),
+          caps: [cap],
+          signal: this.abort.signal,
+        },
         { texts: batch.map((p) => p.embedText), inputType: "document", spaceId: space.id },
       );
       transaction(this.db, () => {
@@ -428,7 +468,7 @@ export class PassageIndex {
       this.db
         .prepare(
           `UPDATE facet_status SET state = 'ready', reason = NULL, active_version = ?, active_space = ?, stale_reasons = '[]',
-             ready_through = ?, updated_at = ? WHERE book_id = ? AND facet = 'passages'`,
+             ready_through = ?, approved_by = NULL, updated_at = ? WHERE book_id = ? AND facet = 'passages'`,
         )
         .run(version, space.id, passages[passages.length - 1]?.endSeq ?? null, this.clock.now().toISOString(), bookId);
       this.db
@@ -438,6 +478,19 @@ export class PassageIndex {
     });
     for (const k of [...this.cache.keys()]) if (k.startsWith(`${bookId}\n`)) this.cache.delete(k);
     this.log.info("book is searchable", { bookId, passages: passages.length, space: space.id });
+  }
+
+  /** Drop cached embeddings that no stored vector uses any more (run with the hourly housekeeping). */
+  pruneCache(): number {
+    const r = this.db
+      .prepare(
+        `DELETE FROM embedding_cache WHERE NOT EXISTS (
+           SELECT 1 FROM passages p JOIN passage_vectors v
+             ON v.book_id = p.book_id AND v.content_version = p.content_version AND v.passage_id = p.id
+           WHERE p.text_hash = embedding_cache.text_hash AND v.space_id = embedding_cache.space_id)`,
+      )
+      .run();
+    return Number(r.changes);
   }
 
   private ensureSpace(s: EmbeddingSpace): void {

@@ -102,7 +102,7 @@ export function fakeAi(
   const fake = opts.fake ?? new FakeAdapter();
   const ai = createAi(
     { db: instance.db, clock: t.clock, ids: t.ids, log: t.logs.log, secrets: instance.secrets, modelsDir: t.dir },
-    { sleep: async () => {}, ...opts, adapters: { "openai-compatible": fake, ...opts.adapters } },
+    { sleep: async () => {}, processCap: null, ...opts, adapters: { "openai-compatible": fake, ...opts.adapters } },
   );
   const p = ai.providers.create({ name: "fake", baseUrl: "http://127.0.0.1:9/v1" });
   ai.providers.setSecret(p.id, "test-key");

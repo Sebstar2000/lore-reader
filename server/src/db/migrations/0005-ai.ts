@@ -76,7 +76,9 @@ export const m0005: Migration = {
         created_at TEXT NOT NULL,
         expires_at TEXT NOT NULL,
         settled_micros INTEGER,
-        settled_at TEXT
+        settled_at TEXT,
+        -- Set when the hold was released unsettled; a late settle still counts the spend.
+        expired_at TEXT
       ) STRICT;
       CREATE INDEX budget_reservations_open ON budget_reservations (budget_id) WHERE settled_at IS NULL;
 
@@ -158,6 +160,7 @@ export const m0005: Migration = {
         FOREIGN KEY (book_id, content_version) REFERENCES content_versions (book_id, id) ON DELETE CASCADE
       ) STRICT;
       CREATE INDEX passages_seq ON passages (book_id, content_version, start_seq);
+      CREATE INDEX passages_text ON passages (text_hash);
 
       -- One vector per passage per embedding space; float32, little-endian.
       CREATE TABLE passage_vectors (
@@ -193,6 +196,8 @@ export const m0005: Migration = {
         active_space TEXT,
         ready_through INTEGER,
         stale_reasons TEXT NOT NULL DEFAULT '[]',
+        -- The admin who approved a run that costs money; that run is charged to them (ING-14).
+        approved_by TEXT REFERENCES users (id) ON DELETE SET NULL,
         updated_at TEXT NOT NULL,
         PRIMARY KEY (book_id, facet)
       ) STRICT;

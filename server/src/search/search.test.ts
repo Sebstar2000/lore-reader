@@ -213,9 +213,25 @@ describe("searchable tier with a fake embedding provider (acceptance 7)", { tags
     expect(s.estimate!.high).toBeGreaterThan(0);
     expect(fake.embedCalls).toHaveLength(0);
     expect(app.passages.waiting().map((w) => w.bookId)).toEqual([bookId]);
-    expect(app.passages.approve()).toEqual([bookId]);
+    // A start or a catalogue change that leaves the space as it was changes nothing.
+    app.passages.embedBindingChanged();
+    await app.passages.idle();
+    expect(app.passages.status(bookId)).toMatchObject({ state: "pending", reason: "awaiting-approval" });
+    const adminId = (app.instance.db.prepare(`SELECT id FROM users WHERE username = 'admin'`).get() as { id: string })
+      .id;
+    expect(app.passages.approve(undefined, adminId)).toEqual([bookId]);
     await app.passages.idle();
     expect(app.passages.capability(bookId).tier).toBe("searchable");
+    // The approved run is charged to the approving admin, under the run's job cap.
+    const recs = app.ai.records.list({ purpose: "passages" });
+    expect(recs.length).toBeGreaterThan(0);
+    expect(recs.every((r) => r.payerUserId === adminId && r.outcome === "ok")).toBe(true);
+    // A restart finds nothing to do.
+    const calls = fake.embedCalls.length;
+    app.passages.resume();
+    await app.passages.idle();
+    expect(fake.embedCalls).toHaveLength(calls);
+    expect(app.passages.status(bookId).state).toBe("ready");
   });
 });
 

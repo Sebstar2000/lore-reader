@@ -93,5 +93,43 @@ describe("provider admin routes", { tags: ["integration"] }, () => {
       ).status,
     ).toBe(200);
     expect((await api(admin, "PUT", "/api/v1/admin/ai/models/in-process:bge-small-en-v1.5", {})).status).toBe(403);
+
+    // A new endpoint needs a new acknowledgement.
+    expect(
+      (
+        await api(admin, "PATCH", `/api/v1/admin/ai/providers/${p.json.id}`, {
+          baseUrl: "https://other.example.com/v1",
+        })
+      ).status,
+    ).toBe(200);
+    expect(app.ai.providers.get(p.json.id)!.dataAck).toBeNull();
+
+    // Catalogue entries: an embedding model must give its dimensions, and a model is listed once.
+    const entry = {
+      adapter: "openai-compatible",
+      model: "gemini-3.1-flash-lite",
+      roles: ["chat"],
+      contextWindow: 1000,
+      maxOutput: 100,
+      prices: { input: 1, output: 1 },
+    };
+    const dup = await api(admin, "PUT", "/api/v1/admin/ai/models/my-copy", entry);
+    expect(dup.status).toBe(400);
+    expect(JSON.stringify(dup.json)).toContain("duplicate");
+    const noDims = await api(admin, "PUT", "/api/v1/admin/ai/models/my-embed", {
+      ...entry,
+      model: "my-embed",
+      roles: ["embed"],
+    });
+    expect(noDims.status).toBe(400);
+
+    // A key sent over plain HTTP to another machine is flagged.
+    await api(admin, "POST", "/api/v1/admin/ai/providers", {
+      name: "Plain",
+      baseUrl: "http://192.0.2.10:8080/v1",
+      apiKey: "k",
+    });
+    const overview = await api(admin, "GET", "/api/v1/admin/ai");
+    expect(JSON.stringify(overview.json.warnings)).toContain("plain HTTP");
   });
 });

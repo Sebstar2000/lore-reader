@@ -2043,7 +2043,7 @@ components:
         temperature: { type: number, minimum: 0, maximum: 2 }
         reasoningEffort: { type: string, maxLength: 20 }
         maxOutputTokens: { type: integer, minimum: 1 }
-        timeoutMs: { type: integer, minimum: 1000 }
+        timeoutMs: { type: integer, minimum: 1000, maximum: 1800000 }
         maxConcurrent: { type: integer, minimum: 1, maximum: 64, description: Requests in flight at once (AI-8). }
     AiTarget:
       type: object

@@ -78,7 +78,8 @@ function settingsOf(v: unknown): BindingSettings {
   };
   num("temperature", 0, 2, false);
   num("maxOutputTokens", 1, 1_000_000, true);
-  num("timeoutMs", 1000, 3_600_000, true);
+  // Kept under the budget reservation lifetime (one hour), so a hold never lapses mid-call.
+  num("timeoutMs", 1000, 1_800_000, true);
   num("maxConcurrent", 1, 64, true);
   if (s["reasoningEffort"] !== undefined) {
     if (typeof s["reasoningEffort"] !== "string" || s["reasoningEffort"].length > 20)
@@ -145,9 +146,16 @@ function modelEntryOf(id: string, b: Record<string, unknown>): Omit<ModelEntry, 
   const minors = b["allowsMinors"];
   if (minors !== undefined && minors !== null && typeof minors !== "boolean") bad("allowsMinors");
   const embedding = b["embedding"] as Record<string, unknown> | undefined;
+  // An embedding model must say its dimensions: they define the space its vectors live in (AI-11).
+  const embeds = Array.isArray(rs) && rs.includes("embed");
   if (
-    embedding !== undefined &&
-    (typeof embedding !== "object" || embedding === null || typeof embedding["dimensions"] !== "number")
+    (embeds && embedding === undefined) ||
+    (embedding !== undefined &&
+      (typeof embedding !== "object" ||
+        embedding === null ||
+        typeof embedding["dimensions"] !== "number" ||
+        !Number.isInteger(embedding["dimensions"]) ||
+        embedding["dimensions"] < 1))
   )
     bad("embedding");
   if (fields.length) throw problems.validation(fields);
@@ -219,7 +227,23 @@ function warnings(ai: Ai): string[] {
     out.push(`the judge model is from the same family as chat (${chat}); judged evals may flatter it`);
   if (!ai.bundled.available())
     out.push("the bundled embedding model is not installed, so books cannot become searchable");
+  // A key (and book text) sent over plain HTTP is readable on the network, unless it stays on this machine.
+  for (const p of ai.providers.list()) {
+    if (p.secret.set && plainRemote(p.baseUrl))
+      out.push(`provider ${p.name} sends its key over plain HTTP to another machine; use https`);
+  }
   return out;
+}
+
+function plainRemote(baseUrl: string): boolean {
+  try {
+    const u = new URL(baseUrl);
+    if (u.protocol !== "http:") return false;
+    const h = u.hostname.replace(/^\[|\]$/g, "");
+    return !(h === "localhost" || h === "::1" || /^127\./.test(h));
+  } catch {
+    return false;
+  }
 }
 
 function filterOf(q: URLSearchParams): RecordFilter {
@@ -351,7 +375,14 @@ export function aiRoutes(d: { ai: Ai; passages: PassageIndex }): RouteDef[] {
         if (!/^[A-Za-z0-9:._/@-]{1,200}$/.test(id)) throw invalid("modelId");
         const existing = ai.catalogue.get(id);
         if (existing?.adapter === "in-process") throw problems.forbidden();
-        const entry = ai.catalogue.put(modelEntryOf(id, await object(ctx)));
+        const next = modelEntryOf(id, await object(ctx));
+        const clash = ai.catalogue
+          .list()
+          .find((m) => m.id !== id && m.adapter === next.adapter && m.model === next.model);
+        if (clash) throw invalid("model", "duplicate");
+        const entry = ai.catalogue.put(next);
+        // Changing the bound embedding model's entry (its revision or dimensions) changes the space.
+        if (ai.providers.binding("embed")?.modelId === id) ai.providers.onBindingChange?.("embed");
         return { status: existing ? 200 : 201, json: entry };
       },
     },
@@ -514,7 +545,7 @@ export function aiRoutes(d: { ai: Ai; passages: PassageIndex }): RouteDef[] {
         const ids = b["bookIds"];
         if (ids !== undefined && (!Array.isArray(ids) || !ids.every((x) => typeof x === "string") || ids.length > 1000))
           throw invalid("bookIds");
-        return { status: 200, json: { approved: passages.approve(ids as string[] | undefined) } };
+        return { status: 200, json: { approved: passages.approve(ids as string[] | undefined, me(ctx).userId) } };
       },
     },
   ];

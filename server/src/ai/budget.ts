@@ -114,13 +114,14 @@ export class Budgets {
     transaction(this.db, () => {
       const expired = this.db
         .prepare(
-          `SELECT id, budget_id, amount_micros FROM budget_reservations WHERE settled_at IS NULL AND expires_at <= ?`,
+          `SELECT id, budget_id, amount_micros FROM budget_reservations
+           WHERE settled_at IS NULL AND expired_at IS NULL AND expires_at <= ?`,
         )
         .all(nowIso) as { id: string; budget_id: string; amount_micros: number }[];
       for (const r of expired) {
-        this.db
-          .prepare(`UPDATE budget_reservations SET settled_micros = 0, settled_at = ? WHERE id = ?`)
-          .run(nowIso, r.id);
+        // The hold is released, but the reservation stays open: if its call does finish, settle()
+        // still counts what it spent.
+        this.db.prepare(`UPDATE budget_reservations SET expired_at = ? WHERE id = ?`).run(nowIso, r.id);
         this.db
           .prepare(`UPDATE budgets SET reserved_micros = MAX(0, reserved_micros - ?) WHERE id = ?`)
           .run(r.amount_micros, r.budget_id);
@@ -219,9 +220,12 @@ export class Budgets {
     const now = this.clock.now().toISOString();
     transaction(this.db, () => {
       const r = this.db
-        .prepare(`SELECT budget_id, amount_micros FROM budget_reservations WHERE id = ? AND settled_at IS NULL`)
-        .get(reservationId) as { budget_id: string; amount_micros: number } | undefined;
+        .prepare(
+          `SELECT budget_id, amount_micros, expired_at FROM budget_reservations WHERE id = ? AND settled_at IS NULL`,
+        )
+        .get(reservationId) as { budget_id: string; amount_micros: number; expired_at: string | null } | undefined;
       if (!r) return;
+      const held = r.expired_at === null ? r.amount_micros : 0;
       this.db
         .prepare(`UPDATE budget_reservations SET settled_micros = ?, settled_at = ? WHERE id = ?`)
         .run(actual, now, reservationId);
@@ -229,7 +233,7 @@ export class Budgets {
         .prepare(
           `UPDATE budgets SET reserved_micros = MAX(0, reserved_micros - ?), spent_micros = spent_micros + ?, updated_at = ? WHERE id = ?`,
         )
-        .run(r.amount_micros, actual, now, r.budget_id);
+        .run(held, actual, now, r.budget_id);
     });
   }
 }

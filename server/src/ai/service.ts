@@ -14,6 +14,7 @@ import { ProviderLayer, type RetryPolicy } from "./layer.ts";
 import { Providers } from "./providers.ts";
 import { CallRecords } from "./records.ts";
 import { TokenCounter } from "./tokens.ts";
+import { capSizes } from "./types.ts";
 
 export interface AiOptions {
   /** Replace adapters by id (tests: fakes that never touch the network). */
@@ -22,7 +23,11 @@ export interface AiOptions {
   cassette?: Cassette;
   /** Replace the bundled embedder (tests). */
   bundled?: BundledEmbedder;
-  processCap?: number;
+  /**
+   * The per-process-run call cap (AI-20). Scripts and evals get zero calls unless they pass one; the
+   * serving instance passes null (no process cap: its jobs and turns carry their own caps).
+   */
+  processCap?: number | null;
   retry?: RetryPolicy;
   sleep?: (ms: number) => Promise<void>;
 }
@@ -69,7 +74,7 @@ export function createAi(
     adapters: { [openAiCompatible.id]: openAiCompatible, ...opts.adapters },
     bundled,
     ...(opts.cassette ? { cassette: opts.cassette } : {}),
-    ...(opts.processCap !== undefined ? { processCap: opts.processCap } : {}),
+    ...(opts.processCap === null ? {} : { processCap: opts.processCap ?? capSizes.script }),
     ...(opts.retry ? { retry: opts.retry } : {}),
     ...(opts.sleep ? { sleep: opts.sleep } : {}),
   });

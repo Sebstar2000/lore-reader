@@ -10,6 +10,7 @@ import type { Instance } from "../instance.ts";
 import { openTestInstance, seedUser, testEnv, type TestEnv } from "../testing/harness.ts";
 import { chatModel, collect, fakeAi, FakeAdapter } from "../testing/ai.ts";
 import { Cassette } from "./cassette.ts";
+import { createAi } from "./service.ts";
 import { AiError, CallCap, capSizes, type Part } from "./types.ts";
 
 let t: TestEnv;
@@ -27,6 +28,13 @@ afterEach(() => {
   instance.close();
   t.cleanup();
 });
+
+const schema = {
+  type: "object" as const,
+  properties: { name: { type: "string" as const }, count: { type: "integer" as const, minimum: 0 } },
+  required: ["name", "count"],
+  additionalProperties: false,
+};
 
 const outcomes = (): string[] =>
   (instance.db.prepare(`SELECT outcome FROM call_records ORDER BY rowid`).all() as { outcome: string }[]).map(
@@ -261,13 +269,6 @@ describe("provider layer", { tags: ["unit"] }, () => {
 });
 
 describe("structured output (AI-5, acceptance 6)", { tags: ["unit"] }, () => {
-  const schema = {
-    type: "object" as const,
-    properties: { name: { type: "string" as const }, count: { type: "integer" as const, minimum: 0 } },
-    required: ["name", "count"],
-    additionalProperties: false,
-  };
-
   it("validates the result, makes one recorded repair attempt, then fails with SchemaInvalid", async () => {
     const { ai, fake } = fakeAi(instance, t);
     fake.script = [{ text: '{"name": "x", "count": -1}' }, { text: '```json\n{"name": "x", "count": 2}\n```' }];
@@ -301,6 +302,138 @@ describe("structured output (AI-5, acceptance 6)", { tags: ["unit"] }, () => {
     const r = await ai.layer.judge<{ name: string }>({ purpose: "eval" }, { parts, schema, maxOutputTokens: 50 });
     expect(r.value.name).toBe("judge");
     expect(ai.records.list({})[0]!.role).toBe("judge");
+  });
+});
+
+describe("provider layer edge cases (self-review)", { tags: ["unit"] }, () => {
+  it("gives scripts a process cap of zero unless they pass one (AI-20)", async () => {
+    const fake = new FakeAdapter();
+    fake.script = [{ text: "ok" }];
+    const ai = createAi(
+      { db: instance.db, clock: t.clock, ids: t.ids, log: t.logs.log, secrets: instance.secrets, modelsDir: t.dir },
+      { adapters: { "openai-compatible": fake } },
+    );
+    const p = ai.providers.create({ name: "fake", baseUrl: "http://127.0.0.1:9/v1" });
+    ai.catalogue.put(chatModel("fake:chat-a"));
+    ai.providers.bind({ role: "chat", providerId: p.id, modelId: "fake:chat-a" }, null);
+    await expect(
+      collect(ai.layer.stream({ role: "chat", purpose: "eval" }, { parts, maxOutputTokens: 10 })),
+    ).rejects.toMatchObject({ code: "CapReached" });
+    expect(fake.chatCalls).toHaveLength(0);
+  });
+
+  it("reports an unusable primary instead of quietly using a fallback (AI-31)", async () => {
+    const { ai, providerId, fake } = fakeAi(instance, t);
+    fake.script = [{ text: "from b" }];
+    ai.catalogue.put(chatModel("fake:chat-b"));
+    const other = ai.providers.create({ name: "off", baseUrl: "http://127.0.0.1:9/v1" });
+    ai.providers.bind(
+      {
+        role: "chat",
+        providerId: other.id,
+        modelId: "fake:chat-a",
+        fallbacks: [{ providerId, modelId: "fake:chat-b" }],
+      },
+      null,
+    );
+    ai.providers.update(other.id, { enabled: false });
+    await expect(
+      collect(ai.layer.stream({ role: "chat", purpose: "test" }, { parts, maxOutputTokens: 10 })),
+    ).rejects.toMatchObject({ code: "NotConfigured" });
+    expect(fake.chatCalls).toHaveLength(0);
+  });
+
+  it("skips a fallback the data policy blocks and keeps the primary's error", async () => {
+    const { ai, providerId, fake } = fakeAi(instance, t);
+    ai.catalogue.put(
+      chatModel("fake:chat-b", { data: { trainsOnInputs: "opt-out", retention: null, checkedAt: null } }),
+    );
+    const other = ai.providers.create({ name: "unacknowledged", baseUrl: "http://127.0.0.1:9/v1" });
+    ai.providers.setSecret(other.id, "k");
+    ai.providers.bind(
+      {
+        role: "chat",
+        providerId,
+        modelId: "fake:chat-a",
+        fallbacks: [{ providerId: other.id, modelId: "fake:chat-b" }],
+      },
+      null,
+    );
+    fake.script = [{ error: new AiError("Unavailable", "down") }];
+    await expect(
+      collect(ai.layer.stream({ role: "chat", purpose: "test" }, { parts, maxOutputTokens: 10 })),
+    ).rejects.toMatchObject({ code: "Unavailable" });
+    expect(fake.chatCalls.every((c) => c.model === "chat-a")).toBe(true);
+  });
+
+  it("stops at once when the caller aborts: no retry, no fallback", async () => {
+    const { ai, fake } = fakeAi(instance, t);
+    const ac = new AbortController();
+    fake.script = [{ text: "slow", delayMs: 50 }];
+    const run = collect(
+      ai.layer.stream({ role: "chat", purpose: "test", signal: ac.signal }, { parts, maxOutputTokens: 10 }),
+    );
+    setTimeout(() => ac.abort(), 5);
+    await expect(run).rejects.toBeInstanceOf(AiError);
+    expect(fake.chatCalls).toHaveLength(1);
+    expect(ai.budgets.instance()).toMatchObject({ spent: 0, reserved: 0 });
+  });
+
+  it("caps output at the binding's maxOutputTokens and treats an empty reply as a failure", async () => {
+    const { ai, providerId, fake } = fakeAi(instance, t);
+    ai.providers.bind({ role: "chat", providerId, modelId: "fake:chat-a", settings: { maxOutputTokens: 20 } }, null);
+    fake.script = [{ text: "ok" }];
+    await collect(ai.layer.stream({ role: "chat", purpose: "test" }, { parts, maxOutputTokens: 500 }));
+    expect(fake.chatCalls[0]!.maxOutputTokens).toBe(20);
+
+    fake.chatCalls = [];
+    fake.script = [{ text: "" }];
+    await expect(
+      collect(ai.layer.stream({ role: "chat", purpose: "test" }, { parts, maxOutputTokens: 10 })),
+    ).rejects.toMatchObject({ code: "Unavailable", transient: false });
+    expect(fake.chatCalls).toHaveLength(1);
+  });
+
+  it("records a repair as a retry of the call it repairs", async () => {
+    const { ai, fake } = fakeAi(instance, t);
+    fake.script = [{ text: '{"name": "x", "count": -1}' }, { text: '{"name": "x", "count": 2}' }];
+    await ai.layer.structured({ role: "extract", purpose: "test" }, { parts, schema, maxOutputTokens: 100 });
+    const [first, second] = ai.records.list({}).reverse();
+    expect(second!.retryOf).toBe(first!.id);
+  });
+
+  it("still counts the spend of a call that settles after its reservation expired", () => {
+    const { ai } = fakeAi(instance, t);
+    const id = ai.budgets.reserve(1000, "test");
+    expect(ai.budgets.instance().reserved).toBeCloseTo(0.001);
+    t.clock.advance(2 * 3600 * 1000);
+    expect(ai.budgets.instance().reserved).toBe(0);
+    ai.budgets.settle(id, 700);
+    expect(ai.budgets.instance()).toMatchObject({ reserved: 0, spent: 0.0007 });
+    ai.budgets.settle(id, 700);
+    expect(ai.budgets.instance().spent).toBe(0.0007);
+  });
+
+  it("replays recorded errors as they were, and misses once the recorded answers run out", async () => {
+    const file = path.join(t.dir, "cassettes", "errors.jsonl");
+    const rec = fakeAi(instance, t, {
+      cassette: new Cassette(file, "record"),
+      retry: { retries: 0, baseMs: 1, maxMs: 1 },
+    });
+    rec.fake.script = [{ error: new AiError("RateLimited", "slow down", { retryAfterMs: 1000 }) }];
+    await expect(
+      collect(rec.ai.layer.stream({ role: "chat", purpose: "test" }, { parts, maxOutputTokens: 10 })),
+    ).rejects.toMatchObject({ code: "RateLimited" });
+    const rep = fakeAi(instance, t, {
+      cassette: new Cassette(file, "replay"),
+      retry: { retries: 0, baseMs: 1, maxMs: 1 },
+    });
+    await expect(
+      collect(rep.ai.layer.stream({ role: "chat", purpose: "test" }, { parts, maxOutputTokens: 10 })),
+    ).rejects.toMatchObject({ code: "RateLimited", transient: true, retryAfterMs: 1000 });
+    await expect(
+      collect(rep.ai.layer.stream({ role: "chat", purpose: "test" }, { parts, maxOutputTokens: 10 })),
+    ).rejects.toMatchObject({ code: "ReplayMiss" });
   });
 });
 

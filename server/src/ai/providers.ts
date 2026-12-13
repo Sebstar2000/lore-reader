@@ -152,6 +152,10 @@ export class Providers {
   ): Provider | undefined {
     const cur = this.get(id);
     if (!cur) return undefined;
+    // A new endpoint may send data somewhere else, so the data acknowledgement starts over (AI-36).
+    if (p.baseUrl !== undefined && p.baseUrl !== cur.baseUrl) {
+      this.db.prepare(`UPDATE ai_providers SET data_ack_by = NULL, data_ack_at = NULL WHERE id = ?`).run(id);
+    }
     this.db
       .prepare(`UPDATE ai_providers SET name = ?, base_url = ?, no_store = ?, enabled = ?, updated_at = ? WHERE id = ?`)
       .run(
@@ -241,15 +245,22 @@ export class Providers {
       return { notConfigured: `no ${role} model is configured` };
     }
     if (!b.enabled) return { notConfigured: `the ${role} binding is disabled` };
-    const out: Resolved[] = [];
-    for (const t of [{ providerId: b.providerId, modelId: b.modelId }, ...b.fallbacks]) {
+    // A fallback is only used when the primary fails at call time (AI-14). An unusable primary is a
+    // configuration problem, so it is reported rather than silently replaced by the first fallback.
+    const resolve = (t: Target): Resolved | undefined => {
       const model = this.catalogue.get(t.modelId);
       const provider = t.providerId ? (this.get(t.providerId) ?? null) : null;
-      if (!model || (t.providerId && !provider)) continue;
-      if (provider && !provider.enabled) continue;
-      out.push({ provider, model, settings: b.settings });
+      if (!model || (t.providerId && !provider)) return undefined;
+      if (provider && !provider.enabled) return undefined;
+      return { provider, model, settings: b.settings };
+    };
+    const primary = resolve({ providerId: b.providerId, modelId: b.modelId });
+    if (!primary) return { notConfigured: `the ${role} binding names no usable provider and model` };
+    const out: Resolved[] = [primary];
+    for (const t of b.fallbacks) {
+      const r = resolve(t);
+      if (r) out.push(r);
     }
-    if (out.length === 0) return { notConfigured: `the ${role} binding names no usable provider and model` };
     return out;
   }
 }

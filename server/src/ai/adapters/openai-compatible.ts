@@ -18,12 +18,16 @@ export function schemaInstruction(schema: unknown): string {
 
 type Message = { role: "system" | "user" | "assistant"; content: string };
 
-/** Parts in caller order; adjacent parts for the same role are joined, so the order is kept (AI-16). */
+/**
+ * Parts in caller order; adjacent parts for the same role are joined, so the order is kept (AI-16).
+ * Context (book text, retrieved passages) goes in user messages, never the system message: it is
+ * material to read, not instructions to follow.
+ */
 export function toMessages(parts: Part[]): Message[] {
   const out: Message[] = [];
   for (const p of parts) {
     const role: Message["role"] =
-      p.kind === "system" || p.kind === "context" ? "system" : p.kind === "history" ? (p.speaker ?? "user") : "user";
+      p.kind === "system" ? "system" : p.kind === "history" ? (p.speaker ?? "user") : "user";
     const last = out[out.length - 1];
     if (last && last.role === role) last.content += "\n\n" + p.text;
     else out.push({ role, content: p.text });
@@ -160,6 +164,8 @@ async function post(t: AdapterTarget, path: string, payload: unknown, signal: Ab
       headers: headers(t),
       body: JSON.stringify(payload),
       signal,
+      // A redirect could carry the key and the book text to another host: refuse it.
+      redirect: "error",
     });
   } catch (e) {
     if (signal.aborted) {
@@ -179,18 +185,23 @@ async function post(t: AdapterTarget, path: string, payload: unknown, signal: Ab
 async function* sseData(res: Response): AsyncIterable<string> {
   const reader = res.body!.pipeThrough(new TextDecoderStream()).getReader();
   let buf = "";
-  for (;;) {
-    const { value, done } = await reader.read();
-    if (done) break;
-    buf += value;
-    let nl: number;
-    while ((nl = buf.indexOf("\n")) >= 0) {
-      const line = buf.slice(0, nl).replace(/\r$/, "");
-      buf = buf.slice(nl + 1);
-      if (line.startsWith("data:")) yield line.slice(5).trimStart();
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += value;
+      let nl: number;
+      while ((nl = buf.indexOf("\n")) >= 0) {
+        const line = buf.slice(0, nl).replace(/\r$/, "");
+        buf = buf.slice(nl + 1);
+        if (line.startsWith("data:")) yield line.slice(5).trimStart();
+      }
     }
+    if (buf.startsWith("data:")) yield buf.slice(5).trimStart();
+  } finally {
+    // Stop the body when the reader stops early ([DONE], an error, or a caller that went away).
+    reader.cancel().catch(() => {});
   }
-  if (buf.startsWith("data:")) yield buf.slice(5).trimStart();
 }
 
 interface WireChoice {

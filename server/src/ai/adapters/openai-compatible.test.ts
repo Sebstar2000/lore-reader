@@ -194,7 +194,7 @@ describe("OpenAI-compatible adapter (acceptance 5)", { tags: ["unit"] }, () => {
     expect(JSON.parse(captured.at(-1)!.body).response_format).toBeUndefined();
   });
 
-  it("keeps part order, joining adjacent parts for the same role", () => {
+  it("keeps part order, joining adjacent parts for the same role, with context outside the system message", () => {
     expect(
       toMessages([
         { kind: "system", text: "rules" },
@@ -204,8 +204,8 @@ describe("OpenAI-compatible adapter (acceptance 5)", { tags: ["unit"] }, () => {
         { kind: "user", text: "q2" },
       ]),
     ).toEqual([
-      { role: "system", content: "rules\n\ncontext" },
-      { role: "user", content: "q1" },
+      { role: "system", content: "rules" },
+      { role: "user", content: "context\n\nq1" },
       { role: "assistant", content: "a1" },
       { role: "user", content: "q2" },
     ]);

@@ -266,6 +266,10 @@ Acceptance criteria that use words rather than numbers here (for example "conser
 - **Admin operations** are API routes under `/api/v1/admin/ai` until the admin pages (M28).
 - **Budgets.** One instance budget; call records carry the payer (AI-19), and per-user budgets stay after Release 1 (AI-17). A model with unknown prices is refused while the budget is on: an unknown cost cannot be shown to fit (RL3).
 - **Search** over passages exists in process for the bounded data layer (M12) to wrap; nothing reader-facing calls it before then (B3). The embedding run is an in-process queue, one book at a time, idempotent and resumable from stored vectors and the embedding cache; the job table and leases arrive at M15.
+- **Reservations and timeouts.** A reservation's hold lapses after an hour, but its call can still settle and the spend is counted. Binding timeouts are capped at 30 minutes, and a call queues for its binding before it reserves, so a hold covers only the time the request is in flight.
+- **Context parts** are sent as user messages, never in the system message: book text is material to read, not instructions.
+- **Fallbacks** are used only when the primary fails at call time. A disabled or missing primary is `NotConfigured`; a fallback whose data notes are not acknowledged is skipped, and the primary's error is reported.
+- **Approved runs.** A passage run that costs money is charged to the admin who approved it (AI-19), under a job cap sized from its planned calls. While a re-embedding runs, old vectors keep serving only if they are in the bundled model's space (a query can always be embedded there); otherwise the book reports "re-indexing" until the new set is complete (AI-12).
 
 ## 11. Out of scope or later
 

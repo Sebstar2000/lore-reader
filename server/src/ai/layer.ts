@@ -346,6 +346,29 @@ export class ProviderLayer {
     return Math.min(this.retry.maxMs, Math.max(exp, hinted ?? 0));
   }
 
+  /**
+   * What to do after a failed attempt: retry the same target (transient, nothing shown yet), move on to
+   * the next explicit fallback (availability errors only, AI-31), skip a fallback the data policy blocks
+   * (keeping the primary's error), or give up. A caller's abort always gives up at once.
+   */
+  private afterFailure(
+    ctx: CallContext,
+    e: unknown,
+    s: { yielded: boolean; attempt: number; fallbackFrom: string | null; recordId: string | null },
+  ):
+    | { kind: "retry"; error: AiError; recordId: string; waitMs: number }
+    | { kind: "fallback"; error: AiError; recordId: string }
+    | { kind: "skip" } {
+    if (!(e instanceof AiError) || ctx.signal?.aborted || s.yielded) throw e;
+    if (s.fallbackFrom !== null && e.code === "PolicyBlocked") return { kind: "skip" };
+    if (s.recordId === null) throw e;
+    if (e.transient && s.attempt < this.retry.retries) {
+      return { kind: "retry", error: e, recordId: s.recordId, waitMs: this.backoff(s.attempt, e) };
+    }
+    if (!fallbackCodes.has(e.code)) throw e;
+    return { kind: "fallback", error: e, recordId: s.recordId };
+  }
+
   // ---- Chat: stream, structured, judge ------------------------------------------------------------
 
   /**
@@ -370,16 +393,17 @@ export class ProviderLayer {
           }
           return;
         } catch (e) {
-          if (!(e instanceof AiError)) throw e;
-          last = e;
-          const id = run.recordId();
-          if (yielded || !e.transient || attempt >= this.retry.retries || id === null) {
-            if (yielded || !fallbackCodes.has(e.code) || id === null) throw e;
-            fallbackFrom = id;
-            break;
+          const next = this.afterFailure(ctx, e, { yielded, attempt, fallbackFrom, recordId: run.recordId() });
+          if (next.kind === "retry") {
+            last = next.error;
+            retryOf = next.recordId;
+            await this.sleep(next.waitMs);
+            continue;
           }
-          retryOf = id;
-          await this.sleep(this.backoff(attempt, e));
+          if (next.kind === "skip") break;
+          last = next.error;
+          fallbackFrom = next.recordId;
+          break;
         }
       }
     }
@@ -403,7 +427,11 @@ export class ProviderLayer {
   ): AsyncIterable<StreamEvent> {
     const { model, settings: bound } = a.target;
     const settings: ChatSettings = { ...bound, ...input.settings };
-    const maxOut = Math.min(input.maxOutputTokens, model.maxOutput || input.maxOutputTokens);
+    const maxOut = Math.min(
+      input.maxOutputTokens,
+      settings.maxOutputTokens ?? input.maxOutputTokens,
+      model.maxOutput || input.maxOutputTokens,
+    );
     const req: ChatRequest = {
       model: model.model,
       parts: input.parts,
@@ -430,10 +458,13 @@ export class ProviderLayer {
       });
     }
     const worst = costMicros(model.prices, { inputTokens: inputEstimate, outputTokens: maxOut });
+    // Queue first, then reserve: a reservation's clock starts when the request can actually be sent.
+    const release = await this.gate(a.target).acquire();
     let pre: ReturnType<ProviderLayer["preflight"]>;
     try {
       pre = this.preflight(ctx, a, worst, hash);
     } catch (e) {
+      release();
       state.recordId = null;
       throw e;
     }
@@ -444,9 +475,8 @@ export class ProviderLayer {
     let finishReason: string | null = null;
     let resultModel = model.model;
     let outcome = "ok";
-    const release = await this.gate(a.target).acquire();
-    const timeout = AbortSignal.timeout(settings.timeoutMs ?? defaultTimeoutMs.chat);
-    const signal = ctx.signal ? AbortSignal.any([ctx.signal, timeout]) : timeout;
+    const call = callSignal(ctx.signal, settings.timeoutMs ?? defaultTimeoutMs.chat);
+    const signal = call.signal;
     try {
       const { adapter, target } = this.adapterFor(a.target);
       for await (const ev of adapter.stream(target, req, signal)) {
@@ -480,12 +510,19 @@ export class ProviderLayer {
         throw new AiError("Unavailable", "the provider ended the answer with an error", {
           transient: text.length === 0,
         });
+      if (text.length === 0)
+        throw new AiError("Unavailable", "the model returned an empty reply", { transient: false });
       yield { type: "end", finishReason: "stop", model: resultModel };
     } catch (e) {
-      outcome = e instanceof AiError ? e.code : "Unavailable";
-      if (signal.aborted && !(e instanceof AiError)) outcome = "Timeout";
-      throw e instanceof AiError ? e : new AiError("Unavailable", "the provider call failed", { transient: true });
+      const err = call.timedOut()
+        ? new AiError("Timeout", "the provider did not answer in time", { transient: text.length === 0 })
+        : e instanceof AiError
+          ? e
+          : new AiError("Unavailable", "the provider call failed", { transient: true });
+      outcome = err.code;
+      throw err;
     } finally {
+      call.done();
       release();
       const u = usage ?? {
         inputTokens: inputEstimate,
@@ -493,7 +530,9 @@ export class ProviderLayer {
         outputTokens: Math.ceil(text.length / 3),
         exact: false,
       };
-      const actual = this.replaying ? 0 : (costMicros(model.prices, u) ?? worst ?? 0);
+      // Nothing came back and no usage was reported: the provider did not bill a failed request.
+      const nothing = usage === undefined && text.length === 0;
+      const actual = this.replaying || nothing ? 0 : (costMicros(model.prices, u) ?? worst ?? 0);
       if (pre.reservation) this.d.budgets.settle(pre.reservation, actual);
       if (u.exact && !this.replaying) this.d.tokens.calibrate(model.id, partsChars(input.parts), u.inputTokens);
       state.recordId = this.d.records.write({
@@ -521,16 +560,21 @@ export class ProviderLayer {
   async structured<T>(ctx: CallContext, input: StructuredInput<T>): Promise<StructuredResult<T>> {
     const problems = checkPortable(input.schema);
     if (problems.length) throw new Error(`schema outside the portable subset: ${problems.join("; ")}`);
-    const once = async (parts: Part[]): Promise<{ text: string; usage: Usage; model: string }> => {
+    const once = async (
+      parts: Part[],
+      repairOf: string | null,
+    ): Promise<{ text: string; usage: Usage; model: string; recordId: string | null }> => {
       let text = "";
       let usage: Usage = { inputTokens: 0, cachedTokens: 0, outputTokens: 0, exact: false };
       let model = "";
-      for await (const ev of this.streamWith(ctx, { ...input, parts })) {
+      const mark = this.d.records.mark();
+      for await (const ev of this.streamWith(ctx, { ...input, parts }, repairOf)) {
         if (ev.type === "delta") text += ev.text;
         else if (ev.type === "usage") usage = ev.usage;
         else model = ev.model;
       }
-      return { text, usage, model };
+      const recordId = this.d.records.since(mark).find((r) => r.outcome === "ok")?.id ?? null;
+      return { text, usage, model, recordId };
     };
     const check = (text: string): { ok: true; value: T } | { ok: false; errors: string[] } => {
       const parsed = parseJsonOutput(text);
@@ -540,7 +584,7 @@ export class ProviderLayer {
         errors.push("$: rejected by the caller's check");
       return errors.length ? { ok: false, errors } : { ok: true, value: parsed.value as T };
     };
-    const first = await once(input.parts);
+    const first = await once(input.parts, null);
     const r1 = check(first.text);
     if (r1.ok) return { value: r1.value, usage: first.usage, model: first.model };
     const repair: Part[] = [
@@ -551,7 +595,7 @@ export class ProviderLayer {
         text: `That reply did not match the JSON Schema: ${r1.errors.slice(0, 10).join("; ")}. Reply again with only the corrected JSON.`,
       },
     ];
-    const second = await once(repair);
+    const second = await once(repair, first.recordId);
     const r2 = check(second.text);
     if (r2.ok) return { value: r2.value, usage: second.usage, model: second.model };
     throw new AiError(
@@ -571,12 +615,14 @@ export class ProviderLayer {
   private async *streamWith(
     ctx: CallContext,
     input: StreamInput & { schema: PortableSchema },
+    repairOf: string | null = null,
   ): AsyncIterable<StreamEvent> {
     const targets = this.targets(ctx);
     let fallbackFrom: string | null = null;
     let last: AiError | undefined;
     for (const target of targets) {
-      let retryOf: string | null = null;
+      // A repair call is recorded as a retry of the call whose output it repairs (AI-24).
+      let retryOf: string | null = fallbackFrom === null ? repairOf : null;
       for (let attempt = 0; ; attempt++) {
         const run = this.chatAttempt(ctx, input, { target, retryOf, fallbackFrom });
         try {
@@ -586,16 +632,17 @@ export class ProviderLayer {
           yield* events;
           return;
         } catch (e) {
-          if (!(e instanceof AiError)) throw e;
-          last = e;
-          const id = run.recordId();
-          if (!e.transient || attempt >= this.retry.retries || id === null) {
-            if (!fallbackCodes.has(e.code) || id === null) throw e;
-            fallbackFrom = id;
-            break;
+          const next = this.afterFailure(ctx, e, { yielded: false, attempt, fallbackFrom, recordId: run.recordId() });
+          if (next.kind === "retry") {
+            last = next.error;
+            retryOf = next.recordId;
+            await this.sleep(next.waitMs);
+            continue;
           }
-          retryOf = id;
-          await this.sleep(this.backoff(attempt, e));
+          if (next.kind === "skip") break;
+          last = next.error;
+          fallbackFrom = next.recordId;
+          break;
         }
       }
     }
@@ -627,17 +674,22 @@ export class ProviderLayer {
               input.texts.map((text) => ({ kind: "user" as const, text })),
             );
       const worst = costMicros(t.model.prices, { inputTokens: counted, outputTokens: 0 });
-      const pre = this.preflight(c, { target: t, retryOf, fallbackFrom: null }, worst, hash);
-      const started = Date.now();
       const release = await this.gate(t).acquire();
+      let pre: ReturnType<ProviderLayer["preflight"]>;
+      try {
+        pre = this.preflight(c, { target: t, retryOf, fallbackFrom: null }, worst, hash);
+      } catch (e) {
+        release();
+        throw e;
+      }
+      const started = Date.now();
       let outcome = "ok";
       let usage: Usage = { inputTokens: counted, cachedTokens: 0, outputTokens: 0, exact: false };
-      const timeout = AbortSignal.timeout(t.settings.timeoutMs ?? defaultTimeoutMs.embed);
-      const signal = ctx.signal ? AbortSignal.any([ctx.signal, timeout]) : timeout;
+      const call = callSignal(ctx.signal, t.settings.timeoutMs ?? defaultTimeoutMs.embed);
       let retryAfter: number | undefined;
       try {
         const { adapter, target: at } = this.adapterFor(t);
-        const r = await adapter.embed(at, req, signal);
+        const r = await adapter.embed(at, req, call.signal);
         if (r.usage.exact) usage = r.usage;
         const dims = r.vectors[0]?.length ?? space.dimensions;
         if (space.dimensions && dims !== space.dimensions) {
@@ -649,14 +701,19 @@ export class ProviderLayer {
         }
         return { vectors: r.vectors.map(normalise), spaceId: space.id, usage };
       } catch (e) {
-        const err =
-          e instanceof AiError ? e : new AiError("Unavailable", "the embedding call failed", { transient: false });
+        const err = call.timedOut()
+          ? new AiError("Timeout", "the embedding call did not finish in time")
+          : e instanceof AiError
+            ? e
+            : new AiError("Unavailable", "the embedding call failed", { transient: false });
         outcome = err.code;
-        if (!err.transient || attempt >= this.retry.retries) throw err;
+        if (!err.transient || attempt >= this.retry.retries || ctx.signal?.aborted) throw err;
         retryAfter = this.backoff(attempt, err);
       } finally {
+        call.done();
         release();
-        const actual = this.replaying ? 0 : (costMicros(t.model.prices, usage) ?? worst ?? 0);
+        // A failed embedding call returns nothing and is not billed.
+        const actual = this.replaying || outcome !== "ok" ? 0 : (costMicros(t.model.prices, usage) ?? worst ?? 0);
         if (pre.reservation) this.d.budgets.settle(pre.reservation, actual);
         retryOf = this.d.records.write({
           ...pre.recordBase,
@@ -784,4 +841,22 @@ function normalise(v: Float32Array): Float32Array {
   const out = new Float32Array(v.length);
   for (let i = 0; i < v.length; i++) out[i] = v[i]! / n;
   return out;
+}
+
+/**
+ * The signal for one provider call: the caller's signal, the call's timeout and the call's own end, so
+ * a caller that stops reading also stops the request (no orphaned stream keeps running and billing).
+ */
+function callSignal(
+  caller: AbortSignal | undefined,
+  timeoutMs: number,
+): { signal: AbortSignal; timedOut: () => boolean; done: () => void } {
+  const own = new AbortController();
+  const timeout = AbortSignal.timeout(timeoutMs);
+  const signal = AbortSignal.any([own.signal, timeout, ...(caller ? [caller] : [])]);
+  return {
+    signal,
+    timedOut: () => timeout.aborted && !caller?.aborted,
+    done: () => own.abort(),
+  };
 }
