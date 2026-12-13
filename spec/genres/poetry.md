@@ -110,7 +110,7 @@ Mixed shapes compose: a narrative poem or verse novel is `verse` + `poetics` + `
 | `links` | progressive | `extract` | lexical candidates (shared rare words, repeated lines, shared rhyme words) computed first; the model confirms and labels; links point only backwards |
 | `sequence-state` | progressive | `extract` | previous snapshot plus the next poem or section |
 
-`scan` and `sound` make no model calls and SHOULD run automatically after import, so the overlay works with no AI provider (R1). **Cost** per 100,000 words (about 12,000 lines): `interpret` about 300 to 500 calls and 1.5 to 2.5 million input tokens; `links` about 40 calls; `sequence-state` one call per unit or section. **Dependencies**: `interpret` and `links` need `scan` and `sound`; with `narrative`, its registry pass (ING-28) runs first so personas and characters resolve to one entity.
+`scan` and `sound` make no model calls and SHOULD run automatically after import, so the overlay works with no AI provider (RL1). **Cost** per 100,000 words (about 12,000 lines): `interpret` about 300 to 500 calls and 1.5 to 2.5 million input tokens; `links` about 40 calls; `sequence-state` one call per unit or section. **Dependencies**: `interpret` and `links` need `scan` and `sound`; with `narrative`, its registry pass (ING-28) runs first so personas and characters resolve to one entity.
 
 **4. Boundary.**
 
@@ -221,6 +221,8 @@ The paraphrase is a labelled gloss beside the poem, never in its place, and neve
 - Drafts belong to the reader (P1), are exported (P4), are never book data (G4), and go to a provider only in their own workshop turns.
 
 ## 10. Decisions and open questions
+
+> **Status, 2026-12-13:** the owner adopted every open recommendation in this section as recommended ([D25](../decisions/D25-open-recommendations-adopted.md)). Where D25 records a different outcome, D25 wins. Items still marked "verify" are checked when the milestone that builds them starts.
 
 | Id | Question | Recommendation |
 |---|---|---|

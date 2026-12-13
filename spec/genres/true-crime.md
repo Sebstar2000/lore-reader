@@ -218,6 +218,8 @@ All work from the text (selection, margin, panel) and degrade without AI: the bo
 
 ## 10. Decisions and open questions
 
+> **Status, 2026-12-13:** the owner adopted every open recommendation in this section as recommended ([D25](../decisions/D25-open-recommendations-adopted.md)). Where D25 records a different outcome, D25 wins. Items still marked "verify" are checked when the milestone that builds them starts.
+
 **TC-D1: Status values.** Options: the five statuses only; or add `ended-without-verdict` for proceedings ended by death, dropped charges or no prosecution. Recommendation: add it, with a reason field. Without it the fixture's central case cannot be labelled truthfully.
 
 **TC-D2: Person interviews and leak by availability.** If accused people can be interviewed but victims cannot, a person's availability can reveal a later role. Options: (a) gate on roles in bounds, accepting that a voice may later be withdrawn; (b) gate on the most restrictive role the person holds anywhere in the book, applied from first appearance; (c) offer no person voices in case books. Recommendation: (c) by default, matching the profile's voices; when an admin enables "as portrayed" interviews for a book, use (b) and tell the admin that availability can hint at roles. Safety outweighs spoiler risk: a future victim must never be voiced.

@@ -1,6 +1,6 @@
 # AI providers
 
-Area spec. It owns the **provider layer**: the one seam through which every model call passes (invariant R2). Requirement prefix `AI-`.
+Area spec. It owns the **provider layer**: the one seam through which every model call passes (invariant RL2). Requirement prefix `AI-`.
 
 ## 1. Purpose and scope
 
@@ -12,7 +12,7 @@ Not in scope: what goes into a prompt (context assembly, [boundary-and-context](
 
 ## 2. Dependencies
 
-**Foundation:** [architecture](../foundation/architecture.md) (sections 1, 4, 7, 8), [data-model](../foundation/data-model.md) section 10 (ProviderBinding, Budget, Job), [invariants](../foundation/invariants.md) R1 to R3, P5, P6, C4.
+**Foundation:** [architecture](../foundation/architecture.md) (sections 1, 4, 7, 8), [data-model](../foundation/data-model.md) section 10 (ProviderBinding, Budget, Job), [invariants](../foundation/invariants.md) R1 to RL3, P5, P6, C4.
 
 **Contracts this area provides**
 
@@ -20,7 +20,7 @@ Not in scope: what goes into a prompt (context assembly, [boundary-and-context](
 |---|---|
 | Provider layer: role-bound `stream`, `structured`, `embed`, `judge`, `speak`, `align` | conversation, ingestion, audio, boundary-and-context, evals |
 | Token counting and capability lookup for a role | boundary-and-context (context budgets), ingestion |
-| Cost estimate for a planned set of calls | ingestion (estimate before every run, R3), audio |
+| Cost estimate for a planned set of calls | ingestion (estimate before every run, RL3), audio |
 | Budget check, reservation and settlement | every caller, through the layer; worker leases |
 | Provider admin operations: providers, bindings, model catalogue, budgets, call records, tests | server-and-admin (admin UI and router) |
 | Cassette record/replay modes | quality-and-evals, every test suite |
@@ -42,7 +42,7 @@ Not in scope: what goes into a prompt (context assembly, [boundary-and-context](
 3. As an admin, I see who and what spent money: per role, model, purpose, user and day.
 4. As an admin running everything locally, I point Lore at my Ollama or llama.cpp server and it works without any hosted key.
 5. As a reader, when my budget is used up or the provider refuses, I get a clear message, not an empty reply or a quietly worse model.
-6. As a reader on a fresh instance with no AI configured, I can still import, read, annotate and search titles (R1); AI features say "not configured".
+6. As a reader on a fresh instance with no AI configured, I can still import, read, annotate and search titles (RL1); AI features say "not configured".
 7. As a contributor, I run the chat route and evals from cassettes with zero spend, and a missing cassette entry fails the test.
 8. As an admin, I see each provider's data-retention notes before sending it book text.
 
@@ -52,7 +52,7 @@ Not in scope: what goes into a prompt (context assembly, [boundary-and-context](
 
 - **AI-1** MUST: every model call in server, worker, scripts and evals goes through the provider layer. A static check fails any import of a provider SDK or request to a provider endpoint elsewhere.
 - **AI-2** MUST: the layer exposes one thin, own interface per role (section 6), not a general framework. Vendor SDKs with permissive licences MAY sit under an adapter. No agent framework is a core dependency.
-- **AI-3** MUST: R1 ships three LLM adapters: **OpenAI-compatible** (covers Ollama, llama.cpp server, vLLM, LM Studio, OpenRouter and many hosted APIs, with a configurable base URL), **native Anthropic** and **native Google Gemini**; plus an **in-process** adapter for the bundled embedding model. The tts and align adapters R1 needs are chosen by the [audio](audio.md) spec and implemented behind this interface.
+- **AI-3** MUST: the first adapter is **OpenAI-compatible** (covers Ollama, llama.cpp server, vLLM, LM Studio, OpenRouter and many hosted APIs, including low-cost hosted models with compatible endpoints; configurable base URL), plus an **in-process** adapter for the bundled embedding model (M10). Native adapters (for example Google Gemini or Anthropic) are added only where the compatible endpoint lacks something Lore needs, such as structured output or prompt caching; verify per provider (owner default B2-8). The tts and align adapters R1 needs are chosen by the [audio](audio.md) spec and implemented behind this interface.
 - **AI-4** MUST: R1 calls are tool-free. The context is assembled before the call from bounded data (B3) and passed as ordered, labelled parts. Model-issued tool calls are out of scope until they can be routed only through the bounded data layer.
 - **AI-5** MUST: `structured` validates every result against the caller's JSON schema in the layer, whatever the provider claims. Adapters use the strongest mechanism the model supports (native JSON schema, constrained grammar, JSON mode, then prompt-only). One repair attempt MAY be made; it counts as a call. Then the call fails with `SchemaInvalid`.
 - **AI-6** MUST: the layer defines a portable JSON Schema subset (objects, arrays, strings, numbers, integers, booleans, enums, required fields, no recursive references) that facet schemas use, so a facet works on every adapter.
@@ -68,15 +68,15 @@ Not in scope: what goes into a prompt (context assembly, [boundary-and-context](
 
 ### Capability metadata and tokens
 
-- **AI-13** MUST: a **model catalogue** in instance config describes each model: roles, context window, maximum output, structured-output mode, prompt-caching mode, streaming, reasoning settings, tokenizer, prices, data-policy notes, minors flag, weights licence (local models) and eval status. Lore ships a seed catalogue with an "as of" date; admins edit and add entries.
+- **AI-13** MUST: a **model catalogue**, stored in the database and edited in the admin pages (instance config may seed it; no restart needed), describes each model: roles, context window, maximum output, structured-output mode, prompt-caching mode, streaming, reasoning settings, tokenizer, prices, data-policy notes, minors flag, weights licence (local models) and eval status. Lore ships a seed catalogue with an "as of" date; admins edit and add entries.
 - **AI-14** MUST: Lore never fetches prices or model lists from the project or any third party (P6). Seed updates arrive with releases; an adapter MAY list a configured provider's own models.
 - **AI-15** MUST: token counts use the real tokenizer where available (a bundled tokenizer for the model family, or the provider's or runtime's count endpoint). Otherwise a conservative estimate with a safety margin, flagged as an estimate and calibrated per model from usage the provider reports.
 - **AI-16** MUST: requests keep caller part order. Callers mark the stable prefix (system rules, persona, static layers) as cacheable; adapters apply the provider's prompt caching (explicit breakpoints or automatic prefix caching). Cached tokens are recorded and priced separately.
 
 ### Budgets, caps and estimates
 
-- **AI-17** MUST: budgets exist per user and per instance, per period (day, week or month), in cost units (one instance currency) and MAY also be in tokens. Spend is persisted in the database and survives restarts.
-- **AI-18** MUST (R3): before sending, the layer computes the call's worst-case cost (counted input plus maximum output at catalogue prices) and atomically reserves it against every applicable budget. If any reservation fails, the call is refused with `BudgetExceeded` and nothing is sent. After the call, the reservation is settled to the actual cost.
+- **AI-17** MUST: in Release 1, **one instance budget per month with a hard stop**, in cost units (one instance currency), and one binding per role (review C36). Per-user budgets, other periods, token units and fallback chains are after Release 1; the record shape allows them. Spend is persisted in the database and survives restarts.
+- **AI-18** MUST (RL3): before sending, the layer computes the call's worst-case cost (counted input plus maximum output at catalogue prices) and atomically reserves it against every applicable budget. If any reservation fails, the call is refused with `BudgetExceeded` and nothing is sent. After the call, the reservation is settled to the actual cost.
 - **AI-19** MUST: ingestion and narration calls are charged to the instance budget and to the user who confirmed the run's estimate. Conversation calls are charged to the reader and the instance.
 - **AI-20** MUST: hard call caps apply per process run (scripts, evals, agents; default zero), per job (a multiple of its estimate) and per conversation turn (covering regeneration after a B11 hit). Reaching a cap fails closed with `CapReached`.
 - **AI-21** MUST: `estimate(plan)` turns a plan (role, number of calls, input and output tokens per call, audio characters or seconds) into a cost range for the current bindings. Unknown prices are reported as unknown, never as zero. Local models price at zero unless the admin sets a price.
@@ -114,7 +114,7 @@ Not in scope: what goes into a prompt (context assembly, [boundary-and-context](
 
 ## 5. Invariants
 
-Enforced here: **R2**, **R3**, **P5**, **C4**; this area also contributes to **P6** and **R1** (no binding is required to read).
+Enforced here: **RL2**, **RL3**, **P5**, **C4**; this area also contributes to **P6** and **RL1** (no binding is required to read).
 
 | Id | Area invariant |
 |---|---|
@@ -132,7 +132,7 @@ Every operation takes a **call context**: `{ role, purpose, purposeRef, payerUse
 | Operation | Input | Output |
 |---|---|---|
 | `stream` (role `chat`) | ordered parts `[{ kind: system or context or history or user, text, cacheable }]`, `maxOutputTokens`, settings | async events `delta`, `usage`, `end(finishReason)` |
-| `structured` (role `extract`) | parts, JSON schema (portable subset), `maxOutputTokens` | validated object, usage |
+| `structured` (an adapter capability, callable under any role whose bound model supports it: `extract`, `chat` for notebook drafts and the ensemble director, `judge`) | parts, JSON schema (portable subset), `maxOutputTokens` | validated object, usage |
 | `judge` (role `judge`) | parts, rubric schema | validated object, usage (structured output under the judge binding) |
 | `embed` (role `embed`) | texts, `inputType` (document or query) | vectors, `spaceId`, usage |
 | `speak` (role `tts`) | speech units `[{ text, voice, settings, ref }]` | per unit: audio (codec, bytes), `words: [{ offset, length, startMs, endMs }]` or null, usage |
@@ -157,7 +157,7 @@ Finish reasons: `stop`, `length`, `refused`, `error`.
 | `ContextTooLong` | input exceeds the window | caller trims and retries |
 | `Refused` | guardrail or content filter; provider category if given | shown as a refusal |
 | `Truncated` | length limit hit; partial output attached | shown as cut off |
-| `SchemaInvalid` | output failed validation after repair | job step fails, resumable (R4) |
+| `SchemaInvalid` | output failed validation after repair | job step fails, resumable (RL4) |
 | `ReplayMiss` | no cassette entry | test fails |
 
 **Worker calls.** A worker runs the same layer with its own bindings. A lease carries a **budget reservation** for the job taken from the instance and payer budgets; the worker refuses calls past it with `BudgetExceeded` and uploads its call records with the results. Unused reservation is released on completion.
@@ -183,6 +183,8 @@ Cassettes are files, not records: versioned JSON lines keyed by a hash of the no
 
 ## 8. Decisions
 
+> **Status, 2026-12-13:** the owner adopted every open recommendation in this section as recommended ([D25](../decisions/D25-open-recommendations-adopted.md)). Where D25 records a different outcome, D25 wins. Items still marked "verify" are checked when the milestone that builds them starts.
+
 **Made here**
 
 1. **Own thin interface, no framework** (follows D09). Adapters MAY use official vendor SDKs under permissive licences (**verify**); plain HTTP is acceptable.
@@ -197,7 +199,6 @@ Cassettes are files, not records: versioned JSON lines keyed by a hash of the no
 |---|---|---|
 | Bundled embedding model | bge-small-en-v1.5; gte-small; all-MiniLM-L6-v2 (Apache-2.0, older) | bge-small-en-v1.5 if its licence verifies and it wins a small retrieval eval on fixtures; record the choice as a decision |
 | Budget currency | one instance currency; per-provider currencies with conversion | one instance currency, catalogue prices entered in it; no conversion |
-| Encryption key location | in config file; environment variable or key file outside `/data` | environment variable or key file, so a backup alone does not expose secrets; server-and-admin documents restore |
 | Default instance budget | off; on with a default | on, with a small default the admin confirms at setup |
 | Tokenizer sources | provider count endpoints; bundled tokenizers; heuristic | bundled permissive tokenizers where they exist (**verify** licences), runtime tokenize endpoints for local servers, calibrated heuristic otherwise |
 
@@ -209,7 +210,7 @@ Cassettes are files, not records: versioned JSON lines keyed by a hash of the no
 | extract | the same or a cheaper model with native JSON-schema output | the same local model with schema-constrained decoding |
 | embed | bundled model | bundled model |
 | judge | a model from another family than chat | a larger local model, or judged evals not run |
-| tts, align | per [audio](audio.md) (local Kokoro-82M, Apache-2.0, recommended there) | per audio, on a worker if needed |
+| tts, align | not used in Release 1: device read-aloud (D18). With generated narration later, a permissively licensed voice and aligner (D05, AUD-46) | same |
 
 ## 9. Lessons from v1
 
@@ -224,6 +225,8 @@ Cassettes are files, not records: versioned JSON lines keyed by a hash of the no
 - Unattended runs used a separate revocable low-quota key. Keep caps default-zero for scripts and agents.
 
 ## 10. Acceptance criteria and evals
+
+Acceptance criteria that use words rather than numbers here (for example "conservative", "a multiple of its estimate", rate limits, "mid-range phone", "clear message") MUST be given numbers by the milestone that builds them, recorded in this section in the same change (review 3.4).
 
 1. A static check fails any provider SDK import or provider host request outside the layer.
 2. With a fake adapter, a call that would exceed any budget or cap is refused and the adapter receives nothing; parallel calls never overspend; spend survives a restart.

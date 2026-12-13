@@ -18,7 +18,7 @@ In scope:
 - Privacy, sync behaviour and offline creation in the Apple apps.
 - How facets add card kinds. The commonplace book is specified only far enough to keep the data model ready for it (after R1).
 
-The notebook works with no AI provider configured and, in the Apple apps, with no network (invariant R1).
+The notebook works with no AI provider configured and, in the Apple apps, with no network (invariant RL1).
 
 ## 2. Dependencies
 
@@ -43,7 +43,7 @@ The notebook works with no AI provider configured and, in the Apple apps, with n
 | Engine API: `decorate`, selection and tap events | [reading-engine](reading-engine.md) | paint highlights, notes, bookmarks; receive selections |
 | Sync protocol | [sync-and-offline](sync-and-offline.md) | every record type here |
 | Boundary service and bounded data layer | [boundary-and-context](boundary-and-context.md) | text around a selection for AI drafts (B3); future-terms screening (B11) |
-| Provider layer, `chat` role, structured call | [ai-providers](ai-providers.md) | AI drafts, under budgets (R3) |
+| Provider layer, `chat` role, structured call | [ai-providers](ai-providers.md) | AI drafts, under budgets (RL3) |
 | Conversation API (turn lookup) | [conversation](conversation.md) | copy a turn's text, citations and `boundaryAt` |
 | Auth and sessions | [server-and-admin](server-and-admin.md) | owner identity (P1) |
 | Local store and offline shell | [apple-apps](apple-apps.md) | offline creation |
@@ -73,7 +73,7 @@ The notebook works with no AI provider configured and, in the Apple apps, with n
 ### Anchors and re-anchoring
 
 - **NOTE-7** Every anchor MUST record the content version, a range ([locators](../foundation/data-model.md#locator-range-and-point)) and a text-quote selector: `exact` (the full selected text, normalised), plus `prefix` and `suffix` built by the canonical text API's `makeSelector` (32 UTF-16 code units each, LIB §6.3). For a bookmark, `exact` is a short run of text from the locator.
-- **NOTE-8** When a book gets a new content version, the server MUST re-anchor every annotation, card anchor and saved citation for that book, as a resumable job (R4), through the library area's remap operation. Each anchor gets one status:
+- **NOTE-8** When a book gets a new content version, the server MUST re-anchor every annotation, card anchor and saved citation for that book, as a resumable job (RL4), through the library area's remap operation. Each anchor gets one status:
 
 | Status | Meaning | Painted in the text |
 |---|---|---|
@@ -101,7 +101,7 @@ The notebook works with no AI provider configured and, in the Apple apps, with n
 ### AI drafts
 
 - **NOTE-21** The reader MAY ask for a draft of card fields (idea kind and restatement, practice description). A draft MUST be returned to the client and MUST NOT be written to any card or synced until the reader accepts it, with or without edits. No silent writes.
-- **NOTE-22** Drafts MUST read book text only through the bounded data layer (B3), MUST pass future-terms screening under progressive or per-unit policies (B11), MUST apply the health policy to practice drafts (S4), and MUST go through the provider layer with budgets (R2, R3).
+- **NOTE-22** Drafts MUST read book text only through the bounded data layer (B3), MUST pass future-terms screening under progressive or per-unit policies (B11), MUST apply the health policy to practice drafts (S4), and MUST go through the provider layer with budgets (RL2, RL3).
 - **NOTE-23** An accepted draft sets the card's origin to `ai-draft-accepted` and records which fields came from the draft and whether the reader edited them. The UI marks such fields.
 - **NOTE-24** When no provider is configured, the book lacks the capability, or a budget is exhausted, the draft action MUST be visibly unavailable with the reason; capture still works.
 
@@ -139,8 +139,8 @@ The notebook works with no AI provider configured and, in the Apple apps, with n
 
 ### Sync and offline
 
-- **NOTE-42** Annotations, cards, tags and generated items MUST sync through the generic sync engine with client-generated ids, server revisions, compare-and-swap and tombstones (R5, [sync envelope](../foundation/data-model.md#11-sync-envelope)).
-- **NOTE-43** On a conflict in a free-text field (note text, restatement, description, question, title), the client MUST keep both versions: the server version stays current and the local text is attached as an alternate (the sync engine's `keep-both` policy, SYNC §7.2), shown with a "two versions" badge until the reader chooses or merges. Non-text fields (colour, tags, kind) rebase the local change on the server record.
+- **NOTE-42** Annotations, cards, tags and generated items MUST sync through the generic sync engine with client-generated ids, server revisions, compare-and-swap and tombstones (RL5, [sync envelope](../foundation/data-model.md#11-sync-envelope)).
+- **NOTE-43** On a conflict in a free-text field (note text, restatement, description, question, title), the later write wins for that field and the losing text MUST be kept in the record's history, visible as "earlier versions" and restorable (Release 1 simplification of the `keep-both` policy, [sync-and-offline](sync-and-offline.md) §6; review C38).
 - **NOTE-44** A delete that conflicts with an unsynced text edit MUST NOT discard the edit: the record is restored with a notice.
 - **NOTE-45** The Apple apps MUST support offline creation, editing, deletion, tagging and search of annotations and cards, and offline viewing of the per-book and cross-book notebook, in a local store keyed by owner (P7). AI drafts and saving from conversations need the server and are hidden offline with a reason.
 - **NOTE-46** The web app is online-only (D16); it uses the same API and the same conflict rules.
@@ -156,7 +156,7 @@ The notebook works with no AI provider configured and, in the Apple apps, with n
 
 ## 5. Invariants
 
-Foundation invariants this area enforces: **G4** (main test owner), **P1**, **P2**, **P3** (with library-and-import), **P4**, **P6**, **P7**, **B3** and **B11** for drafts, **B6**, **R1**, **R5**, **S4** for practice drafts.
+Foundation invariants this area enforces: **G4** (main test owner), **P1**, **P2**, **P3** (with library-and-import), **P4**, **P6**, **P7**, **B3** and **B11** for drafts, **B6**, **RL1**, **RL5**, **S4** for practice drafts.
 
 Area invariants:
 
@@ -167,7 +167,7 @@ Area invariants:
 | NOTE-I3 | **No silent writes.** No AI path creates or changes an annotation, card or tag. Only an explicit reader action does. |
 | NOTE-I4 | **Notebook context respects the boundary.** When notebook items are used as model context, an item whose anchor end or recorded `boundaryAt` is past the current boundary for its book is excluded, as B5 does for turns. |
 | NOTE-I5 | **Capture needs nothing.** Creating a highlight, note, bookmark, idea card or practice card never needs an AI provider or, in the Apple apps, a network. |
-| NOTE-I6 | **Text conflicts never lose text.** A sync conflict on a free-text field keeps both versions until the reader resolves it. |
+| NOTE-I6 | **Text conflicts never lose text.** A sync conflict on a free-text field keeps the losing version in the record's history, where the reader can restore it. |
 
 ## 6. Interfaces and contracts
 
@@ -248,11 +248,13 @@ Fields added beyond the foundation: `Anchor.original`, `Anchor.confidence`, `Ann
 
 ## 8. Decisions
 
+> **Status, 2026-12-13:** the owner adopted every open recommendation in this section as recommended ([D25](../decisions/D25-open-recommendations-adopted.md)). Where D25 records a different outcome, D25 wins. Items still marked "verify" are checked when the milestone that builds them starts.
+
 **Made here**
 
 - **ND1 Fuzzy anchors are painted, distinctly.** Options: hide them like orphans; paint them like exact ones; paint them in a "check this" style and list them for review. Chosen: the last. Hiding loses the reader's context for small edits; painting them as exact breaks NOTE-I1. The confidence threshold is set by the re-anchoring fixture suite, not by guess.
 - **ND2 Restatement authorship: reader first, AI draft on request.** Options: AI writes automatically; the reader writes and the AI pushes back; kind only. Chosen: the card is created with an empty restatement and a draft button; a setting MAY turn on automatic draft suggestions, still unaccepted until confirmed. Revisit after a capture trial with real readers.
-- **ND3 Text conflicts live on the record.** Options: a conflict copy (a second card or annotation); conflict versions attached to the record. Chosen: attached versions. One anchor, one item, one badge; any device can resolve it. Cost: the record schema carries an `alternates` array.
+- **ND3 Text conflicts live on the record.** Amended 2026-12-13 (review C38): in Release 1 the later write wins per field and the losing text is kept in the record's history; attached alternates with a resolve UI are after Release 1 if conflicts prove common.
 - **ND4 Tags are records.** Rename and merge become one change and cannot conflict across many items.
 - **ND6 Unresolvable pushes are stored, not rejected** (NOTE-12): offline work is never lost to a re-import.
 - **ND7 Unaccepted drafts are not persisted.** They exist only in the draft response and the client's memory; G4 then holds by construction.
@@ -282,7 +284,7 @@ Deterministic (no model calls):
 2. **Nothing disappears** (NOTE-I2): item counts per user are equal before and after every suite case and after a re-import.
 3. **Multi-block**: create, paint, list, export and re-anchor a range across three blocks and two sections.
 4. **Sync**: offline create and replayed push produce one record; concurrent text edits produce one record with an alternate; an edit against a remote delete is restored; account switch on a device exposes no other owner's items (P7).
-5. **No AI**: with no provider configured, every notebook operation except drafts passes, and drafts report `ai-unavailable` (R1).
+5. **No AI**: with no provider configured, every notebook operation except drafts passes, and drafts report `ai-unavailable` (RL1).
 6. **No silent writes**: the draft operation changes no user record; an API test scans for writes.
 7. **Privacy**: another user's ids return `not-found`; admin APIs expose no notebook content; logs contain no note text (P1, P2, P6).
 8. **G4**: saved answers and generated items never appear in bounded data layer results or the passage index.

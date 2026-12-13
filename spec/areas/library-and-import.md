@@ -4,7 +4,7 @@ Area spec. It owns how books get into Lore, the canonical text every other area 
 
 ## 1. Purpose and scope
 
-A reader or admin adds a book. Lore converts it into [canonical text](../foundation/data-model.md#2-canonical-text), detects its structure and a proposed profile, shows a preflight report, and on confirmation makes the book `readable`. No AI is needed for any of this (R1).
+A reader or admin adds a book. Lore converts it into [canonical text](../foundation/data-model.md#2-canonical-text), detects its structure and a proposed profile, shows a preflight report, and on confirmation makes the book `readable`. No AI is needed for any of this (RL1).
 
 In scope:
 
@@ -21,7 +21,7 @@ Not in scope: extraction and embeddings ([ingestion](ingestion.md)), rendering (
 
 ## 2. Dependencies
 
-**Foundation:** [data-model](../foundation/data-model.md) sections 1 to 3 and 7; [invariants](../foundation/invariants.md) B6, B12, P2, P3, C1 to C5, R1, R4, R6; decisions [D05](../decisions/D05-licence.md), [D06](../decisions/D06-canonical-format-and-disclosure.md), [D07](../decisions/D07-language-scope.md), [D10](../decisions/D10-public-domain-importers.md), [D12](../decisions/D12-facets-and-profiles.md).
+**Foundation:** [data-model](../foundation/data-model.md) sections 1 to 3 and 7; [invariants](../foundation/invariants.md) B6, B12, P2, P3, C1 to C5, RL1, RL4, RL6; decisions [D05](../decisions/D05-licence.md), [D06](../decisions/D06-canonical-format-and-disclosure.md), [D07](../decisions/D07-language-scope.md), [D10](../decisions/D10-public-domain-importers.md), [D12](../decisions/D12-facets-and-profiles.md).
 
 **Contracts provided**
 
@@ -43,15 +43,15 @@ Not in scope: extraction and embeddings ([ingestion](ingestion.md)), rendering (
 | Facet contract, part 1 (Structure) and part 4 (unit semantics) | [genres/README](../genres/README.md) | structure detection |
 | Profile registry (profiles and their detection signals) | [genres/](../genres/README.md) | profile detection |
 | Job and lease protocol | [ingestion](ingestion.md) | conversion and importer jobs |
-| Provider layer, role `extract` | [ai-providers](ai-providers.md) | sample-based detection calls, under budgets (R3) |
-| Auth, roles, instance config, backups | [server-and-admin](server-and-admin.md) | permissions, converter paths, backup before destruction (R6) |
+| Provider layer, role `extract` | [ai-providers](ai-providers.md) | sample-based detection calls, under budgets (RL3) |
+| Auth, roles, instance config, backups | [server-and-admin](server-and-admin.md) | permissions, converter paths, backup before destruction (RL6) |
 | Sync protocol | [sync-and-offline](sync-and-offline.md) | user-owned collections; content version changes on devices |
 
 ## 3. User stories
 
 1. As a member, I drop an EPUB on the library page, check a short preflight report and start reading in under a minute.
 2. As a reader, I import a plain-text file from a public-domain archive and get proper chapters, not one long page.
-3. As an admin, I enable a public-domain source, search its catalogue and add a Stoic collection to the household library.
+3. As an admin, I enable a public-domain source and follow the setup guide's **Stoic collection recipe**: import a named list of public-domain works (Marcus Aurelius and Epictetus in George Long's translations) and make a `list` collection from them. Lore ships no books (C1); the recipe is documentation plus a one-click import list.
 4. As a reader, I correct a section the importer took for a chapter when it is really a preface, so it never moves my progress.
 5. As a reader, I replace a book's file with a corrected edition and keep my highlights; the few that cannot be found are shown to me, not lost.
 6. As a reader, I keep a book private; nobody else in the household sees it or anything about it.
@@ -91,13 +91,13 @@ Not in scope: extraction and embeddings ([ingestion](ingestion.md)), rendering (
 - **LIB-19** The hook MUST be generic. It MUST NOT name genres or facets in its own logic; facets register detectors through the facet contract. R1 registers `prose` and `units`; `verse` and `script` register when their profiles ship.
 - **LIB-20** MUST propose a profile, facet set and boundary policy with a confidence, from: metadata (subjects, classification codes, series data), structure signals from the hook, and, if the `extract` role is bound and detection calls are enabled, one cheap model call over samples (the opening and one middle body section, capped in tokens). Profiles supply their own detection signals through the profile registry.
 - **LIB-21** With no provider, or below a confidence threshold, MUST propose no profile and default the boundary policy to `progressive` (the safest). The book is still readable.
-- **LIB-22** Every model call during import MUST go through the provider layer with budgets (R2, R3), be listed in the report, and send only the samples (C4).
+- **LIB-22** Every model call during import MUST go through the provider layer with budgets (RL2, RL3), be listed in the report, and send only the samples (C4).
 
 ### 4.4 Preflight and confirmation
 
 - **LIB-23** MUST produce a preflight report (section 6.2) before any book becomes visible. The reader or admin MUST be able to: change section roles; merge or split sections at headings; exclude sections; accept or reject each detected structure and the unit boundaries; edit metadata, cover, rights label and visibility; choose profile, facets and policy; accept or reject proposed collection memberships.
 - **LIB-24** Exclusions MUST be explicit. Only high-confidence boilerplate (a source's own table-of-contents page, source licence text) MAY be preselected for exclusion, visibly. Excluded content stays in the stored source and can be restored by re-import.
-- **LIB-25** Confirmation MUST be atomic: canonical text, assets, book record and profile are written in one transaction; a failed or cancelled import leaves nothing visible (R6). On success the book is `readable` and `book.ready` is emitted.
+- **LIB-25** Confirmation MUST be atomic: canonical text, assets, book record and profile are written in one transaction; a failed or cancelled import leaves nothing visible (RL6). On success the book is `readable` and `book.ready` is emitted.
 - **LIB-26** Admins MAY enable automatic confirmation for importer jobs when every confidence is above threshold and the report has no warnings.
 - **LIB-27** Unconfirmed imports MUST expire after a configurable period (default 7 days) and their files be removed.
 
@@ -118,14 +118,14 @@ Not in scope: extraction and embeddings ([ingestion](ingestion.md)), rendering (
 - **LIB-36** Every book is on one or more shelves (data model §3): the `library` shelf, its owner's `personal` shelf (a **private** book is one only there), or admin-made `shared` shelves. A private book, its knowledge and everything anchored to it are visible only to its owner (P2). Admins see only its size and owner for storage management. Admins MAY put a library book on shared shelves and grant users shelf membership; the web UI for shared shelves arrives with supervised accounts at the latest (D20).
 - **LIB-37** Upload is open to every user (owner decision 2026-12-13, LO1). Uploads by admins and members go to the `library` shelf by default, or to the uploader's personal shelf if they choose; an instance setting MAY restrict library uploads to admins. A supervised user's uploads go to their personal shelf only, if a guardian allows uploads (E3). The owner of a private book MAY move it to the library if they may add library books.
 - **LIB-38** A library book MAY become private only by an admin, and only while no other user has reading state or user data on it.
-- **LIB-39** Deleting a book MUST take a backup first (R6), show the number of users with data on it (counts only), and keep user data, which becomes `orphaned` with its quote selectors and stays in user export (P3, P4).
+- **LIB-39** Deleting a book MUST take a backup first (RL6), show the number of users with data on it (counts only), and keep user data, which becomes `orphaned` with its quote selectors and stays in user export (P3, P4).
 - **LIB-40** The owner or an admin MAY download the original source file.
 
 ### 4.7 Content versions, re-import and remap
 
 - **LIB-41** A new content version MUST be created by re-import from a new file, re-conversion of the stored source (converter upgrade or changed preflight choices), a change of normalisation rules version, or a structure change (adding or removing a structure facet, changing unit boundaries or section roles). A change to section roles or unit boundaries alone, with every block's text unchanged, is a **structural revision**: knowledge is carried forward by locator (section 6.4) and only unit, apparatus and counting assignments are recomputed. Apparatus changes still apply B6, so a block that moves into or out of counting text re-runs the passes that read it.
 - **LIB-42** Re-import MUST go through preflight with a diff summary: sections and blocks unchanged, changed, added and removed, and predicted anchor outcomes by status, as counts across all users (no user content, P2).
-- **LIB-43** Confirming a re-import MUST take a backup (R6), switch the book's current content version with compare-and-swap on the previous one, build the remap table, emit `book.contentVersionChanged`, and cancel running jobs for the old version. Facets with changed text become `stale` (ingestion decides what to re-run).
+- **LIB-43** Confirming a re-import MUST take a backup (RL6), switch the book's current content version with compare-and-swap on the previous one, build the remap table, emit `book.contentVersionChanged`, and cancel running jobs for the old version. Facets with changed text become `stale` (ingestion decides what to re-run).
 - **LIB-44** The remap contract (section 6.4) MUST classify every anchor as `exact`, `moved`, `fuzzy` or `orphaned`, never attach an anchor to an ambiguous match, and never delete one (P3).
 - **LIB-45** Remapping MUST never make anything available earlier than before (review A1). A **reader point** (position, frontier, `reachedUnits`) MUST round down: the reader is treated as having read less. A **knowledge or turn stamp** (`learnedAt`, `asOf`, `firstSeen`, citations used as stamps, a turn's `boundaryAt`) MUST round up to the next point that exists in the new content version, or the item MUST be marked `unresolved` and not served. Because stamps are stored as locators (data model §2), a stamp whose block exists unchanged needs no rounding at all.
 - **LIB-46** Superseded content versions MUST stay readable while anything references them or a device reports holding them, and for at least 90 days; remap tables are kept permanently, so an anchor pushed late from an offline device can still be remapped.
@@ -145,11 +145,11 @@ Not in scope: extraction and embeddings ([ingestion](ingestion.md)), rendering (
 - **LIB-54** Importers MUST rate-limit, cache catalogues and downloads, identify themselves with a generic client name, and allow catalogue refresh only on demand or on an admin schedule.
 - **LIB-55** Importers MUST strip source boilerplate and trademark references where the source's terms require it, either completely or not at all, and record provenance (source, source id, edition, retrieval date, what was removed).
 - **LIB-56** Imported books MUST carry the label "public domain in the US; check your country" with the source, and then use the normal pipeline.
-- **LIB-57** Release 1 MUST ship a Project Gutenberg adapter that uses the offline catalogue and an official mirror, excludes works marked as copyrighted and distributed by permission, and identifies itself per the source's robot policy. The adapter interface (section 6.6) MUST make further free ebook sources easy to add; each is added only where its terms allow automated access (for example, Standard Ebooks restricts its feeds and bulk downloads to patrons and approved projects, so its adapter would use a patron's own credentials or individual downloads within its terms; verify). Adapter access rules MUST be checked against each source's current terms at build time.
+- **LIB-57** Release 1 MUST ship a Project Gutenberg adapter that uses the offline catalogue and an official mirror, excludes works marked as copyrighted and distributed by permission, and identifies itself per the source's robot policy. The adapter interface (section 6.6) MUST make further free ebook sources easy to add; each is added only where its terms allow automated access (for example, Standard Ebooks restricts its feeds and bulk downloads to patrons and approved projects, so its adapter would use a patron's own credentials or individual downloads within its terms; verify). Adapter access rules MUST be checked against each source's current terms at build time. No source beyond Project Gutenberg is added until the owner asks for it (D25, E10).
 
 ### 4.10 Book package
 
-- **LIB-58** An admin (or a private book's owner) MUST be able to export a book as a book package and import it on another instance. The package never contains user data.
+- **LIB-58** (after Release 1) An admin (or a private book's owner) MUST be able to export a book as a book package and import it on another instance. The package never contains user data. A package of a book not marked public domain carries knowledge only, never the source file or canonical text, and applies only to a book the receiving instance already holds, matched by content version (review A32).
 - **LIB-59** Package import MUST verify format version and checksums, apply the same untrusted-input limits and sanitiser as uploads, and recompute the content version hash, refusing on mismatch.
 - **LIB-60** The set of book-scoped records in a package MUST come from schema declarations, not a hand-kept table list.
 
@@ -160,7 +160,7 @@ Not in scope: extraction and embeddings ([ingestion](ingestion.md)), rendering (
 
 ## 5. Invariants
 
-This area enforces **B6** (through point derivation), **B12** (unknown content version or failed remap is an error, never a silent fallback), **P2**, **P3** (main test owner), **C1**, **C3** (main test owner), **C4**, **R1**, **R4** (one import conversion per book at a time) and **R6**.
+This area enforces **B6** (through point derivation), **B12** (unknown content version or failed remap is an error, never a silent fallback), **P2**, **P3** (main test owner), **C1**, **C3** (main test owner), **C4**, **RL1**, **RL4** (one import conversion per book at a time) and **RL6**.
 
 | Id | Invariant |
 |---|---|
@@ -276,6 +276,8 @@ The content version hash covers sections (id, role, title, level), blocks (id, s
 
 ## 8. Decisions
 
+> **Status, 2026-12-13:** the owner adopted every open recommendation in this section as recommended ([D25](../decisions/D25-open-recommendations-adopted.md)). Where D25 records a different outcome, D25 wins. Items still marked "verify" are checked when the milestone that builds them starts.
+
 **Made in this spec**
 
 - **LD1. Section ids.** Options: derived from position and title; derived from the source reference; or carried forward by matching. Chosen (amended 2026-12-13): on first import a section id is a hash of the **source identity** and its source reference (or role, ordinal and title where the format has none). The source identity is the book's strongest standard identifier (for example an ISBN or a source ebook id) plus the source file's hash, never the instance's book id, so two instances importing the same file produce the same section ids, block ids and content version. This is what lets a knowledge pack for a public-domain book be shared between instances later. On re-import, new sections matched to old ones (source reference, then title, then block overlap) reuse the old section id, so unchanged blocks keep their ids even when files are reorganised. Block ids then follow the data model. Trade-off: ids depend on the previous version, which is acceptable because they stay deterministic given it.
@@ -313,7 +315,7 @@ Deterministic suites, no model calls (recorded responses replayed where detectio
 6. Series detection works on an EPUB 3 collection fixture and a Calibre-metadata fixture; author-works suggestions appear at two books.
 7. Package round trip into a fresh instance yields identical content version, block ids and knowledge counts.
 8. Visibility: a private book never appears in another user's list, search, collection or API response (shared test with server-and-admin).
-9. The whole flow from upload to reading works with no provider configured (R1).
+9. The whole flow from upload to reading works with no provider configured (RL1).
 10. Profile detection proposes the correct profile for each R1 fixture with recorded model responses, and `progressive` with no profile when the model is absent and metadata is silent.
 11. Structure detection precision and recall are measured by each structure facet's eval suite through this hook.
 12. A 150,000-word EPUB converts within LIB-17's target.

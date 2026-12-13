@@ -12,3 +12,6 @@ The first release specified generated narration with forced alignment. The revie
 
 ## Consequences
 No speech provider, model download or audio storage is needed for the first release. Read-aloud reuses speech units and the read-along decoration, so generated narration later adds a source of timings, not a second pipeline. Listening advances the frontier by the block being spoken (SYNC-27).
+
+## Amendment (2026-12-13, D25)
+Generated narration returns (roadmap M50) when a permissively licensed voice and aligner have been verified.

@@ -65,7 +65,7 @@ Not in scope: the engine's rendering and API ([reading-engine](reading-engine.md
 - **APP-10** MUST show the library (shared and private books, P2) with covers, title, contributors, profile, capability tier, reading progress and download state. It MUST support search, sort and filters, and work offline from the local store.
 - **APP-11** MUST show collections (series in reading order, author works, lists) and open a collection-scoped conversation from them.
 - **APP-12** SHOULD let a reader import a file from the Files picker, or by drag and drop on Mac and iPad, through the import API, including the preflight report and confirmation. A share extension is after R1.
-- **APP-13** MUST show capability honestly. When a feature needs a tier the book lacks, or the instance has no AI provider configured, its entry point is disabled with a reason, never hidden without explanation (R1).
+- **APP-13** MUST show capability honestly. When a feature needs a tier the book lacks, or the instance has no AI provider configured, its entry point is disabled with a reason, never hidden without explanation (RL1).
 
 ### 4.4 Downloads and storage
 
@@ -74,7 +74,7 @@ Not in scope: the engine's rendering and API ([reading-engine](reading-engine.md
 - **APP-16** MUST write each download into a staging directory, validate it against the expected content version and file hashes, and swap it in atomically. The old copy stays until the new one is complete (APP-I6).
 - **APP-17** MUST provide storage management: per-book text and audio sizes, total use, remove text, remove audio, and remove all for an account. There MUST be a setting for downloads on cellular data. A storage-full error MUST get its own message.
 - **APP-18** MUST show "update available" when the server has a newer content version for a downloaded book. It updates in the background or on request; anchors are remapped by the server (P3). An unknown version state is never reported as stale.
-- **APP-19** MUST key downloaded book content by instance, book and content version. It MAY share the bytes between accounts on the same instance only when each account can access the book (P7).
+- **APP-19** MUST key every local store record, file path and cache entry by instance id and owner user id (D25, even with one account per device in Release 1), and downloaded book content by instance, book and content version. It MAY share the bytes between accounts on the same instance only when each account can access the book (P7).
 
 ### 4.5 Reader host and chrome
 
@@ -83,7 +83,7 @@ Not in scope: the engine's rendering and API ([reading-engine](reading-engine.md
 - **APP-22** MUST pass the book's language and text direction, the reader's preferences, the decorations (annotations, the boundary marker, the read-along word) and the start locator to the engine, and act on its events (position, selection, taps, links, footnotes) as the engine API defines them.
 - **APP-23** MUST provide chrome that hides automatically: a top bar (back, title, table of contents, search, conversation, notebook, settings) and a bottom bar (progress scrubber, location, time left in the chapter, and the player when audio is active). Chrome MUST respect safe areas.
 - **APP-24** MUST support tap zones (previous, toggle chrome, next; mirrored for right-to-left books), swipe page turns in paged mode, and a "left-handed" option that makes both side zones turn forward. Taps on links, footnote references and selections take priority over tap zones.
-- **APP-25** MUST offer these selection actions: highlight (with colour), note, ask about this passage, save to notebook, copy, and any reader tools declared by the book's facets (for example "who is this?"). The tools come from server data (view types whose `surfaces` include `selection`, from the [explorer views](explorer-views.md) API), never from genre branches in the app. Whether the actions appear in the system edit menu or a custom bar is decided on devices.
+- **APP-25** MUST offer these selection actions: highlight (with colour), note, ask about this passage, save to notebook, copy, "Explain this", and any reader tools declared by the book's facets (for example "who is this?", which in Release 1 opens the web card in a sheet; native explorer views are after Release 1). The tools come from server data (view types whose `surfaces` include `selection`, from the [explorer views](explorer-views.md) API), never from genre branches in the app. Whether the actions appear in the system edit menu or a custom bar is decided on devices.
 - **APP-26** MUST ask "Mark as read up to here?" when a navigation jumps past the frontier by more than the threshold set in [sync-and-offline](sync-and-offline.md) (D03). Opening, restoring a window and moving because of a citation jump MUST NOT advance the frontier (B6).
 - **APP-27** iPad: MUST support a side-by-side conversation or notebook pane beside the reader, Split View and Stage Manager resizing without losing the reading position, a two-page spread in wide landscape when the engine offers one, hardware keyboard shortcuts and pointer hover.
 - **APP-28** Mac: MUST support a window per book plus a library window, a menu bar with the commands below, a Settings window, toolbar customisation, and window restoration. Two windows on the same book each keep their own view; the last one moved sets the reading position.
@@ -115,7 +115,7 @@ Not in scope: the engine's rendering and API ([reading-engine](reading-engine.md
 
 ### 4.9 Offline and sync
 
-- **APP-44** MUST implement the client side of the sync protocol as [sync-and-offline](sync-and-offline.md) specifies: an owner-keyed local SQLite store, a single outbox driver for every synced record type, revisions with compare-and-swap (R5), tombstones, and a pull on launch, on foreground, on reconnect and after a push.
+- **APP-44** MUST implement the client side of the sync protocol as [sync-and-offline](sync-and-offline.md) specifies: an owner-keyed local SQLite store, a single outbox driver for every synced record type, revisions with compare-and-swap (RL5), tombstones, and a pull on launch, on foreground, on reconnect and after a push.
 - **APP-45** MUST let the reader read, annotate and listen to downloaded books with no network and with an expired session (APP-I5). Re-sign-in is prompted without blocking.
 - **APP-46** SHOULD use background app refresh to pull changes and finish pushes. It MUST NOT depend on it.
 
@@ -148,7 +148,7 @@ Not in scope: the engine's rendering and API ([reading-engine](reading-engine.md
 
 ## 5. Invariants
 
-**Foundation invariants this area enforces on the client:** B1 (the app sends a position, never a boundary), B5 and B8 (renders collapsed turns and the override header), B6 (opening is not reading), B9 (shows only server-listed voices), G3 and S1 (labels), P1 and P7 (owner binding and keying), P4, P5 (Keychain), P6 (no telemetry), R1 (reading needs no AI), R5 (revision-ordered sync).
+**Foundation invariants this area enforces on the client:** B1 (the app sends a position, never a boundary), B5 and B8 (renders collapsed turns and the override header), B6 (opening is not reading), B9 (shows only server-listed voices), G3 and S1 (labels), P1 and P7 (owner binding and keying), P4, P5 (Keychain), P6 (no telemetry), RL1 (reading needs no AI), RL5 (revision-ordered sync).
 
 **Area invariants**
 
@@ -169,6 +169,8 @@ Not in scope: the engine's rendering and API ([reading-engine](reading-engine.md
 An unauthenticated `GET instance info` returns: instance id, display name, server version, supported API version range, enabled sign-in methods, whether AI conversation is configured, and the URL of the web sign-in page. The app stores the instance id, so a changed URL for the same instance is recognised as the same instance.
 
 ### 6.2 Native sign-in (needed from server-and-admin)
+
+The contract is defined once in [server-and-admin](server-and-admin.md) section 6 ("Device sign-in"); this section describes the app's side. The `redirect` value must be on the server's allowlist of app schemes, and the device name is sent at the code exchange.
 
 Native passkey APIs bind to domains listed in the app's entitlements when the app is built. A self-hosted instance's domain is not known then. So the app signs in through the instance's own web sign-in page in a system web authentication session, where passkeys, passwords and OIDC all work for the instance's domain (APP-D2).
 
@@ -210,6 +212,8 @@ These are device-local records, kept apart from the synced records that [sync-an
 Synced reading preferences remain the foundation's Preferences record.
 
 ## 8. Decisions
+
+> **Status, 2026-12-13:** the owner adopted every open recommendation in this section as recommended ([D25](../decisions/D25-open-recommendations-adopted.md)). Where D25 records a different outcome, D25 wins. Items still marked "verify" are checked when the milestone that builds them starts.
 
 **Made in this spec**
 

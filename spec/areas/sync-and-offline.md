@@ -19,7 +19,7 @@ Not in scope: anchor remapping ([library-and-import](library-and-import.md)), bo
 
 ## 2. Dependencies
 
-Foundation: [data model](../foundation/data-model.md) §1, §6, §8, §9, §11; invariants B1, B2, B5, B6, B12, P1, P2, P3, P7, R1, R5; decisions D03, D09, D16.
+Foundation: [data model](../foundation/data-model.md) §1, §6, §8, §9, §11; invariants B1, B2, B5, B6, B12, P1, P2, P3, P7, RL1, RL5; decisions D03, D09, D16.
 
 **Provides**
 
@@ -59,7 +59,7 @@ Foundation: [data model](../foundation/data-model.md) §1, §6, §8, §9, §11; 
 - **SYNC-1** MUST: every record type in data-model §11 syncs through one engine. A type joins by a registration (section 7.1), not by new endpoints or client code paths.
 - **SYNC-2** MUST: the server gives every write a per-user, strictly increasing change number. `pull` returns the latest state of each record changed after the cursor, tombstones included, in change order, paginated.
 - **SYNC-3** MUST: clients generate ids for records they create. A create whose id exists for the same owner returns the existing record. A create whose id exists for another owner is rejected without revealing anything about that record.
-- **SYNC-4** MUST: every update and delete carries `baseRevision`. The server applies it only if it equals the current revision, then issues a new revision. Otherwise it returns `conflict` with the authoritative record (HTTP 409 for single-record writes). There is no write path without `baseRevision` (R5).
+- **SYNC-4** MUST: every update and delete carries `baseRevision`. The server applies it only if it equals the current revision, then issues a new revision. Otherwise it returns `conflict` with the authoritative record (HTTP 409 for single-record writes). There is no write path without `baseRevision` (RL5).
 - **SYNC-5** MUST: every mutation carries a client mutation id. The server stores the id of the mutation that produced the current revision; replaying it returns `applied`, not `conflict`, so a lost response is harmless.
 - **SYNC-6** MUST: absent is not erase. A patch changes only the fields it names. Clearing a field needs an explicit `clear` entry; a null value is invalid unless the field declares null as meaningful.
 - **SYNC-7** MUST: a delete is a tombstone: revision bumped, `deleted` set, body removed except the envelope. Tombstones appear in the feed.
@@ -119,7 +119,7 @@ Foundation: [data model](../foundation/data-model.md) §1, §6, §8, §9, §11; 
 
 ## 5. Invariants
 
-This area enforces **B6** (main test owner), **R5** (main test owner) and **P7** (main test owner), and also P1, P3, B1 (the frontier is server-computed; clients cannot write it), B5, B12 and R1.
+This area enforces **B6** (main test owner), **RL5** (main test owner) and **P7** (main test owner), and also P1, P3, B1 (the frontier is server-computed; clients cannot write it), B5, B12 and R1.
 
 | Id | Invariant |
 |---|---|
@@ -196,7 +196,7 @@ Each synced type is registered once by its owning area: type name, body schema, 
 | Conversation | title, archived: `rebase`; delete wins and tombstones its turns. |
 | Turn | append-only, server-created, read-only to clients. |
 
-`keep-both` stores the losing text in an `alternates` list on the record (field, text, device, revision). The reader sees "edited on two devices" and resolves by choosing or editing, which clears the alternates explicitly.
+**Release 1 simplification** (review C38, owner decision 2026-12-13): free-text fields marked `keep-both` are resolved **last writer wins per field**: the later push's text is kept, and the losing text is stored in the record's `history` (field, text, device, revision), visible from the record as "earlier versions" and restorable. No alternates UI and no client-side merge of text. After Release 1, `keep-both` with an `alternates` list and a resolve UI MAY replace it if conflicts prove common. Text is still never lost (NOTE-I6).
 
 ### 7.3 Server
 
@@ -223,13 +223,15 @@ Each synced type is registered once by its owning area: type name, body schema, 
 
 ## 8. Decisions
 
+> **Status, 2026-12-13:** the owner adopted every open recommendation in this section as recommended ([D25](../decisions/D25-open-recommendations-adopted.md)). Where D25 records a different outcome, D25 wins. Items still marked "verify" are checked when the milestone that builds them starts.
+
 Made here:
 
 - **SD1. One change number per user** as the feed cursor, rather than cursors per type. One pull is complete and cheap.
-- **SD2. Strict CAS with client-side merge**, rather than server-side field merging. It follows R5 and the confirmed design (D09); drift between clients is controlled by shared merge vectors. Trade-off: two merge implementations.
+- **SD2. Strict CAS with client-side merge**, rather than server-side field merging. It follows RL5 and the confirmed design (D09); drift between clients is controlled by shared merge vectors. Trade-off: two merge implementations, kept small in Release 1 because text fields are last-writer-wins with history.
 - **SD3. Active device wins for position**, because no clock can order two devices; the frontier, built from reports, protects real reading progress regardless.
 - **SD4. The frontier is built from reading spans** on the server, not from client-written positions (B1, B6).
-- **SD5. Keep-both as alternates on one record**, rather than duplicate records, so anchors and links stay single.
+- **SD5. Text conflicts stay on one record**, rather than duplicate records, so anchors and links stay single. In Release 1 the later write wins per field and the losing text goes to the record's history (review C38); alternates with a resolve UI are later.
 - **SD6. Cached transcripts are readable offline; new turns are not queued**, because a queued question would be answered under a boundary the reader did not see when asking.
 - **SD7. No AI and no book knowledge offline in R1** (SYNC-43).
 
@@ -261,7 +263,7 @@ Open, with recommendations:
 5. **Downloads**: kill the app at every step of download and promotion; the previous copy always opens and the new one is either complete or absent. Updates keep the old copy until promotion. Resume continues from verified files.
 6. **Account switching**: two accounts on one device with shared and private books; neither sees nor pushes the other's records; shared books are stored once; a private book is never readable by the other account.
 7. **Real devices** (iPhone, iPad, Mac): airplane-mode flaps, background and foreground, low storage, OS background transfer, two devices racing on one note and one position, expired session offline. Run before every release.
-8. Sync and offline reading pass with no AI provider configured (R1).
+8. Sync and offline reading pass with no AI provider configured (RL1).
 
 ## 11. Out of scope or later
 

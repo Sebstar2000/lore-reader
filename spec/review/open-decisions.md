@@ -10,13 +10,9 @@ Every decision still waiting on the owner, in one place. Updated twice on 2026-1
 - **Genre**: needed at that genre's milestone, after Release 1.
 - **Later**: after Release 1.
 
-## What still waits on you, in short
+## Status: everything here is decided
 
-1. **Part B2: defaults applied without an explicit answer**: please confirm or change (Release 1 cuts taken from the review, passkeys kept, accused people still off by default, the activity log's privacy notice).
-2. **Part B3: new ideas you did not mention** (demo book, vocabulary list, what-next suggestions, share a quote, personal API tokens, teacher lists, web article import).
-3. **Part C items still open**: mostly mechanical; "apply all mechanical" settles most of them.
-4. **Part D**: the pack's open decisions. The **Early** ones matter first (needed by M00 to M14).
-5. **Part E**: questions raised by the changes, mostly for the supervised-accounts milestone (M27).
+On 2026-12-13 the owner adopted parts B2, B3, C, D and E as recommended, and left the review's section 6.3 items to the spec session. The outcomes, including the few places where a choice between options had to be made, are recorded in **[D25](../decisions/D25-open-recommendations-adopted.md)**, and the specs were edited to match. **Nothing in this document waits on the owner.** It is kept as the record of the options and reasons; new questions go into a new list.
 
 ## Contents
 
@@ -143,7 +139,7 @@ Findings the review marked "should fix" or "minor" that today's answers did not 
 | C23 (A31) | How a worker's models and prices reach the server | (a) specify now; (b) defer with the worker | (b) if the remote worker is cut (B2) |
 | C24 (A32) | Book packages carry source files and knowledge between instances | (a) move after R1; when specified, non-public-domain packages carry knowledge only, applied to a book the receiver holds | (a) |
 | C25 (A35) | C5 bans copyrighted titles; C2 names the one allowed example | | **M** Add "the single exception is the example named in C2" to C5 |
-| C26 (3.3) | "R1" means both the first release and invariant R1 | (a) rename the release "Release 1"; (b) rename invariant R1 to RL1 | (b): one id change instead of hundreds of text changes |
+| C26 (3.3) | "R1" meant both the first release and invariant R1 | (a) rename the release "Release 1"; (b) rename the reliability invariants R1 to R6 as RL1 to RL6 | (b): one id change instead of hundreds of text changes |
 | C27 (3.3) | Two idempotency mechanisms for sending a turn (SRV-62 header and CONV-11 client turn id) | | **M** The client turn id only |
 | C28 (3.3) | Instance key location still listed open in `ai-providers.md` §8 though settled in `architecture.md` §3 | | **M** Remove it from the open list (also D-AI-3 below) |
 | C29 (3.3) | Three versions of the public route list | | **M** `architecture.md` §8 is the list; others refer to it |

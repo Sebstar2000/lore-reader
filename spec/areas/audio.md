@@ -6,7 +6,7 @@ Area spec. Owns the **Audio API**: narrations, audio tracks, timing tracks and n
 
 **Order of work (owner decision, 2026-12-13, [D18](../decisions/D18-read-aloud-first.md)).** The first audio feature is **device read-aloud**: the browser's or operating system's own speech voices read the book aloud, with word highlighting from the platform's speech callbacks (section 4.0). It needs no provider, no generation, no storage and no model licences. **Generated narration**, the rest of this spec (narrations made by a `tts` provider, forced alignment, voice casts, audiobook-style exports with a choice of voices), is a later upgrade and is not built until device read-aloud is running. Its requirements stay here as the design for that upgrade.
 
-Lore turns a book into a narration made by the configured `tts` provider. As it plays, the reader sees the words being spoken (read-along). Narration is optional: a book is fully readable without it, and a narration that exists plays with no AI provider configured (R1).
+Lore turns a book into a narration made by the configured `tts` provider. As it plays, the reader sees the words being spoken (read-along). Narration is optional: a book is fully readable without it, and a narration that exists plays with no AI provider configured (RL1).
 
 In scope:
 
@@ -39,7 +39,7 @@ Not in scope: rendering the highlight (the engine does it), the provider adapter
 |---|---|---|
 | Canonical text API | [library-and-import](library-and-import.md) | blocks, sections, units, content versions, remap |
 | Job and lease protocol, cost estimate | [ingestion](ingestion.md) | narration jobs, worker leasing |
-| Provider layer: `speak`, `align`, voice listing, budgets | [ai-providers](ai-providers.md) | synthesis and alignment (R2, R3) |
+| Provider layer: `speak`, `align`, voice listing, budgets | [ai-providers](ai-providers.md) | synthesis and alignment (RL2, RL3) |
 | Engine API: read-along decoration, follow mode, locate | [reading-engine](reading-engine.md) | highlighting and page following |
 | Sync protocol, offline downloads | [sync-and-offline](sync-and-offline.md) | ListeningState, offline audio |
 | Boundary service, voice listing, conversation API | [boundary-and-context](boundary-and-context.md), [conversation](conversation.md) | pause-and-ask (after R1) |
@@ -72,12 +72,12 @@ Not in scope: rendering the highlight (the engine does it), the provider adapter
 
 - **AUD-1** A narration MUST belong to one book and target the book's current content version (data model §9). A book MAY have several narrations (different voice casts). One of them is the book's default.
 - **AUD-2** Narrations MUST be created only on explicit request. Admins MAY create them for any book. The owner of a private book MAY create them for that book. Members MAY create them for library books only if the admin enables this. Narrations are visible to everyone who can access the book (P2).
-- **AUD-3** Before any generation, the server MUST show a cost estimate (R3): characters to synthesise, provider cost where known, expected wall time, and expected storage size. Budgets MUST fail closed.
+- **AUD-3** Before any generation, the server MUST show a cost estimate (RL3): characters to synthesise, provider cost where known, expected wall time, and expected storage size. Budgets MUST fail closed.
 - **AUD-4** A preview MUST synthesise about 30 to 60 seconds from the start of the first body section, or a chosen section, through the same pipeline, with timings, without publishing it.
 
 ### Speech units and spoken text
 
-- **AUD-5** Generation MUST turn the blocks of each section into an ordered list of **speech units**. A speech unit holds the spoken text, a map from spoken-text ranges to canonical `(blockId, offset, length)`, a role in the voice cast, a pause after it, and optional hints. A unit MAY span several blocks (an enjambed verse sentence) or part of a block (a quotation spoken by another voice).
+- **AUD-5** Generation MUST turn the blocks of each section into an ordered list of **speech units**. A speech unit holds the spoken text, a map from spoken-text ranges to canonical `(blockId, offset, length)`, a role in the voice cast, a pause after it, and optional hints. A unit covers one block or part of a block (a quotation spoken by another voice); it never spans blocks (review 3.3), so sentence and word timings always fall inside one block. An enjambed verse sentence is several units joined by the `joinNext` hint: they are sent to the synthesiser in one request with no pause, and the returned word timings are split back per unit.
 - **AUD-6** Spoken-text normalisation MUST NOT change canonical text. It MUST record, for every spoken word, the canonical range it stands for. Expansions map to their source token: "1846" spoken as four words maps to one source range. Text that is skipped maps to nothing and gets no timing.
 - **AUD-7** Normalisation MUST handle, for English in R1: cardinals, ordinals, years, roman numerals in headings, currency and common abbreviations (no sentence break after "Mr."). It MUST skip note-reference marks and footnote markers. Small-caps or all-caps words are read as words, not spelt out. Rules live in a per-language module (D07), and their version is part of the pipeline version.
 - **AUD-8** Pauses MUST come only from speech-unit pause values and hints, never from whitespace or line breaks in source text. Text sent to a provider MUST contain no newline characters. Long units MUST be split for the provider only at sentence boundaries, and the joins MUST NOT add silence.
@@ -101,14 +101,14 @@ Not in scope: rendering the highlight (the engine does it), the provider adapter
 ### Voice casts and providers
 
 - **AUD-12** A voice cast MUST have a default narrator **TTS voice** (a provider binding, the provider's voice id and settings). After R1, a cast MAY assign a TTS voice per speaker entity and to the `stage` role. Roles with no assignment fall back to the narrator.
-- **AUD-13** All synthesis and alignment MUST go through the `tts` and `align` roles of the provider layer (R2). This area needs from those roles: a TTS voice list with language, sample and licence note; `speak(spoken text, TTS voice, settings, hints) → audio, words | null`, with word timings in spoken-text offsets when the engine provides them; `align(audio, spoken text, language) → words with times and confidence`; capability flags (native timings, hint support, maximum input, languages); and the model version actually used.
+- **AUD-13** All synthesis and alignment MUST go through the `tts` and `align` roles of the provider layer (RL2). This area needs from those roles: a TTS voice list with language, sample and licence note; `speak` and `align` with the signatures defined in [ai-providers](ai-providers.md) §6 (the one definition; review A27), returning word timings in spoken-text offsets where the engine provides them; capability flags (native timings, hint support, maximum input, languages); and the model version actually used.
 - **AUD-14** Word timings MUST come from, in order of preference: engine-native timings; forced alignment through the `align` role; estimated timings (unit duration spread by syllable or character count). Each word MUST carry a status (data model §9) and each timing entry its method. Unit start and end times are always measured, so timings are never estimated across units.
 - **AUD-15** Speech units SHOULD end at sentence boundaries, so sentence timings are measured even when word timings are estimated.
 - **AUD-16** A narration's TTS voice MUST support the book's language. R1 reads foreign-language spans (`lang` marks) with the narrator voice.
 
 ### Generation jobs and publication
 
-- **AUD-17** Generation MUST run as a job of kind `narration` through the job and lease protocol, scoped to (book, narration), with one step per section in reading order (R4). A step whose speech hash already matches its published track is skipped.
+- **AUD-17** Generation MUST run as a job of kind `narration` through the job and lease protocol, scoped to (book, narration), with one step per section in reading order (RL4). A step whose speech hash already matches its published track is skipped.
 - **AUD-18** The server MUST build speech units and include them in the job input, so normalisation has one implementation and version. A worker MAY lease the job, run `speak` and `align` with its own bindings, and upload encoded audio and raw timings. The server validates and stays the only writer.
 - **AUD-19** Validation before publication MUST check: every word maps to a range inside its block's text; times increase within each entry and stay inside the audio duration; the audio hash matches the upload; coverage is computed.
 - **AUD-20** A section's audio track and timing track MUST be published together in one step. The previous published version MUST keep being served until the new one is complete, and is purged later. A failed or cancelled step leaves the previous version in place.
@@ -129,10 +129,10 @@ Not in scope: rendering the highlight (the engine does it), the provider adapter
 
 ### Playback
 
-- **AUD-29** ListeningState MUST be separate from ReadingState and sync through the sync protocol (R5). It stores the section, the time in ms, and the locator derived from them, so a position survives regeneration.
+- **AUD-29** ListeningState MUST be separate from ReadingState and sync through the sync protocol (RL5). It stores the section, the time in ms, and the locator derived from them, so a position survives regeneration.
 - **AUD-30** Clients MUST convert between audio position and locator only through the shared timing-conversion definition. Audio → locator: the word whose interval contains the time, else the last word started, else the start of the block. Locator → audio: the start of the word at or before the offset, else the start of the next narrated block.
 - **AUD-31** "Play from here" MUST start at the current reading position. In **follow-text** mode the engine highlights and turns pages or scrolls with the audio. When the reader moves away by hand, following pauses until they tap "back to audio".
-- **AUD-32** Read-along MUST offer three tiers, chosen per timing entry: **word** (coverage at or above a threshold, default 0.7 to be tuned by evals), **sentence**, and **none**. The reader may cap the tier. Playback, seeking, speed and resume by time MUST work with no timing track (R1).
+- **AUD-32** Read-along MUST offer three tiers, chosen per timing entry: **word** (coverage at or above a threshold, default 0.7 to be tuned by evals), **sentence**, and **none**. The reader may cap the tier. Playback, seeking, speed and resume by time MUST work with no timing track (RL1).
 - **AUD-33** Players MUST offer play and pause, skip back and forward (15 s), previous and next sentence or paragraph from timings, a section list, speed from 0.5x to 3x with pitch kept, and a sleep timer (duration or end of section, with a short fade).
 - **AUD-34** Apple apps MUST play in the background, show lock-screen and Now Playing controls, and handle interruptions and route changes. The web app SHOULD use the Media Session API. The web app streams only (D16).
 - **AUD-35** Listening counts as reading as [sync-and-offline](sync-and-offline.md) SYNC-27 defines: continuous playback in counting sections is reported as reading spans (through the timing track where one exists, otherwise by block); seeking and skipping are jumps; listening in apparatus never moves the frontier (B6).
@@ -144,12 +144,13 @@ Not in scope: rendering the highlight (the engine does it), the provider adapter
 
 ### Pause-and-ask (after R1)
 
+- **AUD-37a** Speaker attribution in timing tracks (a speech unit's role entity) is book knowledge: it MUST be served to clients only through the bounded data layer, and a segment whose speaker's identity is established later than the listening position is voiced and labelled as the narrator (review A19).
 - **AUD-38** A single gesture SHOULD pause playback and open a conversation with whoever is speaking at the audio position: the speech unit's role entity in a multi-voice cast, else the block's speaker attribution if the profile has one, else the profile's default voice (the book, the narrator or the author).
 - **AUD-39** The client MUST send the audio position. The server converts it to a locator with AUD-30 and passes it to the boundary service as the visible range (BND-1). Because listening advances the frontier (SYNC-27), the reader point then sits at the audio position even after listening with the screen locked, when the stored reading position has not moved (review A14). The boundary stays capped by the stored frontier plus the tolerance (B1, B2), and voice availability is checked on the server (B9). Real-person rules (S2, S3) and the simulation label (S1) apply as in any conversation.
 
 ## 5. Invariants
 
-Enforced here: R1 (playback without AI), R2 and R3 (provider seam, budgets), R4 (single-runner, resumable jobs), R5 (ListeningState revisions), P2 (audio access follows book access), P7 (offline stores), B3 and B9 (pause-and-ask reads), B6 (apparatus), C4 (book text goes only to the configured `tts` and `align` providers).
+Enforced here: R1 (playback without AI), RL2 and RL3 (provider seam, budgets), RL4 (single-runner, resumable jobs), RL5 (ListeningState revisions), P2 (audio access follows book access), P7 (offline stores), B3 and B9 (pause-and-ask reads), B6 (apparatus), C4 (book text goes only to the configured `tts` and `align` providers).
 
 Area invariants:
 
@@ -204,11 +205,13 @@ Refines data model §9 and §6. New fields are marked +.
 | AudioTrack | narration, section, file (codec, duration, size, hash); + container, bitrate, sample rate, channels = 1, speechHash |
 | TimingTrack | narration, section, entries as in §6; + audioSha256, coverage, per-entry `method` and `sentences` |
 | ListeningState | user, book, narration id, audio position, revision; + sectionId, ms, derived locator |
-| Job | kind `narration`; + narration id in its scope (R4 keys "per book and facet"; for narration the key is book plus narration) |
+| Job | kind `narration`; + narration id in its scope (RL4 keys "per book and facet"; for narration the key is book plus narration) |
 
 Speech units are job inputs, hashed and kept with the job for replay. They are not reader data.
 
 ## 8. Decisions
+
+> **Status, 2026-12-13:** the owner adopted every open recommendation in this section as recommended ([D25](../decisions/D25-open-recommendations-adopted.md)). Where D25 records a different outcome, D25 wins. Items still marked "verify" are checked when the milestone that builds them starts.
 
 **Made here**
 
@@ -232,7 +235,7 @@ Speech units are job inputs, hashed and kept with the job for replay. They are n
 - **OD-1. Codec and container.** Options: (a) Opus mono at about 32 kbps in MP4 or CAF (libopus BSD; about 14 MB per hour); (b) AAC-LC or HE-AAC mono at 48 to 64 kbps in M4A (universal on Apple; encoder through an external ffmpeg, LGPL); (c) MP3 CBR 64 kbps mono (universal; about 29 MB per hour; encoder licensing awkward). Recommend a short spike: check Opus playback and seeking with AVPlayer on the supported iOS and macOS versions and in target browsers (verify). Choose (a) if it passes, else (b). Record the codec per track, so a later change needs no migration.
 - **OD-2. Aligner and Kokoro runtime.** Run both in-process through ONNX Runtime (CTC alignment ported to TypeScript), or as a local sidecar behind the provider layer. Recommend in-process ONNX, so a one-container instance narrates with no extra service. This avoids v1's separately operated TTS service.
 - **OD-3. Does listening count as reading?** Resolved by SYNC-27 (yes, for continuous playback). The original recommendation was: continuous playback in body sections advances the frontier to the last fully played word. Seeking or skipping does not ("Mark as read up to here?" as for jumps). With follow-text on, the reading position follows the audio. Owner: [sync-and-offline](sync-and-offline.md), which owns B6.
-- **OD-4. Audio in backups.** Audio is large and can be regenerated, but at a cost. Recommend: included by default, with content-addressed files so incremental backups store each file once, and an admin setting to exclude audio. Soft deletion (AUD-28) meets R6 without a full backup before each deletion. Owner: [server-and-admin](server-and-admin.md).
+- **OD-4. Audio in backups.** Audio is large and can be regenerated, but at a cost. Recommend: included by default, with content-addressed files so incremental backups store each file once, and an admin setting to exclude audio. Soft deletion (AUD-28) meets RL6 without a full backup before each deletion. Owner: [server-and-admin](server-and-admin.md).
 
 ## 9. Lessons from v1
 
@@ -261,7 +264,7 @@ Deterministic (TTS and align calls recorded and replayed):
 7. Tiers: a track with coverage 0.5 shows sentence read-along; with no timing track, playback, seeking, speed and resume work.
 8. The web, Swift and server conversions pass one shared set of audio ↔ locator test vectors.
 9. `getAudio` returns 206 for ranges, refuses users without access to a private book, and tokens fail for any other track.
-10. With no provider configured, an existing narration plays and syncs listening state (R1).
+10. With no provider configured, an existing narration plays and syncs listening state (RL1).
 11. The dependency licence check passes: no GPL code linked; espeak-ng is detected only as an external program.
 
 Measured and judged:

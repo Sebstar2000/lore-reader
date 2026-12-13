@@ -1,6 +1,6 @@
 # D24: Release 1 scope and stages
 
-Status: **confirmed by the owner** for the stages and the items marked "owner"; the items marked "default" follow the review's recommendation because the owner's answers did not cover them, and can be changed (2026-12-13).
+Status: **confirmed by the owner** (2026-12-13). The items marked "default" followed the review's recommendation and were then confirmed by the owner (D25).
 
 ## Decision
 Release 1 is reached in three stages, each about one session per milestone ([roadmap](../roadmap.md)):

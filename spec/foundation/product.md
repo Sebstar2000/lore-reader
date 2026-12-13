@@ -68,13 +68,13 @@ Owner decisions, 2026-12-13 ([D17](../decisions/D17-first-audience-and-order-of-
 
 **Stage 3: Apple apps, then Release 1**
 - iPhone and iPad first, then the Mac: the same reading engine in a native shell, offline reading and annotations, sync, conversations, read-aloud and the notebook.
-- Release 1 hardening: security and licence audits, a live judged baseline, App Store submission with a review instance.
+- Release 1 hardening: security and licence audits, App Store submission with a review instance and one bundled public-domain demo book readable with no server.
 
 ## After Release 1
 
-- **Reader and notebook**: sealed questions and predictions, "quiz me", resurfacing your highlights, importing highlights from other readers, Markdown export to a notes folder, sharing annotations with a household or a class through an allow list, reading statistics from the session log, showing earlier reading passes.
+- **Reader and notebook**: a vocabulary list from looked-up words, "what next in my library" from your own shelves and notes, sharing a quote as text or an image card, sealed questions and predictions, "quiz me", resurfacing your highlights, importing highlights from other readers, Markdown export to a notes folder, sharing annotations with a household or a class through an allow list, reading statistics from the session log, showing earlier reading passes.
 - **Conversation and books**: compare two books, practice cards and AI drafts, ensembles (roundtables and debates), cross-book identity suggestions, the second-reading mode, a commonplace book, explorer views (timelines, argument maps, relationship maps).
-- **Running it**: Google sign-in (OIDC), text PDF import, a remote worker, book packages and shared knowledge packs for public-domain books, generated narration with a choice of voices and audiobook-style output (D18), Android, other languages (D07).
+- **Running it**: an OPDS feed and position sync with other readers, personal API tokens and webhooks, teacher question lists and hot seat (with any school work), Google sign-in (OIDC), text PDF import, a remote worker, book packages and shared knowledge packs for public-domain books, generated narration with a choice of voices and audiobook-style output (D18), Android, other languages (D07).
 - **Genres**, in recommended order: self-help (practices, check-ins), biography and memoir, history, drama, poetry, science and nature, true crime.
 
 ## Business model
@@ -84,7 +84,7 @@ Lore is an open-source project maintained in the owner's own time. The copyright
 ## Non-goals
 
 - Hosting, distributing or fetching copyrighted books. Public-domain importers only, respecting each source's terms.
-- A generic document chatbot or notebook tool. Lore is a reader with grounded voices.
+- A generic document chatbot or notebook tool, or a read-later tool for web articles. Lore is a reader with grounded voices.
 - DRM removal or integration with commercial stores.
 - Social features, public communities or public sharing of generated content.
 - Classroom management, grading, mastery tracking or LMS integration (a later school edition may revisit some of this).
@@ -97,7 +97,7 @@ Lore is an open-source project maintained in the owner's own time. The copyright
 
 - Readers in the beta household finish books in Lore by choice and, by their own account, use a voice in most sittings (there is no telemetry, so this is asked, not measured).
 - No spoiler leaks in the deterministic suites, and none above the agreed threshold in judged suites, for every enabled genre.
-- A typical novel (about 100,000 words) can be fully prepared for about one to two US dollars of model cost on a named budget configuration (for example a low-cost hosted model or an open-weight model), with the figure published with each release ([D21](../decisions/D21-extraction-cost-target.md)). A configuration that costs much more (ten dollars a novel is too much) is not a recommended default.
+- A typical novel (about 100,000 words) can be fully prepared for about one to two US dollars of model cost on a named budget configuration (for example a low-cost hosted model or an open-weight model), with the figure published with each release ([D21](../decisions/D21-extraction-cost-target.md)), and a typical conversation turn costs under one US cent on the recommended low-cost chat configuration. A configuration that costs much more (ten dollars a novel is too much) is not a recommended default.
 - A new admin goes from `docker run` to reading a sample book in under ten minutes with the setup guide.
 - An author voice's answers are judged faithful to the author's position on the gold set.
 - A contributor can add a genre profile by writing one profile document and its facet code, without changing the core.

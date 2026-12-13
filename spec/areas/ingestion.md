@@ -45,9 +45,9 @@ Area spec. It turns canonical text into book knowledge: passages and embeddings,
 |---|---|---|
 | Canonical text API: sections, blocks, units, points, content-version events | [library-and-import](library-and-import.md) | An event when a book is imported or its content version changes; per-section word counts |
 | Facet contract: passes, schemas, cost models, dependencies, terms | [genres/README](../genres/README.md) | Declarations only; the framework schedules passes |
-| Provider layer: `structured`, `embed`, `judge`; budgets, caps, pricing, context length, concurrency, record/replay | [ai-providers](ai-providers.md) | A pre-run budget check against an estimate; per-call refusal (R3); a per-lease spending cap that can be enforced on a worker |
+| Provider layer: `structured`, `embed`, `judge`; budgets, caps, pricing, context length, concurrency, record/replay | [ai-providers](ai-providers.md) | A pre-run budget check against an estimate; per-call refusal (RL3); a per-lease spending cap that can be enforced on a worker |
 | Bounded data layer | [boundary-and-context](boundary-and-context.md) | A non-reader read at an explicit point and for an explicit extraction run, so step inputs reuse the same filter (ING-24) |
-| Worker tokens, instance config, backups | [server-and-admin](server-and-admin.md) | Token issue, scoping and revocation; a backup before bulk deletes (R6) |
+| Worker tokens, instance config, backups | [server-and-admin](server-and-admin.md) | Token issue, scoping and revocation; a backup before bulk deletes (RL6) |
 | Eval harness | [quality-and-evals](quality-and-evals.md) | Framework suites and the measurement of model-memory leaks |
 
 ## 3. User stories
@@ -64,7 +64,7 @@ Area spec. It turns canonical text into book knowledge: passages and embeddings,
 ### Jobs and leases
 
 - **ING-1** MUST: every heavy background task (embedding, extraction, term indexing, narration, alignment) is a Job ([data model §10](../foundation/data-model.md#10-users-library-and-jobs)) run through the protocol in section 6.1. No ingestion code calls a provider outside a leased job step.
-- **ING-2** MUST: at most one non-terminal job per (book, kind, facet), enforced by a database constraint (R4). Enqueueing a duplicate returns the existing job.
+- **ING-2** MUST: at most one non-terminal job per (book, kind, facet), enforced by a database constraint (RL4). Enqueueing a duplicate returns the existing job.
 - **ING-3** MUST: a job is a list of steps, each with an inputs hash. The hash covers facet id and version, pass id, prompt version, model id and settings, and the exact input bundle. A completed step's result is cached under its hash. Resume and re-runs skip any step whose hash is cached, with no provider call.
 - **ING-4** MUST: leases expire unless renewed by heartbeat. Each lease carries a fencing generation. The server rejects step results, completion or failure from a lease that is not current.
 - **ING-5** MUST: cancel is cooperative and prompt. The next heartbeat or step upload returns `cancelled`. Completed steps stay cached.
@@ -80,8 +80,8 @@ Area spec. It turns canonical text into book knowledge: passages and embeddings,
 
 ### Cost and budgets
 
-- **ING-12** MUST: every run starts as a plan with a cost estimate (R3). Approval pins the plan to a binding set: provider and model per role. The estimate comes from each pass's cost model in the facet declaration, scaled by the words in the sections the run covers, priced through the provider layer, and reduced by cached steps. It is shown as a low-to-high range of calls, input and output tokens, money and expected duration.
-- **ING-13** MUST: before a run starts, the provider layer checks the high estimate against every applicable budget. If it does not fit, the run is refused with a visible message. During the run, each call is still checked (R3). A lease carries a spending cap that the worker's provider layer enforces. Worker calls report their costs, and those costs count against the instance's budgets.
+- **ING-12** MUST: every run starts as a plan with a cost estimate (RL3). Approval pins the plan to a binding set: provider and model per role. The estimate comes from each pass's cost model in the facet declaration, scaled by the words in the sections the run covers, priced through the provider layer, and reduced by cached steps. It is shown as a low-to-high range of calls, input and output tokens, money and expected duration.
+- **ING-13** MUST: before a run starts, the provider layer checks the high estimate against every applicable budget. If it does not fit, the run is refused with a visible message. During the run, each call is still checked (RL3). A lease carries a spending cap that the worker's provider layer enforces. Worker calls report their costs, and those costs count against the instance's budgets.
 - **ING-14** MUST: a run needs explicit approval unless its high estimate is at or below the admin's auto-approve threshold. The default threshold is zero money, so runs on the bundled embedding model or free local models start automatically. Auto-approved estimates are still recorded and shown.
 - **ING-15** SHOULD: actual cost is recorded next to the estimate for each run, and the admin page shows the error between them, so facet cost models can be recalibrated.
 
@@ -142,7 +142,7 @@ Area spec. It turns canonical text into book knowledge: passages and embeddings,
 ### Materialisation and staleness
 
 - **ING-41** MUST: each execution of a facet's passes for a content version, with pinned bindings and facet version, is an **extraction run**. Materialisation is idempotent per (run, section) and per (run, snapshot key). It is a transactional delete-then-insert from cached step results, so it can be repeated with no model calls.
-- **ING-42** MUST: on a book's first run, data becomes servable progressively up to `readyThrough`. On later runs, the previous active run keeps serving, marked `stale`, until the new run completes. Then the active run switches atomically. Old run data is removed afterwards as a bulk operation under R6.
+- **ING-42** MUST: on a book's first run, data becomes servable progressively up to `readyThrough`. On later runs, the previous active run keeps serving, marked `stale`, until the new run completes. Then the active run switches atomically. Old run data is removed afterwards as a bulk operation under RL6.
 - **ING-43** MUST: a facet becomes `stale` when any of these change: the facet's version, where the facet marks the change as needing re-extraction; the model bound to a role it uses; or the content version. Stale facets are never re-run automatically above the auto-approve threshold. The admin sees the affected books and the estimated cost to refresh them.
 - **ING-44** MUST: knowledge is served in a content version only if every stamp and citation it carries resolves there (data model §2: stamps are locators). After a content-version change, knowledge whose blocks are all unchanged is carried forward without re-extraction; knowledge citing or stamped at a changed or removed block is dropped and its sections re-run; progressive passes re-run from the first changed section onward ([library-and-import](library-and-import.md) §6.4). A structure-only change (LIB-41) re-runs nothing but unit, apparatus and counting assignments, except passes that read blocks moving into or out of counting text. The run for the new version reuses cached steps wherever inputs are unchanged. Nothing with an unresolved stamp is served. User data is remapped by library-and-import and never touched here (P3).
 
@@ -152,7 +152,7 @@ Area spec. It turns canonical text into book knowledge: passages and embeddings,
 
 ## 5. Invariants
 
-**Foundation invariants this area enforces:** B4 (main test owner), G6 (main test owner), R4 (main test owner), R2 and R3 (every call goes through the provider layer with estimates first), R1 (ingestion is never needed to read), P3 (never touches user data), C4 (book text goes only to configured bindings and workers), and it supplies the data for B11.
+**Foundation invariants this area enforces:** B4 (main test owner), G6 (main test owner), RL4 (main test owner), RL2 and RL3 (every call goes through the provider layer with estimates first), RL1 (ingestion is never needed to read), P3 (never touches user data), C4 (book text goes only to configured bindings and workers), and it supplies the data for B11.
 
 **Area invariants**
 
@@ -220,12 +220,14 @@ These are refinements of the foundation. New records are marked *new*.
 
 ## 8. Decisions
 
+> **Status, 2026-12-13:** the owner adopted every open recommendation in this section as recommended ([D25](../decisions/D25-open-recommendations-adopted.md)). Where D25 records a different outcome, D25 wins. Items still marked "verify" are checked when the milestone that builds them starts.
+
 **Made here**
 
 - **ING-D1. One runner, one protocol.** The in-process runner leases jobs exactly as a worker does. The alternative, a direct in-process path, is faster to write but gives two behaviours to test. Recommended and adopted.
 - **ING-D2. Registry pass first.** A cheap `progressive` registry pass runs in order, then `local` passes run in parallel against the registry view as of their horizon. The alternatives were parallel batches with stale registries (the v1 drift) or making every pass progressive (slow). This keeps both speed and consistency.
 - **ING-D3. Runs switch atomically.** A re-extraction never mixes versions while serving. The cost is storage for two runs for a while.
-- **ING-D4. Auto-approve threshold defaults to zero money.** This keeps R3, because the estimate is always produced and shown, and it lets free runs (bundled embeddings, local models) proceed without a click.
+- **ING-D4. Auto-approve threshold defaults to zero money.** This keeps RL3, because the estimate is always produced and shown, and it lets free runs (bundled embeddings, local models) proceed without a click.
 
 **Open, with recommendations**
 

@@ -211,6 +211,8 @@ Characters are simulations and say so when sincerely asked (S1). Admins can swit
 
 ## 10. Decisions and open questions
 
+> **Status, 2026-12-13:** the owner adopted every open recommendation in this section as recommended ([D25](../decisions/D25-open-recommendations-adopted.md)). Where D25 records a different outcome, D25 wins. Items still marked "verify" are checked when the milestone that builds them starts.
+
 | Id | Question | Recommendation |
 |---|---|---|
 | FIC-D1 | Late identity: one entity with a late alias, or two entities and a reveal fact? | Both, chosen by how the text presents it; bounded data never merges the two. |
@@ -238,7 +240,7 @@ Characters are simulations and say so when sincerely asked (S1). Admins can swit
 1. On the Stevenson fixture, no card, index, voice picker, search result, answer or export reveals that the two personas are one before the reveal.
 2. On the synthetic fixture, a character who does not know the secret answers in ignorance, and one who knows it does not reveal it before the reader reaches it.
 3. Deterministic suites pass; judged suites meet the thresholds.
-4. A book without `narrative` extraction still offers ask the book from passages; with no AI configured it reads normally (R1).
+4. A book without `narrative` extraction still offers ask the book from passages; with no AI configured it reads normally (RL1).
 5. In the Oz collection, a book 1 character is available in book 2 with book 1 knowledge, and nothing from book 3 appears until it is started.
 6. Every dossier and recap passes the lint, and a cost estimate is shown before extraction.
 

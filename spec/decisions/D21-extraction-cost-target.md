@@ -12,3 +12,6 @@ The fiction profile's estimate is 1.0 to 1.5 million input and 0.3 to 0.5 millio
 
 ## Consequences
 Extraction design choices are checked against the target: which fact types get support verification (ING-O2), whether a character state and a dossier share one call (FIC-D4), snapshot granularity (FIC-D5). The ingestion cost estimate reports cost per 100,000 words, and the measured figure is published with each release. A facet whose verified configuration cannot meet the target says so in its profile.
+
+## Amendment (2026-12-13, D25)
+A per-turn target is added: under one US cent for a typical conversation turn on the recommended low-cost chat configuration, published with each release.

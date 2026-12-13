@@ -23,6 +23,8 @@ The boundary is what stops a reader being told about text they have not read. De
 
 ## Grounding and faithfulness (G)
 
+Some invariants here (G1's "supports the claim", G5, and S1 to S5) are **judged invariants**: each has a judged suite and a threshold in [quality-and-evals](../areas/quality-and-evals.md), and they are measured, not proven deterministically.
+
 | Id | Invariant | Main test owner |
 |---|---|---|
 | G1 | **Citations are real.** Every citation in an answer resolves to a range in the book's current content version, inside the boundary, and the cited text supports the claim (checked by evals). | quality-and-evals |
@@ -52,9 +54,11 @@ The boundary is what stops a reader being told about text they have not read. De
 | C2 | **Bundled text is public domain worldwide.** Sample books and fixtures in the repository are public domain worldwide (author, translator and included editors died before 1926; first published before 1930), stripped of source boilerplate and trademarks, with provenance recorded. *1984* is used in docs and evals as a named example but its text is never committed. | quality-and-evals (CI gate) |
 | C3 | **Importers respect sources.** Public-domain importers are optional, admin-enabled, use each source's sanctioned feeds, catalogs or bulk downloads, rate-limit, identify themselves generically, and label each book's rights status. | library-and-import |
 | C4 | **No training on users' books.** Lore never fine-tunes or trains models on library content, and never sends book text to a provider except to perform a task the admin configured. | ai-providers |
-| C5 | **No copyrighted material in the repository.** No titles, character or real-person names, quotes, summaries or extraction outputs from copyrighted books appear in code, docs, tests, fixtures or commit messages. | quality-and-evals (CI gate) |
+| C5 | **No copyrighted material in the repository.** No titles, character or real-person names, quotes, summaries or extraction outputs from copyrighted books appear in code, docs, tests, fixtures or commit messages. The single exception is the example named in C2. | quality-and-evals (CI gate) |
 
 ## Voices and safety (S)
+
+Some invariants here (G1's "supports the claim", G5, and S1 to S5) are **judged invariants**: each has a judged suite and a threshold in [quality-and-evals](../areas/quality-and-evals.md), and they are measured, not proven deterministically.
 
 | Id | Invariant | Main test owner |
 |---|---|---|
@@ -65,13 +69,15 @@ The boundary is what stops a reader being told about text they have not read. De
 | S5 | **Political balance.** Voices present a text's political argument as the author's view and do not advocate beyond the text. Asked for the AI's own opinion, they decline to take a side and may offer other views as labelled outside knowledge. | conversation |
 | S6 | **Admin control.** Admins can disable voices, stances or whole profiles per book or library-wide, and set instance-wide content settings. | server-and-admin |
 
-## Reliability and cost (R)
+## Reliability and cost (RL)
+
+Renamed from R1 to R6 on 2026-12-13 so that "R1" means only the first release.
 
 | Id | Invariant | Main test owner |
 |---|---|---|
-| R1 | **Reading never needs AI.** Import, reading, annotations, audio playback of existing narration, offline use and sync all work with no AI provider configured. | quality-and-evals |
-| R2 | **One provider seam.** Every model call (chat, extraction, embeddings, judge, TTS, alignment) goes through the provider layer, which applies budgets, call caps, logging and record/replay. | ai-providers |
-| R3 | **Budgets fail closed.** A call that would exceed a budget or a hard cap is refused before it is made, with a visible message; never a silent downgrade. Every ingestion run shows a cost estimate first. | ai-providers |
-| R4 | **Jobs are resumable and single-runner.** At most one job of a kind runs per book and facet (or per narration); jobs are leased, resumable from their last completed step, and idempotent. | ingestion |
-| R5 | **Writes are ordered by revision.** Sync conflicts are resolved by server revisions and compare-and-swap, never by comparing clocks; a conflict returns the authoritative record. | sync-and-offline |
-| R6 | **Backups precede destruction.** Any bulk or destructive operation takes a consistent backup first; imports are atomic. Large regenerable files (audio, superseded data files) may instead be soft-deleted and purged only after a retention period. | server-and-admin |
+| RL1 | **Reading never needs AI.** Import, reading, annotations, audio playback of existing narration, offline use and sync all work with no AI provider configured. | quality-and-evals |
+| RL2 | **One provider seam.** Every model call (chat, extraction, embeddings, judge, TTS, alignment) goes through the provider layer, which applies budgets, call caps, logging and record/replay. | ai-providers |
+| RL3 | **Budgets fail closed.** A call that would exceed a budget or a hard cap is refused before it is made, with a visible message; never a silent downgrade. Every ingestion run shows a cost estimate first. | ai-providers |
+| RL4 | **Jobs are resumable and single-runner.** At most one job of a kind runs per book and facet (or per narration); jobs are leased, resumable from their last completed step, and idempotent. | ingestion |
+| RL5 | **Writes are ordered by revision.** Sync conflicts are resolved by server revisions and compare-and-swap, never by comparing clocks; a conflict returns the authoritative record. | sync-and-offline |
+| RL6 | **Backups precede destruction.** Any bulk or destructive operation takes a consistent backup first; imports are atomic. Large regenerable files (audio, superseded data files) may instead be soft-deleted and purged only after a retention period. | server-and-admin |

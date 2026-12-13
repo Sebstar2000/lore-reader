@@ -6,7 +6,7 @@ Every session reads the five foundation docs first; the **Read** line lists what
 
 **Sequence.** Foundations (M00 to M03) → **web alpha** (M04 to M19: import, reader, annotations, the first bounded answer at M14, character voices) → **household beta** on the web (M20 to M29) → **Apple** (M30 to M35) → **Release 1** (M36) → genres and later work.
 
-**Rules that apply throughout:** backups before every migration and bulk operation from M01 (R6); the deterministic suites gate every commit from the milestone that adds them, and paid re-records never gate (QA-35); one fixture list, in [quality-and-evals](areas/quality-and-evals.md) QA-10.
+**Rules that apply throughout:** backups before every migration and bulk operation from M01 (RL6); the deterministic suites gate every commit from the milestone that adds them, and paid re-records never gate (QA-35); one fixture list, in [quality-and-evals](areas/quality-and-evals.md) QA-10.
 
 ## Overview
 
@@ -111,7 +111,7 @@ Every session reads the five foundation docs first; the **Read** line lists what
 
 ### M09: Highlights, notes and bookmarks
 - **Read**: [annotations-and-notebook](areas/annotations-and-notebook.md).
-- **Scope**: the three annotation kinds with anchors, re-anchoring statuses and repair; `audience: private`; tags; per-book list; export (JSON and Markdown of a book's annotations); privacy and deletion hooks.
+- **Scope**: the three annotation kinds with anchors, re-anchoring statuses and repair; `audience: private`; tags; per-book list; export (JSON and Markdown of a book's annotations) with the versioned export format (`format`, `formatVersion`, schemas in `api/export/`, D25); privacy and deletion hooks.
 - **Delivers**: NOTE-1 to NOTE-14, NOTE-28, NOTE-30 to NOTE-32, NOTE-37 to NOTE-44, NOTE-46.
 - **Done when**: annotations survive a re-import with correct statuses; orphans show, never vanish; export includes everything.
 
@@ -277,7 +277,7 @@ Every session reads the five foundation docs first; the **Read** line lists what
 
 ### M36: Release 1 hardening and App Store
 - **Read**: [product](foundation/product.md), [invariants](foundation/invariants.md), [apple-apps](areas/apple-apps.md) (release).
-- **Scope**: security review; dependency and model licence audit; copyright hygiene audit including history; the review instance with public-domain books; App Store submission; real-device test pass; release notes.
+- **Scope**: security review; dependency and model licence audit; copyright hygiene audit including history; the review instance with public-domain books; a bundled public-domain demo book readable with no server (D25); App Store submission; real-device test pass; release notes.
 - **Delivers**: APP-52, APP-59 to APP-61, QA-41.
 - **Done when**: every invariant has a passing test or a documented manual check; the owner approves the release.
 
@@ -299,9 +299,9 @@ Each genre milestone reads its genre document, [genres/README](genres/README.md)
 | M46 | **Second reading and commonplace book** | [annotations-and-notebook](areas/annotations-and-notebook.md), [fiction](genres/fiction.md) | Hindsight data appears only after the reader finishes and opts in |
 | M47 | **Android** thin shell around the engine | [apple-apps](areas/apple-apps.md) (portable parts), [reading-engine](areas/reading-engine.md) | Read, annotate, talk and listen on an Android device |
 | M48 | **Later bucket**: web offline, OPDS feed, second language, reading-group mode, creative mode | relevant area specs | Each item is split into its own milestone when chosen |
-| M49 | **Reader and notebook extras**: sealed questions and predictions, quiz me, resurfacing highlights and idea cards, importing highlights from other readers, Markdown export to a notes folder, annotation sharing with an allow list, reading statistics, earlier passes in the UI | [annotations-and-notebook](areas/annotations-and-notebook.md), [sync-and-offline](areas/sync-and-offline.md), [conversation](areas/conversation.md) | Each is split into its own milestone when chosen |
+| M49 | **Reader and notebook extras**: vocabulary list, what next in my library, share a quote, sealed questions and predictions, quiz me, resurfacing highlights and idea cards, importing highlights from other readers, Markdown export to a notes folder, annotation sharing with an allow list, reading statistics, earlier passes in the UI | [annotations-and-notebook](areas/annotations-and-notebook.md), [sync-and-offline](areas/sync-and-offline.md), [conversation](areas/conversation.md) | Each is split into its own milestone when chosen |
 | M50 | **Generated narration**: voices, alignment, audiobook-style output (D18) | [audio](areas/audio.md), [ai-providers](areas/ai-providers.md) | A permissively licensed voice and aligner are verified; a fixture narrates with read-along |
-| M51 | **Running it, later**: Google sign-in (OIDC), text PDF import, the remote worker, book packages and shared knowledge packs, compare two books, practice cards and AI drafts | relevant area specs | Each is split into its own milestone when chosen |
+| M51 | **Running it, later**: personal API tokens and webhooks, teacher question lists (with any school work), Google sign-in (OIDC), text PDF import, the remote worker, book packages and shared knowledge packs, compare two books, practice cards and AI drafts | relevant area specs | Each is split into its own milestone when chosen |
 
 ## Rules for every milestone
 

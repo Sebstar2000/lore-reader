@@ -27,4 +27,5 @@ Short records of choices that shape the pack. Status says whether the owner conf
 | [D21](D21-extraction-cost-target.md) | Target about one to two dollars per novel for extraction | confirmed |
 | [D22](D22-real-person-voices-loosened.md) | Real-person voices loosened: immersive, grounded, disclosed; safety floor kept | confirmed |
 | [D23](D23-genres-as-plain-modules.md) | First genres as plain modules; formal facet contract at the third genre | confirmed |
-| [D24](D24-release-1-scope-and-stages.md) | Release 1 in three stages (web alpha, household beta, Apple); scope and cuts | confirmed (some defaults to confirm) |
+| [D24](D24-release-1-scope-and-stages.md) | Release 1 in three stages (web alpha, household beta, Apple); scope and cuts | confirmed |
+| [D25](D25-open-recommendations-adopted.md) | Every open recommendation adopted (review parts B2, B3, C, D, E; section 6.3 decided) | confirmed |

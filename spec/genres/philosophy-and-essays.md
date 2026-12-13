@@ -328,6 +328,8 @@ Acceptance for default enablement: all deterministic suites green and every judg
 
 ## 10. Decisions and open questions
 
+> **Status, 2026-12-13:** the owner adopted every open recommendation in this section as recommended ([D25](../decisions/D25-open-recommendations-adopted.md)). Where D25 records a different outcome, D25 wins. Items still marked "verify" are checked when the milestone that builds them starts.
+
 **Made here**
 
 | Id | Decision | Why |

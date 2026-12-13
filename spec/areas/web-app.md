@@ -61,8 +61,8 @@ Not in scope: rendering book text (the [engine](reading-engine.md) does that), b
 - **WEB-4** MUST show, on every page, a "Source code" link to the exact running version (AGPL-3.0 section 13).
 - **WEB-5** MUST make no request to any origin other than the instance (no CDNs, web fonts, analytics or error reporters) (P6).
 - **WEB-6** MUST render model output and user text as a sanitised Markdown subset (paragraphs, emphasis, lists, quotations, citation markers). Raw HTML from any source is never inserted.
-- **WEB-7** MUST work with no AI provider configured (R1). AI entry points are hidden or disabled with a one-line reason ("AI isn't set up on this instance", "This book isn't processed for this yet").
-- **WEB-8** MUST show each refusal the server returns (budget R3, boundary fail-closed B12, voice unavailable B9, safety) as a visible, plain message, never as an empty reply or a spinner.
+- **WEB-7** MUST work with no AI provider configured (RL1). AI entry points are hidden or disabled with a one-line reason ("AI isn't set up on this instance", "This book isn't processed for this yet").
+- **WEB-8** MUST show each refusal the server returns (budget RL3, boundary fail-closed B12, voice unavailable B9, safety) as a visible, plain message, never as an empty reply or a spinner.
 
 ### 4.2 First-run setup, sign-in and invites
 
@@ -76,7 +76,7 @@ Not in scope: rendering book text (the [engine](reading-engine.md) does that), b
 - **WEB-13** Book cards MUST show cover, title, contributors, progress, a private marker and, for public-domain books, the rights label (C3). A book page adds profile, boundary policy, per-facet capability status, narration status, conversations and notebook.
 - **WEB-14** MUST show collections (series in reading order, author works, reading lists) and a "continue reading" row.
 - **WEB-15** Import MUST support multiple files, show upload progress, then present the preflight report: detected format and structure with confidence and warnings, proposed profile and facets, boundary policy, rights label and visibility. The reader confirms or edits the profile before the book becomes readable.
-- **WEB-16** Any AI processing offered after import (embedding, extraction, narration) MUST show its cost estimate and budget impact before it can be started (R3).
+- **WEB-16** Any AI processing offered after import (embedding, extraction, narration) MUST show its cost estimate and budget impact before it can be started (RL3).
 - **WEB-17** When an admin has enabled importers, MUST offer catalogue browsing and search per source, show each book's rights label and source, and import with the same preflight review.
 
 ### 4.4 Reader page
@@ -125,8 +125,8 @@ Visible only to admins; the server enforces every check, and the UI hides admin 
 - **WEB-45 Providers**: a binding per AI role with provider, model and settings; secret fields are write-only (never displayed after save, P5); a "Test" button per role that reports success, latency and model, or the error.
 - **WEB-46 Budgets and spend**: instance and per-user budgets by period, current spend, recent refusals, spend by role.
 - **WEB-47 Jobs**: queue and history with progress, cost estimate and actual cost, cancel and retry; connected workers.
-- **WEB-48 Content and voice policy** (D04, S6): disable voices, stances or profiles per book or library-wide; enable "as portrayed" interviews for living public figures and accused or convicted people per book; edit an entity's real-person classification; set crisis resources.
-- **WEB-49 Backups**: schedule and retention, list, run now, download, and restore instructions. Destructive actions show the backup they will take first (R6).
+- **WEB-48 Content and voice policy** (D04, D22, S6): disable voices, stances or profiles per book or library-wide; switch off first-person voices for living authors and living public figures; enable voices for accused or convicted people per book; edit an entity's real-person classification; set crisis resources. Any screen that lists a book's entities, classifications or policy roles MUST show a spoiler warning and require a click to reveal, per book (review A12), because admins are usually readers too.
+- **WEB-49 Backups**: schedule and retention, list, run now, and restore instructions (no download; SRV-52). Destructive actions show the backup they will take first (RL6).
 - **WEB-50 Health**: version, schema status, data directory writability, configuration checks, provider reachability, disk use, worker status.
 
 ### 4.9 Responsive layout, accessibility, performance and i18n
@@ -146,7 +146,7 @@ Visible only to admins; the server enforces every check, and the UI hides admin 
 
 ## 5. Invariants
 
-**Foundation invariants this area enforces or must not break:** B1 (sends position only, never a boundary), B5 (never sends history; shows collapse), B6 (opening or peeking is not reading; WEB-24, WEB-29), B8 and S1 (WEB-30), B9 (WEB-27), G2 and G3 (WEB-32), P1 (never sends owner ids), P2 (WEB-44), P4 (WEB-41), P5 (WEB-45), P6 (WEB-5), P7 (WEB-I4), R1 (WEB-7), R3 (WEB-8, WEB-16), R6 (WEB-49), C3 (WEB-13), S6 (WEB-48).
+**Foundation invariants this area enforces or must not break:** B1 (sends position only, never a boundary), B5 (never sends history; shows collapse), B6 (opening or peeking is not reading; WEB-24, WEB-29), B8 and S1 (WEB-30), B9 (WEB-27), G2 and G3 (WEB-32), P1 (never sends owner ids), P2 (WEB-44), P4 (WEB-41), P5 (WEB-45), P6 (WEB-5), P7 (WEB-I4), RL1 (WEB-7), RL3 (WEB-8, WEB-16), RL6 (WEB-49), C3 (WEB-13), S6 (WEB-48).
 
 **Area invariants**
 
@@ -157,7 +157,7 @@ Visible only to admins; the server enforces every check, and the UI hides admin 
 | WEB-I3 | Nothing the UI shows reveals the existence, count or name of anything beyond the boundary, unless the reader has expanded it explicitly. |
 | WEB-I4 | No user data is kept in durable browser storage. The only allowed items are a device id and per-device UI settings, keyed by user id and cleared at sign-out. |
 | WEB-I5 | No raw HTML from books, users or models is inserted into the page. |
-| WEB-I6 | No page except the public list (setup while no admin exists, sign-in, invite acceptance, health, static assets) renders without a session. |
+| WEB-I6 | No page outside the public list in [architecture](../foundation/architecture.md) section 8 renders without a session. |
 | WEB-I7 | Typing in an input never triggers a reader shortcut. |
 
 ## 6. Interfaces and contracts
@@ -196,9 +196,9 @@ The web app handles every event type the conversation API defines for a turn str
 | forbidden (role) | "You don't have access"; admin entry points hidden |
 | voice unavailable (B9) | refresh the voice picker; explain the voice is not available at this point |
 | boundary not computable (B12) | "Can't work out what you've read yet" with a retry; no answer shown |
-| budget or cap (R3) | name the budget hit and who can raise it |
+| budget or cap (RL3) | name the budget hit and who can raise it |
 | capability missing | name the missing tier and, for permitted users, the action and its estimate |
-| sync conflict (R5) | apply the returned record; for notes, show both versions as the sync spec defines |
+| sync conflict (RL5) | apply the returned record; for notes, show both versions as the sync spec defines |
 
 ## 7. Data model sketch
 
@@ -212,6 +212,8 @@ The web app owns almost no data. Refinements:
 | Browser storage (per device, keyed by user id) | `deviceId`, `imagesShown` per book, last library filters | not synced; cleared at sign-out (WEB-I4) |
 
 ## 8. Decisions
+
+> **Status, 2026-12-13:** the owner adopted every open recommendation in this section as recommended ([D25](../decisions/D25-open-recommendations-adopted.md)). Where D25 records a different outcome, D25 wins. Items still marked "verify" are checked when the milestone that builds them starts.
 
 **Made**
 
@@ -242,8 +244,10 @@ The web app owns almost no data. Refinements:
 
 ## 10. Acceptance criteria and eval expectations
 
+Acceptance criteria that use words rather than numbers here (for example "conservative", "a multiple of its estimate", rate limits, "mid-range phone", "clear message") MUST be given numbers by the milestone that builds them, recorded in this section in the same change (review 3.4).
+
 1. From `docker run` on a fresh data directory, a tester completes setup and opens the bundled sample book in under ten minutes, with providers skipped.
-2. With no provider configured, every reading, annotation, notebook and audio-playback flow passes; every AI entry point shows its reason (R1).
+2. With no provider configured, every reading, annotation, notebook and audio-playback flow passes; every AI entry point shows its reason (RL1).
 3. End-to-end tests with Playwright run in Chromium, WebKit and Firefox, at phone, tablet and desktop sizes, against a test server seeded from `fixtures/` with provider record and replay, and cover: setup, invite, passkey (virtual authenticator) and password sign-in, import with preflight, reading in both modes, annotations, search, conversation with citations, compare, notebook export, audio read-along, account export and deletion, and each admin section.
 4. Boundary tests on the *Strange Case of Dr Jekyll and Mr Hyde* fixture: after going back, later turns are collapsed and absent from the next request's context (checked through the server's context trace); the voice picker and "who is this?" cards never name an entity first present beyond the boundary; search beyond the boundary shows no snippet until expanded.
 5. Open-policy tests on the Stoic collection fixture: forward references are labelled; compare shows two boundary headers.

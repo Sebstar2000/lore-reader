@@ -181,7 +181,7 @@ Cost model, per 100,000 words of drama: about 60 to 100 calls, about 300,000 inp
 
 - **DRA-1** MUST: `script` detection follows the contract order and emits per-section confidence; below threshold the section stays prose with a note.
 - **DRA-2** MUST: the preflight report lets the reader accept or reject script structure per section and edit the speaker lexicon (merge, rename, reject labels).
-- **DRA-3** MUST: script layout, cast list as of position, rehearsal (visual cues) and full-cast audio (with a TTS provider) work with no `chat` or `extract` provider (R1).
+- **DRA-3** MUST: script layout, cast list as of position, rehearsal (visual cues) and full-cast audio (with a TTS provider) work with no `chat` or `extract` provider (RL1).
 - **DRA-4** MUST: character availability (B9) uses `firstPresent` from the body (first entrance or first speech); a cast-list mention or an in-text mention does not make a character available.
 - **DRA-5** MUST: character voices apply the aside horizon; SHOULD apply the presence horizon by default.
 - **DRA-6** MUST: when a voice quotes a line and names who said it, the output check verifies the speaker against the quoted block's speech (extends G2); a mismatch is regenerated or relabelled.
@@ -239,6 +239,8 @@ Cost model, per 100,000 words of drama: about 60 to 100 calls, about 300,000 inp
 As fiction: simulation label and honest disclosure (S1). Plays contain violence, prejudice and slurs of their time: characters keep their textual views but do not elaborate offensive material beyond the text; the director voice may give context, labelled. History plays portray real dead people: allowed by default as portrayed (S2, DRA-11). Rehearsal recordings stay on the device (DRA-10). Hot seat and class use follow the instance's age and setting rules (S6).
 
 ## 10. Decisions and open questions
+
+> **Status, 2026-12-13:** the owner adopted every open recommendation in this section as recommended ([D25](../decisions/D25-open-recommendations-adopted.md)). Where D25 records a different outcome, D25 wins. Items still marked "verify" are checked when the milestone that builds them starts.
 
 - **DRA-OD1 Cast-list names and the future-terms set.** The printed cast list is apparatus (B6), so its locators round down to the start and every listed name would count as known. Options: (a) treat printed names as known (reader can read them) but keep aliases and descriptions bounded; (b) treat names as future terms until their body appearance. **Recommend (a)**, with availability from the body (DRA-4); a printed list is not a spoiler the reader has not chosen.
 - **DRA-OD2 Presence horizon by default.** Strict presence filtering may hide things a character plausibly knows. **Recommend on by default**, unioned with `narrative` `knownBy`, falling back to aside-only when presence confidence for a scene is low; judge it in evals.

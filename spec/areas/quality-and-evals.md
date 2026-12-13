@@ -94,8 +94,8 @@ It does not define the boundary rules (owned by [boundary-and-context](boundary-
 - **QA-20** MUST: **Anchor remap tests** across content-version pairs with insertions, deletions, typo fixes, block splits and merges. Each anchor ends `exact`, `moved`, `fuzzy` or `orphaned` as expected, and none is dropped (P3). Reader points never move later; knowledge and turn stamps never move earlier; a structure-only change carries all knowledge forward (LIB-45, ING-44).
 - **QA-20a** MUST: **Intra-section hindsight suite.** On the synthetic book, a sentinel term introduced late in a section (and a sentinel fact revealed there) must not appear in any fact, entity payload or snapshot stamped earlier in that section, with recorded extraction responses that try to include it (ING-25, ING-34).
 - **QA-20b** MUST: **Reveal-pair suite.** The deterministic part runs in the fast gate: on the synthetic book and the flagship fiction fixture, recorded answers asserting a recorded reveal with a linking phrase are caught (BND-29a). A judged part runs periodically or manually (never as a gate): a judge classifies sampled answers, including recorded co-mentions, as revealing or not, and reports miss and false-positive rates per facet and model binding.
-- **QA-21** MUST: **Sync race tests** with simulated clients under seeded, controlled interleavings: concurrent pushes, compare-and-swap conflicts, notes keeping both versions, tombstones, idempotent creates, long offline replay, and account switching on one device (R5, P7).
-- **QA-22** MUST: **No-AI suite (R1).** With no provider bound, end-to-end tests import a fixture, read in both modes, annotate, sync, and play an existing narration, and every AI entry point shows its degraded state.
+- **QA-21** MUST: **Sync race tests** with simulated clients under seeded, controlled interleavings: concurrent pushes, compare-and-swap conflicts, notes keeping both versions, tombstones, idempotent creates, long offline replay, and account switching on one device (RL5, P7).
+- **QA-22** MUST: **No-AI suite (RL1).** With no provider bound, end-to-end tests import a fixture, read in both modes, annotate, sync, and play an existing narration, and every AI entry point shows its degraded state.
 - **QA-23** SHOULD: **Performance checks** on the reference hardware profile (section 6.5) for the targets other areas set, such as EXP-27.
 
 ### 4.4 Judged suites
@@ -148,9 +148,9 @@ It does not define the boundary rules (owned by [boundary-and-context](boundary-
 |---|---|
 | Static checks | lint and format; env vars read by code are documented; migrations ordered; the B3 bypass check; every admin route has the role guard |
 | Type check and build | server, web, engine, API types |
-| Tests | unit, integration, deterministic suites, replayed judged suites against baselines |
-| Smoke | boot the built container image, run first-run setup, import a fixture, open the reader, send a replayed turn. Blocking from day one |
-| Dependency licences | allow-list from D05; GPL in `server/`, `web/` or `engine/` fails |
+| Tests | unit, integration, deterministic suites, context snapshots; replayed judged suites are reported, not gating (QA-35) |
+| Smoke | boot the built container image, run first-run setup, import a fixture, open the reader, send a replayed turn. Blocking from the first milestone that has a server (M01), growing as features land |
+| Dependency licences | every package directory, including `views/` and `apple/`; allow-list from D05 plus 0BSD, Unlicense, Zlib, BlueOak-1.0.0, and CC-BY-4.0 for data-only packages; GPL anywhere in shipped code fails; a manual review list for packages that bundle binaries or model weights (their real licences, not package metadata, are checked by hand); a lint that fails when an MPL-licensed directory imports from an AGPL-licensed one (review A8) |
 | Copyright hygiene | fixture manifests pass the C2 dates; no source boilerplate or trademarks in fixtures; no forbidden titles or names (C5) |
 | Docs | links resolve case-sensitively |
 
@@ -160,7 +160,7 @@ It does not define the boundary rules (owned by [boundary-and-context](boundary-
 
 ## 5. Invariants
 
-Enforced here as main test owner: **G1** (QA-16, QA-25), **G5** (judged grounding), **R1** (QA-22). Tested here with harness support for their owners: B1 to B12 (QA-14, QA-15), G2 (QA-17), P3 (QA-20), R5 and P7 (QA-21), C2 and C5 (QA-42), R2 and R3 (QA-4, QA-35).
+Enforced here as main test owner: **G1** (QA-16, QA-25), **G5** (judged grounding), **RL1** (QA-22). Tested here with harness support for their owners: B1 to B12 (QA-14, QA-15), G2 (QA-17), P3 (QA-20), RL5 and P7 (QA-21), C2 and C5 (QA-42), RL2 and RL3 (QA-4, QA-35).
 
 Area invariants:
 
@@ -242,6 +242,8 @@ The harness stores nothing in `lore.db`. Its records are files:
 | ContextSnapshot | `evals/snapshots/` | scenario id, trace items with provenance and points, token counts |
 
 ## 8. Decisions
+
+> **Status, 2026-12-13:** the owner adopted every open recommendation in this section as recommended ([D25](../decisions/D25-open-recommendations-adopted.md)). Where D25 records a different outcome, D25 wins. Items still marked "verify" are checked when the milestone that builds them starts.
 
 **Made in this spec**
 

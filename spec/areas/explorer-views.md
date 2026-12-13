@@ -17,7 +17,7 @@ Not in scope: extracting the data (ingestion and the facets), computing the boun
 
 ## 2. Dependencies
 
-**Foundation.** [data-model.md](../foundation/data-model.md) sections 2 (locators, ranges, points), 4 (facets, profiles), 5 (entities, aliases, facts, snapshots, passages) and 7 (collections). [invariants.md](../foundation/invariants.md): B1 to B4, B7, B8, B11, B12, G1, G3, G4, G6, P2, P6, R1, S6, C5. Decisions D02, D05, D12, D14, D16.
+**Foundation.** [data-model.md](../foundation/data-model.md) sections 2 (locators, ranges, points), 4 (facets, profiles), 5 (entities, aliases, facts, snapshots, passages) and 7 (collections). [invariants.md](../foundation/invariants.md): B1 to B4, B7, B8, B11, B12, G1, G3, G4, G6, P2, P6, RL1, S6, C5. Decisions D02, D05, D12, D14, D16.
 
 **Contracts this area provides**
 
@@ -70,7 +70,7 @@ Not in scope: extracting the data (ingestion and the facets), computing the boun
 - **EXP-11** MUST: Collection-scoped views follow B7. Each element names its book; a series member later than the furthest book started contributes nothing; content from an unstarted open-policy member is signposted.
 - **EXP-12** MUST: Empty, partial and unavailable states are explicit (section 6, `completeness`). The message for "nothing yet" is the same whether or not data exists past the boundary.
 - **EXP-13** MUST: If the boundary cannot be computed, the request fails closed with a clear message (B12).
-- **EXP-14** SHOULD: View data strings are screened against the book's future-terms set at serve time under progressive and per-unit boundaries; a hit withholds the element and is logged (defence in depth beside B11).
+- **EXP-14** MUST: Every model-written string in a view (cards, recaps, any view data) is screened against the book's future-terms set at serve time under progressive and per-unit boundaries; a hit withholds the element and is logged (defence in depth beside B11).
 - **EXP-15** SHOULD: Admins can disable view types per book or library-wide (an extension of S6).
 
 ### Linking back to the text
@@ -152,7 +152,7 @@ ViewTypeDeclaration {
 ```
 ViewData {
   viewType, version, scope
-  boundary     { mode, override: bool, perBook: [{ bookId, policy, point }], label }
+  boundary     { mode, override: bool, perBook: [{ bookId, policy, point?, reachedUnits?, whole: bool }], label }   // full description (review 3.3)
   completeness { state: complete | partial | empty | unavailable,
                  coveredTo: [{ bookId, point }], reason }
   elements     [ViewElement]
@@ -184,7 +184,7 @@ ViewElement {
 |---|---|---|---|---|---|
 | Entity card ("who is this?") | card | `narrative` (fiction); reused by `lives`, `case`; concept card by `ideas` | latest dossier snapshot at or before the boundary, in-bounds aliases, first-seen link, key facts | Markdown | R1 (narrative); concept card R1 MAY |
 | Recap ("previously in this book") | card | `narrative`; `ideas` adds "where the argument stands" | recap snapshots since a chosen point, at or before the boundary; previous series member's last recap | Markdown | R1 |
-| People or character index | list | `narrative`; `lives`; `case` (with case roles) | entities present within the boundary | CSV | R1 SHOULD (narrative); after R1 for others |
+| People or character index | list | `narrative`; `lives`; `case` (with case roles) | entities whose `firstSeen` is within the boundary | CSV | R1 SHOULD (narrative); after R1 for others |
 | Relationship graph | graph, list alternative | `narrative`, `lives` | relationship facts, state as of the boundary; ego view of one entity by default | GraphML | after R1 (fiction, biography) |
 | Timeline | timeline, table alternative | `chronology`; used by `lives`, `case`, `narrative` | dated facts with EDTF `storyTime`, precision and quote; telling order by `seq`; lanes (for example crime and investigation) | CSV and JSON with EDTF | after R1 (history, biography) |
 | Map | map, list alternative | `chronology` places plus `enrichment` coordinates | places mentioned within the boundary; points only, not borders | GeoJSON | after R1 (history) |
@@ -221,6 +221,8 @@ This area adds no book knowledge. It owns:
 A cache of ViewData MAY exist; its key must include the content version, facet versions, view type version, parameters and the exact set of in-bounds inputs (for example the boundary point), and it respects book visibility (P2).
 
 ## 8. Decisions
+
+> **Status, 2026-12-13:** the owner adopted every open recommendation in this section as recommended ([D25](../decisions/D25-open-recommendations-adopted.md)). Where D25 records a different outcome, D25 wins. Items still marked "verify" are checked when the milestone that builds them starts.
 
 **Made in this spec**
 

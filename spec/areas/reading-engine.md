@@ -4,7 +4,7 @@ Area spec. The shared web component that renders canonical text for reading, in 
 
 ## 1. Purpose and scope
 
-Reading comes first. The engine is what makes Lore a next-generation Kindle before it is anything else: fast, calm, beautiful text that works with AI switched off (R1) and for readers who use screen readers, large text or accessibility fonts. Everything Lore adds (voices, notebook, read-along) reaches the reader through the engine's decorations and events, never by changing the text.
+Reading comes first. The engine is what makes Lore a next-generation Kindle before it is anything else: fast, calm, beautiful text that works with AI switched off (RL1) and for readers who use screen readers, large text or accessibility fonts. Everything Lore adds (voices, notebook, read-along) reaches the reader through the engine's decorations and events, never by changing the text.
 
 In scope:
 - The **Engine API**: open, navigate, report position, locate, decorate, read-along, search, preferences, events, and a message bridge for native hosts.
@@ -103,7 +103,7 @@ Foundation: [product](../foundation/product.md), [architecture](../foundation/ar
 
 ### Search
 - **ENG-37** MUST search the whole book's text, streaming hits as ranges with a snippet, section and location, cancellable, with case- and diacritic-insensitive matching by default and a whole-word option.
-- **ENG-38** For books whose policy is progressive or per-unit, hits beyond the boundary point supplied by the host MUST be hidden by default behind one line, "Matches later in the book are hidden", with no count and no snippet. The reader MAY reveal them by an explicit choice ("Show matches later in the book"); revealing is a reading action and changes no reading state. With no boundary point supplied, every hit is treated as beyond (fail closed, B12). This is the same rule as BND-17 and WEB-22 (D-ENG-5).
+- **ENG-38** For books whose policy is progressive or per-unit, hits beyond the boundary point supplied by the host MUST be hidden by default behind one line, "Matches later in the book are hidden", with no count and no snippet; the line is shown on every bounded search, whether or not later matches exist. The reader MAY reveal them by an explicit choice ("Show matches later in the book"); revealing is a reading action and changes no reading state. With no boundary point supplied, every hit is treated as beyond (fail closed, B12). This is the same rule as BND-17 and WEB-22 (D-ENG-5).
 
 ### Accessibility (a release gate)
 - **ENG-39** Content MUST stay in reading order in the DOM with semantic elements (headings, block quotes, figures with captions, tables), `lang` from language marks and block attrs, and landmarks the host can label.
@@ -121,7 +121,7 @@ Foundation: [product](../foundation/product.md), [architecture](../foundation/ar
 
 ## 5. Invariants
 
-Enforced here: **B6** (the engine labels movement so apparatus, opening and jumps never advance the frontier; progress counts only counting sections), **R1** (the engine needs no AI and no network), **C1** and **C5** (fixtures and screenshots use only worldwide public-domain text, C2), **P7** (the engine keeps no user data; hosts own storage).
+Enforced here: **B6** (the engine labels movement so apparatus, opening and jumps never advance the frontier; progress counts only counting sections), **RL1** (the engine needs no AI and no network), **C1** and **C5** (fixtures and screenshots use only worldwide public-domain text, C2), **P7** (the engine keeps no user data; hosts own storage).
 
 Area invariants:
 
@@ -230,6 +230,8 @@ The engine stores nothing. It refines two foundation records that hosts persist:
 | ReadingState | none; the engine's `readingSpan` and movement are inputs to the frontier rule, not stored fields. |
 
 ## 8. Decisions
+
+> **Status, 2026-12-13:** the owner adopted every open recommendation in this section as recommended ([D25](../decisions/D25-open-recommendations-adopted.md)). Where D25 records a different outcome, D25 wins. Items still marked "verify" are checked when the milestone that builds them starts.
 
 **D13, engine base (open; resolved by the engine milestone spike).** Spike Readium ts-toolkit with readium-css (BSD-3-Clause) and foliate-js (MIT). Each spike renders canonical blocks as generated XHTML per section for three fixtures (prose, verse, script) and is scored on: pagination quality and memory in WKWebView on the oldest supported iPhone; word-level read-along performance; screen-reader behaviour in paged mode; decoration API; API stability and maintenance. epub.js is ruled out (unmaintained). **Recommendation:** Readium ts-toolkit plus readium-css, wrapped entirely behind the Engine API so the base can be replaced; borrow foliate-js ideas (overlayer, paginator) only where Readium falls short. Neither base supplies word-level read-along, so the engine implements it either way.
 

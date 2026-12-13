@@ -83,11 +83,11 @@ current-knowledge.note payload {
 | `current-knowledge.assess` | `extract`; admin may bind a stronger model | batches of about 10 targets, each with its cited text, the edition year and the book's title and author. Never text after the target | notes | schema; `status` and `confidence` present; no external references (titles, DOIs, URLs) in `summary`; `unknown` allowed and preferred to a guess |
 | `current-knowledge.review` | `judge` | notes with `status` revised, superseded, discredited or contested, any `harm` other than `none`, and every `safety` note | keep, downgrade to `unknown`, or drop, with reason | judge verdict logged |
 
-Cost per 100,000 words, assuming about 300 targets: select about 10 calls (about 60,000 tokens); assess about 30 calls (about 150,000 input, 60,000 output); review about 15 calls (about 60,000 input, 15,000 output). The estimate is shown before the run (R3).
+Cost per 100,000 words, assuming about 300 targets: select about 10 calls (about 60,000 tokens); assess about 30 calls (about 150,000 input, 60,000 output); review about 15 calls (about 60,000 input, 15,000 output). The estimate is shown before the run (RL3).
 
 Notes go stale. Each note keeps `assessedAt` and `model`; an admin can re-run the facet, which supersedes old notes and keeps them in the export.
 
-**4. Boundary.** Shared rule through `learnedAt`. Generation never sees text after the target, so notes cannot carry book foreknowledge; output screening (B11) still applies when notes are shown. The facet contributes no terms to the future-terms set. It defines one horizon rule: identities with the era horizon (section 4.2) exclude every `outside` fact.
+**4. Boundary.** Shared rule through `learnedAt`. **Under a `progressive` policy, outside-knowledge notes are not generated and not served** (review A13): what the model knows from outside can be exactly what the book reveals later. They apply to `open` books, and to `progressive` books only when the boundary is `whole`. Generation never sees text after the target, so notes cannot carry book foreknowledge; output screening (B11) still applies when notes are shown. The facet contributes no terms to the future-terms set. It defines one horizon rule: identities with the era horizon (section 4.2) exclude every `outside` fact.
 
 **5. Voices.** No identity. Notes appear only as a separate labelled element: a note card, a margin marker, or a conversation outside-knowledge block ([conversation](../areas/conversation.md), CONV-41) rendered apart from the turn's text. They never appear in the text of an author, person, character or narrator turn (G3); CONV-41 removes and logs any that do. Only the `book` identity may draw on notes, and only in that labelled block, when the reader has opted in.
 
@@ -172,7 +172,7 @@ All work from a selection, the margin or a panel. Without AI they degrade to wha
 | SCI-2 | MUST default to `open`, and propose `progressive` when journey signals are detected. |
 | SCI-3 | MUST offer the tutor with the five explanation levels; the level MUST be visible in the conversation header. |
 | SCI-4 | The tutor MUST ground explanations in the book's own explanations first and MUST say when the book does not go deeper (G5). |
-| SCI-5 | Generation of `current-knowledge` MUST be enabled per book by an admin or the private book's owner, after a cost estimate (R3). Display MUST be opt-in per reader per book, except the harm floor (SCI-D1). |
+| SCI-5 | Generation of `current-knowledge` MUST be enabled per book by an admin or the private book's owner, after a cost estimate (RL3). Display MUST be opt-in per reader per book, except the harm floor (SCI-D1). |
 | SCI-6 | Notes MUST carry provenance `outside`, `assessedAt`, `model` and `confidence`, and MUST be shown with them. |
 | SCI-7 | Notes MUST NOT appear in the text of an author, person, character or narrator turn. |
 | SCI-8 | The author in their own time MUST answer only from their texts in scope and their era; asked about later knowledge, they MUST say it lies beyond their time and MAY offer the then-and-now layer outside the voice. |
@@ -237,6 +237,8 @@ For spoken math, a deterministic converter from MathML to speech is preferred (f
 - **Real people.** Authors of historical science are dead historical figures (S2); living authors are voiced as "the book's position" unless the admin enables more, as in the philosophy profile.
 
 ## 10. Decisions and open questions
+
+> **Status, 2026-12-13:** the owner adopted every open recommendation in this section as recommended ([D25](../decisions/D25-open-recommendations-adopted.md)). Where D25 records a different outcome, D25 wins. Items still marked "verify" are checked when the milestone that builds them starts.
 
 - **SCI-D1 Harm floor.** Options: (a) all notes strictly opt-in; (b) when the facet has run, `harmful` notes show a small labelled margin marker by default, which the reader can turn off; (c) harmful notes always shown. Trade-off: (a) honours opt-in but leaves discredited racial or medical theories unmarked; (c) removes reader choice. **Recommend (b)**: G3 lets the genre decide where opt-in applies.
 - **SCI-D2 Science types as an extension of `ideas`, or a new facet.** A new facet would duplicate claims and concepts; an extension keeps one claim graph. **Recommend the extension.** Extensions are now part of the facet contract ([README.md](README.md), "Extensions").

@@ -67,14 +67,14 @@ Start with [genres/README.md](genres/README.md): the facet contract and how to a
 ### Roadmap, decisions and research
 
 - [roadmap.md](roadmap.md): ordered milestones M00 to M51: web alpha at M19, household beta at M29, Release 1 at M36
-- [decisions/](decisions/README.md): decision records D01 to D24
-- [review/](review/): the independent review ([fable-review.md](review/fable-review.md)), its [proposed edits](review/proposed-edits.md), and [open-decisions.md](review/open-decisions.md), every decision still waiting on the owner, with options and a recommendation each
+- [decisions/](decisions/README.md): decision records D01 to D25
+- [review/](review/): the independent review ([fable-review.md](review/fable-review.md)), its [proposed edits](review/proposed-edits.md), and [open-decisions.md](review/open-decisions.md), the options and recommendations for every decision the review raised (all now decided; outcomes in D25)
 - [PROGRESS.md](PROGRESS.md): how the pack was made, and every owner decision
 - [research/](research/): audits of the previous app (`audit-*`), landscape scans (`landscape-*`), the genre design ([genres.md](research/genres.md)), the checkpoint brief ([checkpoint.md](research/checkpoint.md)) and the brief used by spec writers ([WRITER-BRIEF.md](research/WRITER-BRIEF.md))
 
 ## Decision log
 
-Owner-confirmed decisions (checkpoint, 2026-12-11; D17 to D24 and amendments to D03, D04, D05, D07, D08, D09 and D10 after the independent review, 2026-12-13):
+Owner-confirmed decisions (checkpoint, 2026-12-11; D17 to D25 and amendments to D03, D04, D05, D07, D08, D09 and D10 after the independent review, 2026-12-13):
 
 | Id | Decision |
 |---|---|
@@ -98,6 +98,7 @@ Owner-confirmed decisions (checkpoint, 2026-12-11; D17 to D24 and amendments to 
 | D22 | Real-person voices loosened: immersive, grounded in the book, disclosed as AI when asked; never victims or living private people (2026-12-13) |
 | D23 | Fiction and philosophy built as plain modules; formal facet contract at the third genre (2026-12-13) |
 | D24 | Release 1 in three stages: web alpha (M19), household beta (M29), Apple and Release 1 (M36) (2026-12-13) |
+| D25 | Every remaining open recommendation adopted; Part E outcomes; versioned export format; instance and owner in every app key (2026-12-13) |
 
 Proposed by the orchestrator and presented at the checkpoint: D12 (facets and profiles), D14 (progressive generation), D15 (voices as identity plus stance). Open: D13 (reading engine base, resolved by a spike in M06). Open decisions inside area specs are listed in each spec's "Decisions" section and collected, with recommendations, in [review/open-decisions.md](review/open-decisions.md).
 

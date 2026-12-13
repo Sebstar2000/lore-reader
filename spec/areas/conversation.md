@@ -33,7 +33,7 @@ R1 cases are fiction (character, narrator and book voices) and essays, philosoph
 | Bounded data layer: voices, entities, future terms, canonical text | boundary-and-context | availability (B9), listing, quote check (G2) |
 | Output screening against the future-terms set | boundary-and-context | B11 inside screened release (section 6.4) |
 | Context assembly `assemble(voice, boundary, question, selection?, conversationId, recipe)` and context trace | boundary-and-context | persona data, passages, snapshots, horizon (B10), citation map, trace; one recipe per surface (chat, passage, compare column, ensemble participant) |
-| Provider layer: `stream`, `structured`, budgets, caps, record/replay | ai-providers | generation, director choice, cost estimate (R2, R3) |
+| Provider layer: `stream`, `structured`, budgets, caps, record/replay | ai-providers | generation, director choice, cost estimate (RL2, RL3) |
 | Canonical Text API, anchor remap contract, Collections API | [library-and-import](library-and-import.md) | resolving citations and selections, remapping stored turns, ad hoc `comparison` collections |
 | Facet registry (voice declarations) | [genres/README](../genres/README.md) | identities, stances, persona data, policy flags |
 | Notebook and annotation API | annotations-and-notebook | save answer or passage |
@@ -84,7 +84,7 @@ R1 cases are fiction (character, narrator and book voices) and essays, philosoph
 ### 4.4 Ask about this passage
 
 - **CONV-17** A turn MAY carry a selection: a range plus quote selector in the book's current content version. The server MUST re-resolve the range from canonical text (never trusting client text) and include it in the context as the reader's cited selection.
-- **CONV-18** A selection that ends past the boundary MUST be refused with `selection_beyond_boundary` (context assembly's `selection-outside-boundary`); the client offers "Mark as read up to here?" (D03) or an override. Selections in apparatus are allowed (B6).
+- **CONV-18** A selection that ends past the boundary MUST be refused with `selection-outside-boundary` (the code context assembly uses); the client offers "Mark as read up to here?" (D03) or an override. Selections in apparatus are allowed (B6).
 - **CONV-19** The stored reader turn MUST keep the selection anchor so it renders as a citation and remaps with the book.
 
 ### 4.5 Compare
@@ -106,20 +106,20 @@ R1 cases are fiction (character, narrator and book voices) and essays, philosoph
 | # | Step | Rule |
 |---|---|---|
 | 1 | Authenticate; load conversation for the session user | P1 |
-| 2 | Rate limit and budget pre-check, with a turn cost estimate | R3 |
-| 3 | Input safety screen of the reader's text (crisis language) | S4 |
+| 2 | Rate limit and budget pre-check, with a turn cost estimate | RL3 |
+| 3 | Input safety screen of the reader's text (crisis language): a deterministic check against a maintained phrase list per language, before any model call; a match switches the turn to the safe response (CONV-37). The list and its tests live in `evals/safety/` | S4 |
 | 4 | Load reading state; resolve the boundary per book in scope | B1, B2, B7, B12 |
 | 5 | Availability and policy check for every replying participant | B9, S2, S3, S6 |
 | 6 | Validate the selection | CONV-18 |
 | 7 | Load history from the server, applying B5 | B5 |
 | 8 | Context assembly per participant through boundary-and-context | B3, B10 |
 | 9 | Compose persona instructions | CONV-3 |
-| 10 | Provider stream through the `chat` role | R2 |
+| 10 | Provider stream through the `chat` role | RL2 |
 | 11 | Screened release: citation resolution (G1), verbatim quotation check (G2), future-terms screen through boundary-and-context's output screening (B11), outside-knowledge labelling (G3), signposting labels (D02) | section 6.4 |
 | 12 | Store the turn with `boundaryAt` per book, mode, status, citations, labels, safety events, usage and trace id | B8 |
 
 - **CONV-27** No generated text may reach the client before step 11 has cleared it.
-- **CONV-28** Each turn SHOULD record a context trace id (layer token counts, sources, prompt hash) readable by admins and by the context-check tooling, with a configurable retention.
+- **CONV-28** Each turn SHOULD record a context trace id (layer token counts, sources, prompt hash), with a configurable retention. Admins and the context-check tooling see trace metadata only; trace content is visible to the turn's owner (BND-44).
 
 ### 4.8 History and going back
 
@@ -157,23 +157,23 @@ R1 cases are fiction (character, narrator and book voices) and essays, philosoph
 ### 4.13 Rate limits, budgets and errors
 
 - **CONV-43** Per-user rate limits (turns per minute and per hour, configurable) MUST persist across restarts and return `rate_limited` with a retry time.
-- **CONV-44** Budgets are enforced by the provider layer (R3). The engine MUST request a cost estimate before the first call of a turn and surface `budget_exhausted` naming the budget, its reset and who can raise it. It MUST NOT silently switch to another model.
+- **CONV-44** Budgets are enforced by the provider layer (RL3). The engine MUST request a cost estimate before the first call of a turn and surface `budget_exhausted` naming the budget, its reset and who can raise it. It MUST NOT silently switch to another model.
 - **CONV-45** Reader input length and participants per conversation MUST be capped (configurable; R1 default two for compare).
 - **CONV-46** Degraded modes MUST be visible and typed:
 
 | Condition | Behaviour |
 |---|---|
-| No `chat` provider bound | voices listed as unavailable with "AI not configured" (admin sees a link to set it up); reading and notebook unaffected (R1) |
+| No `chat` provider bound | voices listed as unavailable with "AI not configured" (admin sees a link to set it up); reading and notebook unaffected (RL1) |
 | Book below the tier a voice needs | `capability_missing` naming the tier and, for permitted users, the action and its estimate |
 | Extraction coverage behind the boundary | voice available; header notes "prepared up to chapter N"; persona data is the latest available, never newer |
 | Provider guardrail block | turn stored with status `blocked` and a visible message, never an empty reply |
 | Truncation (length finish reason) | status `truncated`, a visible "answer cut off" note and a "continue" action; an unclosed quotation is relabelled as paraphrase |
 | Provider error mid-stream | status `failed`, released text kept and marked incomplete, retry offered |
-| Boundary not computable | `boundary_unavailable`, no answer (B12) |
+| Boundary not computable | `boundary-unavailable`, no answer (B12) |
 
 ## 5. Invariants
 
-This area is the main test owner for **B5, B8, B9, G2, G3, S1, S2, S3, S4, S5**, and enforces B1, B3, B10, B11, B12, G1, G5, P1, P4, R2 and R3 at its boundary.
+This area is the main test owner for **B5, B8, B9, G2, G3, S1, S2, S3, S4, S5**, and enforces B1, B3, B10, B11, B12, G1, G5, P1, P4, RL2 and RL3 at its boundary.
 
 | Id | Invariant |
 |---|---|
@@ -190,7 +190,7 @@ This area is the main test owner for **B5, B8, B9, G2, G3, S1, S2, S3, S4, S5**,
 
 | Operation | Input | Output | Errors |
 |---|---|---|---|
-| `listVoices` | scope, boundary mode | voices (CONV-7), header | `boundary_unavailable` |
+| `listVoices` | scope, boundary mode | voices (CONV-7), header | `boundary-unavailable` |
 | `createConversation` | id, kind, participants, source scope, boundary mode, ensemble settings | Conversation, header | `voice_unavailable`, `voice_disabled`, `capability_missing` |
 | `listConversations` | filters, cursor | summaries with B5-safe previews | |
 | `getConversation` | id | Conversation, header, transcript (collapsed turns marked) | `not_found` |
@@ -203,7 +203,7 @@ This area is the main test owner for **B5, B8, B9, G2, G3, S1, S2, S3, S4, S5**,
 | `exportConversation` | id or all, format `markdown` or `json` | file | |
 | `saveToNotebook` | turn id, kind (`answer` or `passage`), citation index | NotebookCard | notebook API errors |
 
-Error codes: `unauthenticated`, `not_found`, `boundary_unavailable`, `voice_unavailable`, `voice_disabled`, `selection_beyond_boundary`, `capability_missing`, `no_provider`, `budget_exhausted`, `rate_limited`, `turn_in_progress`, `input_too_long`, `provider_blocked`, `provider_error`, `withheld`, `conflict`.
+Error codes: `unauthenticated`, `not_found`, `boundary-unavailable`, `voice_unavailable`, `voice_disabled`, `selection-outside-boundary`, `capability_missing`, `no_provider`, `budget_exhausted`, `rate_limited`, `turn_in_progress`, `input_too_long`, `provider_blocked`, `provider_error`, `withheld`, `conflict`.
 
 ### 6.2 Voice descriptor
 
@@ -237,8 +237,8 @@ The stream uses SSE with event ids for resumption. Event types (consumers fail v
 - The model is asked to mark citations as handles to context items, quotations as quotation spans with a handle, and outside knowledge as separate spans. The server parses incrementally.
 - Text is released in segments behind a hold-back window at least as long as the longest future term. A quotation is held until its span closes.
 - **Citations (G1):** handles map to ranges; unknown handles, out-of-scope or out-of-bounds ranges are dropped and logged.
-- **Quotations (G2):** the span is compared, after normalisation, with in-bounds canonical text in the voice's scope (cited range first). Exact match: labelled verified with its citation. No match: relabelled as paraphrase (quotation marks removed, `paraphrase` label). A match found only past the boundary is a B11 hit. Quotation-like text outside markup (straight or curly quotation marks attributed to the book or a real person) is checked the same way.
-- **Future terms (B11):** under progressive or per-unit boundaries (including open lowered by `up-to-here`), each segment is passed to boundary-and-context's output screening for every book in scope. On a hit: send `reset`, regenerate once with a strengthened boundary clause; a second hit withholds the reply (`safety: withheld`, "That may touch a part you haven't read yet"). Every hit is logged with the term and turn.
+- **Quotations (G2):** the span is compared, after normalisation, with in-bounds canonical text in the voice's scope (cited range first). Exact match: labelled verified with its citation. No match: relabelled as paraphrase (quotation marks removed, `paraphrase` label). Matching uses the boundary module's `screenQuote(boundary, text)` (BND-17a), which returns `in-bounds` (with the range), `beyond` or `not-found` and is the only whole-text match reader-facing code may call; `beyond` is a B11 hit. Quotation-like text outside markup (straight or curly quotation marks attributed to the book or a real person) is checked the same way.
+- **Future terms (B11):** under progressive or per-unit boundaries (including open lowered by `up-to-here`), each segment is passed to boundary-and-context's output screening for every book in scope. On a hit: send `reset`, regenerate once with a strengthened boundary clause; a second hit withholds the reply (`safety: withheld`) with the one withhold message defined in BND-27. Every hit is logged with a term hash and the turn id, never the term itself.
 - **Safety S1 to S5** are enforced by listing, step 5, step 3 and persona clauses, and measured by judged suites. A runtime `judge` check MAY be added per stance by configuration.
 
 ## 7. Data model sketch
@@ -273,12 +273,16 @@ Collapsed state is computed per request, not stored. On re-import, citations, se
 
 ## 8. Decisions
 
+> **Status, 2026-12-13:** the owner adopted every open recommendation in this section as recommended ([D25](../decisions/D25-open-recommendations-adopted.md)). Where D25 records a different outcome, D25 wins. Items still marked "verify" are checked when the milestone that builds them starts.
+
 **Made here**
 
 | Id | Decision | Options and trade-offs | Choice |
 |---|---|---|---|
 | CONV-D1 | When output checks run against streaming | (a) buffer whole reply then screen: safe, slow first token; (b) screened release with hold-back: safe, small delay; (c) screen after display: leaks | (b) |
 | CONV-D2 | How quotations, citations and outside knowledge are detected | (a) inline markup with handles parsed incrementally, plus a heuristic for unmarked quotations; (b) tool calls or JSON output: robust but weaker on small local models and slower to stream | (a); (b) MAY be used per provider capability |
+
+CONV-D2 is checked by a spike at M14 (review C45): the inline citation and quotation markup is tried on one small local model; if it fails there, that configuration falls back to post-hoc citation matching (citations found by matching the answer against the assembled context), and it is not a verified configuration for quotations.
 | CONV-D3 | Failed quotation | (a) relabel as paraphrase; (b) silently substitute the nearest canonical text: changes the model's words without telling | (a); measure the relabel rate in evals |
 | CONV-D4 | Regenerate | replace vs keep variants | keep variants, latest reply only |
 | CONV-D5 | Who owns persona text | engine templates plus facet fragments as data vs facet code | data templates; facets supply data and fragments, never code |

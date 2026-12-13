@@ -12,3 +12,9 @@ Book access was `library` or `private`. Children may use the household instance 
 
 ## Consequences
 SRV-37 and P2 are restated in terms of shelves. Creating supervised users is rejected until their milestone. The first release's UI may show only "my shelf" and "library"; shared shelves arrive with supervised accounts at the latest.
+
+## Amendment (2026-12-13, D25)
+- A guardian sees reading progress only (books, how far, when), never conversations, notes or highlights; the supervised reader is told so.
+- A guardian confirms age and consent at account creation; providers are restricted to those marked as permitted for minors.
+- By default a supervised reader has every feature except real-person voices and the true-crime profile; guardians may change this.
+- Shared shelves appear in the UI with supervised accounts (M27).

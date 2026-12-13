@@ -178,7 +178,7 @@ Notification content never includes reflection text, book text or practice detai
 - **SH-9** Reflections, check-ins and reviews MUST be exportable (JSON and Markdown) and deletable per entry, per practice and in full; deletion MUST also remove them from cached AI context and stored provider call records.
 - **SH-10** Reflection text MUST be sent to a provider only when the reader asks for coaching with "use my practices" on, or for an AI weekly summary, and the UI MUST say so at that moment.
 - **SH-11** Passages with a `practices.health-note` MUST show "talk to a clinician" when cited in an answer, when shown as a margin cue, and on any practice card anchored to them.
-- **SH-12** Reader-made practice cards, check-ins, the digest, practice strength and the weekly review MUST work with no AI provider (invariant R1); only extraction, evidence labels, coaching and AI summaries need one.
+- **SH-12** Reader-made practice cards, check-ins, the digest, practice strength and the weekly review MUST work with no AI provider (invariant RL1); only extraction, evidence labels, coaching and AI summaries need one.
 - **SH-13** Admins MUST be able to disable the profile, the coach stance and check-ins per book or library-wide (S6).
 - **SH-14** Compare advice across a collection SHOULD (later) use the compare pattern with per-book boundaries and per-book citations.
 - **SH-15** "What do others say?" MAY (later) show outside knowledge only on request, labelled and dated (G3), never in the author's voice.
@@ -252,6 +252,8 @@ All carry the sync envelope. Practice strength is derived from `CheckIn` records
 7. **Minors.** Age and setting restrictions follow the cross-genre policy (research §7) when supervised accounts exist.
 
 ## 10. Decisions and open questions
+
+> **Status, 2026-12-13:** the owner adopted every open recommendation in this section as recommended ([D25](../decisions/D25-open-recommendations-adopted.md)). Where D25 records a different outcome, D25 wins. Items still marked "verify" are checked when the milestone that builds them starts.
 
 | Id | Question | Options | Recommendation |
 |---|---|---|---|

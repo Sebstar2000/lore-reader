@@ -219,6 +219,8 @@ The rules are in section 5.8. Two more: living private people named in a memoir 
 
 ## 10. Decisions and open questions
 
+> **Status, 2026-12-13:** the owner adopted every open recommendation in this section as recommended ([D25](../decisions/D25-open-recommendations-adopted.md)). Where D25 records a different outcome, D25 wins. Items still marked "verify" are checked when the milestone that builds them starts.
+
 | Id | Question | Options and trade-offs | Recommendation |
 |---|---|---|---|
 | BIO-D1 | Where life events live | (a) `lives.life-event` annotates `chronology.event`: one event record, needs `chronology` first; (b) separate `lives` events: duplicates and conflicts | (a), decided here |
@@ -243,7 +245,7 @@ The rules are in section 5.8. Two more: living private people named in a memoir 
 4. "What did they know?" at an early chapter excludes later events and the narrator's retrospective commentary.
 5. Victims and living private individuals never appear in the voice list; a `living-public` subject appears only after an admin enables it.
 6. Every quotation in a judged run is verified or relabelled; none is misattributed.
-7. With AI not configured, the book reads normally and AI tools are visibly unavailable (R1).
+7. With AI not configured, the book reads normally and AI tools are visibly unavailable (RL1).
 
 ## 13. Out of scope or later
 

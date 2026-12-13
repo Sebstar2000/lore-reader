@@ -21,7 +21,7 @@ Mixed shapes compose: historical fiction adds `chronology` to `fiction`; a biogr
 
 | Setting | Default |
 |---|---|
-| Facets | `prose`, `chronology`, `lives`, `ideas`. Optional, off by default: `enrichment`, `current-knowledge` ([science-and-nature.md](science-and-nature.md)), `units` |
+| Facets | `prose`, `chronology`, `lives`, `ideas`. Optional, off by default: `enrichment`, `current-knowledge` ([science-and-nature.md](science-and-nature.md)), `units`. Under a `progressive` policy, `enrichment` and `current-knowledge` notes are neither generated nor served unless the boundary is `whole` (review A13) |
 | Boundary policy | `progressive` for narrative histories; `open` for thematic histories (D02). Shown at preflight with the detection reason; the reader chooses |
 | Voices | book as historian (`book` identity: conversation, tutor, close reader); figure from the period (`person` as portrayed: interview); the author (`author`: interview, steelman, sparring, through `ideas`); composite witness (`witness`: conversation, interview), later |
 | Tools | timeline, cause chain, people and places index, era lens; later map, witness, argument vs events |
@@ -174,7 +174,7 @@ No snapshots. Cross-book: a shared external id proposes an identity (§4.1, part
 | "What historians say now" (`current-knowledge`, labelled, opt-in, dated) | M | M | Later |
 | Counterfactual "what if?" (creative mode, stored as Generated `counterfactual`, G4) | L | M | Later |
 
-Every interaction starts from a selection, the margin or a panel, and without AI the reader still has the book (R1); views over already extracted data work without a chat provider.
+Every interaction starts from a selection, the margin or a panel, and without AI the reader still has the book (RL1); views over already extracted data work without a chat provider.
 
 ## 6. Requirements and invariants
 
@@ -237,6 +237,8 @@ Invariants:
 - **Counterfactuals** are labelled speculation, stored apart, and never fed back as book data (G4).
 
 ## 10. Decisions and open questions
+
+> **Status, 2026-12-13:** the owner adopted every open recommendation in this section as recommended ([D25](../decisions/D25-open-recommendations-adopted.md)). Where D25 records a different outcome, D25 wins. Items still marked "verify" are checked when the milestone that builds them starts.
 
 - **HIS-D1 (decided): events and datings are separate facts.** Needed for HIS-I2; the alternative (a date field on the event, rewritten later) leaks.
 - **HIS-D2 (decided): absolute dates come from the text or a labelled outside anchor.** The model must not silently convert a book's reckoning into BC years, even when it knows them well.

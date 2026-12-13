@@ -12,7 +12,7 @@ Not in scope: the job and lease protocol ([ingestion](../areas/ingestion.md)); p
 
 ## 2. Dependencies
 
-**Foundation**: [architecture](../foundation/architecture.md) sections 1, 3, 7 and 8; [data model](../foundation/data-model.md) sections 10 and 11; [invariants](../foundation/invariants.md) P1 to P6, S6, R6, C1, C2, C5.
+**Foundation**: [architecture](../foundation/architecture.md) sections 1, 3, 7 and 8; [data model](../foundation/data-model.md) sections 10 and 11; [invariants](../foundation/invariants.md) P1 to P6, S6, RL6, C1, C2, C5.
 
 **Contracts this area provides**
 
@@ -25,7 +25,7 @@ Not in scope: the job and lease protocol ([ingestion](../areas/ingestion.md)); p
 | **Policy settings read**: `effectivePolicy(bookId)` for S6 and D04 | conversation, boundary-and-context, ingestion |
 | **Instance config and settings read** | every area |
 | **Secret store**: `putSecret`, `useSecret`, `rotateKey`; values encrypted with the instance key | ai-providers, server (OIDC) |
-| **Backup service**: `backupNow(reason)` returning a backup id, required before destructive operations (R6) | library-and-import, ingestion, migrations |
+| **Backup service**: `backupNow(reason)` returning a backup id, required before destructive operations (RL6) | library-and-import, ingestion, migrations |
 | **User data exporter and deleter registries** | every area that owns user records |
 | **API conventions**: versioning, error shape, pagination, idempotency, rate limits, SSE framing | every area |
 | **Health check registry**: areas contribute checks to diagnostics | ingestion, ai-providers, audio |
@@ -111,7 +111,7 @@ services:
 ### 4.5 Migrations and upgrades
 
 - **SRV-29** Schema changes MUST be forward-only, numbered migrations, each in a transaction, recorded with version, name, time and app version.
-- **SRV-30** On boot with an older schema, the server MUST take a backup (R6), then migrate, then start. With a newer schema it MUST refuse to start and point to restore. A failed migration leaves the database at the backup state.
+- **SRV-30** On boot with an older schema, the server MUST take a backup (RL6), then migrate, then start. With a newer schema it MUST refuse to start and point to restore. A failed migration leaves the database at the backup state.
 - **SRV-31** Boot migrations MUST NOT call the network or AI providers. Data work that needs them (for example re-embedding after a model change) MUST be enqueued as jobs.
 - **SRV-32** Upgrading MUST be "pull the new image and restart". Release notes MUST flag migrations that take a long time or need admin action. There is no import from v1 data ([D09](../decisions/D09-architecture-and-kept-decisions.md)).
 
@@ -138,7 +138,7 @@ services:
 ### 4.9 Content and voice policy (S6, D04)
 
 - **SRV-43** Admins MUST be able to disable profiles, voice identities and stances library-wide and per book, and per-book settings override library-wide ones only in the stricter direction, except the explicit enables in SRV-44.
-- **SRV-44** Admins MUST be able to switch off, instance-wide and per book, first-person voices for living authors and living public figures (on by default, D22); to enable, per book, voices for accused or convicted people (off by default); and to edit an entity's or contributor's real-person classification and policy role. Voices for victims and living private individuals MUST NOT be enableable (S2).
+- **SRV-44** Admins MUST be able to switch off, instance-wide and per book, first-person voices for living authors and living public figures (on by default, D22); to enable, per book, voices for accused or convicted people (off by default); and to edit an entity's or contributor's real-person classification and policy role. Voices for victims and living private individuals MUST NOT be enableable (S2). Admin screens and API responses that list a book's entities, classifications or policy roles are behind a per-book spoiler warning that the admin clicks through (WEB-48).
 - **SRV-45** Admins MUST be able to set crisis resources text (S4), whether outside-knowledge layers may be offered (G3), and which importers are enabled ([D10](../decisions/D10-public-domain-importers.md)).
 - **SRV-46** `effectivePolicy(bookId)` MUST return the resolved settings in one read, and policy changes MUST apply to the next turn of every open conversation. Enforcement is in [conversation](../areas/conversation.md).
 
@@ -150,10 +150,10 @@ services:
 
 - **SRV-48** MUST take scheduled backups (default daily, at an admin-set time) with retention by count and age (default 7 daily, 4 weekly). Admins can pin a backup and run one on demand.
 - **SRV-49** A backup MUST contain a consistent database snapshot taken with SQLite's online backup mechanism while the server keeps serving, the config file, and a manifest with app version, schema version and the SHA-256 of every data file it relies on. Data file handling follows open decision SRV-O1.
-- **SRV-50** `backupNow(reason)` MUST be called before any bulk or destructive operation (R6), and the operation MUST NOT start if the backup fails.
+- **SRV-50** `backupNow(reason)` MUST be called before any bulk or destructive operation (RL6), and the operation MUST NOT start if the backup fails.
 - **SRV-51** Restore MUST be one documented command run in the container with the server stopped. It verifies the manifest hashes and database integrity, backs up the current state first, restores, then migrates if the backup is older. If the instance key is absent or differs, restore completes and marks stored secrets for re-entry.
-- **SRV-52** Admins MUST be able to download a backup as one archive for off-machine storage. Docs MUST say that backups on the same disk do not protect against disk loss. A configurable backup directory on another mount SHOULD be supported.
-- **SRV-53** A user MUST be able to export all their data (P4) as a zip built by a job: one JSON file per record type with a schema version, plus Markdown for the notebook and conversation transcripts, plus their own private books' source files if they choose. It excludes sessions, secrets and other users' data. The download link expires after 7 days.
+- **SRV-52** Backup archives MUST be written to the configured backup location only and MUST NOT be downloadable through the web (they hold every user's data, review A23). An admin with file access to the server can read them, and the setup guide MUST say so. Docs MUST say that backups on the same disk do not protect against disk loss; a configurable backup directory on another mount SHOULD be supported, for off-machine copies by the admin's own tools.
+- **SRV-53** A user MUST be able to export all their data (P4) as a zip built by a job: one JSON file per record type carrying a `format` name and semantic `formatVersion` whose schema is committed under `api/export/` (D25; every Lore export uses the same scheme, from the first export at M09), plus Markdown for the notebook and conversation transcripts, plus their own private books' source files if they choose. It excludes sessions, secrets and other users' data. The download link expires after 7 days.
 - **SRV-54** Each area that owns a user-owned record type MUST register an exporter and a deleter. A test MUST fail if any record type that carries the sync envelope ([data model](../foundation/data-model.md) section 11) has no registered exporter or deleter.
 - **SRV-55** A user MUST be able to delete their account after re-authenticating; an admin can delete any user except the last admin. Deletion takes a backup first, removes every user-owned record, credential, session and private book (with its knowledge and audio), keeps library books they added (uploader cleared), and anonymises cost records. Devices get a stable `account.deleted` error so apps purge local data (P7). Docs and the confirmation MUST state that the data remains in backups until they expire.
 
@@ -168,8 +168,8 @@ services:
 - **SRV-59** The OpenAPI description in `api/` (MPL-2.0) MUST be the contract, and a CI test MUST fail when server routes and the description disagree.
 - **SRV-60** Errors MUST use the problem-details shape (section 6.2) with a stable machine `code`, never stack traces or internal messages.
 - **SRV-61** Lists MUST use cursor pagination: `limit` (default 50, maximum 200) and opaque `cursor` in, `items` and `nextCursor` out, over a stable order.
-- **SRV-62** Creates of client-identified records MUST be idempotent by id. Other non-idempotent operations (send turn, start job, upload, export) MUST accept an `Idempotency-Key` header; the server keeps key, user, route and request hash for 24 hours, replays the stored response, and returns 422 `idempotency.mismatch` for a different request under the same key.
-- **SRV-63** MUST rate-limit per user and per client address, returning 429 with `Retry-After`. Cost protection does not depend on rate limits; it comes from persisted budgets (R3).
+- **SRV-62** Creates of client-identified records MUST be idempotent by id. Sending a turn is idempotent by its client turn id (CONV-11), with no header. Other non-idempotent operations (start job, upload, export) MUST accept an `Idempotency-Key` header; the server keeps key, user, route and request hash for 24 hours, replays the stored response, and returns 422 `idempotency.mismatch` for a different request under the same key.
+- **SRV-63** MUST rate-limit per user and per client address, returning 429 with `Retry-After`. Cost protection does not depend on rate limits; it comes from persisted budgets (RL3).
 - **SRV-64** SSE streams MUST send a heartbeat comment at least every 15 seconds, number events, end with a final event, and report errors as an `error` event carrying the problem shape.
 - **SRV-65** JSON MUST use camelCase fields, ISO 8601 UTC times and ids as in the data model.
 
@@ -182,7 +182,7 @@ services:
 
 ### 4.15 Security model
 
-- **SRV-70** Deny by default, as in [architecture](../foundation/architecture.md) section 8. The public list is: health, meta, setup (only before an admin exists), sign-in, invite and reset acceptance, OIDC callback, device sign-in exchange, static assets.
+- **SRV-70** Deny by default, with the public list defined in [architecture](../foundation/architecture.md) section 8 (the only copy).
 - **SRV-71** Secrets MUST be encrypted with authenticated encryption under the **instance key**, held in a key file under `/data/config` with owner-only permissions (generated at first run) or supplied by `LORE_INSTANCE_KEY_FILE`. The instance key is never in the config file, never logged and never in a backup archive by default (open decision SRV-O2). A CLI command MUST rotate it, re-encrypting every secret.
 - **SRV-72** Every token kind (session, device, invite, reset, setup, worker, feed) MUST be shown once, stored only as a hash, and compared in constant time.
 - **SRV-73** Responses MUST carry security headers: a strict Content Security Policy with no inline scripts, `frame-ancestors` limited to the instance, `nosniff`, and a strict referrer policy.
@@ -216,7 +216,7 @@ services:
 
 ## 5. Invariants
 
-This area owns the main tests for **P1**, **P2**, **P4**, **P6** and **S6**, and provides the backup service that **R6** needs. It provides the secret store behind **P5** (main test in ai-providers) and the repository checks behind **C1**, **C2** and **C5**.
+This area owns the main tests for **P1**, **P2**, **P4**, **P6** and **S6**, and provides the backup service that **RL6** needs. It provides the secret store behind **P5** (main test in ai-providers) and the repository checks behind **C1**, **C2** and **C5**.
 
 | Id | Invariant |
 |---|---|
@@ -238,7 +238,7 @@ This area owns the main tests for **P1**, **P2**, **P4**, **P6** and **S6**, and
 |---|---|
 | Setup | `getSetupState` (public), `completeSetup(setupToken, admin, credential)` (public, once) |
 | Sign-in | `beginPasskey`, `finishPasskey`, `signInPassword`, `beginOidc`, `oidcCallback`, `signOut` (public or user); `acceptInvite(token, displayName, credential)`, `acceptReset(token, credential)` (public) |
-| Device sign-in | `deviceAuthorize(codeChallenge, deviceName)` opens the web sign-in page; on success it redirects to the app with a one-time code; `deviceToken(code, codeVerifier)` returns a device session (public) |
+| Device sign-in | **The one contract, shared with [apple-apps](apple-apps.md) §6.2.** The app opens `<instance>/sign-in?client=native&challenge=<PKCE challenge>&redirect=<app callback>`; `redirect` MUST match a fixed allowlist of the official apps' URL schemes, else the request is refused. After sign-in the server redirects there with a one-time code (single use, at most 60 s). `deviceToken(code, codeVerifier, deviceName)` returns a device session; the device name is sent at the exchange (public) |
 | Account | `getMe`, `updateMe`, `listCredentials`, `addPasskey`, `removeCredential`, `changePassword`, `linkOidc`, `listSessions`, `revokeSession`, `revokeOtherSessions`, `requestExport`, `getExport`, `deleteAccount(reauth)` (user) |
 | Users | `listUsers`, `createInvite(role, expiry)`, `listInvites`, `revokeInvite`, `setRole`, `setStatus`, `issueResetLink`, `deleteUser` (admin) |
 | Library admin | `storageReport`, `deletePrivateBook` (admin); other book operations belong to library-and-import |
@@ -283,6 +283,8 @@ Refinements of [data model](../foundation/data-model.md) section 10, plus record
 
 ## 8. Decisions
 
+> **Status, 2026-12-13:** the owner adopted every open recommendation in this section as recommended ([D25](../decisions/D25-open-recommendations-adopted.md)). Where D25 records a different outcome, D25 wins. Items still marked "verify" are checked when the milestone that builds them starts.
+
 **Made here**
 
 - **SRV-D1 Config versus settings.** Boot-level, deploy-time options are instance config (file plus environment, restart needed); everything an admin changes at runtime is instance settings in the database. This keeps the config file reproducible and stops runtime changes needing redeploys, which caused drift and committed personal data in v1.
@@ -313,6 +315,8 @@ Refinements of [data model](../foundation/data-model.md) section 10, plus record
 - The boot smoke test never became a blocking check. Make it blocking from the start.
 
 ## 10. Acceptance criteria and eval expectations
+
+Acceptance criteria that use words rather than numbers here (for example "conservative", "a multiple of its estimate", rate limits, "mid-range phone", "clear message") MUST be given numbers by the milestone that builds them, recorded in this section in the same change (review 3.4).
 
 This area has no AI behaviour, so its checks are deterministic tests run by the [quality-and-evals](../areas/quality-and-evals.md) harness and CI.
 
