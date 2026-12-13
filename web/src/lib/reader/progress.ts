@@ -46,12 +46,16 @@ export class ReadingProgress {
   private timer: ReturnType<typeof setTimeout> | null = null;
   private flushing: Promise<void> | null = null;
   private rerun = false;
+  private rerunKeepalive = false;
   private readonly onState: (s: ReadingState, advancedNone: boolean) => void;
   private readonly onHide = (): void => {
     if (document.visibilityState === "hidden") void this.flush(true);
   };
   /** Flush this long after the latest movement (SYNC-19). */
   static readonly delayMs = 3000;
+  /** Retry a failed flush after this long, while the reader is still open. */
+  static readonly retryMs = 30_000;
+  static readonly maxBatch = 200;
 
   constructor(d: {
     client: SyncClient;
@@ -94,13 +98,17 @@ export class ReadingProgress {
     }
     if (this.flushing) {
       this.rerun = true;
+      // A flush asked for while the page closes must go out with keepalive too.
+      this.rerunKeepalive ||= keepalive;
       return this.flushing;
     }
     this.flushing = this.run(keepalive).finally(() => {
       this.flushing = null;
       if (this.rerun) {
+        const k = this.rerunKeepalive;
         this.rerun = false;
-        void this.flush();
+        this.rerunKeepalive = false;
+        void this.flush(k);
       }
     });
     return this.flushing;
@@ -108,7 +116,12 @@ export class ReadingProgress {
 
   private async run(keepalive: boolean): Promise<void> {
     if (!this.queue.length && !this.position) return;
-    const reports = this.queue.splice(0);
+    // At most the server's batch limit at a time; the rest follows in the rerun (SYNC-12).
+    const reports = this.queue.splice(0, ReadingProgress.maxBatch);
+    if (this.queue.length) {
+      this.rerun = true;
+      this.rerunKeepalive ||= keepalive;
+    }
     const position = this.position;
     this.position = null;
     let attempt = 0;
@@ -128,8 +141,13 @@ export class ReadingProgress {
         )
         .catch(() => null);
       if (!res || !res.ok) {
-        // Keep the reports for the next flush; ids make resending harmless.
-        if (!res || res.status >= 500) this.queue.unshift(...reports);
+        // Keep the reports and the position for a later flush; ids make resending harmless. A refusal
+        // (4xx) is permanent for this batch and the sync status already shows it.
+        if (!res || res.status >= 500) {
+          this.queue.unshift(...reports);
+          this.position ??= position;
+          this.timer ??= setTimeout(() => void this.flush(), ReadingProgress.retryMs);
+        }
         return;
       }
       const out = (await res.json()) as ReportResponse;
@@ -185,7 +203,8 @@ export class ReadingProgress {
     );
     if (!res.ok) return;
     const s = (await res.json()) as ReadingState;
-    if (s.revision !== this.state.revision) {
+    // Revisions only increase: an answer older than what a flush already returned is ignored.
+    if (s.revision > this.state.revision) {
       this.state = s;
       this.onState(s, false);
     }

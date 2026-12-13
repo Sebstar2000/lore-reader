@@ -39,6 +39,8 @@ export interface RecordType {
   bookField?: string;
   /** One live record per owner and scope (for example preferences per user, or per book). */
   scope?: (body: Record<string, Json>) => string;
+  /** A rule across fields, checked on create (fields are immutable where it matters); the reason, or undefined. */
+  check?: (body: Record<string, Json>) => string | undefined;
   /** Largest JSON body in bytes (SYNC-12). */
   maxBodyBytes: number;
 }
@@ -104,6 +106,8 @@ export const preferencesType: RecordType = {
   open: { pattern: /^[a-z][a-zA-Z0-9]{0,39}$/, maxBytes: 256, maxFields: 64, merge: "rebase" },
   bookField: "bookId",
   scope: (b) => (b["scope"] === "book" ? `book:${String(b["bookId"])}` : "user"),
+  // A book document names its book; the user document names none.
+  check: (b) => ((b["scope"] === "book") === (typeof b["bookId"] === "string") ? undefined : "invalid-scope"),
   maxBodyBytes: 16_384,
 };
 

@@ -86,9 +86,11 @@ export class PreferenceSync {
   /** Adopt a newer copy pulled from the server (another device), unless a save is waiting. */
   adopt(docs: Envelope[]): ReaderPreferences | null {
     const d = docs.find((x) => x.type === "preferences" && !x.deleted && x.body?.["scope"] === "user");
-    if (!d || this.wanted || (this.doc && d.revision <= this.doc.revision)) return null;
+    // Never while this tab has a save waiting or in flight: its own write comes back through the feed too.
+    if (!d || this.wanted || this.saving || (this.doc && d.revision <= this.doc.revision)) return null;
+    const before = JSON.stringify(this.values());
     this.doc = d;
-    return this.values();
+    return JSON.stringify(this.values()) === before ? null : this.values();
   }
 
   save(p: ReaderPreferences): void {
@@ -104,11 +106,12 @@ export class PreferenceSync {
     const working = this.wanted;
     if (!working) return;
     this.wanted = null;
-    this.saving = this.write(working).catch(() => {
+    const saving = this.write(working).catch(() => {
       this.wanted ??= working;
     });
-    await this.saving;
-    this.saving = null;
+    this.saving = saving;
+    await saving;
+    if (this.saving === saving) this.saving = null;
   }
 
   private async write(working: Body): Promise<void> {

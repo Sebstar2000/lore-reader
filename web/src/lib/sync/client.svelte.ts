@@ -15,6 +15,7 @@ export class SyncClient {
   pending = $state(0);
   /** A write that failed for good, or the owner changed: shown, never retried silently. */
   failed = $state(false);
+  private ownerChanged = false;
   readonly status: SyncStatus = $derived(this.failed ? "attention" : this.pending > 0 ? "pending" : "saved");
   private hints: EventSource | null = null;
   private readonly onUnload = (e: BeforeUnloadEvent): void => {
@@ -52,10 +53,12 @@ export class SyncClient {
             ...(opts.keepalive ? { keepalive: true } : {}),
           });
           if (res.status < 500 || attempt >= backoffMs.length) {
+            // A later success clears a passing failure; a change of owner stays until the page reloads.
+            if (res.ok && !this.ownerChanged) this.failed = false;
             if (res.status === 409) {
               const problem = (await res.clone().json()) as { code?: string };
               // Signed in as someone else in another tab: stop and write nothing (SYNC-17).
-              if (problem.code === "sync.owner-mismatch") this.failed = true;
+              if (problem.code === "sync.owner-mismatch") this.failed = this.ownerChanged = true;
             }
             if (res.status === 401 || res.status >= 500) this.failed = true;
             return res;

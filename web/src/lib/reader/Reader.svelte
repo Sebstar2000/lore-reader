@@ -425,8 +425,14 @@
     try {
       const next = prefSync?.adopt(await client.pull({ types: ["preferences"] }));
       if (next) {
+        // Only what another device changed, so the page is not laid out again for nothing.
+        const was = enginePart(prefs) as unknown as Record<string, unknown>;
+        const now = enginePart(next) as unknown as Record<string, unknown>;
+        const changed = Object.fromEntries(
+          Object.entries(now).filter(([k, v]) => JSON.stringify(v) !== JSON.stringify(was[k])),
+        );
         prefs = next;
-        await engine?.setPreferences(enginePart(prefs));
+        if (Object.keys(changed).length) await engine?.setPreferences(changed);
       }
     } catch {
       // The next change hint tries again.

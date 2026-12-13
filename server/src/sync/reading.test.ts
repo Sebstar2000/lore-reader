@@ -275,25 +275,28 @@ describe("reading state and the frontier (SYNC-21 to SYNC-29, B6)", { tags: ["in
       s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
       return s / 4294967296;
     };
-    let last = -1;
     const devices = [as(u), as(u), as(u)];
-    const pending: Json[][] = [[], [], []];
-    for (let i = 0; i < 60; i++) {
-      const d = Math.floor(rand() * 3);
-      const k = Math.floor(rand() * (body.length - 1));
-      pending[d]!.push(rand() < 0.3 ? jump(at(k), at(k + 1)) : span(at(k), end(k)));
-      // Devices flush in random order, sometimes resending what they sent before.
-      if (rand() < 0.4) {
-        const batch = pending[d]!.splice(0);
-        if (rand() < 0.3) batch.push(...batch.slice(0, 1));
-        const r = await report(u, batch, undefined, devices[d]);
-        expect(r.status).toBe(200);
-        const f = r.json.state.body.frontier as Locator | null;
-        const idx = f ? body.findIndex((b) => b.id === f.blockId) * 1e6 + f.offset : -1;
-        expect(idx, `seed ${seed}`).toBeGreaterThanOrEqual(last);
-        last = idx;
-      }
+    const seen: [number, number][] = [];
+    const idx = (f: Locator | null): number => (f ? body.findIndex((x) => x.id === f.blockId) * 1e6 + f.offset : -1);
+    for (let round = 0; round < 15; round++) {
+      // Every device sends a batch at the same time; some resend a report they sent before.
+      await Promise.all(
+        devices.map(async (dev) => {
+          const batch: Json[] = [];
+          for (let i = 0; i < 1 + Math.floor(rand() * 3); i++) {
+            const k = Math.floor(rand() * (body.length - 1));
+            batch.push(rand() < 0.3 ? jump(at(k), at(k + 1)) : span(at(k), end(k)));
+          }
+          if (rand() < 0.3) batch.push(batch[0]);
+          const r = await report(u, batch, undefined, dev);
+          expect(r.status).toBe(200);
+          seen.push([r.json.state.revision as number, idx(r.json.state.body.frontier as Locator | null)]);
+        }),
+      );
     }
+    // Ordered by revision, the frontier every response saw never goes down.
+    seen.sort((x, y) => x[0] - y[0]);
+    for (let i = 1; i < seen.length; i++) expect(seen[i]![1], `seed ${seed}`).toBeGreaterThanOrEqual(seen[i - 1]![1]);
   });
 
   it("refuses reports on an unknown content version (B12)", async () => {
@@ -335,6 +338,53 @@ describe("reading state and the frontier (SYNC-21 to SYNC-29, B6)", { tags: ["in
   });
 });
 
+describe("access and what counts as reading", { tags: ["integration"] }, () => {
+  it("answers 404 on every reading route for a book the caller cannot see (P2)", async () => {
+    const priv = await importBook(as(bobId), epub(), "secret.epub", { visibility: "private", allowDuplicate: "true" });
+    const pid = priv.result!.bookId;
+    const v = app.text.getManifest(pid).contentVersion;
+    const routes: [string, string, Json?][] = [
+      ["GET", `/api/v1/books/${pid}/reading?expectedOwner=${aliceId}`],
+      ["POST", `/api/v1/books/${pid}/reading/reports`, { expectedOwner: aliceId, contentVersion: v, reports: [] }],
+      ["POST", `/api/v1/books/${pid}/reading/mark-read`, { expectedOwner: aliceId, contentVersion: v, locator: at(0) }],
+      [
+        "POST",
+        `/api/v1/books/${pid}/reading/start-again`,
+        { expectedOwner: aliceId, baseRevision: 0, confirmed: true },
+      ],
+    ];
+    for (const [m, p, b] of routes) {
+      const r = await api(as(aliceId), m, p, b);
+      expect(r, `${m} ${p}`).toMatchObject({ status: 404, json: { code: "book.not-found" } });
+    }
+    expect(bookUsersWithData(app.instance.db, pid).has(aliceId)).toBe(false);
+  });
+
+  it("creates no reading state for jumps alone (B6)", async () => {
+    const u = await seedUser(app.instance.db, t, "jumper");
+    const r = await report(u, [jump(at(0), at(8))]);
+    expect(r.json.state.revision).toBe(0);
+    expect(bookUsersWithData(app.instance.db, bookId).has(u)).toBe(false);
+  });
+
+  it("refuses a preferences document whose scope and book disagree", async () => {
+    const r = await api(as(aliceId), "POST", "/api/v1/sync/push", {
+      expectedOwner: aliceId,
+      mutations: [
+        { mutationId: "scope-0001", type: "preferences", id: "scope-prefs-1", op: "create", set: { scope: "book" } },
+        {
+          mutationId: "scope-0002",
+          type: "preferences",
+          id: "scope-prefs-2",
+          op: "create",
+          set: { scope: "book", bookId },
+        },
+      ],
+    });
+    expect(r.json.results.map((x: Json) => x.reason ?? x.status)).toEqual(["invalid-scope", "applied"]);
+  });
+});
+
 describe("activity log (SRV-39a)", { tags: ["integration"] }, () => {
   it("shows admins metadata only, and private books as owner and size", async () => {
     const admin = as(adminId);
@@ -363,7 +413,7 @@ describe("activity log (SRV-39a)", { tags: ["integration"] }, () => {
     expect(rep.status).toBe(200);
     const log = (await api(admin, "GET", "/api/v1/admin/activity")).json.entries as Json[];
     const privEntries = log.filter((e) => e.userId === bobId && e.book.private);
-    expect(privEntries.map((e) => e.kind).sort()).toEqual(["book-added", "reading-session"]);
+    expect(new Set(privEntries.map((e) => e.kind))).toEqual(new Set(["book-added", "reading-session"]));
     for (const e of privEntries) {
       expect(Object.keys(e.book).sort()).toEqual(["private", "sizeBytes"]);
       expect(e.range).toBeUndefined();
@@ -373,15 +423,22 @@ describe("activity log (SRV-39a)", { tags: ["integration"] }, () => {
 
   it("can be switched off; sessions read while off never appear", async () => {
     const admin = as(adminId);
+    const sessionsOf = async (): Promise<Json[]> =>
+      ((await api(admin, "GET", "/api/v1/admin/activity?limit=200")).json.entries as Json[]).filter(
+        (e) => e.kind === "reading-session" && e.userId === aliceId,
+      );
+    // One device reads with the log on, then goes on reading after it is switched off.
+    const device = as(aliceId);
+    await report(aliceId, [span(at(0), end(0))], undefined, device);
+    const shown = JSON.stringify(await sessionsOf());
     const off = await api(admin, "PUT", "/api/v1/admin/activity/settings", { enabled: false });
     expect(off.json.enabled).toBe(false);
     expect((await api(admin, "GET", "/api/v1/admin/activity")).json.entries).toEqual([]);
-    t.clock.advance(3 * 3600 * 1000);
-    await report(aliceId, [span(at(0), end(0))]);
+    // No pause: reading continues on the same device, but a session never crosses the switch.
+    t.clock.advance(60_000);
+    await report(aliceId, [span(at(0), end(3))], undefined, device);
     await api(admin, "PUT", "/api/v1/admin/activity/settings", { enabled: true });
-    const entries = (await api(admin, "GET", "/api/v1/admin/activity")).json.entries as Json[];
-    const latest = entries.filter((e) => e.kind === "reading-session").map((e) => e.endedAt as string);
-    expect(latest.every((x) => x < t.clock.now().toISOString())).toBe(true);
+    expect(JSON.stringify(await sessionsOf())).toBe(shown);
   });
 
   it("tells every user at first sign-in that admins can see the log", async () => {

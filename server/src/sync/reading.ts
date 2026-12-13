@@ -294,7 +294,10 @@ export class ReadingService {
       const before = this.current(w, bookId);
       const base = before.env.revision;
       const cur = this.text.currentVersion(bookId);
-      const ensured = this.ensure(w, bookId);
+      // Reading state (and the first pass) is created only by reading or by a position, never by a batch
+      // of jumps or of nothing (B6): such a request must not make the book count as read.
+      const reads = (reports as { kind?: unknown }[]).some((r) => r?.kind === "span") || pos !== undefined;
+      const ensured = reads ? this.ensure(w, bookId) : before;
       const body = ensured.body;
       let env = ensured.env;
       const next: ReadingStateBody = { ...body, reachedUnits: [...body.reachedUnits] };
@@ -387,7 +390,14 @@ export class ReadingService {
       let position: "applied" | "conflict" | "none" | "kept" = "none";
       if (pos) {
         if (pos.baseRevision !== base) position = "conflict";
-        else {
+        else if (!stateUsable) {
+          // The state is still on an older version it could not leave; never mix versions in one body (B12).
+          position = "kept";
+          this.log.warn("a position was not stored: the reading state is on a content version it could not leave", {
+            code: "reading.remap-failed",
+            bookId,
+          });
+        } else {
           try {
             const sent = pos.locator as Locator;
             // Validate in the version it was sent in, then carry it down to the current one.
@@ -433,11 +443,13 @@ export class ReadingService {
     to: Point,
   ): void {
     const now = this.clock.now();
+    // A session never spans a change of the log switch, so reading done while it was off never shows (SRV-39a).
+    const logged = this.settings.get("activity.logEnabled") ? 1 : 0;
     const open = this.db
       .prepare(
         `SELECT id, from_seq, from_offset, to_seq, to_offset FROM reading_sessions
          WHERE user_id = ? AND book_id = ? AND pass_id = ? AND medium = ? AND content_version = ?
-           AND session_ref IS ? AND ended_at >= ?
+           AND session_ref IS ? AND ended_at >= ? AND logged = ?
          ORDER BY ended_at DESC LIMIT 1`,
       )
       .get(
@@ -448,6 +460,7 @@ export class ReadingService {
         version,
         w.sessionRef,
         new Date(now.getTime() - sessionGapMs).toISOString(),
+        logged,
       ) as { id: string; from_seq: number; from_offset: number; to_seq: number; to_offset: number } | undefined;
     if (open) {
       const a = { seq: open.from_seq, offset: open.from_offset };
@@ -494,7 +507,7 @@ export class ReadingService {
         to.offset,
         this.text.percentAt(bookId, from, version),
         this.text.percentAt(bookId, to, version),
-        this.settings.get("activity.logEnabled") ? 1 : 0,
+        logged,
       );
   }
 
@@ -508,6 +521,7 @@ export class ReadingService {
     const out = transaction(this.db, () => {
       const cur = this.text.currentVersion(bookId);
       const point = this.resolve(bookId, loc, version, cur);
+      const existed = this.sync.byScope(w.userId, "readingState", bookId) !== undefined;
       const ensured = this.ensure(w, bookId);
       const body = ensured.body;
       let env = ensured.env;
@@ -523,10 +537,10 @@ export class ReadingService {
       }
       const changed = JSON.stringify(next) !== JSON.stringify(body);
       if (changed) env = this.sync.serverUpdate(w, "readingState", env.id, env.revision, next as unknown as Body);
-      return env;
+      return { env, changed: changed || !existed };
     });
-    this.sync.notify(w.userId);
-    return out;
+    if (out.changed) this.sync.notify(w.userId);
+    return out.env;
   }
 
   /**

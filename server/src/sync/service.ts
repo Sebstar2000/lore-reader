@@ -466,6 +466,8 @@ function validate(t: RecordType, body: Body, op: "create" | "update"): string | 
     for (const [k, f] of Object.entries(t.fields)) {
       if (f.required && !(k in body)) return `required:${k}`;
     }
+    const bad = t.check?.(body);
+    if (bad) return bad;
   }
   return undefined;
 }
