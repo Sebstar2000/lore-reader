@@ -30,6 +30,7 @@ tags:
   - name: imports
   - name: text
   - name: admin
+  - name: ai
 paths:
   /healthz:
     get:
@@ -194,6 +195,15 @@ paths:
                     type: string
                     format: uri
                     description: The configured public URL, for the setup page to confirm against the address the browser used.
+                  aiBudget:
+                    type: object
+                    description: The default monthly AI spending limit, for the admin to confirm during setup (AI-23).
+                    required: [limit, currency, period]
+                    additionalProperties: false
+                    properties:
+                      limit: { type: number }
+                      currency: { type: string }
+                      period: { type: string, enum: [month] }
         default: { $ref: "#/components/responses/Problem" }
     post:
       operationId: completeSetup
@@ -211,6 +221,11 @@ paths:
                   required: [setupToken]
                   properties:
                     setupToken: { type: string }
+                    aiMonthlyBudget:
+                      type: number
+                      minimum: 0
+                      maximum: 1000000
+                      description: The monthly AI spending limit in the instance currency; the default when left out.
       responses:
         "201":
           description: The admin exists and is signed in (the session cookie is set).
@@ -886,6 +901,439 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Invite" }
         default: { $ref: "#/components/responses/Problem" }
+  /api/v1/books/{bookId}/capability:
+    get:
+      operationId: getBookCapability
+      tags: [books]
+      x-lore-access: user
+      summary: The book's capability tier and the status of its passages (ingestion §6.4)
+      parameters:
+        - $ref: "#/components/parameters/BookId"
+      responses:
+        "200":
+          description: The capability.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Capability" }
+        default: { $ref: "#/components/responses/Problem" }
+  /api/v1/admin/ai:
+    get:
+      operationId: getAiSettings
+      tags: [ai]
+      x-lore-access: admin
+      summary: Providers, role bindings, which roles can be called, the budget and configuration warnings
+      responses:
+        "200":
+          description: The provider settings. Keys are never returned, only whether they are set.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [providers, bindings, roles, budget, warnings]
+                additionalProperties: false
+                properties:
+                  providers: { type: array, items: { $ref: "#/components/schemas/AiProvider" } }
+                  bindings: { type: array, items: { $ref: "#/components/schemas/AiBinding" } }
+                  roles:
+                    type: object
+                    additionalProperties:
+                      type: object
+                      required: [ok]
+                      properties:
+                        ok: { type: boolean }
+                        reason: { type: string }
+                  budget: { $ref: "#/components/schemas/AiBudget" }
+                  warnings: { type: array, items: { type: string } }
+        default: { $ref: "#/components/responses/Problem" }
+  /api/v1/admin/ai/providers:
+    post:
+      operationId: createAiProvider
+      tags: [ai]
+      x-lore-access: admin
+      summary: Add an OpenAI-compatible provider, optionally with its key
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, baseUrl]
+              properties:
+                name: { type: string, maxLength: 100 }
+                baseUrl:
+                  {
+                    type: string,
+                    format: uri,
+                    description: "For example https://api.example.com/v1 or http://ollama:11434/v1.",
+                  }
+                noStore: { type: boolean, description: Ask the provider not to store requests (sends store false). }
+                apiKey: { type: string, maxLength: 4096, writeOnly: true }
+      responses:
+        "201":
+          description: The provider.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AiProvider" }
+        default: { $ref: "#/components/responses/Problem" }
+  /api/v1/admin/ai/providers/{providerId}:
+    patch:
+      operationId: updateAiProvider
+      tags: [ai]
+      x-lore-access: admin
+      summary: Change, enable or disable a provider, or acknowledge its data notes (AI-36)
+      parameters:
+        - $ref: "#/components/parameters/ProviderId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name: { type: string, maxLength: 100 }
+                baseUrl: { type: string, format: uri }
+                noStore: { type: boolean }
+                enabled: { type: boolean }
+                acknowledgeDataPolicy: { type: boolean }
+      responses:
+        "200":
+          description: The provider.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AiProvider" }
+        default: { $ref: "#/components/responses/Problem" }
+  /api/v1/admin/ai/providers/{providerId}/secret:
+    put:
+      operationId: setAiProviderSecret
+      tags: [ai]
+      x-lore-access: admin
+      summary: Set or replace the provider's key. It is stored encrypted and never returned (AI-29).
+      parameters:
+        - $ref: "#/components/parameters/ProviderId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [value]
+              properties:
+                value: { type: string, maxLength: 4096, writeOnly: true }
+      responses:
+        "204": { description: Stored. }
+        default: { $ref: "#/components/responses/Problem" }
+    delete:
+      operationId: clearAiProviderSecret
+      tags: [ai]
+      x-lore-access: admin
+      summary: Clear the provider's key
+      parameters:
+        - $ref: "#/components/parameters/ProviderId"
+      responses:
+        "204": { description: Cleared. }
+        default: { $ref: "#/components/responses/Problem" }
+  /api/v1/admin/ai/models:
+    get:
+      operationId: listAiModels
+      tags: [ai]
+      x-lore-access: admin
+      summary: The model catalogue (AI-13)
+      responses:
+        "200":
+          description: Every catalogue entry.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                additionalProperties: false
+                properties:
+                  items: { type: array, items: { $ref: "#/components/schemas/AiModel" } }
+        default: { $ref: "#/components/responses/Problem" }
+  /api/v1/admin/ai/models/{modelId}:
+    put:
+      operationId: putAiModel
+      tags: [ai]
+      x-lore-access: admin
+      summary: Add or replace a catalogue entry for an OpenAI-compatible model. The bundled model cannot be edited.
+      parameters:
+        - { name: modelId, in: path, required: true, schema: { type: string, pattern: "^[A-Za-z0-9:._/@-]{1,200}$" } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [adapter, model, roles, contextWindow, maxOutput, prices]
+              properties:
+                adapter: { type: string, enum: [openai-compatible] }
+                model: { type: string }
+                family: { type: [string, "null"] }
+                roles: { type: array, items: { $ref: "#/components/schemas/AiRole" } }
+                contextWindow: { type: integer, minimum: 1 }
+                maxOutput: { type: integer, minimum: 0 }
+                structuredOutput: { type: string, enum: [json-schema, json-mode, prompt] }
+                promptCaching: { type: string, enum: [automatic, explicit, none] }
+                streaming: { type: boolean }
+                reasoning: { type: [array, "null"], items: { type: string } }
+                prices: { $ref: "#/components/schemas/AiPrices" }
+                data: { $ref: "#/components/schemas/AiDataNotes" }
+                allowsMinors: { type: [boolean, "null"] }
+                weightsLicence: { type: [string, "null"] }
+                embedding:
+                  type: object
+                  required: [dimensions]
+                  properties:
+                    dimensions: { type: integer }
+                    revision: { type: string }
+                    maxInputTokens: { type: integer }
+      responses:
+        "200":
+          description: The replaced entry.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AiModel" }
+        "201":
+          description: The new entry.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AiModel" }
+        default: { $ref: "#/components/responses/Problem" }
+  /api/v1/admin/ai/bindings/{role}:
+    put:
+      operationId: putAiBinding
+      tags: [ai]
+      x-lore-access: admin
+      summary: Bind a role to a provider and catalogue model, with optional fallbacks (never for embed)
+      description: >-
+        A provider whose catalogue data notes say it may use inputs (opt-out, yes or unknown) is bound only
+        with acknowledgeDataPolicy true; otherwise 409 ai.data-ack-required with the notes (AI-36).
+        Changing the embed binding marks every searchable book stale and re-embeds it (AI-12).
+      parameters:
+        - $ref: "#/components/parameters/Role"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [modelId]
+              properties:
+                providerId: { type: [string, "null"], description: Null only for the bundled in-process model. }
+                modelId: { type: string }
+                settings: { $ref: "#/components/schemas/AiBindingSettings" }
+                fallbacks: { type: array, maxItems: 4, items: { $ref: "#/components/schemas/AiTarget" } }
+                enabled: { type: boolean }
+                acknowledgeDataPolicy: { type: boolean }
+      responses:
+        "200":
+          description: The binding, with configuration warnings (for example a judge from the chat model's family).
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [binding, warnings]
+                additionalProperties: false
+                properties:
+                  binding: { $ref: "#/components/schemas/AiBinding" }
+                  warnings: { type: array, items: { type: string } }
+        default: { $ref: "#/components/responses/Problem" }
+    delete:
+      operationId: deleteAiBinding
+      tags: [ai]
+      x-lore-access: admin
+      summary: Unbind a role. An unbound embed role uses the bundled model.
+      parameters:
+        - $ref: "#/components/parameters/Role"
+      responses:
+        "204": { description: Unbound. }
+        default: { $ref: "#/components/responses/Problem" }
+  /api/v1/admin/ai/bindings/{role}/test:
+    post:
+      operationId: testAiBinding
+      tags: [ai]
+      x-lore-access: admin
+      summary: Make one minimal call for the role, with no book text (AI-28)
+      parameters:
+        - $ref: "#/components/parameters/Role"
+      responses:
+        "200":
+          description: The result. A failed test is still a 200 with ok false and the typed error.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AiTestResult" }
+        default: { $ref: "#/components/responses/Problem" }
+  /api/v1/admin/ai/budget:
+    get:
+      operationId: getAiBudget
+      tags: [ai]
+      x-lore-access: admin
+      summary: The instance budget and this month's spend (AI-17)
+      responses:
+        "200":
+          description: The budget.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AiBudget" }
+        default: { $ref: "#/components/responses/Problem" }
+    patch:
+      operationId: updateAiBudget
+      tags: [ai]
+      x-lore-access: admin
+      summary: Change the monthly limit, the currency prices are entered in, or switch the budget off
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                limit: { type: number, minimum: 0, maximum: 1000000 }
+                currency: { type: string, pattern: "^[A-Z]{3}$" }
+                enabled: { type: boolean }
+      responses:
+        "200":
+          description: The budget.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AiBudget" }
+        default: { $ref: "#/components/responses/Problem" }
+  /api/v1/admin/ai/calls:
+    get:
+      operationId: listAiCalls
+      tags: [ai]
+      x-lore-access: admin
+      summary: Call records, newest first (AI-25). Metadata only, never prompts or answers.
+      parameters:
+        - $ref: "#/components/parameters/CallFrom"
+        - $ref: "#/components/parameters/CallTo"
+        - { name: role, in: query, required: false, schema: { $ref: "#/components/schemas/AiRole" } }
+        - { name: model, in: query, required: false, schema: { type: string } }
+        - { name: purpose, in: query, required: false, schema: { type: string } }
+        - { name: userId, in: query, required: false, schema: { type: string } }
+        - { name: limit, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 500, default: 100 } }
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: A page of records.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, nextCursor]
+                additionalProperties: false
+                properties:
+                  items: { type: array, items: { $ref: "#/components/schemas/AiCallRecord" } }
+                  nextCursor: { type: [string, "null"] }
+        default: { $ref: "#/components/responses/Problem" }
+  /api/v1/admin/ai/calls/summary:
+    get:
+      operationId: summariseAiCalls
+      tags: [ai]
+      x-lore-access: admin
+      summary: Call totals by day, role, model, purpose or user, including days already pruned (AI-25)
+      parameters:
+        - {
+            name: by,
+            in: query,
+            required: false,
+            schema: { type: string, enum: [day, role, model, purpose, user], default: day },
+          }
+        - $ref: "#/components/parameters/CallFrom"
+        - $ref: "#/components/parameters/CallTo"
+      responses:
+        "200":
+          description: Totals.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [by, items]
+                additionalProperties: false
+                properties:
+                  by: { type: string }
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required: [key, calls, inputTokens, cachedTokens, outputTokens, cost]
+                      additionalProperties: false
+                      properties:
+                        key: { type: [string, "null"] }
+                        calls: { type: integer }
+                        inputTokens: { type: integer }
+                        cachedTokens: { type: integer }
+                        outputTokens: { type: integer }
+                        cost: { type: number }
+        default: { $ref: "#/components/responses/Problem" }
+  /api/v1/admin/ai/calls/export:
+    get:
+      operationId: exportAiCalls
+      tags: [ai]
+      x-lore-access: admin
+      summary: Call records as CSV (AI-25)
+      parameters:
+        - $ref: "#/components/parameters/CallFrom"
+        - $ref: "#/components/parameters/CallTo"
+      responses:
+        "200":
+          description: CSV, one record a line, with a header row.
+          content:
+            text/csv: { schema: { type: string } }
+        default: { $ref: "#/components/responses/Problem" }
+  /api/v1/admin/ai/passages:
+    get:
+      operationId: getPassageRuns
+      tags: [ai]
+      x-lore-access: admin
+      summary: Embedding runs waiting for approval, with their cost estimates (ING-14)
+      responses:
+        "200":
+          description: The waiting runs.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                additionalProperties: false
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required: [bookId, state, estimate]
+                      additionalProperties: false
+                      properties:
+                        bookId: { type: string }
+                        state: { $ref: "#/components/schemas/StatusState" }
+                        estimate: { oneOf: [{ $ref: "#/components/schemas/AiEstimate" }, { type: "null" }] }
+        default: { $ref: "#/components/responses/Problem" }
+  /api/v1/admin/ai/passages/approve:
+    post:
+      operationId: approvePassageRuns
+      tags: [ai]
+      x-lore-access: admin
+      summary: Approve waiting embedding runs (all, or the books listed)
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                bookIds: { type: array, maxItems: 1000, items: { type: string } }
+      responses:
+        "200":
+          description: The books whose runs were approved and queued.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [approved]
+                additionalProperties: false
+                properties:
+                  approved: { type: array, items: { type: string } }
+        default: { $ref: "#/components/responses/Problem" }
 components:
   parameters:
     Limit:
@@ -926,6 +1374,28 @@ components:
       in: path
       required: true
       schema: { type: string }
+    ProviderId:
+      name: providerId
+      in: path
+      required: true
+      schema: { type: string }
+    Role:
+      name: role
+      in: path
+      required: true
+      schema: { $ref: "#/components/schemas/AiRole" }
+    CallFrom:
+      name: from
+      in: query
+      required: false
+      description: Records at or after this time.
+      schema: { type: string, format: date-time }
+    CallTo:
+      name: to
+      in: query
+      required: false
+      description: Records before this time.
+      schema: { type: string, format: date-time }
   securitySchemes:
     session:
       type: apiKey
@@ -968,6 +1438,11 @@ components:
               code: { type: string }
         bookId:
           { type: string, description: "import.duplicate: the book you can already open that came from the same file." }
+        data:
+          {
+            $ref: "#/components/schemas/AiDataNotes",
+            description: "ai.data-ack-required: the provider's data notes to acknowledge.",
+          }
     Meta:
       type: object
       required:
@@ -1447,3 +1922,275 @@ components:
               end: { type: integer }
               value: { type: string }
         attrs: { type: object }
+    AiRole:
+      type: string
+      enum: [chat, extract, embed, judge, tts, align]
+    StatusState:
+      type: string
+      enum: [pending, running, ready, failed, stale]
+    AiPrices:
+      type: object
+      description: Instance currency per million tokens. Null is unknown, never zero.
+      required: [input, output]
+      properties:
+        input: { type: [number, "null"], minimum: 0 }
+        output: { type: [number, "null"], minimum: 0 }
+        cachedInput: { type: [number, "null"], minimum: 0 }
+        cacheWrite: { type: [number, "null"], minimum: 0 }
+    AiDataNotes:
+      type: object
+      required: [trainsOnInputs]
+      properties:
+        trainsOnInputs: { type: string, enum: ["no", opt-out, "yes", unknown] }
+        retention: { type: [string, "null"] }
+        checkedAt: { type: [string, "null"] }
+        notes: { type: string }
+    AiModel:
+      type: object
+      required:
+        [
+          id,
+          adapter,
+          model,
+          family,
+          roles,
+          contextWindow,
+          maxOutput,
+          structuredOutput,
+          promptCaching,
+          streaming,
+          tokenizer,
+          prices,
+          data,
+          allowsMinors,
+          weightsLicence,
+          evalStatus,
+          source,
+          asOf,
+        ]
+      properties:
+        id: { type: string }
+        adapter: { type: string, enum: [openai-compatible, in-process] }
+        model: { type: string }
+        family: { type: [string, "null"] }
+        roles: { type: array, items: { $ref: "#/components/schemas/AiRole" } }
+        contextWindow: { type: integer }
+        maxOutput: { type: integer }
+        structuredOutput: { type: string, enum: [json-schema, json-mode, prompt] }
+        promptCaching: { type: string, enum: [automatic, explicit, none] }
+        streaming: { type: boolean }
+        reasoning: { type: [array, "null"], items: { type: string } }
+        tokenizer: { type: string, enum: [wordpiece, estimate] }
+        prices: { $ref: "#/components/schemas/AiPrices" }
+        data: { $ref: "#/components/schemas/AiDataNotes" }
+        allowsMinors: { type: [boolean, "null"] }
+        weightsLicence: { type: [string, "null"] }
+        evalStatus:
+          type: array
+          description: Suites this configuration passed or failed (AI-39). Empty means not evaluated.
+          items:
+            type: object
+            required: [suite, result, harnessVersion, date]
+            properties:
+              suite: { type: string }
+              result: { type: string, enum: [pass, fail] }
+              harnessVersion: { type: string }
+              date: { type: string }
+        embedding:
+          type: object
+          required: [dimensions, normalisation, revision, maxInputTokens]
+          properties:
+            dimensions: { type: integer }
+            normalisation: { type: string }
+            revision: { type: string }
+            maxInputTokens: { type: integer }
+            queryPrefix: { type: string }
+        source: { type: string, enum: [seed, admin] }
+        asOf: { type: string }
+    AiProvider:
+      type: object
+      required: [id, name, adapter, baseUrl, noStore, dataAck, enabled, secret]
+      additionalProperties: false
+      properties:
+        id: { type: string }
+        name: { type: string }
+        adapter: { type: string, enum: [openai-compatible] }
+        baseUrl: { type: string }
+        noStore: { type: boolean }
+        dataAck:
+          oneOf:
+            - type: "null"
+            - type: object
+              required: [by, at]
+              additionalProperties: false
+              properties:
+                by: { type: [string, "null"] }
+                at: { type: string, format: date-time }
+        enabled: { type: boolean }
+        secret:
+          type: object
+          description: Whether a key is set; the key itself is never returned.
+          required: [set, needsReentry, setAt]
+          additionalProperties: false
+          properties:
+            set: { type: boolean }
+            needsReentry: { type: boolean }
+            setAt: { type: [string, "null"] }
+    AiBindingSettings:
+      type: object
+      additionalProperties: false
+      properties:
+        temperature: { type: number, minimum: 0, maximum: 2 }
+        reasoningEffort: { type: string, maxLength: 20 }
+        maxOutputTokens: { type: integer, minimum: 1 }
+        timeoutMs: { type: integer, minimum: 1000 }
+        maxConcurrent: { type: integer, minimum: 1, maximum: 64, description: Requests in flight at once (AI-8). }
+    AiTarget:
+      type: object
+      required: [modelId]
+      properties:
+        providerId: { type: [string, "null"] }
+        modelId: { type: string }
+    AiBinding:
+      type: object
+      required: [role, providerId, modelId, settings, fallbacks, enabled, updatedBy, updatedAt]
+      additionalProperties: false
+      properties:
+        role: { $ref: "#/components/schemas/AiRole" }
+        providerId: { type: [string, "null"] }
+        modelId: { type: string }
+        settings: { $ref: "#/components/schemas/AiBindingSettings" }
+        fallbacks: { type: array, items: { $ref: "#/components/schemas/AiTarget" } }
+        enabled: { type: boolean }
+        updatedBy: { type: [string, "null"] }
+        updatedAt: { type: string, format: date-time }
+    AiBudget:
+      type: object
+      required: [id, scope, period, unit, currency, limit, spent, reserved, enabled, periodStart, resetsAt]
+      additionalProperties: false
+      properties:
+        id: { type: string }
+        scope: { type: string, enum: [instance] }
+        period: { type: string, enum: [month] }
+        unit: { type: string, enum: [cost] }
+        currency: { type: string }
+        limit: { type: number }
+        spent: { type: number }
+        reserved: { type: number }
+        enabled: { type: boolean }
+        periodStart: { type: string, format: date-time }
+        resetsAt: { type: string, format: date-time }
+    AiEstimate:
+      type: object
+      required: [low, mid, high, currency, unknownPrices, notConfigured]
+      additionalProperties: false
+      properties:
+        low: { type: number }
+        mid: { type: number }
+        high: { type: number }
+        currency: { type: string }
+        unknownPrices: { type: array, items: { $ref: "#/components/schemas/AiRole" } }
+        notConfigured: { type: array, items: { $ref: "#/components/schemas/AiRole" } }
+    AiTestResult:
+      type: object
+      required: [role, ok, latencyMs, model, structuredOk, cost, error]
+      additionalProperties: false
+      properties:
+        role: { $ref: "#/components/schemas/AiRole" }
+        ok: { type: boolean }
+        latencyMs: { type: integer }
+        model: { type: [string, "null"] }
+        structuredOk: { type: [boolean, "null"] }
+        cost: { type: [number, "null"] }
+        error:
+          oneOf:
+            - type: "null"
+            - type: object
+              required: [code, message]
+              additionalProperties: false
+              properties:
+                code: { type: string }
+                message: { type: string }
+    AiCallRecord:
+      type: object
+      required:
+        [
+          id,
+          at,
+          role,
+          providerId,
+          adapter,
+          model,
+          purpose,
+          purposeRef,
+          payerUserId,
+          bookId,
+          inputTokens,
+          cachedTokens,
+          outputTokens,
+          tokensExact,
+          estimatedCost,
+          actualCost,
+          firstTokenMs,
+          latencyMs,
+          outcome,
+          finishReason,
+          retryOf,
+          fallbackFrom,
+          replayed,
+        ]
+      additionalProperties: false
+      properties:
+        id: { type: string }
+        at: { type: string, format: date-time }
+        role: { type: string }
+        providerId: { type: [string, "null"] }
+        adapter: { type: [string, "null"] }
+        model: { type: [string, "null"] }
+        purpose: { type: string }
+        purposeRef: { type: [string, "null"] }
+        payerUserId: { type: [string, "null"] }
+        bookId: { type: [string, "null"] }
+        inputTokens: { type: [integer, "null"] }
+        cachedTokens: { type: [integer, "null"] }
+        outputTokens: { type: [integer, "null"] }
+        tokensExact: { type: boolean }
+        estimatedCost: { type: [number, "null"] }
+        actualCost: { type: [number, "null"] }
+        firstTokenMs: { type: [integer, "null"] }
+        latencyMs: { type: [integer, "null"] }
+        outcome:
+          { type: string, description: "ok, or the typed error code (NotConfigured, BudgetExceeded, CapReached...)." }
+        finishReason: { type: [string, "null"] }
+        retryOf: { type: [string, "null"] }
+        fallbackFrom: { type: [string, "null"] }
+        replayed: { type: boolean }
+    PassageStatus:
+      type: object
+      required: [state, reason, contentVersion, spaceId, readyThrough, staleReasons, active]
+      additionalProperties: false
+      properties:
+        state: { $ref: "#/components/schemas/StatusState" }
+        reason: { type: [string, "null"] }
+        contentVersion: { type: [string, "null"] }
+        spaceId: { type: [string, "null"], description: "The embedding space: adapter:model@revision (AI-11)." }
+        readyThrough: { type: [integer, "null"], description: The last block seq whose passages are embedded. }
+        staleReasons: { type: array, items: { type: string } }
+        active:
+          oneOf:
+            - type: "null"
+            - type: object
+              required: [contentVersion, spaceId]
+              additionalProperties: false
+              properties:
+                contentVersion: { type: string }
+                spaceId: { type: string }
+        estimate: { $ref: "#/components/schemas/AiEstimate" }
+    Capability:
+      type: object
+      required: [tier, contentVersion, passages]
+      additionalProperties: false
+      properties:
+        tier: { type: string, enum: [readable, searchable, full] }
+        contentVersion: { type: [string, "null"] }
+        passages: { $ref: "#/components/schemas/PassageStatus" }

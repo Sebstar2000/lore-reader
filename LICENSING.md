@@ -18,6 +18,8 @@ Copyright © 2026 Sebastian Samuel McConkey Greene, the project's copyright hold
 
 A `views/` package (MPL-2.0) will be added when the explorer view framework is built.
 
+**Bundled model weights.** The container image includes the bge-small-en-v1.5 embedding model by BAAI under the MIT licence (AI-10, AI-38), in the ONNX export published at `Xenova/bge-small-en-v1.5` on Hugging Face. The weights are not in the repository: [`tools/models/fetch.ts`](tools/models/fetch.ts) installs them at the revision and checksums pinned in [`server/src/ai/embed/model.json`](server/src/ai/embed/model.json), and the notice is in [`server/src/ai/embed/MODEL-LICENSE`](server/src/ai/embed/MODEL-LICENSE), which ships beside it. Lore never bundles or downloads weights with non-OSI or non-commercial terms; users pull any other local models through their own runtime.
+
 **Bundled third-party data.** `server/src/auth/common-passwords.bin`, the list of common passwords that sign-up refuses, is derived from `Pwdb_top-1000000.txt` in [SecLists](https://github.com/danielmiessler/SecLists) (MIT licence, copyright (c) 2018 Daniel Miessler; the full notice is in [`server/src/auth/common-passwords.LICENSE`](server/src/auth/common-passwords.LICENSE), which ships beside it). It holds only 4-byte hash prefixes of the entries, no words; [`tools/passwords/build.ts`](tools/passwords/build.ts) rebuilds it from a pinned commit.
 
 ## Rules that keep this map true

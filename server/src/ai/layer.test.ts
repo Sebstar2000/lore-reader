@@ -1,0 +1,461 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// The provider layer with a fake adapter (ai-providers §10, acceptance 2, 3, 6, 8, 10): budgets and caps
+// refuse before sending, parallel calls never overspend, spend survives a restart, retries and
+// fallbacks follow AI-9 and AI-31, structured output is validated with one repair, and cassettes replay
+// streams chunk by chunk with no network.
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Instance } from "../instance.ts";
+import { openTestInstance, seedUser, testEnv, type TestEnv } from "../testing/harness.ts";
+import { chatModel, collect, fakeAi, FakeAdapter } from "../testing/ai.ts";
+import { Cassette } from "./cassette.ts";
+import { AiError, CallCap, capSizes, type Part } from "./types.ts";
+
+let t: TestEnv;
+let instance: Instance;
+const parts: Part[] = [
+  { kind: "system", text: "You are terse.", cacheable: true },
+  { kind: "user", text: "Say hello." },
+];
+
+beforeEach(async () => {
+  t = testEnv();
+  instance = await openTestInstance(t);
+});
+afterEach(() => {
+  instance.close();
+  t.cleanup();
+});
+
+const outcomes = (): string[] =>
+  (instance.db.prepare(`SELECT outcome FROM call_records ORDER BY rowid`).all() as { outcome: string }[]).map(
+    (r) => r.outcome,
+  );
+
+describe("provider layer", { tags: ["unit"] }, () => {
+  it("streams deltas, usage and a normalised end, and records the call without content", async () => {
+    const { ai, fake } = fakeAi(instance, t);
+    fake.script = [{ text: "Hello there, reader." }];
+    const { text, events } = await collect(
+      ai.layer.stream({ role: "chat", purpose: "test", payerUserId: "u1" }, { parts, maxOutputTokens: 50 }),
+    );
+    expect(text).toBe("Hello there, reader.");
+    expect(events.at(-1)).toEqual({ type: "end", finishReason: "stop", model: "chat-a" });
+    expect(events.filter((e) => e.type === "delta").length).toBeGreaterThan(1);
+    const rec = ai.records.list({})[0]!;
+    expect(rec).toMatchObject({
+      role: "chat",
+      purpose: "test",
+      payerUserId: "u1",
+      model: "chat-a",
+      outcome: "ok",
+      finishReason: "stop",
+    });
+    expect(rec.actualCost).toBeGreaterThan(0);
+    const raw = JSON.stringify(instance.db.prepare(`SELECT * FROM call_records`).all());
+    expect(raw).not.toContain("Hello there");
+    expect(raw).not.toContain("Say hello");
+    // The caller's parts reach the adapter in order.
+    expect(fake.chatCalls[0]!.parts.map((p) => p.text)).toEqual(["You are terse.", "Say hello."]);
+  });
+
+  it("refuses a call over budget before sending anything (RL3, AI-18)", async () => {
+    const { ai, fake } = fakeAi(instance, t);
+    fake.script = [{ text: "never" }];
+    ai.catalogue.put(chatModel("fake:chat-a", { prices: { input: 1000, output: 1000 } }));
+    ai.budgets.setInstance({ limit: 0.5 });
+    await expect(
+      collect(ai.layer.stream({ role: "chat", purpose: "test" }, { parts, maxOutputTokens: 1000 })),
+    ).rejects.toMatchObject({
+      code: "BudgetExceeded",
+    });
+    expect(fake.chatCalls).toHaveLength(0);
+    expect(outcomes()).toEqual(["BudgetExceeded"]);
+    expect(ai.budgets.instance()).toMatchObject({ spent: 0, reserved: 0 });
+  });
+
+  it("refuses a model with unknown prices while the budget is on, and allows it when off", async () => {
+    const { ai, fake } = fakeAi(instance, t);
+    fake.script = [{ text: "ok" }];
+    ai.catalogue.put(chatModel("fake:chat-a", { prices: { input: null, output: null } }));
+    await expect(
+      collect(ai.layer.stream({ role: "chat", purpose: "test" }, { parts, maxOutputTokens: 10 })),
+    ).rejects.toMatchObject({
+      code: "BudgetExceeded",
+    });
+    expect(fake.chatCalls).toHaveLength(0);
+    ai.budgets.setInstance({ enabled: false });
+    await collect(ai.layer.stream({ role: "chat", purpose: "test" }, { parts, maxOutputTokens: 10 }));
+    expect(fake.chatCalls).toHaveLength(1);
+  });
+
+  it("enforces process, job and turn caps before sending (AI-20)", async () => {
+    const script = fakeAi(instance, t, { processCap: capSizes.script });
+    script.fake.script = [{ text: "ok" }];
+    await expect(
+      collect(script.ai.layer.stream({ role: "chat", purpose: "eval" }, { parts, maxOutputTokens: 10 })),
+    ).rejects.toMatchObject({
+      code: "CapReached",
+    });
+    expect(script.fake.chatCalls).toHaveLength(0);
+
+    const { ai, fake } = fakeAi(instance, t);
+    fake.script = [{ text: "ok" }];
+    const turn = new CallCap("turn", 2);
+    for (let i = 0; i < 2; i++)
+      await collect(
+        ai.layer.stream({ role: "chat", purpose: "conversation", caps: [turn] }, { parts, maxOutputTokens: 10 }),
+      );
+    await expect(
+      collect(ai.layer.stream({ role: "chat", purpose: "conversation", caps: [turn] }, { parts, maxOutputTokens: 10 })),
+    ).rejects.toMatchObject({ code: "CapReached" });
+    expect(fake.chatCalls).toHaveLength(2);
+    expect(capSizes.job(10)).toBe(30);
+    expect(capSizes.turn).toBe(4);
+  });
+
+  it("never overspends with parallel calls, and spend survives a restart (AI-17, AI-18)", async () => {
+    const { ai, fake } = fakeAi(instance, t);
+    fake.script = [{ text: "ok", delayMs: 20 }];
+    // Worst case per call: about 1,000 output tokens at 1 unit per million, plus input: just over 0.001.
+    ai.budgets.setInstance({ limit: 0.0035 });
+    const results = await Promise.allSettled(
+      Array.from({ length: 10 }, () =>
+        collect(ai.layer.stream({ role: "chat", purpose: "test" }, { parts, maxOutputTokens: 1000 })),
+      ),
+    );
+    const ok = results.filter((r) => r.status === "fulfilled").length;
+    expect(ok).toBe(3);
+    expect(
+      results.filter((r) => r.status === "rejected").every((r) => (r.reason as AiError).code === "BudgetExceeded"),
+    ).toBe(true);
+    expect(fake.chatCalls).toHaveLength(3);
+    const before = ai.budgets.instance();
+    expect(before.reserved).toBe(0);
+    expect(before.spent).toBeGreaterThan(0);
+    expect(before.spent).toBeLessThanOrEqual(before.limit);
+
+    instance.close();
+    instance = await openTestInstance(t);
+    const again = fakeAi(instance, t);
+    expect(again.ai.budgets.instance().spent).toBe(before.spent);
+  });
+
+  it("starts a new budget period each month", async () => {
+    const { ai, fake } = fakeAi(instance, t);
+    fake.script = [{ text: "ok" }];
+    await collect(ai.layer.stream({ role: "chat", purpose: "test" }, { parts, maxOutputTokens: 10 }));
+    expect(ai.budgets.instance().spent).toBeGreaterThan(0);
+    t.clock.set("2026-04-01T00:00:01Z");
+    expect(ai.budgets.instance()).toMatchObject({ spent: 0, periodStart: "2026-04-01T00:00:00.000Z" });
+  });
+
+  it("retries transient failures with backoff, recording each attempt (AI-9)", async () => {
+    const waits: number[] = [];
+    const { ai, fake } = fakeAi(instance, t, { sleep: async (ms) => void waits.push(ms) });
+    fake.script = [
+      { error: new AiError("RateLimited", "slow down", { retryAfterMs: 2000 }) },
+      { error: new AiError("Unavailable", "503") },
+      { text: "finally" },
+    ];
+    const { text } = await collect(ai.layer.stream({ role: "chat", purpose: "test" }, { parts, maxOutputTokens: 10 }));
+    expect(text).toBe("finally");
+    expect(waits).toEqual([2000, 1000]);
+    const recs = ai.records.list({}).reverse();
+    expect(recs.map((r) => r.outcome)).toEqual(["RateLimited", "Unavailable", "ok"]);
+    expect(recs[1]!.retryOf).toBe(recs[0]!.id);
+    expect(recs[2]!.retryOf).toBe(recs[1]!.id);
+  });
+
+  it("falls back only after availability errors, and records the model that answered (AI-31, acceptance 8)", async () => {
+    const primary = new FakeAdapter();
+    const { ai, providerId } = fakeAi(instance, t, { fake: primary });
+    ai.catalogue.put(chatModel("fake:chat-b", { family: "other" }));
+    ai.providers.bind(
+      { role: "chat", providerId, modelId: "fake:chat-a", fallbacks: [{ providerId, modelId: "fake:chat-b" }] },
+      null,
+    );
+
+    primary.script = [
+      { error: new AiError("Unavailable", "down") },
+      { error: new AiError("Unavailable", "down") },
+      { error: new AiError("Unavailable", "down") },
+      { text: "from b", model: "chat-b" },
+    ];
+    const r = await collect(ai.layer.stream({ role: "chat", purpose: "test" }, { parts, maxOutputTokens: 10 }));
+    expect(r.text).toBe("from b");
+    expect(r.events.at(-1)).toMatchObject({ type: "end", model: "chat-b" });
+    expect(primary.chatCalls.map((c) => c.model)).toEqual(["chat-a", "chat-a", "chat-a", "chat-b"]);
+    const recs = ai.records.list({}).reverse();
+    expect(recs.at(-1)).toMatchObject({ model: "chat-b", outcome: "ok" });
+    expect(recs.at(-1)!.fallbackFrom).toBe(recs[2]!.id);
+
+    // Never after Refused.
+    primary.chatCalls = [];
+    primary.script = [{ error: new AiError("Refused", "no", { transient: false }) }, { text: "should not" }];
+    await expect(
+      collect(ai.layer.stream({ role: "chat", purpose: "test" }, { parts, maxOutputTokens: 10 })),
+    ).rejects.toMatchObject({
+      code: "Refused",
+    });
+    expect(primary.chatCalls).toHaveLength(1);
+
+    // Never after BudgetExceeded: the fallback is not tried and nothing is sent.
+    primary.chatCalls = [];
+    primary.script = [{ text: "should not" }];
+    ai.catalogue.put(chatModel("fake:chat-a", { prices: { input: 1e6, output: 1e6 } }));
+    await expect(
+      collect(ai.layer.stream({ role: "chat", purpose: "test" }, { parts, maxOutputTokens: 10 })),
+    ).rejects.toMatchObject({
+      code: "BudgetExceeded",
+    });
+    expect(primary.chatCalls).toHaveLength(0);
+  });
+
+  it("turns a length cut-off into Truncated with the partial text, and a filter into Refused (AI-33)", async () => {
+    const { ai, fake } = fakeAi(instance, t);
+    fake.script = [{ text: "The beginning of a long", finish: "length" }];
+    const err = await collect(ai.layer.stream({ role: "chat", purpose: "test" }, { parts, maxOutputTokens: 5 })).catch(
+      (e: unknown) => e,
+    );
+    expect(err).toBeInstanceOf(AiError);
+    expect(err).toMatchObject({ code: "Truncated", partial: "The beginning of a long" });
+    fake.script = [{ text: "", finish: "refused" }];
+    await expect(
+      collect(ai.layer.stream({ role: "chat", purpose: "test" }, { parts, maxOutputTokens: 5 })),
+    ).rejects.toMatchObject({ code: "Refused" });
+    expect(outcomes()).toEqual(["Truncated", "Refused"]);
+  });
+
+  it("reports NotConfigured for an unbound role, and never needs a binding to exist (RL1, acceptance 10)", async () => {
+    const { ai } = fakeAi(instance, t);
+    ai.providers.unbind("chat");
+    await expect(
+      collect(ai.layer.stream({ role: "chat", purpose: "test" }, { parts, maxOutputTokens: 5 })),
+    ).rejects.toMatchObject({
+      code: "NotConfigured",
+    });
+    expect(ai.layer.available("chat")).toMatchObject({ ok: false });
+    // The embed role falls back to the bundled model's catalogue entry, which reports why it cannot run here.
+    expect(ai.layer.capabilities("embed").model).toBe("bge-small-en-v1.5");
+    expect(ai.layer.available("embed")).toMatchObject({ ok: false });
+  });
+
+  it("refuses a provider whose data notes need acknowledging until an admin does (AI-36)", async () => {
+    const { ai, fake, providerId } = fakeAi(instance, t);
+    fake.script = [{ text: "ok" }];
+    ai.catalogue.put(
+      chatModel("fake:chat-a", { data: { trainsOnInputs: "unknown", retention: null, checkedAt: null } }),
+    );
+    await expect(
+      collect(ai.layer.stream({ role: "chat", purpose: "test" }, { parts, maxOutputTokens: 5 })),
+    ).rejects.toMatchObject({
+      code: "PolicyBlocked",
+    });
+    expect(fake.chatCalls).toHaveLength(0);
+    ai.providers.acknowledgeData(providerId, await seedUser(instance.db, t, "admin", "admin"));
+    await collect(ai.layer.stream({ role: "chat", purpose: "test" }, { parts, maxOutputTokens: 5 }));
+    expect(fake.chatCalls).toHaveLength(1);
+  });
+});
+
+describe("structured output (AI-5, acceptance 6)", { tags: ["unit"] }, () => {
+  const schema = {
+    type: "object" as const,
+    properties: { name: { type: "string" as const }, count: { type: "integer" as const, minimum: 0 } },
+    required: ["name", "count"],
+    additionalProperties: false,
+  };
+
+  it("validates the result, makes one recorded repair attempt, then fails with SchemaInvalid", async () => {
+    const { ai, fake } = fakeAi(instance, t);
+    fake.script = [{ text: '{"name": "x", "count": -1}' }, { text: '```json\n{"name": "x", "count": 2}\n```' }];
+    const r = await ai.layer.structured({ role: "extract", purpose: "test" }, { parts, schema, maxOutputTokens: 100 });
+    expect(r.value).toEqual({ name: "x", count: 2 });
+    expect(fake.chatCalls).toHaveLength(2);
+    expect(fake.chatCalls[0]!.structuredMode).toBe("json-schema");
+    expect(fake.chatCalls[1]!.parts.at(-1)!.text).toContain("$.count: below 0");
+    expect(outcomes()).toEqual(["ok", "ok"]);
+
+    fake.script = [{ text: "not json" }];
+    await expect(
+      ai.layer.structured({ role: "extract", purpose: "test" }, { parts, schema, maxOutputTokens: 100 }),
+    ).rejects.toMatchObject({
+      code: "SchemaInvalid",
+    });
+    expect(fake.chatCalls).toHaveLength(4);
+  });
+
+  it("refuses schemas outside the portable subset", async () => {
+    const { ai } = fakeAi(instance, t);
+    const bad = { type: "object", properties: { a: { $ref: "#" } } } as unknown as typeof schema;
+    await expect(
+      ai.layer.structured({ role: "extract", purpose: "test" }, { parts, schema: bad, maxOutputTokens: 10 }),
+    ).rejects.toThrow(/portable subset/);
+  });
+
+  it("runs the judge role under its own binding", async () => {
+    const { ai, fake } = fakeAi(instance, t);
+    fake.script = [{ text: '{"name": "judge", "count": 1}' }];
+    const r = await ai.layer.judge<{ name: string }>({ purpose: "eval" }, { parts, schema, maxOutputTokens: 50 });
+    expect(r.value.name).toBe("judge");
+    expect(ai.records.list({})[0]!.role).toBe("judge");
+  });
+});
+
+describe("cassettes (AI-26, acceptance 3)", { tags: ["unit"] }, () => {
+  it("replays a recorded stream chunk by chunk with no network, free, and misses on a changed request", async () => {
+    const file = path.join(t.dir, "cassettes", "chat.jsonl");
+    const rec = fakeAi(instance, t, { cassette: new Cassette(file, "record") });
+    rec.fake.script = [{ text: "A recorded answer in chunks." }];
+    const recorded = await collect(
+      rec.ai.layer.stream({ role: "chat", purpose: "test" }, { parts, maxOutputTokens: 50 }),
+    );
+    const spentAfterRecord = rec.ai.budgets.instance().spent;
+    expect(spentAfterRecord).toBeGreaterThan(0);
+    // The cassette holds no key and no base URL (AI-27).
+    const text = readFileSync(file, "utf8");
+    expect(text).not.toContain("test-key");
+    expect(text).not.toContain("127.0.0.1");
+
+    const network = vi.spyOn(globalThis, "fetch").mockImplementation(() => {
+      throw new Error("replay must not touch the network");
+    });
+    try {
+      const never = new FakeAdapter();
+      never.stream = () => {
+        throw new Error("replay must not call the adapter");
+      };
+      // A process cap of zero: replay does not count against caps or budgets.
+      const rep = fakeAi(instance, t, { fake: never, cassette: new Cassette(file, "replay"), processCap: 0 });
+      const replayed = await collect(
+        rep.ai.layer.stream({ role: "chat", purpose: "test" }, { parts, maxOutputTokens: 50 }),
+      );
+      expect(replayed.events).toEqual(recorded.events);
+      expect(rep.ai.budgets.instance().spent).toBe(spentAfterRecord);
+      expect(rep.ai.records.list({})[0]).toMatchObject({ replayed: true, outcome: "ok", actualCost: 0 });
+
+      const changed: Part[] = [...parts.slice(0, 1), { kind: "user", text: "Say goodbye." }];
+      await expect(
+        collect(rep.ai.layer.stream({ role: "chat", purpose: "test" }, { parts: changed, maxOutputTokens: 50 })),
+      ).rejects.toMatchObject({
+        code: "ReplayMiss",
+      });
+      expect(network).not.toHaveBeenCalled();
+    } finally {
+      network.mockRestore();
+    }
+  });
+
+  it("records and replays embeddings", async () => {
+    const file = path.join(t.dir, "cassettes", "embed.jsonl");
+    const rec = fakeAi(instance, t, { cassette: new Cassette(file, "record") });
+    rec.ai.catalogue.put(
+      chatModel("fake:embed", {
+        roles: ["embed"],
+        embedding: { dimensions: 8, normalisation: "l2", revision: "r1", maxInputTokens: 512 },
+      }),
+    );
+    rec.ai.providers.bind({ role: "embed", providerId: rec.providerId, modelId: "fake:embed" }, null);
+    const a = await rec.ai.layer.embed({ purpose: "test" }, { texts: ["one", "two"], inputType: "document" });
+    const rep = fakeAi(instance, t, { cassette: new Cassette(file, "replay") });
+    rep.ai.providers.bind({ role: "embed", providerId: rep.providerId, modelId: "fake:embed" }, null);
+    const b = await rep.ai.layer.embed({ purpose: "test" }, { texts: ["one", "two"], inputType: "document" });
+    expect(b.spaceId).toBe("openai-compatible:embed@r1");
+    expect(b.vectors.map((v) => Array.from(v))).toEqual(a.vectors.map((v) => Array.from(v)));
+    expect(rep.fake.embedCalls).toHaveLength(0);
+  });
+});
+
+describe("estimates and token counts (AI-15, AI-21)", { tags: ["unit"] }, () => {
+  it("prices a plan as a range and reports unknown prices, never as zero", async () => {
+    const { ai, providerId } = fakeAi(instance, t);
+    const e = ai.layer.estimate([{ role: "chat", calls: 10, inputTokens: 1000, outputTokens: 500 }]);
+    expect(e).toMatchObject({ mid: 0.015, low: 0.01125, high: 0.0225, currency: "USD", unknownPrices: [] });
+    ai.catalogue.put(chatModel("fake:free", { prices: { input: null, output: 2 } }));
+    ai.providers.bind({ role: "judge", providerId, modelId: "fake:free" }, null);
+    expect(ai.layer.estimate([{ role: "judge", calls: 1, inputTokens: 1, outputTokens: 1 }])).toMatchObject({
+      unknownPrices: ["judge"],
+      mid: 0,
+    });
+    expect(ai.layer.estimate([{ role: "tts", calls: 1, inputTokens: 1, outputTokens: 1 }])).toMatchObject({
+      notConfigured: ["tts"],
+    });
+  });
+
+  it("estimates tokens conservatively and calibrates from reported usage", async () => {
+    const { ai, fake } = fakeAi(instance, t);
+    const long: Part[] = [{ kind: "user", text: "word ".repeat(10_000) }];
+    const first = ai.layer.countTokens("chat", long);
+    expect(first.exact).toBe(false);
+    expect(first.tokens).toBeGreaterThan(50_000 / 3.5);
+    // The provider reports 10,000 tokens for 50,000 characters: estimates move towards five a token.
+    fake.script = [
+      {
+        events: [
+          { type: "delta", text: "ok" },
+          { type: "usage", usage: { inputTokens: 10_000, cachedTokens: 0, outputTokens: 1, exact: true } },
+          { type: "end", finishReason: "stop", model: "chat-a" },
+        ],
+      },
+    ];
+    await collect(ai.layer.stream({ role: "chat", purpose: "test" }, { parts: long, maxOutputTokens: 5 }));
+    const after = ai.layer.countTokens("chat", long);
+    expect(after.tokens).toBeLessThan(first.tokens);
+    expect(after.tokens).toBeGreaterThanOrEqual(Math.ceil((50_000 / 4.5) * 1.1));
+  });
+});
+
+describe("provider test action (AI-28, acceptance 11)", { tags: ["unit"] }, () => {
+  it("tests chat, extract and judge against a fake adapter, recording provider-test calls", async () => {
+    const { ai, fake } = fakeAi(instance, t);
+    fake.script = [{ text: "ready" }];
+    expect(await ai.layer.test("chat", "admin")).toMatchObject({
+      role: "chat",
+      ok: true,
+      model: "chat-a",
+      error: null,
+    });
+    fake.script = [{ text: '{"ok": true}' }];
+    expect(await ai.layer.test("extract", "admin")).toMatchObject({ ok: true, structuredOk: true });
+    fake.script = [{ text: "nope" }];
+    expect(await ai.layer.test("judge", "admin")).toMatchObject({
+      ok: false,
+      structuredOk: false,
+      error: { code: "SchemaInvalid" },
+    });
+    expect(await ai.layer.test("tts", "admin")).toMatchObject({ ok: false, error: { code: "NotConfigured" } });
+    // Chat, extract, and the judge's answer plus its repair; tts is refused before any call.
+    expect(ai.records.list({ purpose: "provider-test" })).toHaveLength(4);
+    // No book text, only the fixed test prompt.
+    expect(fake.chatCalls.every((c) => c.parts.every((p) => p.text.length < 200))).toBe(true);
+  });
+});
+
+describe("call records (AI-25)", { tags: ["unit"] }, () => {
+  it("aggregates, exports CSV safely and prunes into daily totals", async () => {
+    const { ai, fake } = fakeAi(instance, t);
+    fake.script = [{ text: "ok" }];
+    await collect(
+      ai.layer.stream({ role: "chat", purpose: "conversation", payerUserId: "u1" }, { parts, maxOutputTokens: 5 }),
+    );
+    await collect(
+      ai.layer.stream({ role: "chat", purpose: "=cmd()", payerUserId: "u2" }, { parts, maxOutputTokens: 5 }),
+    );
+    const byUser = ai.records.aggregate({}, "user");
+    expect(byUser.map((r) => [r.key, r.calls])).toEqual([
+      ["u1", 1],
+      ["u2", 1],
+    ]);
+    const csv = ai.records.csv({});
+    expect(csv.split("\r\n")[0]).toMatch(/^id,at,role,/);
+    expect(csv).toContain(",'=cmd(),");
+    const total = ai.records.aggregate({}, "role")[0]!;
+    t.clock.set("2026-08-01T00:00:00Z");
+    expect(ai.records.prune(90)).toBe(2);
+    expect(ai.records.list({})).toHaveLength(0);
+    expect(ai.records.aggregate({}, "role")[0]).toEqual(total);
+    expect(ai.records.aggregate({}, "user").map((r) => r.key)).toEqual(["u1", "u2"]);
+  });
+});

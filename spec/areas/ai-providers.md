@@ -62,7 +62,7 @@ Not in scope: what goes into a prompt (context assembly, [boundary-and-context](
 
 ### Embeddings
 
-- **AI-10** MUST: Lore bundles one small English embedding model with an MIT or Apache-2.0 licence, run in-process (transformers.js and onnxruntime-node, Apache-2.0 and MIT), pinned to a revision and checksum, so search works with no external provider. Candidates: bge-small-en-v1.5 or gte-small (both MIT, **verify** against the model card at build).
+- **AI-10** MUST: Lore bundles one small English embedding model with an MIT or Apache-2.0 licence, run in-process with a permissively licensed runtime, pinned to a revision and checksum, so search works with no external provider. Candidates: bge-small-en-v1.5 or gte-small (both MIT, **verify** against the model card at build). Built at M10 as bge-small-en-v1.5 (MIT, verified on the model card) on onnxruntime-web's WebAssembly build (MIT) with Lore's own WordPiece tokenizer, so no native module is needed (see "Built at M10" below).
 - **AI-11** MUST: every stored vector records its **embedding space**: adapter, model, revision, dimensions, normalisation. A query is embedded only in the space of the vectors it searches.
 - **AI-12** MUST: changing the `embed` binding marks affected books' `searchable` tier `stale` and offers a re-embedding job with a cost estimate. Old vectors serve until the new set is complete, then swap atomically. A search against a book with no vectors in the active space returns "re-indexing", never mixed-space results.
 
@@ -240,6 +240,32 @@ Acceptance criteria that use words rather than numbers here (for example "conser
 10. With no provider configured, the R1 reading suite passes and AI features report `NotConfigured`.
 11. Each role's test action works against a fake adapter and a local OpenAI-compatible server.
 12. On fixture books, extraction cost is within 0.5 to 1.5 times the estimate midpoint (AI-22).
+
+**Numbers given at M10** (review 3.4), in `server/src/ai/`:
+
+| What | Number |
+|---|---|
+| Hard call caps (AI-20) | per job: twice the estimate's calls plus 10; per conversation turn: 4 (answer, repair, two regenerations); per process run for scripts, evals and agents: 0 unless a cap is given |
+| Retries (AI-9) | 2 after the first attempt, waiting 0.5 s then 1 s, or the provider's retry-after hint up to 30 s |
+| Timeouts | chat and structured calls 120 s, embedding calls 300 s, per binding overridable |
+| Queue (AI-8) | 4 requests in flight per provider binding by default, 1 for the in-process model |
+| Token estimate (AI-15) | characters / 3.0, plus 8 tokens a part, times 1.1; the ratio is calibrated per model from reported input tokens once 20,000 characters are seen, never above 4.5 characters a token |
+| Estimate range (AI-21) | low 0.75 times the midpoint, high 1.5 times |
+| Default budget (AI-23) | on, 5 units a month in USD, confirmed or changed at setup |
+| Unsettled reservations | released after 1 hour (a crashed call) |
+| Call record retention (AI-25) | 90 days, then folded into daily totals |
+
+### Built at M10 (2026-12-13)
+
+- **Runtime for the bundled model.** onnxruntime-web (WebAssembly, MIT) instead of transformers.js and onnxruntime-node: no native module or install script, the same package on amd64 and arm64, and no image library (transformers.js pulls in sharp, whose prebuilt libvips is LGPL). The tokenizer is a small WordPiece implementation that reads the model's own vocabulary, so embedding token counts are exact. With 4 threads a 25,000-word novel embeds in about half a minute. The image keeps only the three runtime files Node uses.
+- **Model source.** The ONNX export at `Xenova/bge-small-en-v1.5`, revision `ea104dac`, pinned by SHA-256 in `server/src/ai/embed/model.json` and installed by `tools/models/fetch.ts` (image build and CI). Each vector is the model's [CLS] output scaled to unit length, and queries get the model's retrieval instruction prefix.
+- **D-AI-1 is half done.** bge-small-en-v1.5 is chosen and its MIT licence verified; the comparison with gte-small on a fixture retrieval eval was not run (the build environment could not fetch the second model) and moves to the M11 eval harness. If gte-small wins, changing the binding re-embeds every book (AI-12).
+- **D-AI-6 is named, not verified.** The suggested low-cost configuration is `gemini-3.1-flash-lite` for `chat` and `extract` through Google's OpenAI-compatible endpoint (seed prices 0.25 and 1.50 USD per million input and output tokens, so the D21 token budget for a 100,000-word novel comes to about 1.1 USD), the bundled model for `embed`, and a model from another family for `judge` (open). No live call was made to verify it: that needs the owner's approval and happens with M16's cost measurement.
+- **Data notes.** Seed entries for hosted models are `opt-out` (paid-tier keys are not used for training, free-tier keys are), and binding an `opt-out` provider also needs the acknowledgement AI-36 requires for `yes` and `unknown`. The adapter sends `store: false` only when the admin sets the provider's `noStore` (verify per provider: not every compatible server accepts it).
+- **Cassettes** are for tests, evals and scripts, which build the layer themselves; a production instance refuses them at start (AI-27). The default for scripts is a process cap of zero.
+- **Admin operations** are API routes under `/api/v1/admin/ai` until the admin pages (M28).
+- **Budgets.** One instance budget; call records carry the payer (AI-19), and per-user budgets stay after Release 1 (AI-17). A model with unknown prices is refused while the budget is on: an unknown cost cannot be shown to fit (RL3).
+- **Search** over passages exists in process for the bounded data layer (M12) to wrap; nothing reader-facing calls it before then (B3). The embedding run is an in-process queue, one book at a time, idempotent and resumable from stored vectors and the embedding cache; the job table and leases arrive at M15.
 
 ## 11. Out of scope or later
 

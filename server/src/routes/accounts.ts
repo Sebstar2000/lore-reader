@@ -2,6 +2,7 @@
 // Setup, sign-in, account and user-administration routes (SRV-15 to SRV-18, SRV-20 to SRV-24, SRV-26).
 // Handlers take the user only from the session (SRV-36, P1); ids in bodies never pick whose data is used.
 import type { Accounts, InviteView } from "../accounts/service.ts";
+import type { Budgets } from "../ai/budget.ts";
 import { getUser, userView, type UserRow } from "../accounts/users.ts";
 import type { Config } from "../config/load.ts";
 import { derive } from "../config/validate.ts";
@@ -14,6 +15,8 @@ export interface AccountDeps {
   config: Config;
   /** Boot validation results, shown during setup (SRV-16). */
   warnings: string[];
+  /** The instance AI budget, confirmed during setup (AI-23). */
+  budgets?: Budgets;
 }
 
 type UserPrincipal = Extract<Principal, { kind: "user" }>;
@@ -36,6 +39,10 @@ async function object(ctx: RequestContext): Promise<Record<string, unknown>> {
 
 export function accountRoutes(d: AccountDeps): RouteDef[] {
   const { accounts } = d;
+  const aiBudget = (): { aiBudget?: { limit: number; currency: string; period: "month" } } => {
+    const b = d.budgets?.instance();
+    return b ? { aiBudget: { limit: b.limit, currency: b.currency, period: "month" } } : {};
+  };
   const origin = derive(d.config).publicOrigin;
   const signedIn = (status: number, r: { user: UserRow; token: string }): Reply => ({
     status,
@@ -60,7 +67,7 @@ export function accountRoutes(d: AccountDeps): RouteDef[] {
         status: 200,
         json: accounts.setupComplete()
           ? { setupRequired: false, checks: [], publicUrl: d.config.publicUrl }
-          : { setupRequired: true, checks: d.warnings, publicUrl: d.config.publicUrl },
+          : { setupRequired: true, checks: d.warnings, publicUrl: d.config.publicUrl, ...aiBudget() },
       }),
     },
     {
@@ -69,7 +76,17 @@ export function accountRoutes(d: AccountDeps): RouteDef[] {
       access: "public",
       operationId: "completeSetup",
       beforeSetup: true,
-      handler: async (ctx) => signedIn(201, await accounts.completeSetup(await object(ctx), ctx.clientAddress)),
+      handler: async (ctx) => {
+        const body = await object(ctx);
+        // The monthly AI spending limit the admin confirms at setup (AI-23); the default stands without one.
+        const limit = body["aiMonthlyBudget"];
+        if (limit !== undefined && (typeof limit !== "number" || !(limit >= 0) || limit > 1_000_000)) {
+          throw problems.validation([{ path: "aiMonthlyBudget", code: "invalid" }]);
+        }
+        const done = await accounts.completeSetup(body, ctx.clientAddress);
+        if (typeof limit === "number") d.budgets?.setInstance({ limit });
+        return signedIn(201, done);
+      },
     },
 
     // Sign-in and sign-out (SRV-20 to SRV-23).

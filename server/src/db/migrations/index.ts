@@ -4,5 +4,7 @@ import type { Migration } from "../migrations.ts";
 import { m0001 } from "./0001-instance.ts";
 import { m0002 } from "./0002-accounts.ts";
 import { m0003 } from "./0003-library.ts";
+import { m0004 } from "./0004-reserved.ts";
+import { m0005 } from "./0005-ai.ts";
 
-export const migrations: readonly Migration[] = [m0001, m0002, m0003];
+export const migrations: readonly Migration[] = [m0001, m0002, m0003, m0004, m0005];
