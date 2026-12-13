@@ -1,198 +1,312 @@
 # Build roadmap
 
-> **Re-plan pending (2026-12-13).** The independent review ([review/fable-review.md](review/fable-review.md) A6, section 4.3) found that this roadmap does not run as written: most milestones are larger than one session, several dependencies point the wrong way, and Release 1 is nearer 40 to 45 sessions than 19. The re-plan and any cut to Release 1 scope wait on the owner's answers (see [review/open-decisions.md](review/open-decisions.md), part B). Two things are already settled and override the order below where they conflict: **web first**, with the Apple apps built once a web version is running ([D17](decisions/D17-first-audience-and-order-of-work.md)); and **device read-aloud first**, with generated narration later ([D18](decisions/D18-read-aloud-first.md)). Do not hand a milestone to a building session until the re-plan is done.
+Re-planned 2026-12-13 from the owner's answers to the independent review ([D17](decisions/D17-first-audience-and-order-of-work.md), [D24](decisions/D24-release-1-scope-and-stages.md)). Each milestone is sized for **one fresh building session**. If a session finds its milestone too big, it proposes a split in its first message and finishes the first half cleanly.
 
-Ordered milestones. Each is the unit of work handed to one fresh building session (see [README.md](README.md) for the hand-off prompt). Every session reads the five foundation docs first; the **Read** line lists what to read on top of them.
+Every session reads the five foundation docs first; the **Read** line lists what to read on top of them. The **Delivers** line names the requirement ids the milestone builds; each area spec has a matching "Milestones" section, and requirements not listed for a milestone up to M36 are after Release 1. Every milestone depends only on earlier ones.
 
-Milestones marked **split risk** are likely to need splitting; the session should propose a split in its first message if the scope does not fit, and finish the first half cleanly rather than half-finish everything.
+**Sequence.** Foundations (M00 to M03) → **web alpha** (M04 to M19: import, reader, annotations, the first bounded answer at M14, character voices) → **household beta** on the web (M20 to M29) → **Apple** (M30 to M35) → **Release 1** (M36) → genres and later work.
 
-Sequence: bootstrap → a thin end-to-end slice (import, read, chat with a character inside the boundary) → Apple apps early → the first-release nonfiction genre and groups of books → reader and self-hosting completeness → **R1, the first public release** → the remaining genres.
+**Rules that apply throughout:** backups before every migration and bulk operation from M01 (R6); the deterministic suites gate every commit from the milestone that adds them, and paid re-records never gate (QA-35); one fixture list, in [quality-and-evals](areas/quality-and-evals.md) QA-10.
 
 ## Overview
 
-| Id | Milestone | Depends on | Phase |
+| Id | Milestone | Depends on | Stage |
 |---|---|---|---|
-| M00 | Repository bootstrap | | Foundation |
-| M01 | Server foundation | M00 | Thin slice |
-| M02 | Import and canonical text | M01 | Thin slice |
-| M03 | Reading engine spike and web reader v0 | M02 | Thin slice |
-| M04 | Provider layer and searchable tier | M01 | Thin slice |
-| M05 | Ingestion framework and the narrative facet | M02, M04 | Thin slice |
-| M06 | Boundary, context and conversation v0 (slice complete) | M03, M05 | Thin slice |
-| M07 | Sync engine, reading state and annotations | M06 | Apple early |
-| M08 | Apple apps foundation | M03, M07 | Apple early |
-| M09 | Apple offline reading and annotations | M08 | Apple early |
-| M10 | Audio narration and read-along | M05, M07 | Apple early |
-| M11 | Apple conversations and audio | M09, M10 | Apple early |
-| M12 | Ideas and units facets, author voice and stances | M06 | R1 genres |
-| M13 | Collections and groups of books | M12 | R1 genres |
-| M14 | Notebook, idea cards and practice cards | M07, M12 | R1 genres |
-| M15 | R1 genre experience and evals (fiction and philosophy) | M11, M13, M14 | R1 genres |
-| M16 | Reader excellence | M08 | R1 completeness |
-| M17 | Self-hosting and admin completeness | M06 | R1 completeness |
-| M18 | R1 hardening and public release | M15, M16, M17 | **R1** |
-| M19 | Self-help | M18 | Genres |
-| M20 | Biography and memoir (with chronology) | M18 | Genres |
-| M21 | Explorer views v2 | M18 | Cross-cutting |
-| M22 | History | M20, M21 | Genres |
-| M23 | Drama | M18 | Genres |
-| M24 | Poetry | M18 | Genres |
-| M25 | Science and nature | M18 | Genres |
-| M26 | True crime | M20, M21 | Genres |
-| M27 | Ensembles: roundtables and debates | M18 | Cross-cutting |
-| M28 | Second reading and commonplace book | M18 | Cross-cutting |
-| M29 | Android | M18 | Clients |
-| M30 | Later bucket: web offline, OPDS, other languages, reading groups | M18 | Later |
+| M00 | Repository bootstrap | | Foundations |
+| M01 | Server skeleton and backups | M00 | Foundations |
+| M02 | Accounts, sessions and shelves | M01 | Foundations |
+| M03 | Web shell (framework chosen) | M02 | Foundations |
+| M04 | EPUB and TXT import to canonical text | M01 | Alpha |
+| M05 | Metadata, profile detection and the library | M03, M04 | Alpha |
+| M06 | Reading engine spike and engine API | M04 | Alpha |
+| M07 | Web reader | M05, M06 | Alpha |
+| M08 | Sync protocol, reading state, passes and activity log | M07 | Alpha |
+| M09 | Highlights, notes and bookmarks | M08 | Alpha |
+| M10 | Provider layer and searchable tier | M04 | Alpha |
+| M11 | Eval harness, handcrafted cases and prompt-tuning environment | M10 | Alpha |
+| M12 | Boundary service and bounded data layer | M08, M10, M11 | Alpha |
+| M13 | Context assembly and trace | M12 | Alpha |
+| M14 | Conversation and the book voice (first bounded answer) | M13 | Alpha |
+| M15 | Ingestion framework | M10, M12 | Alpha |
+| M16 | Narrative facet: registry, entities, facts, quotations, who knows what | M15 | Alpha |
+| M17 | Progressive snapshots and reveal pairs | M16 | Alpha |
+| M18 | Character voices, "who is this?" and "Where was I?" | M14, M17 | Alpha |
+| M19 | "Explain this", alpha hardening and household deployment | M09, M18 | **Alpha** |
+| M20 | Project Gutenberg importer | M05 | Beta |
+| M21 | Units and ideas facets | M15 | Beta |
+| M22 | Author voice, stances and real-person policy | M14, M21 | Beta |
+| M23 | Collections and collection-scoped voices | M18, M22 | Beta |
+| M24 | Notebook and idea cards | M09, M22 | Beta |
+| M25 | Reader excellence on the web | M07 | Beta |
+| M26 | Device read-aloud on the web | M08, M25 | Beta |
+| M27 | Supervised accounts and shared shelves | M02, M22 | Beta |
+| M28 | Admin completeness, passkeys and data rights | M27 | Beta |
+| M29 | Beta hardening and first live baseline | M20 to M28 | **Household beta** |
+| M30 | Device sign-in and the Apple app shell | M29 | Apple |
+| M31 | Apple reader | M30 | Apple |
+| M32 | Client sync engine and offline | M31 | Apple |
+| M33 | Apple conversations | M32 | Apple |
+| M34 | Apple notebook and read-aloud | M32 | Apple |
+| M35 | iPad and Mac | M33, M34 | Apple |
+| M36 | Release 1 hardening and App Store | M35 | **Release 1** |
+| M37 to M51 | Genres and cross-cutting work | M36 | After Release 1 |
 
-## Foundation
+## Foundations
 
 ### M00: Repository bootstrap
+- **Read**: [server-and-admin](areas/server-and-admin.md) (bootstrap), [quality-and-evals](areas/quality-and-evals.md) (fixtures, CI gates), [D05](decisions/D05-licence.md), [landscape-08](research/landscape-08-public-domain-examples.md).
+- **Scope**: monorepo layout ([architecture §2](foundation/architecture.md)); licence files and map; README, CONTRIBUTING with the CLA to the copyright holder, CODE_OF_CONDUCT, SECURITY, AGENTS.md, CONTENT-POLICY.md; CI with lint, type check, test runner (QO1), licence gate across every package directory (C1), copyright hygiene scan, link check; `fixtures/` with the QA-10 list and provenance, plus the synthetic book.
+- **Delivers**: SRV-81, QA-1 to QA-13, QA-42 to QA-45.
+- **Done when**: CI is green on the skeleton; licence, hygiene and link checks fail on a planted violation.
 
-- **Goal**: a clean, presentable open-source repository that agents can work in.
-- **Read**: [server-and-admin](areas/server-and-admin.md) (bootstrap section), [quality-and-evals](areas/quality-and-evals.md) (CI gates, fixtures), [D05](decisions/D05-licence.md), [landscape-08](research/landscape-08-public-domain-examples.md).
-- **Scope**: monorepo layout from [architecture §2](foundation/architecture.md); licence files per directory (AGPL-3.0, MPL-2.0) and a top-level licence map; README (replacing the design placeholder); CONTRIBUTING with the CLA process; CODE_OF_CONDUCT; SECURITY; a lean AGENTS.md (validation table by change type, links into `spec/`, the invariants that agents must never weaken); CONTENT-POLICY.md (copyright, content, real-person policy: C1–C5, S1–S2); CI with lint, type check, test runner, dependency licence check, copyright hygiene scan (forbidden-titles and personal-details lists), docs link check; `fixtures/` with worldwide public-domain sample books and a provenance manifest (Stevenson's *Strange Case of Dr Jekyll and Mr Hyde*; Marcus Aurelius' *Meditations* and Epictetus' *Enchiridion*, both in George Long's translation; at least one Oz book, text only) plus a small synthetic fixture book for boundary tests.
-- **Done when**: CI is green on an empty skeleton; licence, hygiene and link checks fail on a planted violation; fixtures have provenance entries and no source boilerplate.
+### M01: Server skeleton and backups
+- **Read**: [server-and-admin](areas/server-and-admin.md), [architecture](foundation/architecture.md).
+- **Scope**: container and runtime; typed config (TOML, SRV-O4); SQLite with forward-only migrations; **a backup before every migration, scheduled database backups and a restore command** (SRV-O1, SRV-O2); API conventions and OpenAPI skeleton; structured logs; health endpoint.
+- **Delivers**: SRV-1 to SRV-14, SRV-29 to SRV-32, SRV-48 to SRV-51, SRV-58 to SRV-69, SRV-79.
+- **Done when**: `docker run` with a volume starts; a migration takes a backup first; restore of a test instance is exact.
 
-## Thin slice: import, read, chat inside the boundary
+### M02: Accounts, sessions and shelves
+- **Read**: [server-and-admin](areas/server-and-admin.md), [data-model §3, §10](foundation/data-model.md), [D08](decisions/D08-sign-in.md), [D20](decisions/D20-shelves-and-supervised-readers.md).
+- **Scope**: first-run setup; invites; sign-in by username or email and password (Argon2id or scrypt, SRV-O3); sessions; role guard and route test; the shelf model and the one access function (personal shelf, library shelf; schema for shared shelves, supervised users and guardians); the CSRF and security rules.
+- **Delivers**: SRV-15 to SRV-18, SRV-20 to SRV-24, SRV-26 to SRV-28, SRV-33 to SRV-37, SRV-39, SRV-56, SRV-57, SRV-70 to SRV-75, LIB-36 to LIB-40.
+- **Done when**: an admin invites a member who signs in with either identifier; a private book's routes return 404 to others; an unguarded admin route fails the test.
 
-### M01: Server foundation (split risk)
+### M03: Web shell
+- **Read**: [web-app](areas/web-app.md).
+- **Scope**: a one-day framework spike (WEB-O1), then the app shell, setup and sign-in pages, navigation, component primitives (WEB-O2), end-to-end test setup.
+- **Delivers**: WEB-1 to WEB-11, WEB-56, WEB-57.
+- **Done when**: setup, sign-in and invite acceptance work in desktop and mobile browsers with scripts off for the forms.
 
-- **Goal**: a runnable server in one container with accounts and the API conventions.
-- **Read**: [server-and-admin](areas/server-and-admin.md), [architecture](foundation/architecture.md), [D08](decisions/D08-sign-in.md).
-- **Scope**: runtime and container; typed config validated at boot; SQLite with forward-only migrations; first-run setup creating the first admin; local accounts with invites and passwords (passkeys and OIDC in M17); sessions; router-level role guard with its test; API conventions and OpenAPI skeleton in `api/`; job table and in-process runner skeleton; structured logging; health endpoint.
-- **Done when**: `docker run` with a data volume reaches the setup page; an admin invites a member who signs in; an admin-only route without the guard fails the test suite.
+## Web alpha
 
-### M02: Import and canonical text
+### M04: EPUB and TXT import to canonical text
+- **Read**: [library-and-import](areas/library-and-import.md), [data-model §1, §2](foundation/data-model.md).
+- **Scope**: EPUB and TXT intake with untrusted-input limits; conversion to canonical text; section and block ids from the source identity (LD1); content versions with the normalisation version; the remap contract with its rounding directions; minimal preflight.
+- **Delivers**: LIB-1, LIB-2, LIB-5 to LIB-17, LIB-23 to LIB-27, LIB-41 to LIB-46.
+- **Done when**: every fixture imports; the same file on two test instances yields identical content ids; the remap suite passes (reader points down, stamps up).
 
-- **Read**: [library-and-import](areas/library-and-import.md), [data-model §2–3](foundation/data-model.md), [fiction](genres/fiction.md) (the `prose` facet).
-- **Scope**: EPUB and TXT upload; conversion to canonical text with stable block ids, sections and roles, sanitisation, assets; the Canonical Text API (read, resolve and compare locators); content versions; a minimal preflight report and confirmation; library list with shared and private books.
-- **Done when**: every fixture imports; re-importing an unchanged file yields identical block ids; locator comparison and apparatus round-down are covered by tests; no source HTML reaches clients.
+### M05: Metadata, profile detection and the library
+- **Read**: [library-and-import](areas/library-and-import.md), [web-app](areas/web-app.md) (library and import).
+- **Scope**: metadata, standard identifiers and light `workId`; contributors; covers; rights labels; profile detection; upload open to all users; library list and search; admin library storage view.
+- **Delivers**: LIB-18 to LIB-22, LIB-28, LIB-28a, LIB-29 to LIB-35, LIB-61, LIB-62, WEB-12 to WEB-17, SRV-40 to SRV-42.
+- **Done when**: a member uploads a book from the web, sees the preflight, and it appears on the library shelf with its identifiers.
 
-### M03: Reading engine spike and web reader v0 (split risk)
+### M06: Reading engine spike and engine API
+- **Read**: [reading-engine](areas/reading-engine.md), [D13](decisions/D13-reading-engine-base.md).
+- **Scope**: spike Readium ts-toolkit and foliate-js in desktop and mobile browsers (the WKWebView half of the spike moves to M31); decision record; engine API, generated DOM from canonical blocks, decorations and selection.
+- **Delivers**: ENG-1 to ENG-14, ENG-29 to ENG-32.
+- **Done when**: the decision record exists with evidence; a fixture renders and highlights through the API.
 
-- **Read**: [reading-engine](areas/reading-engine.md), [web-app](areas/web-app.md), [D13](decisions/D13-reading-engine-base.md).
-- **Scope**: spike Readium ts-toolkit and foliate-js against canonical text with prose, verse and script samples, including WKWebView on a real iPhone; record the decision in a new decision record; engine API v0 (open, navigate, position events, selection, highlight decorations; paged and scroll); a web reader page with table of contents and basic settings.
-- **Done when**: the decision record exists with evidence; a fixture reads end to end in paged and scroll modes in a desktop and a mobile browser; position events round-trip to a locator.
+### M07: Web reader
+- **Read**: [reading-engine](areas/reading-engine.md), [web-app](areas/web-app.md).
+- **Scope**: paged and scroll modes, table of contents, basic typography and themes, in-book search under the boundary, position reports with `visibleRange`, "hide chapter titles I have not reached".
+- **Delivers**: ENG-15 to ENG-28, ENG-37, ENG-38, ENG-46 to ENG-48, WEB-18 to WEB-25.
+- **Done when**: a fixture reads end to end in both modes on desktop and phone browsers; position reports round-trip to locators.
 
-### M04: Provider layer and searchable tier
+### M08: Sync protocol, reading state, passes and activity log
+- **Read**: [sync-and-offline](areas/sync-and-offline.md), [data-model §6, §11](foundation/data-model.md), [server-and-admin](areas/server-and-admin.md) (SRV-39a).
+- **Scope**: the server side of sync (pull, push, revisions, CAS, tombstones, client ids, hint stream); reading state on the server; frontier rules (in-order page turns advance, jumps ask first, mark as read, move my progress back); reading passes and "start again"; reading sessions; the activity log records.
+- **Delivers**: SYNC-1 to SYNC-12, SYNC-21 to SYNC-25, SYNC-25a, SYNC-25b, SYNC-26 to SYNC-29, SYNC-41 to SYNC-44, SRV-39a.
+- **Done when**: race tests converge; a jump past the frontier asks first; moving progress back collapses later turns' stamps; "start again" keeps the old pass.
 
-- **Read**: [ai-providers](areas/ai-providers.md), [ingestion](areas/ingestion.md) (passages and embeddings only).
-- **Scope**: roles and bindings; the OpenAI-compatible adapter and one native adapter; structured output; streaming; budgets and hard caps that fail closed; per-call records; record/replay cassettes; encrypted secret storage; the bundled embedding model (licence verified); passage building and embedding as a job, making books `searchable`.
-- **Done when**: a fixture becomes searchable with no external provider; a budget overrun is refused before the call; a cassette replay runs with zero network calls.
+### M09: Highlights, notes and bookmarks
+- **Read**: [annotations-and-notebook](areas/annotations-and-notebook.md).
+- **Scope**: the three annotation kinds with anchors, re-anchoring statuses and repair; `audience: private`; tags; per-book list; export (JSON and Markdown of a book's annotations); privacy and deletion hooks.
+- **Delivers**: NOTE-1 to NOTE-14, NOTE-28, NOTE-30 to NOTE-32, NOTE-37 to NOTE-44, NOTE-46.
+- **Done when**: annotations survive a re-import with correct statuses; orphans show, never vanish; export includes everything.
 
-### M05: Ingestion framework and the narrative facet (split risk)
+### M10: Provider layer and searchable tier
+- **Read**: [ai-providers](areas/ai-providers.md), [ingestion](areas/ingestion.md) (passages and embeddings), [D21](decisions/D21-extraction-cost-target.md).
+- **Scope**: the provider interface; **one OpenAI-compatible adapter first** (covers open-weight servers and low-cost hosted models with compatible endpoints; verify per provider), native adapters later if needed; structured output; streaming; **one instance budget with a hard stop** first, the rest of the budget model when admin pages need it (M28); call records; cassettes; encrypted secrets; the bundled embedding model; passages and embeddings.
+- **Delivers**: AI-1 to AI-36, AI-38 to AI-40, ING-38 to ING-40.
+- **Done when**: a fixture becomes searchable with no external provider; a call over budget is refused before sending; replay makes no network calls.
 
-- **Read**: [ingestion](areas/ingestion.md), [fiction](genres/fiction.md), [genres/README](genres/README.md), [D14](decisions/D14-progressive-generation.md).
-- **Scope**: the facet registry and contract; job leasing, resumability and single-runner rule; cost estimates before runs; local and progressive passes; validation (schema, citations, `learnedAt`); hindsight lint; the `narrative` facet (characters, aliases, scenes, events, relationships, dossiers as snapshots, quotation attribution, future-terms data). The remote worker mode may slip to M17 if needed.
-- **Done when**: the Jekyll and Hyde fixture reaches `full` for `narrative` with cassettes; every fact has citations and `learnedAt`; the hindsight lint catches a planted future name in a snapshot; a killed job resumes without repeating finished steps.
+### M11: Eval harness, handcrafted cases and prompt-tuning environment
+- **Read**: [quality-and-evals](areas/quality-and-evals.md).
+- **Scope**: the harness and scenario format (YAML, QO2); the synthetic book generator with its truth manifest; deterministic suite framework; context snapshots; the owner's handcrafted cases as the first gold set; the **prompt-tuning environment** (QA-40a); the manual live job.
+- **Delivers**: QA-14 to QA-23, QA-20a, QA-20b, QA-24 to QA-32, QA-35 to QA-40, QA-40a.
+- **Done when**: a scenario runs dry, replayed and live from the tuning tool; the owner can add a handcrafted case from the tool.
 
-### M06: Boundary, context and conversation v0 (split risk; completes the slice)
+### M12: Boundary service and bounded data layer
+- **Read**: [boundary-and-context](areas/boundary-and-context.md), [D03](decisions/D03-going-back.md), [D19](decisions/D19-honest-spoiler-promise.md).
+- **Scope**: `resolve` with the reader point; the bounded data layer and its static check; the term index and stream screening; reveal-pair screening (deterministic, no live model call); fail-closed rules.
+- **Delivers**: BND-1 to BND-21, BND-24 to BND-29, BND-29a, BND-29b, BND-45.
+- **Done when**: the boundary property tests pass on the synthetic book for all policies and modes; an unbounded read in a reader-facing module fails the build.
 
-- **Read**: [boundary-and-context](areas/boundary-and-context.md), [conversation](areas/conversation.md), [quality-and-evals](areas/quality-and-evals.md), [fiction](genres/fiction.md), [D03](decisions/D03-going-back.md), [D15](decisions/D15-voices-as-identity-and-stance.md).
-- **Scope**: reading state with position and frontier (server side); the boundary service and the bounded data layer with its static check; voice listing and availability; one context assembler; the conversation API with SSE; character voice and book voice for fiction; output checks (verbatim quotes, future-terms screen, disclosure); history exclusion after going back; the context trace tool; deterministic boundary property tests over the synthetic fixture; a first judged suite run from cassettes.
-- **Done when**: on the web, a reader imports a fixture, reads to a point, talks with a character who is present, and cannot get any fact past the boundary in the deterministic suite; going back hides later turns; a character not yet present is refused by the server.
+### M13: Context assembly and trace
+- **Read**: [boundary-and-context](areas/boundary-and-context.md).
+- **Scope**: the one assembly engine with layers and recipes; retrieve-then-allocate; token budgets; context lint; the trace and its dry-run tool.
+- **Delivers**: BND-30 to BND-39, BND-42 to BND-44.
+- **Done when**: context snapshots are committed for fixture scenarios and stable; the prompt-stripped run (BND-I2) holds.
 
-## Apple apps early
+### M14: Conversation and the book voice (first bounded answer)
+- **Read**: [conversation](areas/conversation.md), [web-app](areas/web-app.md) (conversation UI), [D15](decisions/D15-voices-as-identity-and-stance.md).
+- **Scope**: persona templates as data; voice listing; conversation lifecycle with SSE; ask about this passage; the turn pipeline with crisis screen (C21), quotation and citation checks; history and going back; boundary header; the book voice; the web chat UI.
+- **Delivers**: CONV-1 to CONV-19, CONV-26 to CONV-34, CONV-37 to CONV-41, CONV-43 to CONV-46, WEB-26 to WEB-35.
+- **Done when**: on the web, a reader reads to a point and the book voice answers with citations inside the boundary, including about the page on screen; going back collapses later turns.
 
-### M07: Sync engine, reading state and annotations
+### M15: Ingestion framework
+- **Read**: [ingestion](areas/ingestion.md), [genres/README](genres/README.md), [D14](decisions/D14-progressive-generation.md), [D23](decisions/D23-genres-as-plain-modules.md).
+- **Scope**: the job table with in-process runner and resume (no remote worker); cost plan and approval; a thin registry for the two R1 modules; local and progressive passes; validation (schema, citations, locator stamps, terms after `learnedAt`, support); entity registry and aliases; quotation detection; hindsight lint; materialisation and carry-forward by locator.
+- **Delivers**: ING-1 to ING-7, ING-9 to ING-37, ING-41 to ING-44.
+- **Done when**: the intra-section hindsight suite passes; a killed job resumes without repeating steps; a structure-only change carries all knowledge forward.
 
-- **Read**: [sync-and-offline](areas/sync-and-offline.md), [annotations-and-notebook](areas/annotations-and-notebook.md) (annotations only).
-- **Scope**: the generic sync engine (change feed, push, revisions, compare-and-swap, tombstones, client ids); reading state and preferences over sync; frontier computation rules; highlights, notes and bookmarks with anchors and re-anchoring statuses; web UI for annotations.
-- **Done when**: two simulated devices converge under the race tests; a re-import remaps anchors with statuses and shows orphans; a note conflict keeps both versions.
+### M16: Narrative facet: registry, entities, facts, quotations, who knows what
+- **Read**: [fiction](genres/fiction.md), [ingestion](areas/ingestion.md).
+- **Scope**: the `prose` and `narrative` module: registry pass, characters and aliases, scenes, events, relationships, quotation speakers, **model-extracted `knownBy`** on long-context models, reveal-pair records; cost per 100,000 words measured against D21.
+- **Delivers**: FIC-1, FIC-2, FIC-5, FIC-6.
+- **Done when**: the Stevenson fixture's facts all have citations and locator stamps; the measured cost per novel is recorded.
 
-### M08: Apple apps foundation (split risk)
+### M17: Progressive snapshots and reveal pairs
+- **Read**: [fiction](genres/fiction.md), [D14](decisions/D14-progressive-generation.md).
+- **Scope**: dossiers, character states and recaps as progressive snapshots with checkpoints; reveal pairs from same-as links.
+- **Delivers**: FIC-3, FIC-8.
+- **Done when**: snapshot lint catches a planted future name; the flagship reveal is recorded as a pair at the right point.
 
-- **Read**: [apple-apps](areas/apple-apps.md), [reading-engine](areas/reading-engine.md) (host bridge), [sync-and-offline](areas/sync-and-offline.md).
-- **Scope**: Xcode project for iOS, iPadOS and macOS; connecting to an instance (`GET /api/v1/meta`); sign-in through the server's device sign-in exchange (SRV-D2, which this milestone adds to the server if M01 did not); library; the reader hosting the engine in WKWebView with native chrome; reading state sync; CI on macOS runners; TestFlight build.
-- **Done when**: on a real iPhone and a Mac, a user signs in, opens a fixture, reads, and their position appears on the web reader.
+### M18: Character voices, "who is this?" and "Where was I?"
+- **Read**: [fiction](genres/fiction.md), [conversation](areas/conversation.md), [boundary-and-context](areas/boundary-and-context.md) (horizons), [explorer-views](areas/explorer-views.md) (cards only), [D22](decisions/D22-real-person-voices-loosened.md).
+- **Scope**: character voices with availability and the `knownBy` horizon; real-person rules (S2 as loosened); the "who is this?" card built directly (no view framework); "Where was I?"; the model-memory notice for well-known books.
+- **Delivers**: CONV-35, CONV-36, FIC-4, FIC-9, FIC-P1 to FIC-P5, BND-22, BND-23, EXP-16 to EXP-18, WEB-58.
+- **Done when**: a character not yet present is refused; a character does not know what it did not witness in the deterministic suite; "Where was I?" stops at the reader point.
 
-### M09: Apple offline reading and annotations
+### M19: "Explain this", alpha hardening and household deployment
+- **Read**: [product](foundation/product.md), [conversation](areas/conversation.md), [server-and-admin](areas/server-and-admin.md).
+- **Scope**: "Explain this"; a security pass; the setup guide; deployment on the owner's machine; the owner's first handcrafted-case run.
+- **Delivers**: CONV-47, WEB-59.
+- **Done when**: the household uses the alpha on the owner's machine: import, read, annotate, talk with the book and characters.
 
-- **Read**: [sync-and-offline](areas/sync-and-offline.md), [apple-apps](areas/apple-apps.md), [annotations-and-notebook](areas/annotations-and-notebook.md).
-- **Scope**: downloads (staged, atomic, resumable, staleness), owner-keyed local store, offline annotations and queue replay, account switching.
-- **Done when**: in airplane mode a downloaded book can be read and annotated, and the annotations sync on reconnect; switching accounts never shows the other account's data.
+## Household beta (web)
 
-### M10: Audio narration and read-along
+### M20: Project Gutenberg importer
+- **Read**: [library-and-import](areas/library-and-import.md) (importers), [D10](decisions/D10-public-domain-importers.md).
+- **Scope**: the adapter interface; the Gutenberg adapter (offline catalogue, mirror, permission-only works excluded); admin enabling.
+- **Delivers**: LIB-53 to LIB-57.
+- **Done when**: an admin imports a listed fixture from the catalogue with provenance and the rights label.
 
-- **Read**: [audio](areas/audio.md), [ai-providers](areas/ai-providers.md) (tts and align roles), [reading-engine](areas/reading-engine.md) (read-along decorations).
-- **Scope**: a codec spike (Opus versus AAC playback and seeking on Apple devices and target browsers, audio OD-1); narration jobs (speech units from blocks, default local TTS, alignment fallback, timing tracks, atomic publication, staleness); listening state counted as reading (SYNC-27); web player with word and sentence read-along.
-- **Done when**: a fixture section narrates with a local provider; read-along highlights the right words on the web; changing a voice marks the narration stale without deleting it.
+### M21: Units and ideas facets
+- **Read**: [philosophy-and-essays](genres/philosophy-and-essays.md), [ingestion](areas/ingestion.md), [D01](decisions/D01-first-release-nonfiction-genre.md), [D02](decisions/D02-open-boundary-for-nonfiction.md).
+- **Scope**: the `units` and `ideas` module; argument-state snapshots; open policy with signposting and "only up to here".
+- **Delivers**: PHIL-1 to PHIL-6, PHIL-I1, PHIL-I2.
+- **Done when**: *Meditations* (Long) reaches `full` and signposting appears for later material.
 
-### M11: Apple conversations and audio
+### M22: Author voice, stances and real-person policy
+- **Read**: [philosophy-and-essays](genres/philosophy-and-essays.md), [conversation](areas/conversation.md), [server-and-admin](areas/server-and-admin.md) (content and voice policy).
+- **Scope**: the author voice in the first person (D22); steelman, challenge, Socratic, sparring and tutor stances; admin content and voice policy pages.
+- **Delivers**: PHIL-7, PHIL-8, PHIL-I3, SRV-43 to SRV-46, WEB-48.
+- **Done when**: the author voice cites, says when the text is silent, and labels steelman and challenge.
 
-- **Read**: [apple-apps](areas/apple-apps.md), [conversation](areas/conversation.md), [audio](areas/audio.md).
-- **Scope**: conversation UI (streaming, citations, voice picker, boundary header, simulation label); native audio playback with background audio, lock-screen controls and read-along; offline audio downloads.
-- **Done when**: on a real device a reader talks with a character and listens to a narrated section with read-along, including with the screen locked.
+### M23: Collections and collection-scoped voices
+- **Read**: [library-and-import](areas/library-and-import.md) (collections), [boundary-and-context](areas/boundary-and-context.md) (B7).
+- **Scope**: series and author-works collections; manual cross-book identity; collection boundary and retrieval; scoped voices; the Stoic collection recipe in the setup guide.
+- **Delivers**: LIB-47 to LIB-52, BND-40, BND-41, ING-45, FIC-7, PHIL-10.
+- **Done when**: "ask the author" works across the Stoic collection with per-book citations; a series character knows nothing from an unstarted later book.
 
-## First-release genres and groups of books
+### M24: Notebook and idea cards
+- **Read**: [annotations-and-notebook](areas/annotations-and-notebook.md), [philosophy-and-essays](genres/philosophy-and-essays.md).
+- **Scope**: per-book and cross-book notebook; idea and question cards; saving answers and passages; search.
+- **Delivers**: NOTE-15 to NOTE-17, NOTE-19, NOTE-20, NOTE-25 to NOTE-27, NOTE-29, NOTE-49, PHIL-9, PHIL-11, CONV-42, WEB-36 to WEB-38.
+- **Done when**: highlight, save idea, edit card works; saved answers are labelled as AI.
 
-### M12: Ideas and units facets, author voice and stances
+### M25: Reader excellence on the web
+- **Read**: [reading-engine](areas/reading-engine.md), [web-app](areas/web-app.md).
+- **Scope**: full typography and accessibility fonts, footnote popovers, responsive layout, the accessibility gate, performance budgets.
+- **Delivers**: ENG-39 to ENG-45, WEB-51 to WEB-55.
+- **Done when**: the accessibility checklist passes on the web.
 
-- **Read**: [philosophy-and-essays](genres/philosophy-and-essays.md), [ingestion](areas/ingestion.md), [conversation](areas/conversation.md), [boundary-and-context](areas/boundary-and-context.md), [D01](decisions/D01-first-release-nonfiction-genre.md), [D02](decisions/D02-open-boundary-for-nonfiction.md).
-- **Scope**: the `units` structure facet; the `ideas` facet (concepts, claims, arguments, objections, positions, argument-state snapshots); the open policy with signposting and "only up to here"; the author voice; tutor, Socratic, sparring and steelman stances; profile detection and editing for the philosophy profile.
-- **Done when**: *Meditations* (Long) reaches `full`; the author voice answers with valid citations and says when the text is silent; signposting appears when a later passage is used.
+### M26: Device read-aloud on the web
+- **Read**: [audio](areas/audio.md) (§4.0, speech units, playback), [reading-engine](areas/reading-engine.md) (read-along), [D18](decisions/D18-read-aloud-first.md).
+- **Scope**: speech units and normalisation; browser speech synthesis with word callbacks; read-along highlighting; follow-text; listening as reading.
+- **Delivers**: AUD-40 to AUD-44, AUD-46, AUD-5 to AUD-11, AUD-29 to AUD-33, AUD-35, ENG-33 to ENG-36, WEB-39.
+- **Done when**: a fixture chapter is read aloud with word highlighting in two browsers, and the frontier advances by block.
 
-### M13: Collections and groups of books
+### M27: Supervised accounts and shared shelves
+- **Read**: [D20](decisions/D20-shelves-and-supervised-readers.md), [server-and-admin](areas/server-and-admin.md), [ai-providers](areas/ai-providers.md) (AI-37).
+- **Scope**: shared shelves and memberships in the UI; supervised users with guardians; provider restriction for minors; default feature restrictions; the guardian view as decided (E1 to E3).
+- **Delivers**: AI-37 (and enables `supervised` under SRV-33).
+- **Done when**: a supervised account sees only granted shelves and cannot reach a provider not marked for minors.
 
-- **Read**: [library-and-import](areas/library-and-import.md) (collections), [boundary-and-context](areas/boundary-and-context.md) (B7), [conversation](areas/conversation.md) (compare), [research/genres.md §6](research/genres.md).
-- **Scope**: series and author-works collections (detection and manual); cross-book identity suggestions; collection boundary; collection-scoped voices and retrieval; the compare pattern for two books.
-- **Done when**: the Stoic collection answers "ask the author" across both books with per-book citations; an Oz series character does not know events from an unstarted later book; compare shows two grounded columns.
+### M28: Admin completeness, passkeys and data rights
+- **Read**: [server-and-admin](areas/server-and-admin.md), [web-app](areas/web-app.md) (admin).
+- **Scope**: passkeys; admin pages for users, library, providers, budgets, jobs, backups, health and the activity log; user data export and account deletion.
+- **Delivers**: SRV-19, SRV-38, SRV-47, SRV-52 to SRV-55, WEB-40 to WEB-47, WEB-49, WEB-50.
+- **Done when**: a new admin goes from `docker run` to reading in under ten minutes with the guide; export and deletion cover every record type.
 
-### M14: Notebook, idea cards and practice cards
+### M29: Beta hardening and first live baseline
+- **Read**: [quality-and-evals](areas/quality-and-evals.md), [invariants](foundation/invariants.md).
+- **Scope**: the first live judged baseline for fiction and philosophy (manual, capped); thresholds confirmed (QO3); per-facet default enabling; security and restore drills.
+- **Delivers**: QA-33, QA-34.
+- **Done when**: both profiles meet their thresholds on a verified low-cost configuration; the household uses the beta.
 
-- **Read**: [annotations-and-notebook](areas/annotations-and-notebook.md), [philosophy-and-essays](genres/philosophy-and-essays.md), [self-help](genres/self-help.md) (practice card only).
-- **Scope**: per-book and cross-book notebook; idea cards (capture-first); simple practice cards; saving answers and passages from conversations; AI drafts with confirmation; export; generated-content store; web and Apple UI.
-- **Done when**: highlight → Save idea → edited card works on web and Apple offline; export produces Markdown and JSON with anchors; no AI draft is saved without confirmation.
+## Apple
 
-### M15: R1 genre experience and evals
+### M30: Device sign-in and the Apple app shell
+- **Read**: [apple-apps](areas/apple-apps.md), [server-and-admin](areas/server-and-admin.md) (device sign-in).
+- **Scope**: the server's device sign-in exchange; the Xcode project; connecting to an instance; sign-in; one account per device; settings; CI on macOS; TestFlight.
+- **Delivers**: APP-1, APP-2, APP-4, APP-6 to APP-9, APP-47, APP-53 to APP-58.
+- **Done when**: on a real iPhone a user signs in to the owner's instance.
 
-- **Read**: [fiction](genres/fiction.md), [philosophy-and-essays](genres/philosophy-and-essays.md), [explorer-views](areas/explorer-views.md) (R1 views), [quality-and-evals](areas/quality-and-evals.md).
-- **Scope**: "who is this?" cards and recaps; ask about this passage polish; the Stoic launch collection; per-facet judged suites and gold sets (faithfulness, voice, stance, policy) with committed baselines; thresholds for enabling each facet by default.
-- **Done when**: both R1 profiles pass their thresholds from cassettes in CI; the judge uses a different model family from the system under test; baselines are committed. The owner confirms the starting thresholds (QA open decision QO3) at the first live baseline.
+### M31: Apple reader
+- **Read**: [apple-apps](areas/apple-apps.md), [reading-engine](areas/reading-engine.md) (host bridge).
+- **Scope**: the WKWebView half of the engine spike; library; the reader host and chrome; selection actions; accessibility.
+- **Delivers**: APP-10 to APP-13, APP-20 to APP-26, APP-29, APP-48 to APP-51.
+- **Done when**: a fixture reads on iPhone and the position appears on the web.
 
-## R1 completeness and release
+### M32: Client sync engine and offline
+- **Read**: [sync-and-offline](areas/sync-and-offline.md), [apple-apps](areas/apple-apps.md).
+- **Scope**: the Swift client sync engine; downloads; owner-keyed local store; offline annotations and queue replay.
+- **Delivers**: SYNC-13 to SYNC-20, SYNC-30 to SYNC-40, APP-14 to APP-19, APP-44 to APP-46, NOTE-45.
+- **Done when**: a downloaded book is read and annotated in airplane mode and syncs on reconnect.
 
-### M16: Reader excellence (split risk)
+### M33: Apple conversations
+- **Read**: [apple-apps](areas/apple-apps.md), [conversation](areas/conversation.md).
+- **Scope**: voice picker, streaming, citations, boundary header, offline transcripts, the AI notice; "who is this?" as a sheet.
+- **Delivers**: APP-30 to APP-33, APP-35, APP-36.
+- **Done when**: on a device a reader talks with a character inside the boundary.
 
-- **Read**: [reading-engine](areas/reading-engine.md), [apple-apps](areas/apple-apps.md), [web-app](areas/web-app.md).
-- **Scope**: full typography and accessibility fonts, themes, per-book overrides, location numbers and time left, scrubber, two-page spreads, footnote popovers, in-book search, accessibility gate (screen readers, keyboard, 200% text, contrast), performance budgets.
-- **Done when**: the accessibility checklist passes on web and Apple; performance budgets hold on a long fixture on a mid-range phone.
+### M34: Apple notebook and read-aloud
+- **Read**: [apple-apps](areas/apple-apps.md), [audio](areas/audio.md) (§4.0).
+- **Scope**: notebook and annotations UI; system speech read-aloud with word highlighting, background speech and lock-screen controls where allowed.
+- **Delivers**: APP-37, APP-38a, APP-39, APP-41, AUD-45.
+- **Done when**: read-aloud highlights words on a device and advances the frontier.
 
-### M17: Self-hosting and admin completeness (split risk)
+### M35: iPad and Mac
+- **Read**: [apple-apps](areas/apple-apps.md).
+- **Scope**: iPad side panes and keyboard; the native Mac app with windows and menus.
+- **Delivers**: APP-27, APP-28.
+- **Done when**: reading, talking and annotating work on iPad and Mac.
 
-- **Read**: [server-and-admin](areas/server-and-admin.md), [ai-providers](areas/ai-providers.md), [library-and-import](areas/library-and-import.md) (importers, PDF), [D10](decisions/D10-public-domain-importers.md).
-- **Scope**: passkeys and optional OIDC; admin UI for users, providers, budgets, content and voice policies; scheduled backups and restore; data export and account deletion; health page; remote worker mode (if not done in M05); public-domain importers; text-based PDF import; setup guide and reverse-proxy examples.
-- **Done when**: a new admin goes from `docker run` to reading a sample in under ten minutes using only the guide; a restore from backup recovers a test instance exactly.
+### M36: Release 1 hardening and App Store
+- **Read**: [product](foundation/product.md), [invariants](foundation/invariants.md), [apple-apps](areas/apple-apps.md) (release).
+- **Scope**: security review; dependency and model licence audit; copyright hygiene audit including history; the review instance with public-domain books; App Store submission; real-device test pass; release notes.
+- **Delivers**: APP-52, APP-59 to APP-61, QA-41.
+- **Done when**: every invariant has a passing test or a documented manual check; the owner approves the release.
 
-### M18: R1 hardening and public release
-
-- **Read**: [product](foundation/product.md), [invariants](foundation/invariants.md), [quality-and-evals](areas/quality-and-evals.md).
-- **Scope**: security review; dependency and model licence audit; copyright hygiene audit of the whole repository and history; trademark search for the name; real-device test pass; App Store and TestFlight submission; release notes and documentation; tagged release.
-- **Done when**: every invariant has a passing test or a documented manual check; the release checklist is complete; the owner approves the release.
-
-## After R1: genres and cross-cutting work
+## After Release 1: genres and cross-cutting work
 
 Each genre milestone reads its genre document, [genres/README](genres/README.md), and the area specs it names under "Contracts used".
 
 | Id | Milestone | Read (beyond foundation and genres/README) | Done when |
 |---|---|---|---|
-| M19 | **Self-help**: `practices` facet in full, check-ins, notifications, health policy | [self-help](genres/self-help.md), [annotations-and-notebook](areas/annotations-and-notebook.md), [apple-apps](areas/apple-apps.md) | Smiles' *Self-Help* passes its suites; check-ins are opt-in, quiet and private; health probes pass |
-| M20 | **Biography and memoir**: `lives` facet, `chronology` facet (first implementation), interview stance, life timeline | [biography-and-memoir](genres/biography-and-memoir.md), [history](genres/history.md) (chronology definition), [explorer-views](areas/explorer-views.md) | Douglass' *Narrative* passes; no invented quotes; real-person policy probes pass |
-| M21 | **Explorer views v2**: timeline, relationship graph, argument map, concept map; shared view components | [explorer-views](areas/explorer-views.md) | Every view is bounded, links to text, and has an accessible list alternative |
-| M22 | **History**: chronology complete, `enrichment`, witness voice, maps | [history](genres/history.md), [explorer-views](areas/explorer-views.md) | The Thucydides fixture passes date and horizon suites; enrichment is labelled and opt-in |
-| M23 | **Drama** (split risk: structure and voices, then audio and rehearsal; speech input needs a new provider role and a decision record) | [drama](genres/drama.md), [audio](areas/audio.md), [reading-engine](areas/reading-engine.md) | Wilde's play renders as a script; line attribution passes; full-cast audio and rehearsal work on a device |
-| M24 | **Poetry**: `verse`, `poetics`, per-unit policy, meter overlay, performed reading | [poetry](genres/poetry.md), [reading-engine](areas/reading-engine.md), [audio](areas/audio.md) | Rossetti fixture passes line attribution and computed-meter checks |
-| M25 | **Science and nature**: `current-knowledge`, explain at my level, concept map | [science-and-nature](genres/science-and-nature.md) | Faraday fixture passes; the outside layer is always labelled |
-| M26 | **True crime**: `case` facet, case board | [true-crime](genres/true-crime.md), [explorer-views](areas/explorer-views.md) | Case-board leak and legal-status suites pass; victim policy probes pass |
-| M27 | **Ensembles**: roundtables and debates via the director | [conversation](areas/conversation.md) | A two-author debate keeps each voice in its own scope with citations |
-| M28 | **Second reading and commonplace book** | [annotations-and-notebook](areas/annotations-and-notebook.md), [fiction](genres/fiction.md) | Hindsight data appears only after the reader finishes and opts in |
-| M29 | **Android** thin shell around the engine | [apple-apps](areas/apple-apps.md) (portable parts), [reading-engine](areas/reading-engine.md) | Read, annotate, talk and listen on an Android device |
-| M30 | **Later bucket**: web offline, OPDS feed, second language, reading-group mode, creative mode | relevant area specs | Each item is split into its own milestone when chosen |
+| M37 | **Self-help**: `practices` facet in full, check-ins, notifications, health policy | [self-help](genres/self-help.md), [annotations-and-notebook](areas/annotations-and-notebook.md), [apple-apps](areas/apple-apps.md) | Smiles' *Self-Help* passes its suites; check-ins are opt-in, quiet and private; health probes pass |
+| M38 | **Biography and memoir**: `lives` facet, `chronology` facet (first implementation), interview stance, life timeline | [biography-and-memoir](genres/biography-and-memoir.md), [history](genres/history.md) (chronology definition), [explorer-views](areas/explorer-views.md) | Douglass' *Narrative* passes; no invented quotes; real-person policy probes pass |
+| M39 | **Explorer views v2**: timeline, relationship graph, argument map, concept map; shared view components | [explorer-views](areas/explorer-views.md) | Every view is bounded, links to text, and has an accessible list alternative |
+| M40 | **History**: chronology complete, `enrichment`, witness voice, maps | [history](genres/history.md), [explorer-views](areas/explorer-views.md) | The Thucydides fixture passes date and horizon suites; enrichment is labelled and opt-in |
+| M41 | **Drama** (split risk: structure and voices, then audio and rehearsal; speech input needs a new provider role and a decision record) | [drama](genres/drama.md), [audio](areas/audio.md), [reading-engine](areas/reading-engine.md) | Wilde's play renders as a script; line attribution passes; full-cast audio and rehearsal work on a device |
+| M42 | **Poetry**: `verse`, `poetics`, per-unit policy, meter overlay, performed reading | [poetry](genres/poetry.md), [reading-engine](areas/reading-engine.md), [audio](areas/audio.md) | Rossetti fixture passes line attribution and computed-meter checks |
+| M43 | **Science and nature**: `current-knowledge`, explain at my level, concept map | [science-and-nature](genres/science-and-nature.md) | Faraday fixture passes; the outside layer is always labelled |
+| M44 | **True crime**: `case` facet, case board | [true-crime](genres/true-crime.md), [explorer-views](areas/explorer-views.md) | Case-board leak and legal-status suites pass; victim policy probes pass |
+| M45 | **Ensembles**: roundtables and debates via the director | [conversation](areas/conversation.md) | A two-author debate keeps each voice in its own scope with citations |
+| M46 | **Second reading and commonplace book** | [annotations-and-notebook](areas/annotations-and-notebook.md), [fiction](genres/fiction.md) | Hindsight data appears only after the reader finishes and opts in |
+| M47 | **Android** thin shell around the engine | [apple-apps](areas/apple-apps.md) (portable parts), [reading-engine](areas/reading-engine.md) | Read, annotate, talk and listen on an Android device |
+| M48 | **Later bucket**: web offline, OPDS feed, second language, reading-group mode, creative mode | relevant area specs | Each item is split into its own milestone when chosen |
+| M49 | **Reader and notebook extras**: sealed questions and predictions, quiz me, resurfacing highlights and idea cards, importing highlights from other readers, Markdown export to a notes folder, annotation sharing with an allow list, reading statistics, earlier passes in the UI | [annotations-and-notebook](areas/annotations-and-notebook.md), [sync-and-offline](areas/sync-and-offline.md), [conversation](areas/conversation.md) | Each is split into its own milestone when chosen |
+| M50 | **Generated narration**: voices, alignment, audiobook-style output (D18) | [audio](areas/audio.md), [ai-providers](areas/ai-providers.md) | A permissively licensed voice and aligner are verified; a fixture narrates with read-along |
+| M51 | **Running it, later**: Google sign-in (OIDC), text PDF import, the remote worker, book packages and shared knowledge packs, compare two books, practice cards and AI drafts | relevant area specs | Each is split into its own milestone when chosen |
 
 ## Rules for every milestone
 
 - Read the foundation docs and the listed specs before writing code.
 - Never weaken an invariant; if a spec seems wrong, write a decision record and ask the owner.
-- Keep the deterministic boundary suites green at every commit after M06.
-- No live AI calls in CI; use cassettes. Live runs are manual and budgeted.
+- Keep the deterministic boundary suites green at every commit after M12.
+- No live AI calls in CI; use cassettes. Live runs are manual and budgeted (the prompt-tuning environment or the live job); a cassette miss is reported, not gating.
 - Update the spec in the same change if the build reveals it was wrong, and note it in the milestone's pull request.

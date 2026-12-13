@@ -103,6 +103,7 @@ Not in scope: extraction and embeddings ([ingestion](ingestion.md)), rendering (
 
 ### 4.5 Metadata, contributors, covers, rights
 
+- **LIB-28a** MUST record a book's **standard identifiers** where available (ISBN-13 and ISBN-10, the source's ebook id such as a Project Gutenberg number, other stable source ids), and MAY record an optional `workId` linking editions and translations of one work (light setup only: set by hand or from matching identifiers; no features depend on it in Release 1).
 - **LIB-28** MUST read title, subtitle, contributors with roles, language, description (sanitised), publisher, identifiers, subjects, dates and series from OPF (Dublin Core, EPUB 3 `belongs-to-collection`, Calibre `calibre:series` and `calibre:series_index`), PDF info and DOCX core properties.
 - **LIB-29** MUST store original publication date separately from edition date and an edition note, because rights and author-works order depend on them.
 - **LIB-30** Contributors MUST be library records shared across books (section 7), matched by normalised name; admins MUST be able to merge and rename them.
@@ -115,7 +116,7 @@ Not in scope: extraction and embeddings ([ingestion](ingestion.md)), rendering (
 ### 4.6 Visibility and ownership
 
 - **LIB-36** Every book is on one or more shelves (data model §3): the `library` shelf, its owner's `personal` shelf (a **private** book is one only there), or admin-made `shared` shelves. A private book, its knowledge and everything anchored to it are visible only to its owner (P2). Admins see only its size and owner for storage management. Admins MAY put a library book on shared shelves and grant users shelf membership; the web UI for shared shelves arrives with supervised accounts at the latest (D20).
-- **LIB-37** Uploads default to `library` visibility for admins and, unless the instance restricts it, for members (open decision LO1). The owner of a private book MAY move it to the library if they may add library books.
+- **LIB-37** Upload is open to every user (owner decision 2026-12-13, LO1). Uploads by admins and members go to the `library` shelf by default, or to the uploader's personal shelf if they choose; an instance setting MAY restrict library uploads to admins. A supervised user's uploads go to their personal shelf only, if a guardian allows uploads (E3). The owner of a private book MAY move it to the library if they may add library books.
 - **LIB-38** A library book MAY become private only by an admin, and only while no other user has reading state or user data on it.
 - **LIB-39** Deleting a book MUST take a backup first (R6), show the number of users with data on it (counts only), and keep user data, which becomes `orphaned` with its quote selectors and stays in user export (P3, P4).
 - **LIB-40** The owner or an admin MAY download the original source file.
@@ -144,7 +145,7 @@ Not in scope: extraction and embeddings ([ingestion](ingestion.md)), rendering (
 - **LIB-54** Importers MUST rate-limit, cache catalogues and downloads, identify themselves with a generic client name, and allow catalogue refresh only on demand or on an admin schedule.
 - **LIB-55** Importers MUST strip source boilerplate and trademark references where the source's terms require it, either completely or not at all, and record provenance (source, source id, edition, retrieval date, what was removed).
 - **LIB-56** Imported books MUST carry the label "public domain in the US; check your country" with the source, and then use the normal pipeline.
-- **LIB-57** R1 SHOULD ship adapters for Standard Ebooks and Project Gutenberg. Adapter access rules MUST be checked against each source's current terms at build time (verify).
+- **LIB-57** Release 1 MUST ship a Project Gutenberg adapter that uses the offline catalogue and an official mirror, excludes works marked as copyrighted and distributed by permission, and identifies itself per the source's robot policy. The adapter interface (section 6.6) MUST make further free ebook sources easy to add; each is added only where its terms allow automated access (for example, Standard Ebooks restricts its feeds and bulk downloads to patrons and approved projects, so its adapter would use a patron's own credentials or individual downloads within its terms; verify). Adapter access rules MUST be checked against each source's current terms at build time.
 
 ### 4.10 Book package
 
@@ -277,7 +278,7 @@ The content version hash covers sections (id, role, title, level), blocks (id, s
 
 **Made in this spec**
 
-- **LD1. Section ids.** Options: derived from position and title; derived from the source reference; or carried forward by matching. Chosen: on first import a section id is a hash of the book id and its source reference (or role, ordinal and title where the format has none). On re-import, new sections matched to old ones (source reference, then title, then block overlap) reuse the old section id, so unchanged blocks keep their ids even when files are reorganised. Block ids then follow the data model. Trade-off: ids depend on the previous version, which is acceptable because they stay deterministic given it.
+- **LD1. Section ids.** Options: derived from position and title; derived from the source reference; or carried forward by matching. Chosen (amended 2026-12-13): on first import a section id is a hash of the **source identity** and its source reference (or role, ordinal and title where the format has none). The source identity is the book's strongest standard identifier (for example an ISBN or a source ebook id) plus the source file's hash, never the instance's book id, so two instances importing the same file produce the same section ids, block ids and content version. This is what lets a knowledge pack for a public-domain book be shared between instances later. On re-import, new sections matched to old ones (source reference, then title, then block overlap) reuse the old section id, so unchanged blocks keep their ids even when files are reorganised. Block ids then follow the data model. Trade-off: ids depend on the previous version, which is acceptable because they stay deterministic given it.
 - **LD2. Notes live in apparatus.** Footnotes move to a generated `notes` section after their body section (LIB-13), so reading a note never counts as reading, and a note's point is its reference's point. This refines B6 for endnotes at the back of a book.
 - **LD3. Roles and structure are part of the text.** Changing them creates a content version; this keeps points and the apparatus rule tied to one immutable version. Because knowledge stamps are locators, a structure-only change (a structural revision, LIB-41) carries knowledge forward and does not switch AI features off or queue a full paid re-extraction.
 - **LD4. Packages keep the book id** and may carry knowledge and narration, so a processed book moves without paying for extraction again.
@@ -333,3 +334,16 @@ Deterministic suites, no model calls (recorded responses replayed where detectio
 - **Book package**: a portable archive of one book (source, canonical text, optional knowledge and narration, no user data) for moving between instances.
 - **Contributor**: a library-level record of a person credited on books (author, translator, editor, illustrator), distinct from an entity in a book.
 - **Canonical text bundle**: the single serialisation of a content version's canonical text and assets.
+
+## Milestones
+
+Which [roadmap](../roadmap.md) milestone builds each requirement (owner decision 2026-12-13, D24). Invariants in this spec hold from the milestone that first builds the code they constrain. A requirement marked R1 in its own text but listed here as after Release 1 follows this table.
+
+| Milestone | Requirements |
+|---|---|
+| M02 Accounts, sessions and shelves | LIB-36 to LIB-40 |
+| M04 EPUB and TXT import to canonical text | LIB-1, LIB-2, LIB-5 to LIB-17, LIB-23 to LIB-27, LIB-41 to LIB-46 |
+| M05 Metadata, profile detection and the library | LIB-18 to LIB-22, LIB-28, LIB-28a, LIB-29 to LIB-35, LIB-61, LIB-62 |
+| M20 Project Gutenberg importer | LIB-53 to LIB-57 |
+| M23 Collections and collection-scoped voices | LIB-47 to LIB-52 |
+| After Release 1 | LIB-3, LIB-4, LIB-58 to LIB-60 |

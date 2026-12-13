@@ -296,3 +296,14 @@ Fixtures (worldwide public domain, C2; ids assigned in `fixtures/`): prose (Stev
 | **Location number** | A book-wide position number derived from canonical text alone (150 UTF-16 code units per location), the same on every device and setting. |
 | **Movement** | The kind of change behind a position report: `open`, `restore`, `read`, `jump`, `reflow`, `follow-audio` or `assistive`. Only reading movements may advance the frontier. |
 | **Rendering hint** | A declarative layout instruction from a facet, chosen from the engine's hint vocabulary. |
+
+## Milestones
+
+Which [roadmap](../roadmap.md) milestone builds each requirement (owner decision 2026-12-13, D24). Invariants in this spec hold from the milestone that first builds the code they constrain. A requirement marked R1 in its own text but listed here as after Release 1 follows this table.
+
+| Milestone | Requirements |
+|---|---|
+| M06 Reading engine spike and engine API | ENG-1 to ENG-14, ENG-29 to ENG-32 |
+| M07 Web reader | ENG-15 to ENG-28, ENG-37, ENG-38, ENG-46 to ENG-48 |
+| M25 Reader excellence on the web | ENG-39 to ENG-45 |
+| M26 Device read-aloud on the web | ENG-33 to ENG-36 |

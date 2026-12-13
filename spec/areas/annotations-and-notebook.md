@@ -321,3 +321,14 @@ Apple apps: a real-device pass covering offline capture, background and foregrou
 - (Alternate: defined by [sync-and-offline](sync-and-offline.md).)
 - **Generated item**: a record in the generated store (the foundation's `Generated` record).
 - **Commonplace book**: a cross-book notebook organised under the reader's own headings.
+
+## Milestones
+
+Which [roadmap](../roadmap.md) milestone builds each requirement (owner decision 2026-12-13, D24). Invariants in this spec hold from the milestone that first builds the code they constrain. A requirement marked R1 in its own text but listed here as after Release 1 follows this table.
+
+| Milestone | Requirements |
+|---|---|
+| M09 Highlights, notes and bookmarks | NOTE-1 to NOTE-14, NOTE-28, NOTE-30 to NOTE-32, NOTE-37 to NOTE-44, NOTE-46 |
+| M24 Notebook and idea cards | NOTE-15 to NOTE-17, NOTE-19, NOTE-20, NOTE-25 to NOTE-27, NOTE-29, NOTE-49 |
+| M32 Client sync engine and offline | NOTE-45 |
+| After Release 1 | NOTE-18, NOTE-21 to NOTE-24, NOTE-33 to NOTE-36, NOTE-47, NOTE-48 |

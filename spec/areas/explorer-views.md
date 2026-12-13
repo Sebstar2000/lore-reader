@@ -274,3 +274,12 @@ A cache of ViewData MAY exist; its key must include the content version, facet v
 
 - **View type**: a facet-declared kind of explorer view (or card), with a presentation, a bounded query, an element schema and export formats.
 - **Boundary marker** (in a view): the visible statement of what a view covers, derived from the boundary descriptor. (The engine's in-text boundary marker is the same idea in the reader.)
+
+## Milestones
+
+Which [roadmap](../roadmap.md) milestone builds each requirement (owner decision 2026-12-13, D24). Invariants in this spec hold from the milestone that first builds the code they constrain. A requirement marked R1 in its own text but listed here as after Release 1 follows this table.
+
+| Milestone | Requirements |
+|---|---|
+| M18 Character voices, "who is this?" and "Where was I?" | EXP-16 to EXP-18 |
+| After Release 1 | EXP-1 to EXP-15, EXP-19 to EXP-32 |

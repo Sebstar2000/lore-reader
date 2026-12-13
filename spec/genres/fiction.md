@@ -166,7 +166,7 @@ A retrospective narrator may know the ending but is still bounded by the reading
 - **FIC-1** MUST serve no name or identity before its `learnedAt` through any surface (cards, voice picker, search, answers, exports).
 - **FIC-2** MUST gate character voices on `firstPresent` derived from appearances, never on extraction order.
 - **FIC-3** MUST generate dossiers, character states and recaps progressively, with no input after `asOf` (D14, B4).
-- **FIC-4** MUST apply the character horizon for every character voice, including in collections and ensembles.
+- **FIC-4** MUST apply the character horizon for every character voice, including in collections and ensembles. The horizon uses **model-extracted `knownBy`** (who knows what, with modes) plus `common` facts, on long-context extraction models that see the whole section (owner decision 2026-12-13); presence in the scene is the fallback for facts with no `knownBy`. Simplify later only if evals show it does not work.
 - **FIC-5** MUST take quotation spans from the deterministic detector; the model only assigns speakers.
 - **FIC-6** MUST contribute names, aliases and reveal pairs to output screening at their own `learnedAt`. Reveal-pair screening is defined and owned by [boundary-and-context](../areas/boundary-and-context.md) BND-29a; this facet records the pairs (every same-as link, hidden identity, concealed relationship and culprit the text reveals late).
 - **FIC-7** MUST, in a series, scope horizons per member book and use nothing from members after the furthest book started.
@@ -219,7 +219,7 @@ Characters are simulations and say so when sincerely asked (S1). Admins can swit
 | FIC-D4 | A separate `character-state`, or the dossier, for character voices? | Separate: the dossier holds dramatic irony the character must not know. Generate both in one call per section to limit cost. |
 | FIC-D5 | Snapshot granularity | Section ends, plus checkpoints about every 5,000 words; in-bounds facts and passages fill the gap to the boundary. |
 | FIC-D6 | Second reading as a new boundary mode? | No: the `whole` mode (B8) plus hindsight data. |
-| FIC-D7 | Reveal-pair screening method | **Settled** (2026-12-13): the method is defined in [boundary-and-context](../areas/boundary-and-context.md) BND-29a (pattern check escalating to one judge call; ambiguous matches with no judge count as hits) and is Release 1 work. Measure false positives on the reveal-pair suite. |
+| FIC-D7 | Reveal-pair screening method | **Settled** (2026-12-13): defined in [boundary-and-context](../areas/boundary-and-context.md) BND-29a: a deterministic pattern check at run time with no live model call in Release 1; judged classification runs in evals, periodically or manually (QA-20b). |
 | FIC-D8 | Recaps for books without `narrative` | Keep `narrative.recap` in R1; nonfiction uses its own snapshot (for example `ideas.argument-state`). |
 
 ## 11. Lessons from v1 (generic)
@@ -251,3 +251,15 @@ After R1: mention-only voices, who knows what, relationship map and timeline, ro
 - **Identity reveal**: a fact that two entities the reader met separately are the same, stamped where the reader learns it.
 - **Character state**: a snapshot of a character's own view (knowledge, beliefs, wants), built only from their horizon.
 - **Reveal pair**: two entity names whose identity is revealed after the boundary, screened in outputs alongside future terms.
+
+## Milestones
+
+Which [roadmap](../roadmap.md) milestone builds each requirement (owner decision 2026-12-13, D24). Invariants in this spec hold from the milestone that first builds the code they constrain. A requirement marked R1 in its own text but listed here as after Release 1 follows this table.
+
+| Milestone | Requirements |
+|---|---|
+| M16 Narrative facet: registry, entities, facts, quotations, who knows what | FIC-1, FIC-2, FIC-5, FIC-6 |
+| M17 Progressive snapshots and reveal pairs | FIC-3, FIC-8 |
+| M18 Character voices, "who is this?" and "Where was I?" | FIC-4, FIC-9, FIC-P1 to FIC-P5 |
+| M23 Collections and collection-scoped voices | FIC-7 |
+| After Release 1 | FIC-10 |

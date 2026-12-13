@@ -1,6 +1,6 @@
 # Open decisions
 
-Every decision still waiting on the owner, in one place, as of 2026-12-13. Each item gives the question, the options, and a recommendation. Most recommendations come from the spec that raised the question; where the independent review ([fable-review.md](fable-review.md)) or today's answers change the picture, the **Notes** column says so.
+Every decision still waiting on the owner, in one place. Updated twice on 2026-12-13: after the first answers (part A) and after the answers on the held items (part B). Each item gives the question, the options, and a recommendation. Most recommendations come from the spec that raised the question; where the independent review ([fable-review.md](fable-review.md)) or today's answers change the picture, the **Notes** column says so.
 
 **How to answer.** Reply with the item id and "agree", an option letter, or a note. "Agree with everything in a section except X" works too. Answers become decision records or edits to the spec that raised the item.
 
@@ -10,13 +10,21 @@ Every decision still waiting on the owner, in one place, as of 2026-12-13. Each 
 - **Genre**: needed at that genre's milestone, after Release 1.
 - **Later**: after Release 1.
 
+## What still waits on you, in short
+
+1. **Part B2: defaults applied without an explicit answer**: please confirm or change (Release 1 cuts taken from the review, passkeys kept, accused people still off by default, the activity log's privacy notice).
+2. **Part B3: new ideas you did not mention** (demo book, vocabulary list, what-next suggestions, share a quote, personal API tokens, teacher lists, web article import).
+3. **Part C items still open**: mostly mechanical; "apply all mechanical" settles most of them.
+4. **Part D**: the pack's open decisions. The **Early** ones matter first (needed by M00 to M14).
+5. **Part E**: questions raised by the changes, mostly for the supervised-accounts milestone (M27).
+
 ## Contents
 
 - [Part A: settled today](#part-a-settled-today) (for reference; no action)
-- [Part B: held for your answers in the main chat](#part-b-held-for-your-answers-in-the-main-chat) (roadmap, R1 scope, new ideas, two policy items)
-- [Part C: review findings not yet applied](#part-c-review-findings-not-yet-applied) (45 items, including 11 simplifications)
+- [Part B: the held items, answered](#part-b-the-held-items-answered) (what your second answers settled, defaults to confirm, ideas not yet answered)
+- [Part C: review findings not yet applied](#part-c-review-findings-not-yet-applied) (45 items; 14 settled by the second answers)
 - [Part D: the pack's open decisions](#part-d-the-packs-open-decisions) (about 115 items, by area and genre)
-- [Part E: new questions raised by today's changes](#part-e-new-questions-raised-by-todays-changes) (8 items)
+- [Part E: new questions raised by today's changes](#part-e-new-questions-raised-by-todays-changes) (11 items; E8 settled)
 
 ---
 
@@ -45,24 +53,66 @@ Your answers, recorded as decision records, and the review's blocking spec fixes
 
 ---
 
-## Part B: held for your answers in the main chat
+## Part B: the held items, answered
 
-Not edited in the spec. Summarised here so this document is complete; the detail is in the review sections named.
+### B1. Settled by your second answers (applied)
 
-| Id | Question | Options | Review's recommendation | Notes |
-|---|---|---|---|---|
-| B1 | Re-plan the roadmap (review A6, 6.2 item 6) | (a) re-plan as the review proposes: one session per milestone, corrected dependencies, an eval-harness milestone, backups first, every requirement tagged with its milestone, one fixture list; (b) patch the current roadmap; (c) keep it and let sessions split milestones | (a), with the first bounded answer in about ten sessions | D17 (web first) and D18 (read-aloud first) already constrain it |
-| B2 | Cut Release 1 scope (review 4.3) | (a) the review's Keep / Defer / Cut table; (b) a smaller cut; (c) no cut | (a). Cut text PDF, OIDC, remote worker, book packages, Standard Ebooks importer, multi-account apps, ensembles, generated-items store; defer Mac-specific UI, passkeys, compare two books, practice cards, AI drafts, narrator voice, cross-book identity suggestions, per-unit policy | Generated narration is already deferred (D18). Your audience answer (household first) removes the case for a public alpha; you may still want the cut for effort |
-| B3 | Staged releases (review 4.3) | (a) web alpha, Apple beta, then R1; (b) one Release 1 | (a) | D17 says web first; whether the web stage is a named release is yours |
-| B4 | The review's new ideas (review 5.1, 25 ideas) | adopt, defer or drop each | See review table. Expensive to retrofit, so decide early: reading passes (2), reading-session log (3), shared knowledge packs and instance-independent ids (6), work identity `workId` (8), annotation `audience` and "visible to me" feed (9) | Idea 7 (per-user shelves) is settled by D20. Idea 1 (system read-aloud) is settled by D18. Idea 16 (move my frontier back) is also finding A16 in part C |
-| B5 | "Decide now" items from review 6.3 not yet settled | per item | Instance-independent content ids; `passId` and session log; `workId`; annotation audience; `resolve` accepting several users (reading together); instance and owner in every local key in the apps; versioned export format | Overlaps B4 |
-| B6 | Genre model as a framework (review 4.4) | (a) keep the full facet contract now; (b) build `narrative` and `ideas` as plain modules behind a thin registry and freeze the contract after the third genre; mark the seven later profiles "design sketch" | (b) | Part of the scope question |
-| B7 | Real-person stances (review A33) | (a) restrict real authors to the stances D04 allows (labelled "as portrayed" interview, no invented opinions); (b) amend D04 to allow `coach` (self-help), `conversation` (poetry) and `socratic` (science) for real authors, with labelling rules | Either, but decide; today the self-help, poetry and science profiles contradict S2 and D04 | Also: an instance-level default for living authors (review 4.7, D04) |
-| B8 | True crime "then and now" (review A34) | (a) remove; (b) admin-entered, sourced notes only; (c) keep model-memory notes | (a) or (b); the review would not ship (c) | Legal status of named, possibly living people |
+| Item | Your answer | Where it is now |
+|---|---|---|
+| Roadmap re-plan (review A6) | Web first, about one session per milestone; alpha, then household beta, then Apple; requirements tagged with milestones | [roadmap.md](../roadmap.md) rewritten (M00 to M36 to Release 1; M37 to M51 after); a "Milestones" section at the end of every area spec and both R1 genre profiles; [D24](../decisions/D24-release-1-scope-and-stages.md) |
+| Release 1 scope and stages (review 4.3) | Alpha: server, EPUB import, web reader, book and character voices, highlights and notes | `product.md` "Release 1, in three stages"; D24 |
+| Reveal-pair screening (C, A4) | No live model call in R1; judge in evals, periodically or manually | BND-29a, QA-20b, FIC-D7, D19, genres README (output checks) |
+| Who knows what (C42) | Keep model extraction on long-context models; simplify later if needed | FIC-4 (C42 not applied) |
+| Frontier (C37, C8, A16) | In-order page turns advance; jumps ask first; "move my progress back to here" | SYNC-23, SYNC-24, SYNC-25 |
+| Backups | Build early | M01 (backup before every migration, scheduled backups, restore) |
+| Evals (C43, C44, QO6) | Your handcrafted cases plus a prompt-tuning environment; deterministic tests gate, not paid re-records | QA-30, QA-35, QA-40a, QA decision 2; M11 |
+| Sign-in | Local accounts by username or email, secure; Google sign-in optional later | SRV-20, SRV-25, data model §10, D08 amendment 2 |
+| Books (LO1, C2, C3, D10) | Upload open to all users; importers for Gutenberg and other free sources | LIB-37, LIB-57, D10 amendment; M20 |
+| Real-person voices (A33, B7) | Loosen: immersive, grounded in the book, says it is an AI simulation when asked | [D22](../decisions/D22-real-person-voices-loosened.md), S2, CONV-35, SRV-44, PHIL-7 |
+| True crime "then and now" (A34, B8) | Drop for now | `true-crime.md` story 5, TC-6, acceptance 5 |
+| Reading passes (idea 2) | Design in now | Data model §6 (ReadingPass, `passId`), SYNC-25, SYNC-25a, boundary stamps |
+| Session log (idea 3) | Yes, as an activity log for admins | ReadingSession, SYNC-25b, SRV-39a, SRV-39, SRV-I9, P1 |
+| Content ids (idea 6, LIB-O5) | Independent of the instance, using standard identifiers where available | LD1 amended, LIB-28a, data model §1 and §3 |
+| Work id (idea 8) | Light setup only | Optional `workId` (LIB-28a, data model §3) |
+| Annotation visibility (idea 9) | Private first; later household or class sharing with an allow list | `audience` on Annotation (data model §6) |
+| Group boundary (idea 19, 6.3) | Not now | Not added; listed after Release 1 |
+| R1 extras (ideas 4, 10, 15; C33) | "Where was I?", explain a word or reference, hide unreached chapter titles | WEB-58, WEB-59, CONV-47, WEB-21 |
+| Later extras (ideas 5, 11, 12, 13, 17) | Sealed predictions, quiz me, resurfacing, highlight import, Markdown export | Roadmap M49; `product.md` "After Release 1" |
+| Genre model (B6, review 4.4) | Plain modules with some shared abstraction; formal contract at the third genre | [D23](../decisions/D23-genres-as-plain-modules.md), genres README |
 
----
+### B2. Defaults applied where your answers were silent: please confirm or change
+
+| Id | Default applied | Why | Where |
+|---|---|---|---|
+| B2-1 | After Release 1: text PDF import, the remote worker, book packages, compare two books, practice cards, AI drafts, ensembles, the generated-items store, cross-book identity suggestions, the explorer view framework (two cards built directly) | The review's cut table; nothing in your answers needed them in R1 | D24; milestone tables |
+| B2-2 | One account per device in the Apple apps (multi-account later) | Review C39 | D24; APP-3 after Release 1 |
+| B2-3 | Passkeys kept in Release 1, in the household beta (M28) | The existing spec; "secure" sign-in | D08 amendment 2 |
+| B2-4 | Mac app kept in Release 1, after iPhone and iPad (M35) | The existing product definition | Roadmap |
+| B2-5 | Real-person safety floor kept: never victims or living private people; accused or convicted people off by default, admin-enabled per book; perpetrators under S3 | "Loosen" was read as loosening the stance and the first-person rule, not the safety floor | D22, S2 |
+| B2-6 | Living authors and living public figures on by default, switchable instance-wide and per book | Follows "loosen"; the review suggested an instance-level default | D22, SRV-44 |
+| B2-7 | The activity log shows reading sessions and conversation metadata (never content) to admins, tells every user so, and can be switched off | Your "activity log for admins (books added, pages read, conversations)" crosses the earlier "admins manage but do not read" rule; metadata only keeps text private | SRV-39a, P1 |
+| B2-8 | One OpenAI-compatible adapter first, native adapters only if needed; one instance budget with a hard stop first, full budgets with the admin pages | Review C36 and AI-3, sequenced rather than cut | M10, M28 |
+| B2-9 | Supervised accounts in the household beta (M27), before the Apple apps | "Near future" and children within the year | Roadmap |
+| B2-10 | Uploads by supervised users go to their own shelf, only if a guardian allows | Combines "upload open to all" with D20 | LIB-37, E3 |
+
+### B3. Ideas from the review you did not mention
+
+| Idea | Review's recommendation | Options |
+|---|---|---|
+| 14 Demo book in the app (readable with no server; helps App Review) | Release 1 | adopt for M36 / later / drop |
+| 18 Vocabulary list from looked-up words | Later | later / drop |
+| 20 What next in my library (from your own shelves and notes) | Later | later / drop |
+| 21 Share a quote as text or an image card | Later | later / drop |
+| 22 OPDS feed and position sync with other readers | Later (already listed) | later / drop |
+| 23 Personal API tokens and webhooks | Later | later / drop |
+| 24 Teacher question lists and hot seat | Later, with any school work | later / drop |
+| 25 Web article import | Skip | skip / later |
+| 6.3 Versioned export format from the first release (the open-data promise) | Decide now | adopt / later |
+| 6.3 Instance and owner in every local key in the apps | Decide now | adopt (cheap) / later |
 
 ## Part C: review findings not yet applied
+
+**Settled by the second answers:** C2 and C3 (Gutenberg importer done carefully; other sources within their terms), C8 (move my progress back), C33 (hide unreached titles), C35 (no remote worker in R1, default B2-1), C37 (in-order page turns), C39, C40 and C41 (defaults B2-1, B2-2), C42 (**not** applied: model-extracted who-knows-what stays), C43 and C44 (deterministic gate, handcrafted cases). C36 is sequenced (B2-8). The rest below are still open.
 
 Findings the review marked "should fix" or "minor" that today's answers did not settle. Most are mechanical: the recommendation is to apply the review's proposed wording ([proposed-edits.md](proposed-edits.md)). Say "apply all mechanical" to accept the ones marked **M**.
 
@@ -122,6 +172,8 @@ Findings the review marked "should fix" or "minor" that today's answers did not 
 ---
 
 ## Part D: the pack's open decisions
+
+**Settled by the second answers:** LO1 (upload open to all users), LIB-O5 (instance-independent ids with standard identifiers), QO6 (your handcrafted cases), SH-O3 (real authors may coach, D22), TC-O2 ("then and now" dropped), CONV-O3 (contributors carry `realPerson`; D22 applies), D-AI-6 in direction (low-cost Google and open-weight models; the named configuration is still to verify at M10). ING-O4 and FIC-D6 relate to reading passes, now designed in. The rest are open.
 
 Grouped by the spec that raised them. "Rec." is the spec's recommendation unless a note says otherwise.
 
@@ -374,4 +426,7 @@ SH-D2 (forgiving score, no streaks) is decided in the profile.
 | E5 | A per-turn cost target, alongside D21's per-novel target | (a) state one (for example under one US cent a turn on the default chat model); (b) none | (a); the review recommends restoring the old per-session target | Early |
 | E6 | Default for the `wellKnown` flag | (a) on for public-domain importer books, off for uploads, admin-editable; (b) always admin-set; (c) a list | (a) (as written in FIC-9) | R1 |
 | E7 | When generated narration comes back | (a) after Release 1; (b) once the Apple apps run; (c) when a permissive local voice and aligner are verified | (c), whichever stage that falls in | Later |
-| E8 | Whether "R1" stays the name of the first release now that the household beta comes first | (a) keep "Release 1" as the public release; (b) name the household beta a release too | Depends on B3 | With B1 |
+| E8 | Whether "R1" stays the name of the first release | Settled: Release 1 is the end of the Apple stage (M36); the alpha (M19) and household beta (M29) are stages | | |
+| E9 | Activity log retention and visibility | (a) 365 days, admins only, users told; (b) shorter; (c) users can opt out individually | (a), with the instance switch (SRV-39a) | M08 |
+| E10 | Which free ebook sources after Gutenberg | (a) none until asked; (b) Standard Ebooks with a patron's credentials; (c) other sources with open bulk access (verify) | (a), add per request after checking terms | M20 or later |
+| E11 | "Explain this": dictionary first or gloss first | (a) system dictionary first, gloss on tap; (b) gloss only | (a) (WEB-59) | M19 |

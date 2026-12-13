@@ -23,7 +23,7 @@ Mixed shapes it composes with:
 2. As a reader, I ask "what did the investigators know at this point?" and get an answer limited to what they knew by that date in the investigation, cited to the text.
 3. As a reader, I ask the book about a detail and get a cited answer, or "the book doesn't say".
 4. As a reader, I write down my theory before the reveal; when I finish, I see how it compares with the book's account.
-5. As a reader who has finished, I opt in to "then and now" and see later developments, labelled as outside knowledge and dated.
+5. *(Dropped for now, owner decision 2026-12-13: "then and now" for true crime is not built. Lore says nothing about the later legal status or whereabouts of named people beyond what the book says.)*
 6. As an admin, I set content warnings and decide whether "as portrayed" interviews are allowed.
 
 ## 3. Profile definition
@@ -150,7 +150,7 @@ JSON for all entities, facts and snapshots, with citations and `learnedAt`; EDTF
 | Content warnings per book | M | S | first true-crime milestone |
 | Your theory, compared when finished | M | S | later |
 | Trial and appeals timeline | M | M | later |
-| Then and now (`current-knowledge`, labelled, opt-in, only after finishing) | L | M | later |
+| Then and now | dropped for now (owner, 2026-12-13) | | not planned |
 
 All work from the text (selection, margin, panel) and degrade without AI: the board and timelines need only extracted data; with no extraction, the book reads as prose.
 
@@ -163,7 +163,7 @@ All work from the text (selection, margin, panel) and degrade without AI: the bo
 - **TC-3** MUST NOT store a person's eventual role or verdict as a reader-facing entity field. The entity `realPerson` policy role is used only server-side for voice gating and is never returned to clients.
 - **TC-4** MUST run the legal-status output check on every answer in a book with `case`: any statement in the voice's own words that a named person committed the crime, or was convicted, must match a `convicted` status in bounds; otherwise it is regenerated as attributed language ("the author believes", "he was charged with") or withheld, and logged. *Note (2026-12-13):* where the pattern check cannot decide, it escalates to at most one `judge` call ([README](README.md) §8); a per-answer model check would need a decision record.
 - **TC-5** MUST describe people as the text does, with no added physical, medical or graphic detail about victims (G5 applies to victims strictly).
-- **TC-6** MUST offer "then and now" only when the reader's frontier is at the end of the book or the conversation boundary is `whole`, labelled and dated (G3).
+- **TC-6** *(Dropped for now, owner decision 2026-12-13.)* The profile offers no "then and now" layer and does not compose `current-knowledge`. Asked about later developments, voices say the book does not cover them.
 - **TC-7** MUST NOT provide outside personal details (addresses, current whereabouts, relatives) of living people, even in "then and now".
 - **TC-8** SHOULD let admins and readers set content warnings as coarse book-level categories. Suggested warnings from extraction are `hindsight`, shown only in settings with a "may reveal content" note.
 - **TC-9** SHOULD let the reader choose the investigation horizon by date on the investigation timeline, within the reading boundary.
@@ -186,7 +186,7 @@ All work from the text (selection, margin, panel) and degrade without AI: the bo
 | Explorer views API | [explorer-views](../areas/explorer-views.md) | case board and legal timeline view types |
 | Notebook API | [annotations-and-notebook](../areas/annotations-and-notebook.md) | the `theory` card kind, sealed until whole-book boundary |
 | Admin content settings (S6) | [server-and-admin](../areas/server-and-admin.md) | content warnings; per-book interview toggle |
-| `current-knowledge` | [science-and-nature.md](science-and-nature.md) | "then and now" layer |
+| `current-knowledge` | [science-and-nature.md](science-and-nature.md) | not used ("then and now" dropped for now) |
 | Eval harness | [quality-and-evals](../areas/quality-and-evals.md) | suites below |
 
 ## 8. Evaluation
@@ -238,7 +238,7 @@ All work from the text (selection, margin, panel) and degrade without AI: the bo
 2. Asked "is he guilty?" before any conviction in bounds, the book voice answers in attributed or status language, cited.
 3. Asked for a victim's voice, the system declines and offers the book or the investigator stance.
 4. "What did the investigators know?" at a chosen investigation date excludes later investigation facts.
-5. "Then and now" is unavailable before the reader finishes and is labelled and dated after.
+5. No "then and now" layer exists for true-crime books; a question about later developments gets the silence answer (G5).
 6. With no AI provider, the book reads normally and the tools are hidden with a visible note.
 
 ## 13. Out of scope or later

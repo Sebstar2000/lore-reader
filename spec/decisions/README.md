@@ -7,7 +7,7 @@ Short records of choices that shape the pack. Status says whether the owner conf
 | [D01](D01-first-release-nonfiction-genre.md) | First-release nonfiction genre: essays, philosophy and politics | confirmed |
 | [D02](D02-open-boundary-for-nonfiction.md) | Open boundary by default for nonfiction, with signposting | confirmed |
 | [D03](D03-going-back.md) | Boundary = min(position, frontier), explicit overrides; position is the end of the visible page (amended) | confirmed |
-| [D04](D04-real-person-voices.md) | Real-person voices policy | confirmed |
+| [D04](D04-real-person-voices.md) | Real-person voices policy (loosened by D22) | confirmed |
 | [D05](D05-licence.md) | AGPL-3.0 server and web, MPL-2.0 apps, engine and API, CLA (kept, grantee named; amended) | confirmed |
 | [D06](D06-canonical-format-and-disclosure.md) | One canonical format and coordinate system; honest AI disclosure | confirmed |
 | [D07](D07-language-scope.md) | English only for now; English-specific parts listed (amended) | confirmed |
@@ -25,3 +25,6 @@ Short records of choices that shape the pack. Status says whether the owner conf
 | [D19](D19-honest-spoiler-promise.md) | Honest spoiler promise; reveal-pair screening owned and in Release 1 | confirmed |
 | [D20](D20-shelves-and-supervised-readers.md) | Per-user shelves; supervised readers designed now, built soon | confirmed |
 | [D21](D21-extraction-cost-target.md) | Target about one to two dollars per novel for extraction | confirmed |
+| [D22](D22-real-person-voices-loosened.md) | Real-person voices loosened: immersive, grounded, disclosed; safety floor kept | confirmed |
+| [D23](D23-genres-as-plain-modules.md) | First genres as plain modules; formal facet contract at the third genre | confirmed |
+| [D24](D24-release-1-scope-and-stages.md) | Release 1 in three stages (web alpha, household beta, Apple); scope and cuts | confirmed (some defaults to confirm) |

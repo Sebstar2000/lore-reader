@@ -279,3 +279,14 @@ Judged and measured (harness in [quality-and-evals](quality-and-evals.md)): lint
 | **Same-as link** | A link stamped with `learnedAt` showing that two entities in one book are the same, revealed at that point. |
 | **Term index** | Per book and content version: names, aliases and rare terms with their first point. The future-terms set is derived from it. |
 | **Ready through** | The point up to which a facet's data is complete for its run. |
+
+## Milestones
+
+Which [roadmap](../roadmap.md) milestone builds each requirement (owner decision 2026-12-13, D24). Invariants in this spec hold from the milestone that first builds the code they constrain. A requirement marked R1 in its own text but listed here as after Release 1 follows this table.
+
+| Milestone | Requirements |
+|---|---|
+| M10 Provider layer and searchable tier | ING-38 to ING-40 |
+| M15 Ingestion framework | ING-1 to ING-7, ING-9 to ING-37, ING-41 to ING-44 |
+| M23 Collections and collection-scoped voices | ING-45 |
+| After Release 1 | ING-8 |

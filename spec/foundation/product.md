@@ -44,31 +44,38 @@ Commercial readers now offer position-limited book Q&A. None offer character or 
 - Earn complexity: ship the highest value per effort first.
 - Self-hosting is a first-class experience: one container, one data directory, guided setup, backups.
 
-## First public release (R1)
+## Release 1, in three stages
 
-**Reading**
-- Import EPUB (plus TXT and text-based PDF), public-domain importers (optional, admin-enabled), canonical text with stable anchors.
-- Web reader and native iOS and macOS apps sharing one reading engine: paged and scroll modes, typography and accessibility fonts, themes, table of contents, search in book, footnote popovers, highlights, notes, bookmarks.
-- Offline reading, annotations and listening in the Apple apps; sync across devices.
-- Read-aloud with the device's own voices and word highlighting, in the web app and the Apple apps ([D18](../decisions/D18-read-aloud-first.md)). Generated narration is a later upgrade.
+Owner decisions, 2026-12-13 ([D17](../decisions/D17-first-audience-and-order-of-work.md), [D24](../decisions/D24-release-1-scope-and-stages.md)). Release 1 is reached in three stages, each usable on its own. The milestones are in [../roadmap.md](../roadmap.md).
 
-**Talking with books**
-- Profiles and facets, detected at import and editable; boundary policies (progressive, per-unit, open) with explicit overrides.
-- **Fiction**: talk with characters in voice, ask the book, "who is this?" cards, recaps, series collections.
-- **Essays, philosophy and politics**: ask the author across their works, idea notebook, steelman and challenge, Socratic dialogue, idea-to-practice cards; launched with a Stoic collection.
-- **Groups of books**: series and author-works collections, collection-scoped voices, compare two books on a question.
-- Ask about a selected passage; save answers and passages to the notebook; export everything.
+**Stage 1: web alpha** (for the owner's household and testers)
+- One container on the owner's machine; first-run setup; local accounts by invite, signing in with a username or email and a password; per-user shelves (your own shelf plus the library); database backups from the first migration.
+- EPUB and TXT upload, open to every user; canonical text with stable anchors and instance-independent content ids.
+- The web reader: paged and scroll modes, table of contents, basic typography and themes, "hide chapter titles I have not reached".
+- Reading state with reading passes: in-order page turns advance your progress, jumps ask first, "move my progress back to here", "start again".
+- Highlights, notes and bookmarks, private to you; export.
+- Fiction: the book voice and character voices inside your boundary, "who is this?", "Where was I?" recaps, "Explain this" for a word or reference.
+- An admin activity log (metadata only), one provider adapter with one budget, the owner's handcrafted eval cases, a prompt-tuning environment, deterministic tests as the gate.
 
-**Running it**
-- One container, guided first-run setup, local accounts with invites, a username and a passkey or password, optional OIDC, admin and member roles.
-- Per-user shelves: your own shelf plus access to the wider library; the data model for shared shelves and supervised accounts from the start (D20).
-- Provider bindings per AI role, budgets and cost estimates, local model support, a small bundled embedding model.
-- Scheduled backups and restore; data export and account deletion.
-- Automated evals for boundary safety, grounding, voice and faithfulness for both R1 genres.
+**Stage 2: household beta** (web)
+- A Project Gutenberg importer, and an adapter interface for other free ebook sources.
+- Essays, philosophy and politics: the author voice across their works, steelman, challenge, Socratic and tutor stances, idea cards; real-person voices immersive and grounded (D22); a Stoic collection set up by a setup-guide recipe.
+- Series and author-works collections with collection-scoped voices.
+- The notebook: per-book and cross-book, saving answers and passages.
+- Reader excellence on the web: typography and accessibility fonts, in-book search, footnote popovers, accessibility gate.
+- Device read-aloud with word highlighting ([D18](../decisions/D18-read-aloud-first.md)).
+- Supervised accounts for children, with shared shelves and guardians ([D20](../decisions/D20-shelves-and-supervised-readers.md)); passkeys; admin pages for providers, budgets, policies, users and the activity log; data export and account deletion.
 
-## After R1
+**Stage 3: Apple apps, then Release 1**
+- iPhone and iPad first, then the Mac: the same reading engine in a native shell, offline reading and annotations, sync, conversations, read-aloud and the notebook.
+- Release 1 hardening: security and licence audits, a live judged baseline, App Store submission with a review instance.
 
-Genre milestones on the same foundation, in recommended order: self-help (practices, check-ins), biography and memoir, history, drama, poetry, science and nature, true crime. Cross-genre additions: supervised accounts for children and students (soon after the first running web version, D20), generated narration with a choice of voices and audiobook-style output (D18), explorer views (timelines, argument maps, relationship maps), roundtables and debates, the second-reading mode, a commonplace book, Android, reading-group mode, and other languages (D07). See [../roadmap.md](../roadmap.md).
+## After Release 1
+
+- **Reader and notebook**: sealed questions and predictions, "quiz me", resurfacing your highlights, importing highlights from other readers, Markdown export to a notes folder, sharing annotations with a household or a class through an allow list, reading statistics from the session log, showing earlier reading passes.
+- **Conversation and books**: compare two books, practice cards and AI drafts, ensembles (roundtables and debates), cross-book identity suggestions, the second-reading mode, a commonplace book, explorer views (timelines, argument maps, relationship maps).
+- **Running it**: Google sign-in (OIDC), text PDF import, a remote worker, book packages and shared knowledge packs for public-domain books, generated narration with a choice of voices and audiobook-style output (D18), Android, other languages (D07).
+- **Genres**, in recommended order: self-help (practices, check-ins), biography and memoir, history, drama, poetry, science and nature, true crime.
 
 ## Business model
 

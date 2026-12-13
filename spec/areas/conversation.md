@@ -135,7 +135,7 @@ R1 cases are fiction (character, narrator and book voices) and essays, philosoph
 ### 4.10 Disclosure, real people and safety
 
 - **CONV-34** Every voice reply MUST carry the simulation label (S1), and the header shows it persistently. The first time a reader opens a given voice, a short note explains the simulation. Persona instructions require characters to stay in voice but to say they are an AI simulation when sincerely asked; real-person voices never claim to be the person.
-- **CONV-35** Real-person rules (D04, S2) MUST be applied from the entity's `realPerson` classification at listing and at step 5: no voice for victims or living private individuals; living public figures and accused or convicted people only when an admin has enabled the labelled "as portrayed" interview stance for that book; dead historical figures and biography subjects get the interview stance by default. An author voice for a living or unclassified author MUST speak as "the book's position", not in the first person, unless an admin enables it. Unknown classification is treated as the strictest applicable case.
+- **CONV-35** Real-person rules (S2, D22) MUST be applied from the entity's or contributor's `realPerson` classification at listing and at step 5: no voice for victims or living private individuals; accused or convicted people only when an admin has enabled them for that book; every other real person (authors, biography subjects, historical and public figures, living or dead) speaks in the first person, immersively, in any stance the profile offers, with the real-person grounding clause: speak from the book's text and portrayal, never claim to be the real person, attribute no position the book does not support, and say when the book does not cover something. Living authors and living public figures can be switched off instance-wide or per book (SRV-44). An unclassified person is treated as living public; a person whose classification suggests `victim` or `living-private` is never voiced.
 - **CONV-36** For a voice flagged as a perpetrator (S3), the default MUST be the book voice in a historian framing; an enabled voice gets the non-softening policy clause and is covered by judged probes.
 - **CONV-37** When step 3 detects crisis language, the engine MUST skip the voice reply and return a short supportive message with the instance's configured resources, labelled as from Lore, not from the voice; coaching stances stop for that turn (S4). The health clause (no diagnosis, medication, dosing or fasting instructions) is in every persona instruction.
 - **CONV-38** The political-balance clause (S5) MUST be present for voices whose facets flag political content; a request for the AI's own opinion is declined, with other views only as labelled outside knowledge.
@@ -149,6 +149,10 @@ R1 cases are fiction (character, narrator and book voices) and essays, philosoph
 ### 4.12 Save to notebook
 
 - **CONV-42** A reader MUST be able to save any completed voice reply as an `answer` card, and any citation as a `passage` card, through the notebook API. The card records the released (screened) text, its labels, citations as anchors, voice display name, simulation label, conversation and turn ids, and `boundaryAt`. Saving is always an explicit reader action.
+
+### 4.12a Explain this (Release 1)
+
+- **CONV-47** A selection of up to about a sentence MAY be sent as an **explain** request: the book voice in the `tutor` stance, with the selection and its paragraph, answers briefly what the word or reference means here. It is a normal bounded turn (selection rules CONV-17 to CONV-19, B11 screening, citations), in its own lightweight conversation per book that the reader can open later. Outside knowledge (a dictionary sense, what an allusion refers to) is labelled (G3) and never reaches past the boundary for the book's own story.
 
 ### 4.13 Rate limits, budgets and errors
 
@@ -337,3 +341,15 @@ Collapsed state is computed per request, not stored. On re-import, citations, se
 | **Screened release** | Releasing generated text to the client only after citation, quotation, future-term and labelling checks have passed. |
 | **Persona instructions** | The instructions composed for a voice from identity, stance and policy templates plus facet persona data. |
 | **Compare** | One reader question answered independently by two or more voices, each within its own scope and boundary, shown side by side. |
+
+## Milestones
+
+Which [roadmap](../roadmap.md) milestone builds each requirement (owner decision 2026-12-13, D24). Invariants in this spec hold from the milestone that first builds the code they constrain. A requirement marked R1 in its own text but listed here as after Release 1 follows this table.
+
+| Milestone | Requirements |
+|---|---|
+| M14 Conversation and the book voice (first bounded answer) | CONV-1 to CONV-19, CONV-26 to CONV-34, CONV-37 to CONV-41, CONV-43 to CONV-46 |
+| M18 Character voices, "who is this?" and "Where was I?" | CONV-35, CONV-36 |
+| M19 "Explain this", alpha hardening and household deployment | CONV-47 |
+| M24 Notebook and idea cards | CONV-42 |
+| After Release 1 | CONV-20 to CONV-25 |

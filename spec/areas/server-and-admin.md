@@ -98,12 +98,12 @@ services:
 - **SRV-17** Accounts MUST be created only through first-run setup, an admin invite, or OIDC sign-up where the admin allows it (SRV-25). There is no open registration.
 - **SRV-18** Invites MUST carry a role and an expiry (default 7 days), be single use, be revocable, and store only a token hash. The link is shown once. Accepting an invite asks for a username (unique, case-insensitive; letters, digits, `.`, `-`, `_`), then a passkey or password. First-run setup asks the first admin for a username the same way.
 - **SRV-19** MUST support passkeys (WebAuthn) with the relying party id taken from the public URL's host: several named passkeys per user, user verification preferred, sign counter and last use recorded.
-- **SRV-20** MUST support passwords hashed with a memory-hard algorithm (decision SRV-O3), minimum length 12, checked against a bundled list of common passwords, with no composition rules. A user MAY hold passwords and passkeys together, and MUST keep at least one sign-in method. Password sign-in is by username and password (review A7); usernames are matched case-insensitively and are never used as foreign keys, so a user may change theirs.
+- **SRV-20** MUST support passwords hashed with a memory-hard algorithm (decision SRV-O3), minimum length 12, checked against a bundled list of common passwords, with no composition rules. A user MAY hold passwords and passkeys together, and MUST keep at least one sign-in method. Password sign-in is by username **or** email, plus password (owner decision 2026-12-13); both are matched case-insensitively and neither is used as a foreign key, so a user may change either. The sign-in form has one identifier field.
 - **SRV-21** Sign-in MUST be rate-limited per account and per client address with persisted counters, and MUST NOT reveal whether an account exists.
 - **SRV-22** Sessions MUST use 256-bit random tokens stored only as hashes, with an idle expiry and an absolute expiry (both configurable; cookie sessions default 30 days idle, device sessions longer for offline use). Expired sessions MUST be purged on a timer.
 - **SRV-23** Browsers MUST use a host-only, `HttpOnly`, `SameSite=Lax` cookie, `Secure` when the public URL is `https`. Native apps MUST use a bearer **device session** obtained through device sign-in (decision SRV-D2), stored in the Keychain by [apple-apps](../areas/apple-apps.md).
 - **SRV-24** Users MUST be able to list their sessions (device name, created, last seen), revoke one, and revoke all others. Changing a password or removing a sign-in method MUST offer to revoke other sessions. Role and status MUST be read from the database on every request, so disabling a user or changing a role takes effect immediately.
-- **SRV-25** OIDC MAY be enabled in config (issuer, client id, client secret as a secret): authorisation code flow with PKCE, discovery, `state` and `nonce` checks. An OIDC identity signs in only if linked to a user (by accepting an invite or linking from account settings), unless the admin enables sign-up for listed email domains, which creates members. Matching an OIDC identity to an existing user by email is allowed only on a verified email claim. OIDC never grants `admin`.
+- **SRV-25** (after Release 1; owner decision 2026-12-13: Google sign-in optional, later) OIDC MAY be enabled in config (issuer, client id, client secret as a secret): authorisation code flow with PKCE, discovery, `state` and `nonce` checks. An OIDC identity signs in only if linked to a user (by accepting an invite or linking from account settings), unless the admin enables sign-up for listed email domains, which creates members. Matching an OIDC identity to an existing user by email is allowed only on a verified email claim. OIDC never grants `admin`.
 - **SRV-26** Account recovery MUST NOT need email. An admin can issue a single-use reset link for a user; a CLI command run inside the container issues one for any admin, so a locked-out sole admin can recover.
 - **SRV-27** Cookie-authenticated requests with unsafe methods MUST pass a CSRF check: `Origin` (or `Sec-Fetch-Site` when `Origin` is absent) must match the public URL. Bearer requests are exempt.
 - **SRV-28** A dev-agent login MAY exist for local testing. It MUST need an explicit flag, a non-production mode, a loopback host and origin, and a long token compared in constant time, and MUST fail closed with a reason when any condition fails.
@@ -126,7 +126,8 @@ services:
 ### 4.7 User management
 
 - **SRV-38** Admins MUST be able to list users (display name, role, status, sign-in method kinds, last seen, spend against budget, private-book storage), invite, change role, disable and re-enable, issue a reset link, and delete a user (section 4.11).
-- **SRV-39** Admins manage but do not read: no admin operation MAY return another user's annotations, notebook cards, conversations, generated items, reading state or private book text (SRV-I9).
+- **SRV-39** Admins manage but do not read: no admin operation MAY return another user's annotations, notebook cards, conversation text, generated items or private book text (SRV-I9). The one exception is the activity log (SRV-39a), which holds metadata only.
+- **SRV-39a** MUST (owner decision 2026-12-13): an **activity log** for admins, metadata only: books added (by whom, when, which shelf); reading sessions (user, book, when, duration, range read in pages or percent; from SYNC-25b); conversations (user, book, voice, when, number of turns, cost). It MUST NOT contain book text, conversation text, annotation or note text, or anything from a private book beyond its owner and size. Users MUST be told, in account settings and at first sign-in, that admins can see this activity. An instance setting MAY switch the log off. Entries are retained for a configurable period (default 365 days) and included in the user's data export.
 
 ### 4.8 Library administration
 
@@ -137,7 +138,7 @@ services:
 ### 4.9 Content and voice policy (S6, D04)
 
 - **SRV-43** Admins MUST be able to disable profiles, voice identities and stances library-wide and per book, and per-book settings override library-wide ones only in the stricter direction, except the explicit enables in SRV-44.
-- **SRV-44** Admins MUST be able to enable, per book, the labelled "as portrayed" interview for living public figures and for accused or convicted people, and to edit an entity's real-person classification and policy role. Voices for victims and living private individuals MUST NOT be enableable (S2).
+- **SRV-44** Admins MUST be able to switch off, instance-wide and per book, first-person voices for living authors and living public figures (on by default, D22); to enable, per book, voices for accused or convicted people (off by default); and to edit an entity's or contributor's real-person classification and policy role. Voices for victims and living private individuals MUST NOT be enableable (S2).
 - **SRV-45** Admins MUST be able to set crisis resources text (S4), whether outside-knowledge layers may be offered (G3), and which importers are enabled ([D10](../decisions/D10-public-domain-importers.md)).
 - **SRV-46** `effectivePolicy(bookId)` MUST return the resolved settings in one read, and policy changes MUST apply to the next turn of every open conversation. Enforcement is in [conversation](../areas/conversation.md).
 
@@ -227,7 +228,7 @@ This area owns the main tests for **P1**, **P2**, **P4**, **P6** and **S6**, and
 | SRV-I6 | Instance config holds no secrets; secrets live encrypted in the database or in files named by `*_FILE`; the instance key never leaves the instance unless the admin copies it. |
 | SRV-I7 | Logs, errors and diagnostics contain no secrets and no book, conversation or notebook text. |
 | SRV-I8 | A worker token reaches only the job protocol and the inputs and results of jobs it leases. |
-| SRV-I9 | Admin operations never return another user's user data or private book content. |
+| SRV-I9 | Admin operations never return another user's user data or private book content, except the metadata-only activity log (SRV-39a). |
 
 ## 6. Interfaces and contracts
 
@@ -359,3 +360,18 @@ This area has no AI behaviour, so its checks are deterministic tests run by the 
 - **Worker token**: the credential a registered worker uses for the job protocol.
 - **Feed token**: a per-user, revocable credential for OPDS feeds.
 - **Access level**: a route's declared requirement: `public`, `user`, `admin` or `worker`.
+
+## Milestones
+
+Which [roadmap](../roadmap.md) milestone builds each requirement (owner decision 2026-12-13, D24). Invariants in this spec hold from the milestone that first builds the code they constrain. A requirement marked R1 in its own text but listed here as after Release 1 follows this table.
+
+| Milestone | Requirements |
+|---|---|
+| M00 Repository bootstrap | SRV-81 |
+| M01 Server skeleton and backups | SRV-1 to SRV-14, SRV-29 to SRV-32, SRV-48 to SRV-51, SRV-58 to SRV-69, SRV-79 |
+| M02 Accounts, sessions and shelves | SRV-15 to SRV-18, SRV-20 to SRV-24, SRV-26 to SRV-28, SRV-33 to SRV-37, SRV-39, SRV-56, SRV-57, SRV-70 to SRV-75 |
+| M05 Metadata, profile detection and the library | SRV-40 to SRV-42 |
+| M08 Sync protocol, reading state, passes and activity log | SRV-39a |
+| M22 Author voice, stances and real-person policy | SRV-43 to SRV-46 |
+| M28 Admin completeness, passkeys and data rights | SRV-19, SRV-38, SRV-47, SRV-52 to SRV-55 |
+| After Release 1 | SRV-25, SRV-76 to SRV-78, SRV-80 |

@@ -244,7 +244,7 @@ Every interaction starts from the text, and capture works with no AI configured 
 - **PHIL-4** MUST store every reported view with a non-author holder, and the author voice MUST never voice it as the author's own.
 - **PHIL-5** MUST mark implicit premises and MUST never render them as quotation or as the author's words.
 - **PHIL-6** MUST signpost every answer span grounded in forward or unstarted material.
-- **PHIL-7** MUST apply third-person "book's position" phrasing for living or unclassified authors unless an admin has enabled first person.
+- **PHIL-7** MUST voice the author in the first person, grounded in their works in scope (S2, D22), unless an admin has switched off first-person voices for living authors, in which case the voice uses third-person "the book's position" phrasing.
 - **PHIL-8** MUST label each Steelman and Challenge answer with its stance in the answer and the header.
 - **PHIL-9** Idea capture MUST create the card before any AI call. Drafts MUST NOT persist until accepted.
 - **PHIL-10** SHOULD present an author's position development across works in publication order when the collection has an order.
@@ -381,3 +381,15 @@ Acceptance for default enablement: all deterministic suites green and every judg
 | **Implicit premise** | A premise the reconstruction adds to make an argument valid. It is marked as such and never quoted. |
 | **Signpost** | A labelled mention that material comes from later in the book or from an unstarted collection member. |
 | **Unit focus** | A ranking hint that prefers passages from one unit without narrowing the boundary. |
+
+## Milestones
+
+Which [roadmap](../roadmap.md) milestone builds each requirement (owner decision 2026-12-13, D24). Invariants in this spec hold from the milestone that first builds the code they constrain. A requirement marked R1 in its own text but listed here as after Release 1 follows this table.
+
+| Milestone | Requirements |
+|---|---|
+| M21 Units and ideas facets | PHIL-1 to PHIL-6, PHIL-I1, PHIL-I2 |
+| M22 Author voice, stances and real-person policy | PHIL-7, PHIL-8, PHIL-I3 |
+| M23 Collections and collection-scoped voices | PHIL-10 |
+| M24 Notebook and idea cards | PHIL-9, PHIL-11 |
+| After Release 1 | PHIL-12 |

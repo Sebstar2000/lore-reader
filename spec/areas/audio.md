@@ -292,3 +292,13 @@ Measured and judged:
 - **Speech hash**: a hash over everything that determines a section's narration. A change makes the section stale.
 - **Read-along tier**: `word`, `sentence` or `none`, chosen per timing entry from its coverage.
 - **Follow-text**: a playback mode in which the engine turns pages or scrolls with the audio.
+
+## Milestones
+
+Which [roadmap](../roadmap.md) milestone builds each requirement (owner decision 2026-12-13, D24). Invariants in this spec hold from the milestone that first builds the code they constrain. A requirement marked R1 in its own text but listed here as after Release 1 follows this table.
+
+| Milestone | Requirements |
+|---|---|
+| M26 Device read-aloud on the web | AUD-5 to AUD-11, AUD-29 to AUD-33, AUD-35, AUD-40 to AUD-44, AUD-46 |
+| M34 Apple notebook and read-aloud | AUD-45 |
+| After Release 1 | AUD-1 to AUD-4, AUD-12 to AUD-28, AUD-34, AUD-36 to AUD-39 |

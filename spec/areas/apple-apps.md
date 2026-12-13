@@ -265,3 +265,18 @@ The app has no AI evals of its own. Boundary and grounding quality are tested by
 - **Instance**: one running Lore server with its own users, library and data directory.
 - **Device account**: a signed-in user on one instance, held on one device. A device can hold several.
 - **Reader host**: the native component that embeds the engine, serves it local content and carries the bridge.
+
+## Milestones
+
+Which [roadmap](../roadmap.md) milestone builds each requirement (owner decision 2026-12-13, D24). Invariants in this spec hold from the milestone that first builds the code they constrain. A requirement marked R1 in its own text but listed here as after Release 1 follows this table.
+
+| Milestone | Requirements |
+|---|---|
+| M30 Device sign-in and the Apple app shell | APP-1, APP-2, APP-4, APP-6 to APP-9, APP-47, APP-53 to APP-58 |
+| M31 Apple reader | APP-10 to APP-13, APP-20 to APP-26, APP-29, APP-48 to APP-51 |
+| M32 Client sync engine and offline | APP-14 to APP-19, APP-44 to APP-46 |
+| M33 Apple conversations | APP-30 to APP-33, APP-35, APP-36 |
+| M34 Apple notebook and read-aloud | APP-37, APP-38a, APP-39, APP-41 |
+| M35 iPad and Mac | APP-27, APP-28 |
+| M36 Release 1 hardening and App Store | APP-52, APP-59 to APP-61 |
+| After Release 1 | APP-3, APP-5, APP-34, APP-38, APP-40, APP-42, APP-43 |

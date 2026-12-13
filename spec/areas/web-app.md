@@ -84,7 +84,7 @@ Not in scope: rendering book text (the [engine](reading-engine.md) does that), b
 - **WEB-18** MUST host the engine through the engine API only, in one reader component used by every route that shows book text.
 - **WEB-19** Reader chrome MUST include: back to library, book and section title, a progress scrubber with derived location (section, percentage, time left), and buttons for table of contents, search, settings, notebook, conversation and audio. On phones the chrome auto-hides and respects safe areas.
 - **WEB-20** The settings panel MUST offer named steps rather than free sliders: text size, font (including Atkinson Hyperlegible, Lexend and OpenDyslexic, each named in its own face, all self-hosted under OFL), weight, line, paragraph and letter spacing, alignment, width, paged or scroll mode, themes (light, dark, sepia, high contrast, true black, plus "follow system"), presets, and reset, with a live preview of the current book's text. Changing a setting keeps the reading position.
-- **WEB-21** The table of contents MUST mark apparatus sections and units, show the current section, and never show headings beyond what the book's structure makes public (titles are public; nothing extracted).
+- **WEB-21** The table of contents MUST mark apparatus sections and units, show the current section, and never show headings beyond what the book's structure makes public (titles are public; nothing extracted). A reading preference **"hide chapter titles I have not reached"** (Release 1, owner decision 2026-12-13) MUST show unreached sections by number only, in the table of contents, the running header, search results and section announcements; it defaults on for `progressive` books and off for `open` books. The Apple apps honour the same synced preference.
 - **WEB-22** Search in book MUST list results with context. Under a progressive or per-unit policy, hits past the boundary are hidden by default behind one line, "Matches later in the book are hidden", with no count and no snippet; the reader may reveal them by an explicit choice ("Show matches later in the book"), which is a reading action and changes nothing else (BND-17, ENG-38).
 - **WEB-23** Selection MUST offer: highlight (several colours), note, bookmark, copy, save to notebook, and "Ask about this passage" when AI is available. Footnote references open popovers.
 - **WEB-24** When the engine reports a jump far past the frontier, MUST ask "Mark as read up to here?" and send the answer as the sync protocol defines; otherwise the frontier does not move (D03, B6).
@@ -140,6 +140,8 @@ Visible only to admins; the server enforces every check, and the UI hides admin 
 ### 4.10 Framework and testing
 
 - **WEB-56** The framework MUST meet the criteria in section 8 (WEB-O1).
+- **WEB-58** MUST (Release 1) offer **"Where was I?"**: when a reader opens a book they have not opened for some days (default 3, a preference), offer a short bounded recap of the story or argument so far, built from the latest in-bounds recap or argument-state snapshot and the reader's own recent highlights, ending at the reader point. Dismissable; never shown automatically again for that opening. Uses no model call when a snapshot exists.
+- **WEB-59** MUST (Release 1) offer **"Explain this"** on a selected word or short phrase: first the browser's or platform's dictionary lookup where available, then a one-tap, book-aware gloss of the word or reference (an allusion, an archaic term, a historical name) from the book voice in a tutor stance, bounded like any conversation (CONV-47).
 - **WEB-57** MUST have component tests for every interactive component, end-to-end tests with Playwright against a seeded test server, and automated accessibility checks (section 10).
 
 ## 5. Invariants
@@ -268,3 +270,21 @@ The web app owns almost no data. Refinements:
 | **Reader chrome** | The controls around the engine on the reader page: bars, scrubber and panel buttons. |
 | **Conversation dock** | The panel or sheet that holds a conversation beside or over the text. |
 | **Citation peek** | A popover that shows a cited passage without moving the reading position. |
+
+## Milestones
+
+Which [roadmap](../roadmap.md) milestone builds each requirement (owner decision 2026-12-13, D24). Invariants in this spec hold from the milestone that first builds the code they constrain. A requirement marked R1 in its own text but listed here as after Release 1 follows this table.
+
+| Milestone | Requirements |
+|---|---|
+| M03 Web shell (framework chosen) | WEB-1 to WEB-11, WEB-56, WEB-57 |
+| M05 Metadata, profile detection and the library | WEB-12 to WEB-17 |
+| M07 Web reader | WEB-18 to WEB-25 |
+| M14 Conversation and the book voice (first bounded answer) | WEB-26 to WEB-35 |
+| M18 Character voices, "who is this?" and "Where was I?" | WEB-58 |
+| M19 "Explain this", alpha hardening and household deployment | WEB-59 |
+| M22 Author voice, stances and real-person policy | WEB-48 |
+| M24 Notebook and idea cards | WEB-36 to WEB-38 |
+| M25 Reader excellence on the web | WEB-51 to WEB-55 |
+| M26 Device read-aloud on the web | WEB-39 |
+| M28 Admin completeness, passkeys and data rights | WEB-40 to WEB-47, WEB-49, WEB-50 |

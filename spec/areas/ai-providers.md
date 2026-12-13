@@ -252,3 +252,12 @@ Cassettes are files, not records: versioned JSON lines keyed by a hash of the no
 - **Model catalogue**: the admin-editable list of models with capability, price, data-policy, licence and eval metadata.
 - **Embedding space**: the model, revision and dimensions a vector was made with.
 - **Budget reservation**: an amount held against budgets before a call or job, settled to actual cost afterwards.
+
+## Milestones
+
+Which [roadmap](../roadmap.md) milestone builds each requirement (owner decision 2026-12-13, D24). Invariants in this spec hold from the milestone that first builds the code they constrain. A requirement marked R1 in its own text but listed here as after Release 1 follows this table.
+
+| Milestone | Requirements |
+|---|---|
+| M10 Provider layer and searchable tier | AI-1 to AI-36, AI-38 to AI-40 |
+| M27 Supervised accounts and shared shelves | AI-37 |

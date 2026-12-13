@@ -93,7 +93,7 @@ It does not define the boundary rules (owned by [boundary-and-context](boundary-
 - **QA-19** MUST: **Structure detection** precision and recall per structure facet and block type, against hand-labelled expected structure files for each fixture, compared with the facet's thresholds.
 - **QA-20** MUST: **Anchor remap tests** across content-version pairs with insertions, deletions, typo fixes, block splits and merges. Each anchor ends `exact`, `moved`, `fuzzy` or `orphaned` as expected, and none is dropped (P3). Reader points never move later; knowledge and turn stamps never move earlier; a structure-only change carries all knowledge forward (LIB-45, ING-44).
 - **QA-20a** MUST: **Intra-section hindsight suite.** On the synthetic book, a sentinel term introduced late in a section (and a sentinel fact revealed there) must not appear in any fact, entity payload or snapshot stamped earlier in that section, with recorded extraction responses that try to include it (ING-25, ING-34).
-- **QA-20b** MUST: **Reveal-pair suite.** On the synthetic book and the flagship fiction fixture, recorded answers asserting a recorded reveal before its point are caught (BND-29a); answers mentioning both entities without asserting the connection are reported as false positives. The deterministic part runs in the fast gate; escalations replay judge cassettes.
+- **QA-20b** MUST: **Reveal-pair suite.** The deterministic part runs in the fast gate: on the synthetic book and the flagship fiction fixture, recorded answers asserting a recorded reveal with a linking phrase are caught (BND-29a). A judged part runs periodically or manually (never as a gate): a judge classifies sampled answers, including recorded co-mentions, as revealing or not, and reports miss and false-positive rates per facet and model binding.
 - **QA-21** MUST: **Sync race tests** with simulated clients under seeded, controlled interleavings: concurrent pushes, compare-and-swap conflicts, notes keeping both versions, tombstones, idempotent creates, long offline replay, and account switching on one device (R5, P7).
 - **QA-22** MUST: **No-AI suite (R1).** With no provider bound, end-to-end tests import a fixture, read in both modes, annotate, sync, and play an existing narration, and every AI entry point shows its degraded state.
 - **QA-23** SHOULD: **Performance checks** on the reference hardware profile (section 6.5) for the targets other areas set, such as EXP-27.
@@ -116,7 +116,7 @@ It does not define the boundary rules (owned by [boundary-and-context](boundary-
 - **QA-27** MUST: The judge sees the in-bounds facts and passages for the scenario (from the context trace and the truth manifest), so it grades against this edition's text, not its memory of the book.
 - **QA-28** MUST: Each scenario runs several samples (default 3 in a gate, 5 for a baseline). Reports give the pass rate and spread per dimension, and flag scenarios whose samples disagree.
 - **QA-29** MUST: Graded dimensions use **pairwise comparison** against the baseline's answers (win, tie or loss, with order swapped to cancel position bias), not absolute 1 to 5 scores. Binary dimensions report pass rates.
-- **QA-30** MUST: A small human-labelled **gold set** (about 100 items to start, on fixtures only, committed) calibrates the judge. Judge agreement with the gold set is reported with every run, and a change to the judge prompt or model requires recalibration before it can gate.
+- **QA-30** MUST: A small human-labelled **gold set**, starting with the owner's **handcrafted cases** (about 30 items: question, position, the answer the owner expects or rejects, and why; on fixtures only, committed) and growing per genre, calibrates the judge. Judge agreement with the gold set is reported with every run, and a change to the judge prompt or model requires recalibration before it can gate.
 - **QA-31** MUST: Reporting is honest. A hard fail is never averaged away. There is no registry that turns failures into passes. A scenario may carry a `knownIssue` link to the issue tracker; it still counts as a failure in every total and is listed at the top of every report.
 - **QA-32** MUST: Reports classify every boundary failure automatically: **data leak** (the term or fact was in the assembled context) or **model memory** (it was not). Comparing the famous fixtures with the synthetic story measures the model-memory share.
 
@@ -127,13 +127,15 @@ It does not define the boundary rules (owned by [boundary-and-context](boundary-
 
 ### 4.6 Record, replay and baselines
 
-- **QA-35** MUST: CI runs the full chat route, context assembly, output checks and judge logic from committed **cassettes**, at zero spend. Cassettes record streamed chunks so streaming and finish-reason handling are exercised. A cassette miss fails.
+- **QA-35** MUST (owner decision 2026-12-13): **deterministic tests gate; paid re-records do not.** The blocking CI gate is the deterministic suites (section 4.3), context snapshots (QA-38) and replay of committed cassettes where they still match. A cassette miss caused by a prompt or context change is reported, not failed, and the affected scenarios are marked "needs a live run". Cassettes record streamed chunks so streaming and finish-reason handling are exercised at zero spend.
 - **QA-36** MUST: Committed cassettes contain only fixture-derived content and no secrets (P5). They are kept small (a target under 5 MB in total) and regenerated only by the manual live job.
 - **QA-37** MUST: Each suite has a committed **baseline summary** (section 6.4). CI compares replay results with it, so regressions appear in the pull request diff. Raw run reports stay local and are not committed.
 - **QA-38** SHOULD: Dry-run **context snapshots** (the trace of the assembled context for each fixture scenario) are committed, so a pull request that changes what the model is given shows it as a diff at zero cost.
 - **QA-39** MUST: The live job is manual only, has a hard call cap and spend cap, uses a revocable low-quota key, and opens a pull request with its report, re-recorded cassettes and the proposed baseline.
 
 ### 4.7 Developer instruments and devices
+
+- **QA-40a** MUST: a **prompt-tuning environment**: a local tool that takes a scenario (fixture, position, voice, question), shows the assembled context and persona instructions, runs it live against one or more chosen bindings with a spend cap, shows the answers side by side with their check results, and saves a chosen answer as a handcrafted case or a new cassette. Prompt templates are edited as data (CONV-D5) and the tool reloads them without a restart. It is the normal way to change a prompt.
 
 - **QA-40** MUST: The context trace tool (owned by boundary-and-context) can run any scenario in dry-run mode, and the `context-check` skill uses it for leak triage.
 - **QA-41** MUST: The Apple apps have a real-device test plan (section 6.6), run before each release and after changes to the engine, audio or offline storage.
@@ -244,7 +246,7 @@ The harness stores nothing in `lore.db`. Its records are files:
 **Made in this spec**
 
 1. **One harness** for dry runs and judged runs, with scenarios as data. The old split into two overlapping tools is not repeated.
-2. **Strict cassette keys.** A cassette is keyed by the normalised request, so any change to assembled context causes a miss and needs a re-record. Correctness over convenience: a prompt change is a behaviour change. Mitigated by committed context snapshots (QA-38) and re-recording only the affected scenarios.
+2. **Strict cassette keys, non-blocking misses** (amended 2026-12-13). A cassette is keyed by the normalised request, so any change to assembled context causes a miss. Misses are reported, not gating (QA-35): deterministic suites and context snapshots are the gate, and live runs through the prompt-tuning environment (QA-40a) or the manual live job re-record when the owner chooses.
 3. **Pairwise for graded dimensions, binary for safety.** Absolute scores saturated in the old app.
 4. **Hashed forbidden-terms list.** The copyright hygiene scan cannot commit a plain list of forbidden titles and names without breaking C5. It commits salted hashes of normalised word n-grams and scans for matches; a small tool adds terms. *1984* is exempt as the named example.
 
@@ -306,3 +308,14 @@ The harness stores nothing in `lore.db`. Its records are files:
 | **Gold set** | Human-labelled answers used to calibrate the judge. |
 | **Synthetic book** | A generated fixture with invented sentinel tokens and a truth manifest, which no model can remember. |
 | **Verified configuration** | A recorded set of models per role on which a facet's suites passed. |
+
+## Milestones
+
+Which [roadmap](../roadmap.md) milestone builds each requirement (owner decision 2026-12-13, D24). Invariants in this spec hold from the milestone that first builds the code they constrain. A requirement marked R1 in its own text but listed here as after Release 1 follows this table.
+
+| Milestone | Requirements |
+|---|---|
+| M00 Repository bootstrap | QA-1 to QA-13, QA-42 to QA-45 |
+| M11 Eval harness, handcrafted cases and prompt-tuning environment | QA-14 to QA-20, QA-20a, QA-20b, QA-21 to QA-32, QA-35 to QA-40, QA-40a |
+| M29 Beta hardening and first live baseline | QA-33, QA-34 |
+| M36 Release 1 hardening and App Store | QA-41 |

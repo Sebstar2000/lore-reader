@@ -12,4 +12,4 @@ The review asked who the first release is for. If it is the owner's household, n
 - The name **Lore Reader** is kept. Earlier searches looked clear; it may be renamed later if a problem appears.
 
 ## Consequences
-The roadmap must put the web reader and the first bounded answer before any Apple work. The roadmap re-plan itself is waiting on the owner's answers to the review's roadmap and scope questions; until then, this order overrides the order in [roadmap.md](../roadmap.md) where they conflict. D09's "native first" is read as "native apps in the first release", not as an order of work.
+The roadmap puts the web reader and the first bounded answer before any Apple work; it was re-planned on the same day ([D24](D24-release-1-scope-and-stages.md), [roadmap.md](../roadmap.md)). D09's "native first" is read as "native apps in the first release", not as an order of work.

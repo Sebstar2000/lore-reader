@@ -4,6 +4,8 @@ This folder holds one document per genre profile. It is how Lore supports many k
 
 **Adding a genre means adding one document here** (and its facet code). A profile composes existing facets; if it needs a capability no facet provides, it defines one new facet inside its own document, using the contract below. Area specs define the machinery and consume facets through this contract. That is the aim; it is not yet proven. The independent review (review A9) found that the seven later profiles already needed foundation changes, and the shapes they shared are now settled in the data model (2026-12-13): an entity `payload`; one `knownBy` entry shape with a reading `learnedAt` or a story-time `since`; a `common` flag on facts; `storyTime` as one record; open sets of entity kinds, fact types, unit, identity, horizon and pass kinds; reader corrections as user data; and the rule for output checks below. A later genre may still need an area spec or foundation change; it says so in its own document and the change is made in the same commit.
 
+**How the first two genres are built** (owner decision 2026-12-13, [D23](../decisions/D23-genres-as-plain-modules.md)). Fiction (`prose`, `narrative`) and philosophy (`units`, `ideas`) are built as plain modules, with the abstractions they genuinely share pulled out as they appear (a registry of entity kinds and fact types, pass scheduling, persona data, future-term contributions, horizon hook). The full facet contract below is the target design; it becomes the formal, versioned contract when the third genre is built, revised by what the first two taught. Until then `fiction.md` and `philosophy-and-essays.md` are normative, and the other seven profiles are **design sketches**, revised at their milestone.
+
 ## Profiles in this folder
 
 | Profile | Document | Introduces facets | Composes | Default policy | When |
@@ -78,7 +80,7 @@ The ingestion area runs passes; facets do not schedule themselves.
 
 ### 8. Policies
 
-The invariants it relies on (S1 to S6, G3) and any facet-specific rules, written as testable statements. A facet MAY declare **output checks** run in the conversation's screened release for its voices (for example "never state a verdict the text has not yet established"), with the same regenerate-then-withhold behaviour as B11. An output check is deterministic, or deterministic with escalation to at most one `judge` call when its pattern matches ambiguously (as reveal pairs do, BND-29a). A check that calls a model on every answer needs its own decision record, with its cost per turn stated.
+The invariants it relies on (S1 to S6, G3) and any facet-specific rules, written as testable statements. A facet MAY declare **output checks** run in the conversation's screened release for its voices (for example "never state a verdict the text has not yet established"), with the same regenerate-then-withhold behaviour as B11. An output check is deterministic. After Release 1 a check MAY escalate to at most one `judge` call when its pattern matches ambiguously; Release 1 makes no live model call in output checks (owner decision 2026-12-13; reveal pairs, BND-29a, are measured by a judge in evals instead). A check that calls a model on every answer needs its own decision record, with its cost per turn stated.
 
 **Reader corrections.** A reader's correction to book knowledge (for example a disputed scansion or speaker) is user data: owned by the reader and layered over book data for that reader only (data model §5). A facet that offers corrections declares which fields may be corrected.
 

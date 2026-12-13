@@ -84,9 +84,13 @@ Foundation: [data model](../foundation/data-model.md) §1, §6, §8, §9, §11; 
 
 - **SYNC-21** MUST: clients report reading movement, not only position. A report is either a **reading span** (contiguous movement in reading order through a range, on one content version) or a **jump** (contents, search, link, bookmark, scrubber). Reports carry ids and are idempotent.
 - **SYNC-22** MUST: opening a book, restoring a position, re-rendering, resizing, changing typography and footnote popovers produce no report and no position write (B6).
-- **SYNC-23** MUST: the server advances the frontier only for a reading span that starts at or before the frontier plus a small tolerance and meets the dwell rule (the engine's `dwellMs` reaches about 15 percent of the expected time for `wordsVisible` at the reader's pace, at least 0.5 s; tuned on devices; ENG §6.3); the frontier becomes max(frontier, span end). The page the reader is looking at is inside the boundary through the reader point (BND-2), not through the frontier: the frontier records what has been read, and the visible page joins it only when the reader moves past it. Jumps never move it. Points in apparatus round down (B6).
-- **SYNC-24** MUST: "Mark as read up to here" is an explicit operation: frontier = max(frontier, point). The client offers it when a jump lands past the frontier by more than a threshold, and again after sustained reading past the frontier.
-- **SYNC-25** MUST: the frontier never moves backward except through "reset reading progress", which the reader confirms.
+- **SYNC-23** MUST (owner decision 2026-12-13): an in-order page turn forward (a reading span) that starts at or before the frontier plus a small tolerance advances the frontier: frontier = max(frontier, span end). There is no dwell rule in Release 1; if testing shows page-flipping inflates the frontier, a dwell rule (`dwellMs` against expected time at the reader's pace, ENG §6.3) MAY be added later. The page the reader is looking at is inside the boundary through the reader point (BND-2), not through the frontier: the frontier records what has been read, and the visible page joins it only when the reader moves past it. Jumps never move it. Points in apparatus round down (B6).
+- **SYNC-24** MUST: "Mark as read up to here" is an explicit operation: frontier = max(frontier, point). Jumps ask first: the client offers it whenever a jump lands past the frontier by more than the tolerance, and again after sustained reading past the frontier. Without the reader's yes, the frontier does not move.
+- **SYNC-25** MUST: the frontier moves backward only by the reader's explicit choice, in one of two ways, each confirmed:
+  - **"Move my progress back to here"**: frontier = the chosen point (for example after falling asleep with read-aloud on, or after someone else paged ahead). Reached units after the point are removed. Turns stamped past the new frontier collapse as for going back (B5). This is the one case in which a frontier decreases within a pass.
+  - **"Start again"**: begins a new **reading pass** (SYNC-25a); the old pass's frontier and conversations are kept, not destroyed. This replaces "reset reading progress".
+- **SYNC-25a** MUST: reading state belongs to a **reading pass** (data model §6, `passId`). A book has exactly one current pass per reader. Position, frontier and reached units are per pass. Turns, saved cards and boundary stamps record their pass; conversations from an earlier pass stay readable and attached to that pass, and enter context only in it. The first release designs this in (schema, stamps, "Start again"); showing earlier passes in the UI may come later.
+- **SYNC-25b** MUST: the server records **reading sessions** (data model §6, ReadingSession: user, book, pass, device, start, end, range read, medium) from reading reports, append-only. They feed the admin activity log (SRV-39a) and, later, reading statistics.
 - **SYNC-26** MUST: reports and positions on an older content version are remapped with `remapPoint` before use. If remapping fails, the frontier does not move, the position is kept as last known, and the failure is logged (B12).
 - **SYNC-27** MUST: listening counts as reading, for device read-aloud (AUD-44) and generated narration. Continuous playback is reported as reading spans: within a block from word timings or word callbacks where they exist; otherwise, and for stale sections, at the end of each block spoken. Scrubbing and chapter skips are jumps.
 - **SYNC-28** SHOULD: for books with units, reading state records **reached units**: a unit is reached by a reading span inside it or by mark-as-read (input for the per-unit policy; see SO3).
@@ -279,3 +283,12 @@ Open, with recommendations:
 | **Reading span** | A reported, contiguous movement in reading order; the only reading movement that advances the frontier. |
 | **Offline package** | The manifest and hashed files of one content version, downloaded for offline reading. |
 | **Alternates** | Conflicting versions of reader-written text kept on a record until the reader resolves them. |
+
+## Milestones
+
+Which [roadmap](../roadmap.md) milestone builds each requirement (owner decision 2026-12-13, D24). Invariants in this spec hold from the milestone that first builds the code they constrain. A requirement marked R1 in its own text but listed here as after Release 1 follows this table.
+
+| Milestone | Requirements |
+|---|---|
+| M08 Sync protocol, reading state, passes and activity log | SYNC-1 to SYNC-12, SYNC-21 to SYNC-25, SYNC-25a, SYNC-25b, SYNC-26 to SYNC-29, SYNC-41 to SYNC-44 |
+| M32 Client sync engine and offline | SYNC-13 to SYNC-20, SYNC-30 to SYNC-40 |

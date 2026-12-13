@@ -10,3 +10,6 @@ Status: **confirmed by the owner**.
 
 ## Consequences
 Entities carry a `realPerson` classification and policy role, set at extraction and editable by admins. Invariants S2 and S3. Evals include real-person probe sets for every genre that has the `lives` or `case` facet.
+
+## Amendment (2026-12-13)
+Loosened by [D22](D22-real-person-voices-loosened.md): real people speak in the first person, immersively, in any stance their profile offers, grounded in the book and disclosed as an AI simulation when asked. The safety floor above (victims, living private individuals, accused or convicted people, perpetrators) stands.
