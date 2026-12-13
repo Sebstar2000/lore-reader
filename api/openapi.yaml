@@ -484,10 +484,26 @@ paths:
       operationId: listBooks
       tags: [books]
       x-lore-access: user
-      summary: The books you can access (yours, and those on shelves you are a member of)
+      summary: Browse and search the books you can access (yours, and those on shelves you are a member of)
+      description: >-
+        Search matches title, subtitle, contributors and their alternate names, series and subjects, case- and
+        diacritic-insensitively (LIB-62). Reading status, last read and collection filters join with reading state
+        (M08) and collections (M23).
       parameters:
         - $ref: "#/components/parameters/Limit"
         - $ref: "#/components/parameters/Cursor"
+        - { name: q, in: query, required: false, schema: { type: string, maxLength: 200 } }
+        - {
+            name: sort,
+            in: query,
+            required: false,
+            schema: { type: string, enum: [title, author, series, added], default: added },
+          }
+        - { name: visibility, in: query, required: false, schema: { type: string, enum: [library, private, shared] } }
+        - { name: contributorId, in: query, required: false, schema: { type: string } }
+        - { name: profile, in: query, required: false, description: A profile id, or none., schema: { type: string } }
+        - { name: language, in: query, required: false, schema: { type: string } }
+        - { name: tier, in: query, required: false, schema: { type: string, enum: [readable, searchable, full] } }
       responses:
         "200":
           description: A page of books.
@@ -516,6 +532,22 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Book" }
         default: { $ref: "#/components/responses/Problem" }
+    delete:
+      operationId: deleteBook
+      tags: [books]
+      x-lore-access: user
+      summary: >-
+        Delete a book (an admin; or its owner while nobody else has data on it). A backup is taken first; readers'
+        notes on it are kept as orphaned and stay in their export.
+      parameters:
+        - $ref: "#/components/parameters/BookId"
+      responses:
+        "200":
+          description: Deleted.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BookDeleted" }
+        default: { $ref: "#/components/responses/Problem" }
   /api/v1/books/{bookId}/visibility:
     put:
       operationId: setBookVisibility
@@ -540,6 +572,444 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Book" }
+        default: { $ref: "#/components/responses/Problem" }
+  /api/v1/books/{bookId}/metadata:
+    patch:
+      operationId: updateBookMetadata
+      tags: [books]
+      x-lore-access: user
+      summary: Edit a book's metadata and rights label (its owner or an admin)
+      parameters:
+        - $ref: "#/components/parameters/BookId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [revision]
+              additionalProperties: false
+              properties:
+                revision: { type: integer }
+                metadata: { $ref: "#/components/schemas/MetadataEdit" }
+                rights: { $ref: "#/components/schemas/Rights" }
+      responses:
+        "200":
+          description: The book.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Book" }
+        default: { $ref: "#/components/responses/Problem" }
+  /api/v1/books/{bookId}/profile:
+    put:
+      operationId: updateBookProfile
+      tags: [books]
+      x-lore-access: user
+      summary: Choose a book's profile and boundary policy (its owner or an admin)
+      parameters:
+        - $ref: "#/components/parameters/BookId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [profileId]
+              additionalProperties: false
+              properties:
+                profileId: { type: [string, "null"] }
+                policy: { $ref: "#/components/schemas/BoundaryPolicy" }
+      responses:
+        "200":
+          description: The book.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Book" }
+        default: { $ref: "#/components/responses/Problem" }
+  /api/v1/books/{bookId}/cover:
+    get:
+      operationId: getBookCover
+      tags: [books]
+      x-lore-access: user
+      summary: The book's cover image, or its generated typographic cover (SVG)
+      parameters:
+        - $ref: "#/components/parameters/BookId"
+        - {
+            name: size,
+            in: query,
+            required: false,
+            schema: { type: string, enum: [small, medium, large], default: medium },
+          }
+        - {
+            name: v,
+            in: query,
+            required: false,
+            description: The version in the book's cover URL; makes the response cacheable for good.,
+            schema: { type: string },
+          }
+      responses:
+        "200":
+          description: The cover.
+          content:
+            image/jpeg: { schema: { type: string, format: binary } }
+            image/svg+xml: { schema: { type: string } }
+        default: { $ref: "#/components/responses/Problem" }
+    put:
+      operationId: uploadBookCover
+      tags: [books]
+      x-lore-access: user
+      summary: Upload a cover image (PNG, JPEG or GIF, at most 20 MiB); its owner or an admin
+      parameters:
+        - $ref: "#/components/parameters/BookId"
+      requestBody:
+        required: true
+        content:
+          image/*: { schema: { type: string, format: binary } }
+      responses:
+        "200":
+          description: The book.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Book" }
+        default: { $ref: "#/components/responses/Problem" }
+  /api/v1/books/{bookId}/cover/choice:
+    put:
+      operationId: chooseBookCover
+      tags: [books]
+      x-lore-access: user
+      summary: Go back to the source's cover or the generated cover
+      parameters:
+        - $ref: "#/components/parameters/BookId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [use]
+              additionalProperties: false
+              properties:
+                use: { type: string, enum: [source, generated] }
+      responses:
+        "200":
+          description: The book.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Book" }
+        default: { $ref: "#/components/responses/Problem" }
+  /api/v1/books/{bookId}/deletion:
+    get:
+      operationId: getBookDeletion
+      tags: [books]
+      x-lore-access: user
+      summary: Before deleting, how many readers have data on the book (counts only) and whether you may delete it
+      parameters:
+        - $ref: "#/components/parameters/BookId"
+      responses:
+        "200":
+          description: The deletion preview.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [usersWithData, private, allowed]
+                additionalProperties: false
+                properties:
+                  usersWithData: { type: integer }
+                  private: { type: boolean }
+                  allowed: { type: boolean }
+        default: { $ref: "#/components/responses/Problem" }
+  /api/v1/books/{bookId}/source:
+    get:
+      operationId: downloadBookSource
+      tags: [books]
+      x-lore-access: user
+      summary: Download the original file of the current content version (its owner or an admin)
+      parameters:
+        - $ref: "#/components/parameters/BookId"
+      responses:
+        "200":
+          description: The original file.
+          content:
+            application/epub+zip: { schema: { type: string, format: binary } }
+            text/plain: { schema: { type: string } }
+        default: { $ref: "#/components/responses/Problem" }
+  /api/v1/contributors:
+    get:
+      operationId: listContributors
+      tags: [books]
+      x-lore-access: user
+      summary: Contributors on books you can access
+      responses:
+        "200":
+          description: Contributors.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                additionalProperties: false
+                properties:
+                  items: { type: array, items: { $ref: "#/components/schemas/Contributor" } }
+        default: { $ref: "#/components/responses/Problem" }
+  /api/v1/profiles:
+    get:
+      operationId: listProfiles
+      tags: [books]
+      x-lore-access: user
+      summary: The genre profiles a book can have
+      responses:
+        "200":
+          description: Profiles.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                additionalProperties: false
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, label, facets, policy]
+                      additionalProperties: false
+                      properties:
+                        id: { type: string }
+                        label: { type: string }
+                        facets: { type: array, items: { type: string } }
+                        policy: { $ref: "#/components/schemas/BoundaryPolicy" }
+        default: { $ref: "#/components/responses/Problem" }
+  /api/v1/me/notices:
+    get:
+      operationId: listNotices
+      tags: [account]
+      x-lore-access: user
+      summary: Notices about your things (for example, an admin removed your private book)
+      responses:
+        "200":
+          description: Notices not yet dismissed.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                additionalProperties: false
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, kind, message, createdAt]
+                      additionalProperties: false
+                      properties:
+                        id: { type: string }
+                        kind: { type: string }
+                        message: { type: string }
+                        createdAt: { type: string, format: date-time }
+        default: { $ref: "#/components/responses/Problem" }
+  /api/v1/me/notices/{noticeId}:
+    delete:
+      operationId: dismissNotice
+      tags: [account]
+      x-lore-access: user
+      summary: Dismiss a notice
+      parameters:
+        - { name: noticeId, in: path, required: true, schema: { type: string } }
+      responses:
+        "204": { description: Dismissed. }
+        default: { $ref: "#/components/responses/Problem" }
+  /api/v1/admin/contributors/{contributorId}:
+    patch:
+      operationId: updateContributor
+      tags: [admin]
+      x-lore-access: admin
+      summary: Rename a contributor; the old spelling is kept as an alternate name
+      parameters:
+        - { name: contributorId, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                name: { type: string, maxLength: 500 }
+                sortName: { type: string, maxLength: 500 }
+      responses:
+        "200":
+          description: The contributor.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Contributor" }
+        default: { $ref: "#/components/responses/Problem" }
+  /api/v1/admin/contributors/{contributorId}/merge:
+    post:
+      operationId: mergeContributor
+      tags: [admin]
+      x-lore-access: admin
+      summary: Merge a contributor into another
+      parameters:
+        - { name: contributorId, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [intoId]
+              additionalProperties: false
+              properties:
+                intoId: { type: string }
+      responses:
+        "200":
+          description: The contributor merged into.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Contributor" }
+        default: { $ref: "#/components/responses/Problem" }
+  /api/v1/admin/storage:
+    get:
+      operationId: getStorage
+      tags: [admin]
+      x-lore-access: admin
+      summary: Storage use per book, per user's private books and in total, with free disk space (SRV-40)
+      responses:
+        "200":
+          description: Storage use.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [totalBytes, databaseBytes, freeBytes, diskBytes, warningBelowBytes, lowSpace, books, users]
+                additionalProperties: false
+                properties:
+                  totalBytes: { type: integer }
+                  databaseBytes: { type: integer }
+                  freeBytes: { type: integer }
+                  diskBytes: { type: integer }
+                  warningBelowBytes: { type: integer }
+                  lowSpace: { type: boolean }
+                  books: { type: array, items: { $ref: "#/components/schemas/StorageBook" } }
+                  users:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, displayName, privateBooks, privateBytes]
+                      additionalProperties: false
+                      properties:
+                        id: { type: string }
+                        displayName: { type: string }
+                        privateBooks: { type: integer }
+                        privateBytes: { type: integer }
+        default: { $ref: "#/components/responses/Problem" }
+  /api/v1/admin/private-books/{privateBookId}:
+    delete:
+      operationId: deletePrivateBook
+      tags: [admin]
+      x-lore-access: admin
+      summary: Delete someone's private book for storage reasons; its owner gets a notice (SRV-42)
+      parameters:
+        - { name: privateBookId, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: Deleted.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BookDeleted" }
+        default: { $ref: "#/components/responses/Problem" }
+  /api/v1/admin/library-settings:
+    get:
+      operationId: getLibrarySettings
+      tags: [admin]
+      x-lore-access: admin
+      summary: Who may add library books, the upload limit and the private-book quota (SRV-41)
+      responses:
+        "200":
+          description: The settings.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LibrarySettings" }
+        default: { $ref: "#/components/responses/Problem" }
+    put:
+      operationId: updateLibrarySettings
+      tags: [admin]
+      x-lore-access: admin
+      summary: Change library settings (audited)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                membersMayAdd: { type: boolean }
+                uploadLimitBytes: { type: integer, minimum: 0 }
+                privateQuotaBytes: { type: integer, minimum: 0 }
+                freeSpaceWarningBytes: { type: integer, minimum: 0 }
+      responses:
+        "200":
+          description: The settings.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LibrarySettings" }
+        default: { $ref: "#/components/responses/Problem" }
+  /api/v1/admin/sample-books:
+    get:
+      operationId: listSampleBooks
+      tags: [admin]
+      x-lore-access: admin
+      summary: The public-domain sample books bundled with the server
+      responses:
+        "200":
+          description: Samples.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                additionalProperties: false
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, title, authors, firstPublished]
+                      additionalProperties: false
+                      properties:
+                        id: { type: string }
+                        title: { type: string }
+                        authors: { type: array, items: { type: string } }
+                        firstPublished: { type: integer }
+        default: { $ref: "#/components/responses/Problem" }
+    post:
+      operationId: importSampleBook
+      tags: [admin]
+      x-lore-access: admin
+      summary: Import a bundled sample book into the library, confirmed, with its public-domain label
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [id]
+              additionalProperties: false
+              properties:
+                id: { type: string }
+      responses:
+        "201":
+          description: Imported.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [bookId]
+                additionalProperties: false
+                properties:
+                  bookId: { type: string }
         default: { $ref: "#/components/responses/Problem" }
   /api/v1/imports:
     post:
@@ -1135,16 +1605,166 @@ components:
         status: { type: string, enum: [pending, used, revoked, expired] }
         token: { type: string, description: Shown once; only its hash is stored. }
         url: { type: string, format: uri }
+    Identifier:
+      type: object
+      required: [scheme, value]
+      additionalProperties: false
+      properties: { scheme: { type: string }, value: { type: string } }
+    Series:
+      type: [object, "null"]
+      required: [name, index]
+      additionalProperties: false
+      properties: { name: { type: string }, index: { type: [number, "null"] } }
+    Rights:
+      type: object
+      description: The book's rights label (LIB-34). public-domain is set only by an admin or an importer.
+      required: [label]
+      additionalProperties: false
+      properties:
+        label: { type: string, enum: [user-supplied, public-domain] }
+        source: { type: string }
+        sourceId: { type: string }
+        note: { type: string }
+    Provenance:
+      type: object
+      description: Where each metadata field came from (LIB-31).
+      additionalProperties:
+        type: object
+        required: [kind]
+        additionalProperties: false
+        properties:
+          kind: { type: string, enum: [source, importer, detected, edited] }
+          userId: { type: string }
+          at: { type: string }
+    BoundaryPolicy: { type: string, enum: [progressive, per-unit, open] }
+    MetadataEdit:
+      type: object
+      additionalProperties: false
+      description: Metadata fields to change; null clears an optional field. Editing metadata never creates a content version (LIB-33).
+      properties:
+        title: { type: string, maxLength: 500 }
+        subtitle: { type: [string, "null"], maxLength: 500 }
+        sortTitle: { type: string, maxLength: 500 }
+        contributors:
+          type: array
+          maxItems: 50
+          items:
+            type: object
+            required: [name, role]
+            additionalProperties: false
+            properties:
+              name: { type: string, maxLength: 500 }
+              role: { type: string, enum: [author, translator, editor, illustrator, contributor] }
+              sortName: { type: string, maxLength: 500 }
+        language: { type: [string, "null"], description: A BCP 47 language tag. }
+        description: { type: [string, "null"], maxLength: 5000 }
+        publisher: { type: [string, "null"], maxLength: 500 }
+        originalPublished: { type: [string, "null"], description: "YYYY, YYYY-MM or YYYY-MM-DD." }
+        editionDate: { type: [string, "null"], description: "YYYY, YYYY-MM or YYYY-MM-DD." }
+        editionNote: { type: [string, "null"], maxLength: 500 }
+        subjects: { type: array, maxItems: 50, items: { type: string, maxLength: 200 } }
+        series:
+          oneOf:
+            - type: "null"
+            - type: object
+              required: [name]
+              additionalProperties: false
+              properties: { name: { type: string }, index: { type: [number, "null"], minimum: 0 } }
+        identifiers: { type: array, maxItems: 20, items: { $ref: "#/components/schemas/Identifier" } }
+        workId: { type: [string, "null"], maxLength: 500 }
     Book:
       type: object
-      required: [id, title, language, contentVersion, createdAt, ownedByMe, private, shelves]
+      required:
+        [
+          id,
+          title,
+          subtitle,
+          sortTitle,
+          contributors,
+          language,
+          description,
+          publisher,
+          originalPublished,
+          editionDate,
+          editionNote,
+          subjects,
+          series,
+          identifiers,
+          workId,
+          provenance,
+          rights,
+          cover,
+          profile,
+          capability,
+          contentVersion,
+          sourceFormat,
+          createdAt,
+          updatedAt,
+          revision,
+          ownedByMe,
+          private,
+          shelves,
+          permissions,
+        ]
       additionalProperties: false
       properties:
         id: { type: string }
-        title: { type: [string, "null"] }
+        title: { type: string }
+        subtitle: { type: [string, "null"] }
+        sortTitle: { type: string }
+        contributors:
+          type: array
+          items:
+            type: object
+            required: [id, name, sortName, role]
+            additionalProperties: false
+            properties:
+              id: { type: string }
+              name: { type: string }
+              sortName: { type: string }
+              role: { type: string, enum: [author, translator, editor, illustrator, contributor] }
         language: { type: [string, "null"] }
+        description: { type: [string, "null"], description: Plain text. }
+        publisher: { type: [string, "null"] }
+        originalPublished: { type: [string, "null"] }
+        editionDate: { type: [string, "null"] }
+        editionNote: { type: [string, "null"] }
+        subjects: { type: array, items: { type: string } }
+        series: { $ref: "#/components/schemas/Series" }
+        identifiers: { type: array, items: { $ref: "#/components/schemas/Identifier" } }
+        workId: { type: [string, "null"] }
+        provenance: { $ref: "#/components/schemas/Provenance" }
+        rights: { $ref: "#/components/schemas/Rights" }
+        cover:
+          type: object
+          required: [kind, url]
+          additionalProperties: false
+          properties:
+            kind: { type: string, enum: [source, upload, generated] }
+            url: { type: string, description: Versioned; changes whenever the cover would look different. }
+        profile:
+          type: object
+          required: [profileId, label, facets, policy, confidence, confirmed]
+          additionalProperties: false
+          properties:
+            profileId: { type: [string, "null"] }
+            label: { type: [string, "null"] }
+            facets: { type: array, items: { type: string } }
+            policy: { $ref: "#/components/schemas/BoundaryPolicy" }
+            confidence: { type: number }
+            confirmed: { type: boolean, description: A person chose or confirmed the profile. }
+        capability:
+          type: object
+          required: [tier, facets]
+          additionalProperties: false
+          properties:
+            tier: { type: string, enum: [readable, searchable, full] }
+            facets: { type: object, additionalProperties: { type: string } }
         contentVersion: { type: [string, "null"], description: The content version readers get by default. }
+        sourceFormat: { type: [string, "null"] }
         createdAt: { type: string, format: date-time }
+        updatedAt: { type: [string, "null"] }
+        revision: { type: integer, description: Pass to updateBookMetadata for compare-and-swap. }
         ownedByMe: { type: boolean }
         private: { type: boolean, description: Only on its owner's personal shelf. }
         shelves:
@@ -1158,6 +1778,89 @@ components:
               id: { type: string }
               kind: { type: string, enum: [library, personal, shared] }
               name: { type: string }
+        permissions:
+          type: object
+          description: What you may do with this book.
+          required: [edit, delete, downloadSource, moveToLibrary, makePrivate]
+          additionalProperties: false
+          properties:
+            edit: { type: boolean }
+            delete: { type: boolean }
+            downloadSource: { type: boolean }
+            moveToLibrary: { type: boolean }
+            makePrivate: { type: boolean }
+    BookDeleted:
+      type: object
+      required: [usersWithData]
+      additionalProperties: false
+      properties:
+        usersWithData: { type: integer, description: Readers whose data on the book is now orphaned. }
+    Contributor:
+      type: object
+      required: [id, name, sortName]
+      additionalProperties: false
+      properties:
+        id: { type: string }
+        name: { type: string }
+        sortName: { type: string }
+        books: { type: integer }
+    StorageBook:
+      type: object
+      required:
+        [
+          bookId,
+          title,
+          private,
+          owner,
+          sourceBytes,
+          textBytes,
+          assetBytes,
+          coverBytes,
+          audioBytes,
+          embeddingBytes,
+          totalBytes,
+        ]
+      additionalProperties: false
+      properties:
+        bookId: { type: string }
+        title: { type: [string, "null"], description: Null for a private book, which shows only its size and owner. }
+        private: { type: boolean }
+        owner:
+          oneOf:
+            - type: "null"
+            - type: object
+              required: [id, displayName]
+              additionalProperties: false
+              properties: { id: { type: string }, displayName: { type: string } }
+        sourceBytes: { type: integer }
+        textBytes: { type: integer }
+        assetBytes: { type: integer }
+        coverBytes: { type: integer }
+        audioBytes: { type: integer }
+        embeddingBytes: { type: integer }
+        totalBytes: { type: integer }
+    LibrarySettings:
+      type: object
+      required: [membersMayAdd, uploadLimitBytes, maxUploadBytes, privateQuotaBytes, freeSpaceWarningBytes]
+      additionalProperties: false
+      properties:
+        membersMayAdd: { type: boolean, description: Members may add books to the library (SRV-41). }
+        uploadLimitBytes: { type: integer, description: 0 means the configured maximum. }
+        maxUploadBytes: { type: integer, description: The configured maximum (read only). }
+        privateQuotaBytes: { type: integer, description: Per-user quota for private books; 0 means none. }
+        freeSpaceWarningBytes: { type: integer }
+    StructureResult:
+      type: object
+      required: [facet, version, applied, confidence, evidence, note, sections]
+      additionalProperties: false
+      properties:
+        facet: { type: string }
+        version: { type: string }
+        applied: { type: boolean }
+        confidence: { type: number }
+        evidence: { type: string, enum: [semantic, heuristic, model, default] }
+        note: { type: string }
+        sections: { type: array, items: { type: string } }
 
     PreflightEdits:
       type: object
@@ -1165,6 +1868,16 @@ components:
       description: Changes to the preflight choices. Section keys and heading block keys come from the report.
       properties:
         title: { type: string, maxLength: 500 }
+        metadata: { $ref: "#/components/schemas/MetadataEdit" }
+        cover: { type: string, enum: [source, generated] }
+        rights: { $ref: "#/components/schemas/Rights" }
+        profile:
+          type: object
+          required: [profileId]
+          additionalProperties: false
+          properties:
+            profileId: { type: [string, "null"] }
+            policy: { $ref: "#/components/schemas/BoundaryPolicy" }
         splits:
           {
             type: array,
@@ -1234,8 +1947,23 @@ components:
                 contentVersion: { type: string }
     PreflightReport:
       type: object
-      description: The import summary to confirm (library-and-import §6.2). Metadata editing, profile and collections arrive with M05.
-      required: [revision, source, metadata, sections, structure, txt, warnings, contentVersion, stats, reimport]
+      description: The import summary to confirm (library-and-import §6.2). Collection memberships arrive with collections (M23).
+      required:
+        [
+          revision,
+          source,
+          metadata,
+          cover,
+          rights,
+          profile,
+          sections,
+          structure,
+          txt,
+          warnings,
+          contentVersion,
+          stats,
+          reimport,
+        ]
       additionalProperties: false
       properties:
         revision: { type: integer }
@@ -1253,19 +1981,105 @@ components:
             duplicates: { type: array, items: { type: string } }
         metadata:
           type: object
-          required: [title, language, identifiers]
+          required:
+            [
+              title,
+              subtitle,
+              sortTitle,
+              contributors,
+              language,
+              description,
+              publisher,
+              originalPublished,
+              editionDate,
+              editionNote,
+              subjects,
+              series,
+              identifiers,
+              workId,
+              provenance,
+            ]
           additionalProperties: false
           properties:
-            title: { type: [string, "null"] }
-            language: { type: [string, "null"] }
-            identifiers:
+            title: { type: string }
+            subtitle: { type: [string, "null"] }
+            sortTitle: { type: string }
+            contributors:
               type: array
               items:
-                {
-                  type: object,
-                  required: [scheme, value],
-                  properties: { scheme: { type: string }, value: { type: string } },
-                }
+                type: object
+                required: [name, role]
+                additionalProperties: false
+                properties:
+                  name: { type: string }
+                  role: { type: string, enum: [author, translator, editor, illustrator, contributor] }
+                  sortName: { type: string }
+            language: { type: [string, "null"] }
+            description: { type: [string, "null"] }
+            publisher: { type: [string, "null"] }
+            originalPublished: { type: [string, "null"] }
+            editionDate: { type: [string, "null"] }
+            editionNote: { type: [string, "null"] }
+            subjects: { type: array, items: { type: string } }
+            series: { $ref: "#/components/schemas/Series" }
+            identifiers: { type: array, items: { $ref: "#/components/schemas/Identifier" } }
+            workId: { type: [string, "null"] }
+            provenance: { $ref: "#/components/schemas/Provenance" }
+        cover:
+          type: object
+          required: [source, chosen]
+          additionalProperties: false
+          properties:
+            source:
+              oneOf:
+                - type: "null"
+                - type: object
+                  required: [id, width, height]
+                  additionalProperties: false
+                  properties: { id: { type: string }, width: { type: integer }, height: { type: integer } }
+            chosen: { type: string, enum: [source, generated] }
+        rights: { $ref: "#/components/schemas/Rights" }
+        profile:
+          type: object
+          description: The proposed profile with its signals (LIB-20, LIB-21), and the one that will be used.
+          required: [profileId, facets, policy, confidence, signals, modelCall, note, chosen, available]
+          additionalProperties: false
+          properties:
+            profileId: { type: [string, "null"] }
+            facets: { type: array, items: { type: string } }
+            policy: { $ref: "#/components/schemas/BoundaryPolicy" }
+            confidence: { type: number }
+            signals:
+              type: array
+              items:
+                type: object
+                required: [name, kind, weight, profileId]
+                additionalProperties: false
+                properties:
+                  name: { type: string }
+                  kind: { type: string, enum: [metadata, structure, sample, model] }
+                  weight: { type: number }
+                  profileId: { type: string }
+            modelCall: { type: "null", description: No model call is made until the provider layer exists. }
+            note: { type: string }
+            chosen:
+              type: object
+              required: [profileId, facets, policy]
+              additionalProperties: false
+              properties:
+                profileId: { type: [string, "null"] }
+                facets: { type: array, items: { type: string } }
+                policy: { $ref: "#/components/schemas/BoundaryPolicy" }
+            available:
+              type: array
+              items:
+                type: object
+                required: [id, label, policy]
+                additionalProperties: false
+                properties:
+                  id: { type: string }
+                  label: { type: string }
+                  policy: { $ref: "#/components/schemas/BoundaryPolicy" }
         sections:
           type: array
           items:
@@ -1315,7 +2129,12 @@ components:
                     properties: { blockKey: { type: string }, text: { type: string } },
                   }
         structure:
-          { type: object, required: [units, note], properties: { units: { type: integer }, note: { type: string } } }
+          type: object
+          required: [units, note, facets]
+          properties:
+            units: { type: integer }
+            note: { type: string }
+            facets: { type: array, items: { $ref: "#/components/schemas/StructureResult" } }
         txt:
           oneOf:
             - type: "null"

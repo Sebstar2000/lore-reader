@@ -24,6 +24,8 @@ import { accountRoutes } from "./routes/accounts.ts";
 import { bookRoutes } from "./routes/books.ts";
 import { importRoutes } from "./routes/imports.ts";
 import { ImportService, LibraryEvents } from "./library/imports.ts";
+import { LibraryService } from "./library/library.ts";
+import { SampleBooks } from "./library/samples.ts";
 import { CanonicalText } from "./library/text.ts";
 import { devLoginConfigProblem, devRoutes } from "./routes/dev.ts";
 import { systemRoutes } from "./routes/system.ts";
@@ -61,6 +63,8 @@ export interface App {
   health: HealthRegistry;
   accounts: Accounts;
   imports: ImportService;
+  library: LibraryService;
+  samples: SampleBooks;
   text: CanonicalText;
   events: LibraryEvents;
   /** The bound port (useful with port 0). */
@@ -121,16 +125,37 @@ export async function startApp(opts: AppOptions): Promise<App> {
     backups: instance.backups,
     text,
     events,
+    settings: instance.settings,
     ...(opts.conversionTimeoutMs !== undefined ? { conversionTimeoutMs: opts.conversionTimeoutMs } : {}),
   });
   imports.resume();
+  const library = new LibraryService({
+    db: instance.db,
+    dataDir: config.paths.data,
+    clock,
+    ids,
+    log,
+    backups: instance.backups,
+    settings: instance.settings,
+    events,
+  });
+  const samples = new SampleBooks(imports);
 
   const shutdown = new AbortController();
   const idempotency = new IdempotencyStore(instance.db, clock);
   const routes = [
     ...systemRoutes({ instance, config, clock, health, idempotency, startedAt, warnings }),
     ...accountRoutes({ accounts, config, warnings }),
-    ...bookRoutes({ db: instance.db, clock }),
+    ...bookRoutes({
+      db: instance.db,
+      clock,
+      library,
+      settings: instance.settings,
+      accounts,
+      samples,
+      maxImagePixels: config.library.maxImagePixels,
+      maxUploadBytes: config.library.maxUploadBytes,
+    }),
     ...importRoutes({ imports, text, dataDir: config.paths.data, maxUploadBytes: config.library.maxUploadBytes }),
     ...devRoutes({ config, db: instance.db, sessions }),
     ...(opts.extraRoutes?.({ instance }) ?? []),
@@ -236,6 +261,8 @@ export async function startApp(opts: AppOptions): Promise<App> {
     health,
     accounts,
     imports,
+    library,
+    samples,
     text,
     events,
     port: () => (server.address() as AddressInfo).port,

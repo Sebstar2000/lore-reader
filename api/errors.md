@@ -120,6 +120,42 @@ Status rules: 401 when there is no valid session; 403 for a known resource the c
 
 `book.visibility-conflict` (409): the change cannot be made. Only a private book can move to the library; a book cannot be made private when it has no owner or other readers have reading state or notes on it. `detail` says which.
 
+## book-not-allowed
+
+`book.not-allowed` (403): you may not change, delete or download this book. Only a book's owner or an admin may edit its metadata, cover or profile, or download its source; a library book with other readers' data on it can be deleted only by an admin.
+
+## book-stale-revision
+
+`book.stale-revision` (409): the book changed since you loaded it. Reload it and make the change again.
+
+## book-rights-not-allowed
+
+`book.rights-not-allowed` (403): only an admin (or an importer) may label a book public domain.
+
+## book-cover-invalid
+
+`book.cover-invalid` (422): the uploaded image cannot be used as a cover. Covers must be PNG, JPEG or GIF images within the image size limit; `detail` says what was wrong.
+
+## contributor-not-found
+
+`contributor.not-found` (404): there is no contributor with this id.
+
+## contributor-name-taken
+
+`contributor.name-taken` (409): another contributor already has this name. Merge the two instead.
+
+## notice-not-found
+
+`notice.not-found` (404): there is no such notice for you, or it was already dismissed.
+
+## sample-not-found
+
+`sample.not-found` (404): there is no bundled sample book with this id.
+
+## sample-failed
+
+`sample.failed` (500): the bundled sample book could not be imported. The server log has the reason.
+
 ## import-not-found
 
 `import.not-found` (404): there is no import with this id that you can see. Imports are visible only to the account that started them.
@@ -127,6 +163,14 @@ Status rules: 401 when there is no valid session; 403 for a known resource the c
 ## import-forbidden
 
 `import.forbidden` (403): this account may not import books. Supervised accounts cannot upload (until supervised libraries arrive), and only a book's owner or an admin may re-import it.
+
+## import-library-admins-only
+
+`import.library-admins-only` (403): on this instance only admins add books to the library (the "members may add books to the library" setting is off). Add the book as a private book instead; an admin can move it to the library.
+
+## import-quota-exceeded
+
+`import.quota-exceeded` (413): adding this private book would go over your storage quota for private books.
 
 ## import-unsupported-format
 

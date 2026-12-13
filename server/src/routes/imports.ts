@@ -81,6 +81,7 @@ export function importRoutes(d: {
         const record = await imports.updatePreflight(
           ctx.params["importId"]!,
           me(ctx).userId,
+          me(ctx).role,
           revisionOf(body),
           body?.edits,
         );

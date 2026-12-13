@@ -22,11 +22,15 @@ export function convertStaged(job: ConvertJob): ConvertResult {
   try {
     const bytes = readFileSync(path.join(job.dir, "source"));
     if (job.format === "epub") {
-      const { book, assets } = convertEpub(bytes, job.limits);
+      const { book, assets, cover } = convertEpub(bytes, job.limits);
       mkdirSync(path.join(job.dir, "assets"), { recursive: true });
       for (const [id, data] of assets) {
         if (!/^[0-9a-f]{32}$/.test(id)) continue;
         writeFileSync(path.join(job.dir, "assets", id), data);
+      }
+      if (cover) {
+        mkdirSync(path.join(job.dir, "covers"), { recursive: true });
+        for (const c of cover) writeFileSync(path.join(job.dir, "covers", `${c.size}.jpg`), c.data);
       }
       writeFileSync(path.join(job.dir, "raw.json"), JSON.stringify(book));
     } else {
