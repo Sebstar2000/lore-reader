@@ -35,7 +35,9 @@
   <div class="search">
     <label for="q">{messages.searchLabel}</label>
     <div class="row">
-      <input id="q" name="q" type="search" value={f["q"] ?? ""} />
+      <!-- defaultValue, not value: text typed before scripts load survives hydration. The key gives a fresh
+           field when the filter changes by navigation (such as "Clear filters"). -->
+      {#key f["q"]}<input id="q" name="q" type="search" defaultValue={f["q"] ?? ""} />{/key}
       <button type="submit">{messages.search}</button>
     </div>
   </div>
@@ -79,7 +81,7 @@
     </label>
     <label>
       {messages.filterLanguage}
-      <input name="language" value={f["language"] ?? ""} size="6" />
+      {#key f["language"]}<input name="language" defaultValue={f["language"] ?? ""} size="6" />{/key}
     </label>
     <button type="submit">{messages.applyFilters}</button>
     {#if data.filtered}<a href="/">{messages.clearFilters}</a>{/if}
