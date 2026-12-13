@@ -25,11 +25,12 @@ async function openReader(page: Page, bookId: string): Promise<void> {
   await expect(page).toHaveURL(new RegExp(`/read/${bookId}`));
   await expect(text(page).locator("main p").first()).toBeVisible({ timeout: 15_000 });
   await expect.poll(() => at(page)).not.toBeNull();
+  // Ready: from here the chrome is settled (hidden on compact windows until a tap).
+  await expect(page.locator('.stage[aria-busy="false"]')).toHaveCount(1);
 }
 
-/** Shows the chrome on phones, where it hides while reading (WEB-19). */
-async function chrome(page: Page, isMobile: boolean): Promise<void> {
-  if (!isMobile) return;
+/** Shows the chrome on compact windows, where it hides while reading (WEB-19). */
+async function chrome(page: Page): Promise<void> {
   const hidden = page.locator(".chrome-hidden");
   if (!(await hidden.count())) return;
   // A tap in the middle of the page brings the chrome back.
@@ -44,7 +45,6 @@ test.describe("the web reader (M07)", () => {
     page,
     lore,
     axe,
-    isMobile,
     javaScriptEnabled,
   }) => {
     test.skip(!javaScriptEnabled, "The reader needs scripts; the noscript test covers its message.");
@@ -52,7 +52,7 @@ test.describe("the web reader (M07)", () => {
     const bookId = await lore.sampleBook();
     await signIn(page, "reader");
     await openReader(page, bookId);
-    await chrome(page, isMobile);
+    await chrome(page);
     await axe(page);
 
     // Turn pages: each turn moves the address to the new page.
@@ -70,7 +70,7 @@ test.describe("the web reader (M07)", () => {
     await expect.poll(() => at(page)).toBe(third);
 
     // The scrubber jumps near the end; that is past the reader's point, so the reader is asked (WEB-24).
-    await chrome(page, isMobile);
+    await chrome(page);
     const scrubber = page.getByRole("slider", { name: "Position in book" });
     const max = Number(await scrubber.getAttribute("max"));
     await scrubber.fill(String(max - 1));
@@ -97,14 +97,21 @@ test.describe("the web reader (M07)", () => {
     await blur();
     await atEnd();
 
+    await chrome(page);
     await page.getByRole("button", { name: "Text and display" }).click();
     const settings = page.getByRole("dialog", { name: "Text and display" });
     await settings.getByRole("radio", { name: "Scrolling" }).check();
     await settings.getByRole("button", { name: "Close" }).click();
+    await expect(settings).toBeHidden();
+    await expect(text(page).locator("html.lore-scroll")).toHaveCount(1);
     await blur();
     const before = at(page);
-    for (let i = 0; i < 6; i++) await page.keyboard.press("ArrowLeft");
-    await expect.poll(() => at(page)).not.toBe(before);
+    await expect
+      .poll(async () => {
+        await page.keyboard.press("ArrowLeft");
+        return at(page);
+      })
+      .not.toBe(before);
     await atEnd();
   });
 
@@ -112,14 +119,13 @@ test.describe("the web reader (M07)", () => {
     page,
     lore,
     axe,
-    isMobile,
     javaScriptEnabled,
   }) => {
     test.skip(!javaScriptEnabled, "The reader needs scripts.");
     const bookId = await lore.sampleBook();
     await signIn(page, "reader");
     await openReader(page, bookId);
-    await chrome(page, isMobile);
+    await chrome(page);
     await page.getByRole("button", { name: "Contents" }).click();
     const toc = page.getByRole("dialog", { name: "Contents" });
     await expect(toc).toBeVisible();
@@ -131,12 +137,12 @@ test.describe("the web reader (M07)", () => {
     // Showing all titles is the reader's choice.
     await page.keyboard.press("Escape");
     await expect(toc).toBeHidden();
-    await chrome(page, isMobile);
+    await chrome(page);
     await page.getByRole("button", { name: "Text and display" }).click();
     const settings = page.getByRole("dialog", { name: "Text and display" });
     await settings.getByRole("checkbox", { name: "Hide chapter titles I have not reached" }).uncheck();
     await settings.getByRole("button", { name: "Close" }).click();
-    await chrome(page, isMobile);
+    await chrome(page);
     await page.getByRole("button", { name: "Contents" }).click();
     const last = toc.getByRole("button").filter({ hasNotText: "Close" }).last();
     await last.click();
@@ -145,7 +151,7 @@ test.describe("the web reader (M07)", () => {
     const ask = page.getByRole("dialog", { name: "Mark as read up to here?" });
     await expect(ask).toBeVisible();
     await ask.getByRole("button", { name: "Mark as read" }).click();
-    await chrome(page, isMobile);
+    await chrome(page);
     await expect(page.getByRole("button", { name: "Back to where I was" })).toBeVisible();
   });
 
@@ -153,14 +159,13 @@ test.describe("the web reader (M07)", () => {
     page,
     lore,
     axe,
-    isMobile,
     javaScriptEnabled,
   }) => {
     test.skip(!javaScriptEnabled, "The reader needs scripts.");
     const bookId = await lore.sampleBook();
     await signIn(page, "reader");
     await openReader(page, bookId);
-    await chrome(page, isMobile);
+    await chrome(page);
     await page.getByRole("button", { name: "Search in book" }).click();
     const panel = page.getByRole("dialog", { name: "Search in book" });
     // Typing in the field never fires a reader shortcut (WEB-25, WEB-I7): "c" would open the contents.
@@ -185,7 +190,6 @@ test.describe("the web reader (M07)", () => {
     page,
     lore,
     axe,
-    isMobile,
     javaScriptEnabled,
   }) => {
     test.skip(!javaScriptEnabled, "The reader needs scripts.");
@@ -195,7 +199,7 @@ test.describe("the web reader (M07)", () => {
     for (let i = 0; i < 3; i++) await page.keyboard.press("ArrowRight");
     const place = at(page)!;
     const [blockId, offset] = [place.slice(0, place.lastIndexOf(".")), Number(place.split(".").pop())];
-    await chrome(page, isMobile);
+    await chrome(page);
     await page.getByRole("button", { name: "Text and display" }).click();
     const settings = page.getByRole("dialog", { name: "Text and display" });
     await settings.getByRole("button", { name: "Larger text" }).click();
