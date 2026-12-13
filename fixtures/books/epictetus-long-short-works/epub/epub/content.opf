@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<package xmlns="http://www.idpf.org/2007/opf" dir="ltr" prefix="rdf: http://www.w3.org/1999/02/22-rdf-syntax-ns#" unique-identifier="uid" version="3.0" xml:lang="en-US">
+	<metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+		<dc:identifier id="uid">urn:lore-fixture:epictetus-long-short-works</dc:identifier>
+		<dc:title>Short Works (the Encheiridion and Fragments)</dc:title>
+		<dc:creator id="c1">Epictetus</dc:creator>
+		<meta property="role" refines="#c1" scheme="marc:relators">aut</meta>
+		<dc:contributor id="c2">George Long</dc:contributor>
+		<meta property="role" refines="#c2" scheme="marc:relators">trl</meta>
+		<dc:language>en-GB</dc:language>
+		<dc:rights>Public domain worldwide. Markup changes by the Lore Reader project are dedicated to the public domain under CC0 1.0.</dc:rights>
+		<meta property="dcterms:modified">2026-12-13T00:00:00Z</meta>
+	</metadata>
+	<manifest>
+		<item href="css/core.css" id="core.css" media-type="text/css"/>
+		<item href="css/local.css" id="local.css" media-type="text/css"/>
+		<item href="css/se.css" id="se.css" media-type="text/css"/>
+		<item href="text/endnotes.xhtml" id="endnotes.xhtml" media-type="application/xhtml+xml"/>
+		<item href="text/fragments.xhtml" id="fragments.xhtml" media-type="application/xhtml+xml"/>
+		<item href="text/the-enchiridion.xhtml" id="the-enchiridion.xhtml" media-type="application/xhtml+xml"/>
+		<item href="toc.xhtml" id="toc.xhtml" media-type="application/xhtml+xml" properties="nav"/>
+	</manifest>
+	<spine>
+		<itemref idref="the-enchiridion.xhtml"/>
+		<itemref idref="fragments.xhtml"/>
+		<itemref idref="endnotes.xhtml"/>
+	</spine>
+</package>

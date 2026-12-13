@@ -53,6 +53,8 @@ export interface FixtureBook {
   edition: string;
   source: string;
   sourceId: string;
+  /** Pinned source version: a commit for source repositories, a SHA-256 for downloaded files. */
+  sourceRevision: string;
   retrieved: string;
   /** "stripped": source boilerplate and trademarks fully removed; "unchanged": kept with its licence. */
   treatment: "stripped" | "unchanged";
@@ -176,6 +178,9 @@ export function checkPaths(files: string[]): KeyedFinding[] {
   return out;
 }
 
+/** Source names that must not remain in a stripped fixture (C2). */
+export const SOURCE_MARKS = [/gutenberg/i, /standard\s*ebooks/i];
+
 const fixtureMeta = new Set(["fixtures/manifest.json", "fixtures/README.md", "fixtures/LICENSE"]);
 
 export function checkFixtures(
@@ -191,7 +196,7 @@ export function checkFixtures(
     const where = `fixtures/manifest.json#${b.id}`;
     if (ids.has(b.id)) add(where, "duplicate fixture id");
     ids.add(b.id);
-    for (const field of ["title", "edition", "source", "sourceId", "retrieved"] as const) {
+    for (const field of ["title", "edition", "source", "sourceId", "sourceRevision", "retrieved"] as const) {
       if (typeof b[field] !== "string" || b[field].trim() === "") add(where, `missing ${field}`);
     }
     if (!/^\d{4}-\d{2}-\d{2}$/.test(b.retrieved ?? "")) add(where, "retrieved must be a YYYY-MM-DD date");
@@ -207,6 +212,8 @@ export function checkFixtures(
     }
     if (b.treatment !== "stripped" && b.treatment !== "unchanged")
       add(where, "treatment must be stripped or unchanged");
+    if (b.treatment === "stripped" && (!Array.isArray(b.removed) || b.removed.length === 0))
+      add(where, "a stripped fixture records what was removed");
     if (!files.some((f) => f.startsWith(`fixtures/books/${b.id}/`)))
       add(where, "has no files under fixtures/books/<id>/");
   }
@@ -227,8 +234,11 @@ export function checkFixtures(
     const book = manifest.books.find((b) => b.id === id);
     if (kind === "books" && book?.treatment === "stripped") {
       const text = read(f);
-      if (text !== undefined && /gutenberg/i.test(text))
+      // A semantic-vocabulary namespace URL is markup, not branding, and may stay.
+      const scrubbed = text?.replace(/https:\/\/standardebooks\.org\/vocab\/1\.0/g, "");
+      if (scrubbed !== undefined && SOURCE_MARKS.some((re) => re.test(scrubbed))) {
         add(f, "stripped fixture still names its source; strip fully or keep unchanged");
+      }
     }
   }
   return out;

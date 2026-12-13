@@ -92,6 +92,7 @@ describe("hygiene: fixture provenance (C2)", { tags: ["repo"] }, () => {
     edition: "first",
     source: "a source",
     sourceId: "1",
+    sourceRevision: "abc",
     retrieved: "2026-12-13",
     treatment: "stripped",
     removed: ["header"],

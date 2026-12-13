@@ -1,5 +1,275 @@
 {
-  "books": [],
+  "books": [
+    {
+      "id": "stevenson-jekyll-hyde",
+      "title": "Strange Case of Dr Jekyll and Mr Hyde",
+      "contributors": [
+        {
+          "name": "Robert Louis Stevenson",
+          "role": "author",
+          "died": 1894
+        }
+      ],
+      "firstPublished": 1886,
+      "edition": "Standard Ebooks edition of the 1886 text",
+      "source": "Standard Ebooks",
+      "sourceId": "robert-louis-stevenson_the-strange-case-of-dr-jekyll-and-mr-hyde",
+      "sourceRevision": "f20c867f2cd7cb5fc772a2760ab442d9de6e9817",
+      "retrieved": "2026-12-13",
+      "treatment": "stripped",
+      "removed": [
+        "text/imprint.xhtml",
+        "text/colophon.xhtml",
+        "text/uncopyright.xhtml",
+        "text/titlepage.xhtml",
+        "images/cover.svg",
+        "images/logo.svg",
+        "images/titlepage.svg",
+        "publisher metadata, producer credits and source links in content.opf",
+        "figures and images"
+      ]
+    },
+    {
+      "id": "meditations-long",
+      "title": "Meditations",
+      "contributors": [
+        {
+          "name": "Marcus Aurelius",
+          "role": "author",
+          "died": 180
+        },
+        {
+          "name": "George Long",
+          "role": "translator",
+          "died": 1879
+        }
+      ],
+      "firstPublished": 1862,
+      "edition": "George Long's translation (1862), Standard Ebooks edition",
+      "source": "Standard Ebooks",
+      "sourceId": "marcus-aurelius_meditations_george-long",
+      "sourceRevision": "a8e3ffe8052874d427f01713512837829495b5f4",
+      "retrieved": "2026-12-13",
+      "treatment": "stripped",
+      "removed": [
+        "text/imprint.xhtml",
+        "text/colophon.xhtml",
+        "text/uncopyright.xhtml",
+        "text/titlepage.xhtml",
+        "images/cover.svg",
+        "images/logo.svg",
+        "images/titlepage.svg",
+        "publisher metadata, producer credits and source links in content.opf",
+        "figures and images"
+      ]
+    },
+    {
+      "id": "epictetus-long-discourses",
+      "title": "Discourses",
+      "contributors": [
+        {
+          "name": "Epictetus",
+          "role": "author",
+          "died": 135
+        },
+        {
+          "name": "George Long",
+          "role": "translator",
+          "died": 1879
+        }
+      ],
+      "firstPublished": 1877,
+      "edition": "George Long's translation (1877), Standard Ebooks edition",
+      "source": "Standard Ebooks",
+      "sourceId": "epictetus_discourses_george-long",
+      "sourceRevision": "2ef441dd7aac17140a4f8b101ea13503636f2c74",
+      "retrieved": "2026-12-13",
+      "treatment": "stripped",
+      "removed": [
+        "text/imprint.xhtml",
+        "text/colophon.xhtml",
+        "text/uncopyright.xhtml",
+        "text/titlepage.xhtml",
+        "images/cover.svg",
+        "images/logo.svg",
+        "images/titlepage.svg",
+        "publisher metadata, producer credits and source links in content.opf",
+        "figures and images",
+        "1 bracketed note(s) added by the source's editors"
+      ]
+    },
+    {
+      "id": "epictetus-long-short-works",
+      "title": "Short Works (the Encheiridion and Fragments)",
+      "contributors": [
+        {
+          "name": "Epictetus",
+          "role": "author",
+          "died": 135
+        },
+        {
+          "name": "George Long",
+          "role": "translator",
+          "died": 1879
+        }
+      ],
+      "firstPublished": 1877,
+      "edition": "George Long's translation (1877), Standard Ebooks edition",
+      "source": "Standard Ebooks",
+      "sourceId": "epictetus_short-works_george-long",
+      "sourceRevision": "af6a11c4151291f9c7ba5e6bb4d16f8dbee6dc59",
+      "retrieved": "2026-12-13",
+      "treatment": "stripped",
+      "removed": [
+        "text/imprint.xhtml",
+        "text/colophon.xhtml",
+        "text/uncopyright.xhtml",
+        "text/titlepage.xhtml",
+        "images/cover.svg",
+        "images/logo.svg",
+        "images/titlepage.svg",
+        "publisher metadata, producer credits and source links in content.opf",
+        "figures and images"
+      ]
+    },
+    {
+      "id": "baum-oz-1",
+      "title": "The Wonderful Wizard of Oz",
+      "contributors": [
+        {
+          "name": "L. Frank Baum",
+          "role": "author",
+          "died": 1919
+        }
+      ],
+      "firstPublished": 1900,
+      "edition": "Standard Ebooks edition, text only (illustrations excluded)",
+      "source": "Standard Ebooks",
+      "sourceId": "l-frank-baum_the-wonderful-wizard-of-oz",
+      "sourceRevision": "d302aeba0373fcef5224c12e36728c477f22fbb8",
+      "retrieved": "2026-12-13",
+      "treatment": "stripped",
+      "removed": [
+        "text/imprint.xhtml",
+        "text/colophon.xhtml",
+        "text/uncopyright.xhtml",
+        "text/titlepage.xhtml",
+        "images/cover.svg",
+        "images/logo.svg",
+        "images/titlepage.svg",
+        "publisher metadata, producer credits and source links in content.opf",
+        "figures and images"
+      ]
+    },
+    {
+      "id": "baum-oz-2",
+      "title": "The Marvelous Land of Oz",
+      "contributors": [
+        {
+          "name": "L. Frank Baum",
+          "role": "author",
+          "died": 1919
+        }
+      ],
+      "firstPublished": 1904,
+      "edition": "Standard Ebooks edition, text only (illustrations excluded; the illustrator died in 1943)",
+      "source": "Standard Ebooks",
+      "sourceId": "l-frank-baum_the-marvelous-land-of-oz",
+      "sourceRevision": "838b206502e9d535871f3475001ca83ec54d2329",
+      "retrieved": "2026-12-13",
+      "treatment": "stripped",
+      "removed": [
+        "text/imprint.xhtml",
+        "text/colophon.xhtml",
+        "text/uncopyright.xhtml",
+        "text/titlepage.xhtml",
+        "images/cover.svg",
+        "images/logo.svg",
+        "images/titlepage.svg",
+        "publisher metadata, producer credits and source links in content.opf",
+        "figures and images"
+      ]
+    },
+    {
+      "id": "bacon-essays",
+      "title": "The Essays or Counsels, Civil and Moral",
+      "contributors": [
+        {
+          "name": "Francis Bacon",
+          "role": "author",
+          "died": 1626
+        }
+      ],
+      "firstPublished": 1625,
+      "edition": "The 1625 text",
+      "source": "Project Gutenberg",
+      "sourceId": "575",
+      "sourceRevision": "787f08d218bb8a2df9f76e79cc9ef4ff184c3637290da67e13733a5541cfceb9",
+      "retrieved": "2026-12-13",
+      "treatment": "stripped",
+      "removed": [
+        "generated cover and wrapper page, and all images",
+        "source header and licence footer",
+        "producer credits",
+        "generator metadata",
+        "source identifiers in content.opf and toc.ncx"
+      ]
+    },
+    {
+      "id": "rossetti-goblin-market",
+      "title": "Goblin Market, The Prince's Progress, and Other Poems",
+      "contributors": [
+        {
+          "name": "Christina Rossetti",
+          "role": "author",
+          "died": 1894
+        }
+      ],
+      "firstPublished": 1913,
+      "edition": "The World's Classics collection (1913) of the 1862 and 1866 volumes with other poems",
+      "source": "Project Gutenberg",
+      "sourceId": "16950",
+      "sourceRevision": "c584cad98c0820b7286f4c34fbdb3f770b15bc1ad82c07abd3cf3042bb1c066d",
+      "retrieved": "2026-12-13",
+      "treatment": "stripped",
+      "removed": [
+        "generated cover and wrapper page, and all images",
+        "source header and licence footer",
+        "producer credits",
+        "generator metadata",
+        "source identifiers in content.opf and toc.ncx"
+      ]
+    },
+    {
+      "id": "wilde-earnest",
+      "title": "The Importance of Being Earnest",
+      "contributors": [
+        {
+          "name": "Oscar Wilde",
+          "role": "author",
+          "died": 1900
+        }
+      ],
+      "firstPublished": 1899,
+      "edition": "Standard Ebooks edition of the 1899 text",
+      "source": "Standard Ebooks",
+      "sourceId": "oscar-wilde_the-importance-of-being-earnest",
+      "sourceRevision": "4be5d9a1ff2fb28166a2e48fa06e06f855f91cd2",
+      "retrieved": "2026-12-13",
+      "treatment": "stripped",
+      "removed": [
+        "text/imprint.xhtml",
+        "text/colophon.xhtml",
+        "text/uncopyright.xhtml",
+        "text/titlepage.xhtml",
+        "images/cover.svg",
+        "images/logo.svg",
+        "images/titlepage.svg",
+        "publisher metadata, producer credits and source links in content.opf",
+        "figures and images"
+      ]
+    }
+  ],
   "synthetic": [
     {
       "id": "synthetic-basic",
