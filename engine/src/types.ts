@@ -127,7 +127,10 @@ export interface GoToTarget {
   source?: JumpSource;
 }
 
-/** A rectangle in engine coordinates: CSS pixels from the top left of the engine's viewport. */
+/**
+ * A rectangle in engine coordinates: CSS pixels from the top left of the engine's frame, which fills the
+ * host's container. Hosts add the container's offset to place their own chrome (an action menu).
+ */
 export interface Rect {
   x: number;
   y: number;
@@ -178,7 +181,8 @@ export interface DecorateResult {
 }
 
 export interface LocateResult {
-  locator: Locator;
+  /** Null when the point is on a margin marker rather than on text. */
+  locator: Locator | null;
   decorations: { id: string; group: DecorationGroup }[];
 }
 

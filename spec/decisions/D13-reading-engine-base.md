@@ -21,10 +21,10 @@ All three options rendered the same input, the engine's own generated DOM from c
 | Criterion | Readium ts-toolkit | foliate-js | Own |
 |---|---|---|---|
 | Pagination quality (clipped lines, stranded labels, over every checked page) | none, none | none, none | one clipped line, two stranded labels (fixed by break rules at M07) |
-| Page turn, median (includes about 33 ms of paint wait) | 47 to 83 ms | 114 to 130 ms | 9 to 33 ms |
+| Page turn, median (call to two animation frames after it resolves) | 47 to 83 ms | 114 to 130 ms | 9 to 33 ms |
 | Open to first text | 215 to 295 ms | 70 to 155 ms | 44 to 204 ms (whole book in one frame) |
-| 500 highlights through the base's API | 213 to 238 ms (locators resolved by text search in the frame) | 28 to 50 ms | 28 to 74 ms with paint wait; 4 to 9 ms measured directly |
-| Word-level read-along (moving one word decoration) | not measured: decorations travel as locators to the frame | not measured | 0.10 ms p95 of main-thread work per word (engine e2e) |
+| 500 highlights through the base's API, until painted | 213 to 238 ms (locators resolved by text search in the frame) | 28 to 50 ms | 28 to 74 ms (the `decorate` call alone: 4 to 9 ms in the engine's e2e) |
+| Word-level read-along (moving one word decoration) | not measured | not measured | 0.10 ms p95 for the `decorate` call per word (engine e2e; style and paint not included) |
 | Heap growth over 40 turns | up to 19 MB (145-section verse book) | up to 9 MB | up to 2 MB |
 | Integration | in-memory `Publication`, fetch client, positions, frame sizing CSS; readium-css overrides Lore's typography; scripts injected into the content frame (sandbox `allow-same-origin allow-scripts`) | small custom element; closed shadow root; reached through its load events | none: the Engine API is the integration |
 | Bundle | 123 KB gzip | 15 KB gzip | 14 KB gzip |
@@ -35,7 +35,13 @@ What the spike showed beyond the numbers:
 - Both bases are EPUB navigators. Their value is in loading publications (resources, EPUB CSS, fixed layout, CFI, publication-level TTS). Lore never renders a source EPUB (D-ENG-1): it renders its own DOM from canonical blocks, so that value does not apply.
 - Everything Lore must have that is hard (the offset mapping, decorations with two painters, selection with quote selectors, word-level read-along, location numbers, search under the boundary, movement labelling) is Lore's own work with either base. The spec already said so for read-along, decorations (D-ENG-2) and search (D-ENG-5).
 - What a base adds is pagination, and both bases paginate with CSS multi-column in a frame. Done over the engine's own frame, the same technique turned pages fastest, used least memory and kept direct DOM access for the mapping and painters.
-- Readium's decorations need Readium locators, which it resolves by searching text in the frame: about seven times slower than painting from the offset mapping with the same paint wait, and a second coordinate system (ENG-I1) to keep in step.
+- Readium's decorations need Readium locators, which it resolves by searching text in the frame: three to eight times slower than painting from the offset mapping, measured the same way, and a second coordinate system (ENG-I1) to keep in step.
+
+### Limits of the evidence
+- **Chromium only.** Firefox and WebKit could not be installed where the spike ran; WKWebView is M31's (see "Gate").
+- **Screen-reader behaviour in paged mode was not measured** for any option. It was Readium's strongest argument (accessibility). Lore's DOM is the same under all three, so semantics do not differ; the paged-mode behaviour (ENG-40) is engine work in every option and is tested at M25 and M31.
+- **Not like for like.** The own prototype loads the whole book into one frame, without M07's section windows, so its open time and memory are not final. readium-css changes the typography (about twice as many lines per page on desktop), so pagination counts compare quality, not quantity. foliate-js's `next()` does not report the end of a book, so its short synthetic book "turns" past the end.
+- **Turn times are frame-scheduled.** Headless Chromium does not lock animation frames to 60 Hz, so the figures rank the options but are not device latencies.
 
 ## Decision
 **Option 3: Lore's own engine.** The engine renders canonical blocks into its own same-origin frame and paginates with CSS multi-column (M07), behind the Engine API. It borrows ideas, not code dependencies, from both bases where useful: foliate-js's paginator and overlayer (MIT), readium-css's user-setting model and accessibility defaults (BSD-3-Clause), with attribution in the source where an idea is followed closely.

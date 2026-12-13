@@ -119,6 +119,47 @@ describe("generated DOM", { tags: ["unit"] }, () => {
     expect([...p4.querySelectorAll("em")].map((e) => e.textContent).join("")).toBe("ond line aft");
   });
 
+  it("keeps table text in order when cells are not in row order, and page breaks on a cell edge once (ENG-I2)", () => {
+    const text = "a b c d";
+    const block: Block = {
+      id: "t",
+      sectionId: "s",
+      seq: 0,
+      type: "table",
+      text,
+      marks: [{ kind: "pagebreak", start: 2, end: 2, value: "9" }],
+      attrs: {
+        table: {
+          cells: [
+            { row: 0, col: 0, start: 0, end: 1 },
+            { row: 1, col: 0, start: 2, end: 3 },
+            { row: 0, col: 1, start: 4, end: 5 },
+            { row: 1, col: 1, start: 6, end: 7 },
+          ],
+        },
+      },
+    };
+    const section = { id: "s", ordinal: 0, role: "body" as const, counts: true };
+    const root = render([block], [section]);
+    const el = root.querySelector(`[${BLOCK_ATTR}="t"]`)!;
+    expect(renderedText(el)).toBe(text);
+    const ordered = {
+      ...block,
+      attrs: {
+        table: {
+          cells: [...block.attrs.table!.cells]
+            .sort((x, y) => x.row - y.row || x.col - y.col)
+            .map((c, i) => ({ ...c, start: i * 2, end: i * 2 + 1 })),
+        },
+      },
+    };
+    const root2 = render([ordered], [section]);
+    const el2 = root2.querySelector(`[${BLOCK_ATTR}="t"]`)!;
+    expect(renderedText(el2)).toBe(text);
+    expect(el2.querySelectorAll("td")).toHaveLength(4);
+    expect(el2.querySelectorAll(".lore-pagebreak")).toHaveLength(1);
+  });
+
   it("lays out verse: line numbers at the hinted interval, hidden from assistive technology (ENG-8)", () => {
     const blocks = edgeBlocks();
     const verse = edgeManifest.sections.filter((s) => s.id === "sec-verse");

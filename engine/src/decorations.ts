@@ -95,6 +95,11 @@ export class Decorations {
         skipped.push({ id: item.id, code: "unknown-style" });
         continue;
       }
+      if (!item.range && !isMarginGroup(group)) {
+        // Only margin groups place markers at a point; other groups paint ranges.
+        skipped.push({ id: item.id, code: "invalid-item" });
+        continue;
+      }
       const locs = item.range ? [item.range.start, item.range.end] : [item.point!];
       const bad = locs.map((l) => t.check(l)).find((c) => c !== null);
       if (bad) {
@@ -257,7 +262,9 @@ export class Decorations {
       b.type = "button";
       b.dataset["decoration"] = s.item.id;
       b.setAttribute("aria-label", s.item.ariaLabel ?? s.item.label ?? group);
-      b.textContent = (s.item.label ?? "").slice(0, 2);
+      b.textContent = Array.from(s.item.label ?? "")
+        .slice(0, 2)
+        .join("");
       b.style.cssText = `left:${content.left - origin.left - 28}px;top:${top}px;background:var(--lore-tok-${s.token}-bg);`;
       b.addEventListener("click", (e) => {
         e.stopPropagation();

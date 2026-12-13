@@ -281,10 +281,22 @@ test("locate finds the locator and decorations under a point", async ({ page }) 
     x: box.x + box.width / 2,
     y: box.y + box.height / 2,
   });
-  expect(hit!.locator.blockId).toBe("b-q1");
-  expect(hit!.locator.offset).toBeGreaterThanOrEqual(9);
-  expect(hit!.locator.offset).toBeLessThanOrEqual(14);
+  expect(hit!.locator!.blockId).toBe("b-q1");
+  expect(hit!.locator!.offset).toBeGreaterThanOrEqual(9);
+  expect(hit!.locator!.offset).toBeLessThanOrEqual(14);
   expect(hit!.decorations).toEqual([{ id: "q", group: "highlight" }]);
+  // A margin marker is found too, with no text under it.
+  await page.evaluate(() =>
+    (window as unknown as Win).engine.decorate("bookmark", [
+      { id: "bm", point: { blockId: "b-q1", offset: 0 }, style: "marker", ariaLabel: "Bookmark" },
+    ]),
+  );
+  const marker = await frame(page).getByRole("button", { name: "Bookmark" }).boundingBox();
+  const onMarker = await page.evaluate(({ x, y }) => (window as unknown as Win).engine.locate(x, y), {
+    x: marker!.x + marker!.width / 2,
+    y: marker!.y + marker!.height / 2,
+  });
+  expect(onMarker).toEqual({ locator: null, decorations: [{ id: "bm", group: "bookmark" }] });
 });
 
 test("footnotes open an accessible popover; dismissal returns focus; going to the note is a jump (ENG-11)", async ({

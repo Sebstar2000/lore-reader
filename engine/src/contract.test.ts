@@ -120,11 +120,70 @@ describe.each(variants)("Engine API contract, %s (ENG-4)", { tags: ["unit"] }, (
     ).rejects.toMatchObject({ code: "section-load-failed" });
   });
 
-  it("refuses network URLs from loaders (ENG-2)", async () => {
+  it("refuses network URLs from loaders without fetching them (ENG-2)", async () => {
     const e = make();
-    await expect(open(e, { loadSection: async () => "https://example.org/section.json" })).rejects.toMatchObject({
-      code: "section-load-failed",
+    const fetch = vi.spyOn(globalThis, "fetch");
+    try {
+      for (const url of ["https://example.org/section.json", "http://x/y", "data:application/json,{}"]) {
+        await expect(open(e, { loadSection: async () => url })).rejects.toMatchObject({ code: "section-load-failed" });
+      }
+      expect(fetch).not.toHaveBeenCalled();
+    } finally {
+      fetch.mockRestore();
+    }
+  });
+
+  it("leaves nothing behind when open fails", async () => {
+    const e = make();
+    await expect(
+      e.open({ manifest: edgeManifest, loaders: loaders(), preferences: { theme: "neon" as never } }),
+    ).rejects.toMatchObject({ code: "invalid-preferences" });
+    await expect(
+      e.open({
+        manifest: edgeManifest,
+        loaders: loaders(),
+        readerContext: { boundary: { blockId: "nope", offset: 0 } },
+      }),
+    ).rejects.toMatchObject({ code: "unknown-block" });
+    expect(document.querySelectorAll("iframe")).toHaveLength(0);
+    await expect(e.getPosition()).resolves.toBeNull();
+  });
+
+  it("keeps only the latest of two overlapping opens", async () => {
+    const e = make();
+    const first = open(e);
+    const second = open(e);
+    await Promise.allSettled([first, second]);
+    await expect(second).resolves.toMatchObject({ capabilities: { apiVersion: "1.0" } });
+    expect(document.querySelectorAll("iframe")).toHaveLength(1);
+  });
+
+  it("puts blocks in reading order and refuses repeated blocks", async () => {
+    const e = make();
+    const reversed = async (id: string): Promise<SectionPayload> => {
+      const p = edgeSection(id);
+      return { ...p, blocks: p.blocks.reverse() };
+    };
+    await open(e, { loadSection: reversed });
+    const info = await e.rangeInfo({ start: { blockId: "b-p1", offset: 0 }, end: { blockId: "b-p2", offset: 6 } });
+    expect(info.text).toBe("Wenna crossed the quay at dusk, counting the lanterns as she went.1\nA sign");
+    const repeated = async (id: string): Promise<SectionPayload> => {
+      const p = edgeSection(id);
+      return { ...p, blocks: [...p.blocks, p.blocks[0]!] };
+    };
+    await expect(open(e, { loadSection: repeated })).rejects.toMatchObject({ code: "section-load-failed" });
+  });
+
+  it("refuses malformed calls with invalid-request, the same in process and over the bridge", async () => {
+    const e = make();
+    await open(e);
+    await expect(e.setReaderContext(null as never)).rejects.toMatchObject({ code: "invalid-request" });
+    await expect(
+      e.goTo({ locator: { blockId: "b-p1", offset: 0 }, source: "teleport" as never }),
+    ).rejects.toMatchObject({
+      code: "invalid-request",
     });
+    await expect(e.setPreferences(null as never)).rejects.toMatchObject({ code: "invalid-preferences" });
   });
 
   it("goes to a locator, a location or a section, reporting a jump with its source", async () => {
@@ -186,13 +245,23 @@ describe.each(variants)("Engine API contract, %s (ENG-4)", { tags: ["unit"] }, (
         range: { start: { blockId: "nope", offset: 0 }, end: { blockId: "b-p1", offset: 3 } },
         style: "green",
       },
-      { id: "far", point: { blockId: "b-p1", offset: 500 }, style: "green" },
+      {
+        id: "far",
+        range: { start: { blockId: "b-p1", offset: 0 }, end: { blockId: "b-p1", offset: 500 } },
+        style: "green",
+      },
+      { id: "dot", point: { blockId: "b-p1", offset: 2 }, style: "green" },
     ]);
     expect(r.skipped).toEqual([
       { id: "colour", code: "unknown-style" },
       { id: "gone", code: "unknown-block" },
       { id: "far", code: "offset-out-of-range" },
+      { id: "dot", code: "invalid-item" },
     ]);
+    // Margin groups take points.
+    expect(
+      (await e.decorate("bookmark", [{ id: "bm", point: { blockId: "b-p1", offset: 2 }, style: "marker" }])).skipped,
+    ).toEqual([]);
     await e.clearDecorations("highlight");
     await expect(e.decorate("glitter" as never, [])).rejects.toMatchObject({ code: "invalid-request" });
   });
@@ -281,6 +350,45 @@ describe("message bridge (§6.5)", { tags: ["unit"] }, () => {
     });
     expect(requested.sort()).toEqual(edgeManifest.sections.map((s) => s.id).sort());
     expect(sent.filter((m) => m.kind === "reply" && m.type === "loadSection")).toHaveLength(4);
-    expect(EDGE_VERSION).toBe(edgeManifest.contentVersion);
+  });
+
+  it("recovers a handshake sent before the host was listening", async () => {
+    const [hostPort, enginePort] = pipe();
+    const el = document.createElement("div");
+    document.body.append(el);
+    // The engine starts first; its handshake reaches no one.
+    const stop = serveEngine(new InProcessEngine(el, { warn: () => {} }), enginePort, ENGINE_VERSION);
+    await new Promise((r) => setTimeout(r, 20));
+    const client = connectEngine(hostPort, { platform: "test", handshakeTimeoutMs: 2000 });
+    disposers.push(stop, () => client.disconnect());
+    await expect(client.open({ manifest: edgeManifest, loaders: loaders() })).resolves.toMatchObject({
+      capabilities: { apiVersion: "1.0" },
+    });
+  });
+
+  it("refuses calls with unsupported when no engine answers", async () => {
+    const [hostPort] = pipe();
+    const client = connectEngine(hostPort, { platform: "test", handshakeTimeoutMs: 50 });
+    disposers.push(() => client.disconnect());
+    await expect(client.capabilities()).rejects.toMatchObject({ code: "unsupported" });
+  });
+
+  it("fetches a section from a scheme the host allows", async () => {
+    const el = document.createElement("div");
+    document.body.append(el);
+    const e = new InProcessEngine(el, { allowedSchemes: ["blob:", "lore-text:"], warn: () => {} });
+    const fetch = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(
+        async (url) => new Response(JSON.stringify(edgeSection(String(url).slice("lore-text://".length)))),
+      );
+    try {
+      await e.open({ manifest: edgeManifest, loaders: loaders({ loadSection: async (id) => `lore-text://${id}` }) });
+      expect(fetch).toHaveBeenCalledTimes(4);
+      expect(EDGE_VERSION).toBe("cv-edge-0001");
+    } finally {
+      fetch.mockRestore();
+      await e.close();
+    }
   });
 });

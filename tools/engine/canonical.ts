@@ -5,7 +5,7 @@
 // the Canonical Text API's manifest plus every section's blocks. The engine (MPL-2.0) reads this as data;
 // it never imports server code.
 //
-//   node tools/engine/canonical.ts [id ...]     (default: the engine's prose, verse and script fixtures)
+//   node tools/engine/canonical.ts [id ...]     (default: the books the engine tests and the spike use)
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { buildCanonical } from "../../server/src/library/build.ts";
@@ -16,7 +16,7 @@ import { zipEpubDirectory } from "../../server/src/testing/zip.ts";
 const root = path.resolve(import.meta.dirname, "../..");
 const out = path.join(root, "engine/e2e/.generated");
 const limits = { maxEntries: 10_000, maxTotalBytes: 1 << 30, maxRatio: 200, maxPixels: 40_000_000 };
-const defaults = ["stevenson-jekyll-hyde", "rossetti-goblin-market", "wilde-earnest"];
+const defaults = ["stevenson-jekyll-hyde", "rossetti-goblin-market", "wilde-earnest", "meditations-long"];
 
 mkdirSync(out, { recursive: true });
 for (const id of process.argv.length > 2 ? process.argv.slice(2) : defaults) {

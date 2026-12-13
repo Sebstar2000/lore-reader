@@ -101,7 +101,10 @@ export function buildInline(
   const ranged = block.marks
     .filter((m) => m.end > m.start && m.end > from && m.start < to)
     .sort((a, b) => a.start - b.start || b.end - a.end || KIND_RANK[a.kind] - KIND_RANK[b.kind]);
-  const points = block.marks.filter((m) => m.start === m.end && m.start >= from && m.start <= to);
+  // A zero-length mark on the boundary between two pieces (table cells) belongs to the later piece.
+  const points = block.marks.filter(
+    (m) => m.start === m.end && m.start >= from && (m.start < to || to === block.text.length),
+  );
   const cuts = new Set<number>([from, to]);
   for (const m of ranged) {
     if (m.start > from) cuts.add(m.start);
@@ -154,7 +157,9 @@ function tableBlock(doc: Document, block: Block, reg: RenderRegistry): HTMLEleme
       c.start >= 0 &&
       c.end >= c.start &&
       c.end <= block.text.length &&
-      (i === 0 || (c.start >= cells[i - 1]!.end && (c.row > cells[i - 1]!.row || c.col > cells[i - 1]!.col))),
+      (i === 0 ||
+        (c.start >= cells[i - 1]!.end &&
+          (c.row > cells[i - 1]!.row || (c.row === cells[i - 1]!.row && c.col > cells[i - 1]!.col)))),
   );
   if (!cells.length || !ordered) {
     // Cells that do not tile the text in reading order: show the text in one cell rather than lose any.
@@ -285,7 +290,8 @@ export function renderSection(
 ): HTMLElement {
   const el = doc.createElement("section");
   el.setAttribute(SECTION_ATTR, section.id);
-  el.className = `lore-section lore-role-${section.role}`;
+  const role = ["front", "body", "part", "back", "notes"].includes(section.role) ? section.role : "body";
+  el.className = `lore-section lore-role-${role}`;
   if (section.title) el.setAttribute("aria-label", section.title);
   // Speeches group a speaker label with its lines and directions (ENG-9); stanzas group verse lines
   // (ENG-8). Wrappers hold no text, so they do not touch the offset mapping.

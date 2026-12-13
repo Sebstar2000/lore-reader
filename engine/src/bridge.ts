@@ -9,7 +9,9 @@
 // Command payloads are the operation's arguments as a JSON array. The engine calls the host's loaders as
 // commands in the reverse direction (`loadSection`, `loadAsset`). On start the engine sends a `handshake`
 // command with its version and API version; the host replies with its platform and API version, and a
-// major-version mismatch is refused with `unsupported` on both sides (APP-56).
+// major-version mismatch is refused with `unsupported` on both sides (APP-56). Either side may start first:
+// the host sends a `hello` event when it connects, and an engine still waiting answers it with a new
+// handshake, so a handshake sent before the host listened is not lost.
 import {
   type Engine,
   ENGINE_API_VERSION,
@@ -165,15 +167,27 @@ class Endpoint {
 export function serveEngine(engine: Engine, port: BridgePort, engineVersion: string): () => void {
   const end = new Endpoint(port, "e");
   let state: "waiting" | "ok" | "refused" = "waiting";
-  const handshake = end
-    .command("handshake", [{ engineVersion, apiVersion: ENGINE_API_VERSION }])
-    .then((r) => {
-      const host = r as { apiVersion?: string } | null;
-      state = major(host?.apiVersion) === major(ENGINE_API_VERSION) ? "ok" : "refused";
-    })
-    .catch(() => {
-      state = "refused";
-    });
+  let settle!: () => void;
+  const handshake = new Promise<void>((r) => (settle = r));
+  const shake = (): void => {
+    end.command("handshake", [{ engineVersion, apiVersion: ENGINE_API_VERSION }]).then(
+      (r) => {
+        if (state !== "waiting") return;
+        const host = r as { apiVersion?: string } | null;
+        state = major(host?.apiVersion) === major(ENGINE_API_VERSION) ? "ok" : "refused";
+        settle();
+      },
+      () => {
+        if (state !== "waiting") return;
+        state = "refused";
+        settle();
+      },
+    );
+  };
+  end.onEvent = (type) => {
+    if (type === "hello" && state === "waiting") shake();
+  };
+  shake();
   const loaders: HostLoaders = {
     loadSection: (id) => end.command("loadSection", [id]) as ReturnType<HostLoaders["loadSection"]>,
     loadAsset: (id) => end.command("loadAsset", [id]) as Promise<string>,
@@ -202,6 +216,8 @@ export function serveEngine(engine: Engine, port: BridgePort, engineVersion: str
 export interface HostInfo {
   platform: string;
   apiVersion?: string;
+  /** How long to wait for the engine's handshake before refusing calls with `unsupported`. Default 10 s. */
+  handshakeTimeoutMs?: number;
 }
 
 /**
@@ -244,6 +260,13 @@ export function connectEngine(port: BridgePort, host: HostInfo): Engine & { disc
     }
   };
 
+  const timer = setTimeout(() => {
+    refused = true;
+    resolveReady();
+  }, host.handshakeTimeoutMs ?? 10_000);
+  void ready.then(() => clearTimeout(timer));
+  end.event("hello", { platform: host.platform, apiVersion: hostApi });
+
   const call = async (type: string, ...args: unknown[]): Promise<unknown> => {
     await ready;
     if (refused) throw new EngineError("unsupported", "The engine's API version is not supported by this host.");
@@ -274,7 +297,10 @@ export function connectEngine(port: BridgePort, host: HostInfo): Engine & { disc
       set.add(handler as (p: unknown) => void);
       return () => set.delete(handler as (p: unknown) => void);
     },
-    disconnect: () => end.close(),
+    disconnect: () => {
+      clearTimeout(timer);
+      end.close();
+    },
   };
   return engine as unknown as Engine & { disconnect(): void };
 }

@@ -66,6 +66,31 @@ export interface EngineOptions {
   warn?: (message: string) => void;
 }
 
+const JUMP_SOURCES: readonly JumpSource[] = [
+  "toc",
+  "link",
+  "footnote",
+  "search",
+  "scrubber",
+  "goto",
+  "annotation",
+  "citation",
+  "back",
+];
+
+/** Validates preferences without applying them (ENG-27: the engine applies, never stores or merges). */
+function checkPreferences(p: EnginePreferences): void {
+  if (!p || typeof p !== "object") throw new EngineError("invalid-preferences", "Preferences are an object.");
+  if (p.theme !== undefined && !THEMES.includes(p.theme)) {
+    throw new EngineError("invalid-preferences", `Unknown theme "${String(p.theme)}".`);
+  }
+  if (p.footnotes !== undefined && p.footnotes !== "popover" && p.footnotes !== "jump") {
+    throw new EngineError("invalid-preferences", "Footnotes are shown as a popover or by jumping.");
+  }
+}
+
+// Refused even if a host lists them: these reach the network or run code. `data:` is refused so every byte
+// arrives through a loader the host controls.
 const NETWORK_SCHEMES = /^(https?|wss?|ftp|file|javascript|data):/i;
 
 class Emitter {
@@ -118,6 +143,8 @@ export class InProcessEngine implements Engine {
   private readonly options: Required<EngineOptions>;
   private readonly events = new Emitter();
   private state: OpenState | null = null;
+  /** Bumped by every open and close, so a slow open that was overtaken never installs itself. */
+  private generation = 0;
 
   constructor(container: HTMLElement, options: EngineOptions = {}) {
     this.container = container;
@@ -135,30 +162,72 @@ export class InProcessEngine implements Engine {
   // ---- open and close ----
 
   async open(options: OpenOptions): Promise<ReadyEvent> {
-    await this.close();
+    const generation = ++this.generation;
+    this.teardown();
     const manifest = options?.manifest;
     if (!manifest || typeof manifest.contentVersion !== "string" || !Array.isArray(manifest.sections)) {
       throw new EngineError("invalid-request", "open needs a manifest with a content version and sections.");
     }
-    if (!options.loaders || typeof options.loaders.loadSection !== "function") {
-      throw new EngineError("invalid-request", "open needs host loaders.");
+    const loaders = options.loaders;
+    if (!loaders || typeof loaders.loadSection !== "function" || typeof loaders.loadAsset !== "function") {
+      throw new EngineError("invalid-request", "open needs both host loaders.");
     }
+    checkPreferences(options.preferences ?? {});
     const hints = resolveHints(options.hints, this.options.warn);
     const sections = [...manifest.sections].sort((a, b) => a.ordinal - b.ordinal);
-    const payloads = await Promise.all(sections.map((s) => this.loadSection(options.loaders, manifest, s)));
+    const payloads = await Promise.all(sections.map((s) => this.loadSection(loaders, manifest, s)));
+    if (generation !== this.generation) {
+      throw new EngineError("invalid-request", "A later open or close replaced this open.");
+    }
+    // Reading order is seq order: blocks rise through each section and across sections, and ids are unique.
+    // The engine checks rather than trusts this, because the mapping and the joined text both rely on it.
+    const seen = new Set<string>();
+    let lastSeq = -Infinity;
+    for (const p of payloads) {
+      for (const b of p.blocks) {
+        if (seen.has(b.id) || !(b.seq > lastSeq)) {
+          throw new EngineError("section-load-failed", "Sections hold repeated or out-of-order blocks.");
+        }
+        seen.add(b.id);
+        lastSeq = b.seq;
+      }
+    }
 
     const frame = this.container.ownerDocument.createElement("iframe");
     frame.setAttribute("title", "Book text");
     frame.style.cssText = "border:0;width:100%;height:100%;display:block;";
     this.container.append(frame);
+    try {
+      return await this.build(options, generation, frame, manifest, sections, payloads, hints);
+    } catch (e) {
+      // A failed open leaves nothing behind: no frame, no half-built state.
+      if (this.state?.frame === frame) this.teardown();
+      frame.remove();
+      throw e;
+    }
+  }
+
+  private async build(
+    options: OpenOptions,
+    generation: number,
+    frame: HTMLIFrameElement,
+    manifest: EngineManifest,
+    sections: ManifestSection[],
+    payloads: SectionPayload[],
+    hints: ResolvedHints,
+  ): Promise<ReadyEvent> {
     const doc = frame.contentDocument;
     const win = frame.contentWindow;
-    if (!doc || !win) {
-      frame.remove();
-      throw new EngineError("unsupported", "The engine could not create its frame.");
-    }
-    if (!doc.body) doc.documentElement.append(doc.createElement("body"));
+    if (!doc || !win) throw new EngineError("unsupported", "The engine could not create its frame.");
     if (!doc.head) doc.documentElement.prepend(doc.createElement("head"));
+    if (!doc.body) doc.documentElement.append(doc.createElement("body"));
+    // The frame's own content security policy (ENG-2), in addition to the host page's: no network sources;
+    // images only from the host's schemes. The engine runs no script inside the frame.
+    const csp = doc.createElement("meta");
+    csp.httpEquiv = "Content-Security-Policy";
+    const schemes = this.options.allowedSchemes.join(" ");
+    csp.content = `default-src 'none'; img-src ${schemes}; font-src ${schemes}; style-src 'unsafe-inline'`;
+    doc.head.append(csp);
     const style = doc.createElement("style");
     style.textContent = `${themeCss()}\n${BASE_CSS}`;
     doc.head.append(style);
@@ -232,6 +301,7 @@ export class InProcessEngine implements Engine {
       },
       choosePainter(win, this.options.painter),
     );
+    if (generation !== this.generation) throw new EngineError("invalid-request", "A later open replaced this open.");
     this.state = state;
     this.applyPreferences(state, options.preferences ?? {});
     this.wire(state);
@@ -240,10 +310,7 @@ export class InProcessEngine implements Engine {
 
     const start = options.locator ?? this.firstLocator(state);
     const bad = text.check(start);
-    if (bad) {
-      await this.close();
-      throw new EngineError(bad, `The initial locator does not resolve (${bad}).`);
-    }
+    if (bad) throw new EngineError(bad, `The initial locator does not resolve (${bad}).`);
     if (options.readerContext) await this.setReaderContext(options.readerContext);
     this.scrollTo(state, start);
     const ready: ReadyEvent = { locations: text.locationCount, capabilities: this.caps(state) };
@@ -253,6 +320,11 @@ export class InProcessEngine implements Engine {
   }
 
   async close(): Promise<void> {
+    this.generation++;
+    this.teardown();
+  }
+
+  private teardown(): void {
     const s = this.state;
     if (!s) return;
     this.state = null;
@@ -291,9 +363,11 @@ export class InProcessEngine implements Engine {
       if (!b || typeof b.id !== "string" || typeof b.text !== "string" || b.sectionId !== section.id) {
         throw new EngineError("section-load-failed", `Section ${section.id} holds a block from elsewhere.`);
       }
+      if (!Number.isFinite(b.seq)) throw new EngineError("section-load-failed", `Block ${b.id} has no seq.`);
       if (!Array.isArray(b.marks)) b.marks = [];
       if (!b.attrs || typeof b.attrs !== "object") b.attrs = {};
     }
+    p.blocks.sort((a, b) => a.seq - b.seq);
     return p as SectionPayload;
   }
 
@@ -369,6 +443,8 @@ export class InProcessEngine implements Engine {
 
   /** Everything that depends on layout: verse continuations (ENG-8), then the overlay and margin. */
   private layout(s: OpenState): void {
+    // Measure every continued line first, then write, so a long play costs one reflow, not one per line.
+    const steps: [HTMLElement, number][] = [];
     for (const el of s.content.querySelectorAll<HTMLElement>(".lore-line-continued")) {
       const prev = this.previousLine(s, el);
       let step = 0;
@@ -385,6 +461,9 @@ export class InProcessEngine implements Engine {
           if (right !== undefined && right - box.left < box.width * 0.8) step = Math.max(0, right - box.left);
         }
       }
+      steps.push([el, step]);
+    }
+    for (const [el, step] of steps) {
       const current = parseFloat(el.style.getPropertyValue("--lore-step")) || 0;
       if (Math.abs(current - step) > 0.5) el.style.setProperty("--lore-step", `${step}px`);
     }
@@ -411,7 +490,7 @@ export class InProcessEngine implements Engine {
     if (link) {
       if (link.kind === "external") this.events.emit("linkActivated", { url: link.value });
       else if (link.kind === "noteref") this.openNote(s, anchor as HTMLElement, link.value, link.blockId);
-      else void this.jumpTo(s, { blockId: link.value, offset: 0 }, "link");
+      else this.jumpTo(s, { blockId: link.value, offset: 0 }, "link").catch(() => {});
       return;
     }
     const figure = target.closest<HTMLElement>(".lore-figure-image");
@@ -431,7 +510,7 @@ export class InProcessEngine implements Engine {
       zone,
       x: e.clientX,
       y: e.clientY,
-      ...(hit ? { locator: hit.locator } : {}),
+      ...(hit?.locator ? { locator: hit.locator } : {}),
     });
     const top = hit?.decorations[0];
     if (top) this.events.emit("decorationActivated", top);
@@ -458,8 +537,15 @@ export class InProcessEngine implements Engine {
   /** A DOM range as a text range, or null when it covers no mapped text. */
   private fromDom(s: OpenState, range: Range): TextRange | null {
     const start = toLocator(s.content, range.startContainer, range.startOffset, "start");
-    const end = toLocator(s.content, range.endContainer, range.endOffset, "end");
+    let end = toLocator(s.content, range.endContainer, range.endOffset, "end");
     if (!start || !end) return null;
+    // A selection that ends at the very start of a later block (a triple click) ends at the previous
+    // block's end instead, so its text does not end with the joining newline.
+    const i = s.text.indexOf(end.blockId);
+    if (end.offset === 0 && end.blockId !== start.blockId && i > 0) {
+      const prev = s.text.blocks[i - 1]!;
+      end = { blockId: prev.id, offset: prev.text.length };
+    }
     const r = s.text.ordered({ start, end });
     if (s.text.textOf(r) === "") return null;
     return r;
@@ -472,7 +558,7 @@ export class InProcessEngine implements Engine {
     const note = s.text.block(noteId);
     if (!note) return;
     if (s.preferences.footnotes === "jump") {
-      void this.jumpTo(s, { blockId: noteId, offset: 0 }, "footnote");
+      this.jumpTo(s, { blockId: noteId, offset: 0 }, "footnote").catch(() => {});
       return;
     }
     this.dismiss(s);
@@ -493,7 +579,7 @@ export class InProcessEngine implements Engine {
     go.textContent = "Go to note";
     go.addEventListener("click", () => {
       this.dismiss(s, false);
-      void this.jumpTo(s, { blockId: noteId, offset: 0 }, "footnote");
+      this.jumpTo(s, { blockId: noteId, offset: 0 }, "footnote").catch(() => {});
     });
     const done = s.doc.createElement("button");
     done.type = "button";
@@ -518,7 +604,6 @@ export class InProcessEngine implements Engine {
     view.className = "lore-zoom";
     view.setAttribute(DISPLAY_ATTR, "");
     view.setAttribute("role", "dialog");
-    view.setAttribute("aria-modal", "true");
     view.setAttribute("aria-label", img.alt || "Figure");
     const big = s.doc.createElement("img");
     big.src = img.src;
@@ -618,8 +703,12 @@ export class InProcessEngine implements Engine {
     } else {
       throw new EngineError("invalid-request", "goTo needs a locator, location or section id.");
     }
+    if (!loc || typeof loc.blockId !== "string") throw new EngineError("invalid-request", "A locator has a block id.");
     const bad = s.text.check(loc);
     if (bad) throw new EngineError(bad, `The locator does not resolve (${bad}).`);
+    if (target.source !== undefined && !JUMP_SOURCES.includes(target.source)) {
+      throw new EngineError("invalid-request", "Unknown jump source.");
+    }
     this.scrollTo(s, loc);
     return this.report(s, loc, "jump", target.source ?? "goto");
   }
@@ -645,7 +734,8 @@ export class InProcessEngine implements Engine {
     const markerHit = marker
       ? [{ id: marker.dataset["decoration"]!, group: marker.parentElement!.dataset["group"] as DecorationGroup }]
       : [];
-    if (!block || !s.content.contains(block)) return null;
+    if (!block || !s.content.contains(block))
+      return markerHit.length ? { locator: null, decorations: markerHit } : null;
     const d = s.doc as Document & {
       caretPositionFromPoint?: (x: number, y: number) => { offsetNode: Node; offset: number } | null;
       caretRangeFromPoint?: (x: number, y: number) => Range | null;
@@ -657,7 +747,7 @@ export class InProcessEngine implements Engine {
       const r = d.caretRangeFromPoint?.(x, y);
       if (r) locator = toLocator(s.content, r.startContainer, r.startOffset, "start");
     }
-    if (!locator || locator.blockId !== block.getAttribute(BLOCK_ATTR)) {
+    if (locator?.blockId !== block.getAttribute(BLOCK_ATTR)) {
       locator = { blockId: block.getAttribute(BLOCK_ATTR)!, offset: 0 };
     }
     return { locator, decorations: [...markerHit, ...s.decorations.hitTest(x, y)] };
@@ -722,26 +812,33 @@ export class InProcessEngine implements Engine {
   // ---- preferences, context, capabilities ----
 
   private applyPreferences(s: OpenState, p: EnginePreferences): void {
-    if (p.theme !== undefined && !THEMES.includes(p.theme)) {
-      throw new EngineError("invalid-preferences", `Unknown theme "${String(p.theme)}".`);
-    }
-    if (p.footnotes !== undefined && p.footnotes !== "popover" && p.footnotes !== "jump") {
-      throw new EngineError("invalid-preferences", "Footnotes are shown as a popover or by jumping.");
-    }
-    s.preferences = { ...s.preferences, ...p };
+    checkPreferences(p);
+    s.preferences = {
+      ...s.preferences,
+      ...(p.theme !== undefined ? { theme: p.theme } : {}),
+      ...(p.footnotes !== undefined ? { footnotes: p.footnotes } : {}),
+    };
     s.doc.documentElement.dataset["loreTheme"] = s.preferences.theme;
   }
 
   async setPreferences(preferences: EnginePreferences): Promise<EnginePreferences> {
     const s = this.need();
-    this.applyPreferences(s, preferences ?? {});
+    this.applyPreferences(s, preferences);
     this.layout(s);
     return { ...s.preferences };
   }
 
   async setReaderContext(context: ReaderContext): Promise<void> {
     const s = this.need();
-    for (const l of [context?.frontier, context?.boundary]) {
+    if (!context || typeof context !== "object")
+      throw new EngineError("invalid-request", "A reader context is an object.");
+    if (context.policy !== undefined && !["open", "progressive", "per-unit"].includes(context.policy)) {
+      throw new EngineError("invalid-request", "Unknown reading policy.");
+    }
+    for (const l of [context.frontier, context.boundary]) {
+      if (l !== undefined && (!l || typeof l.blockId !== "string")) {
+        throw new EngineError("invalid-request", "A reader context point is a locator.");
+      }
       if (l && s.text.check(l)) throw new EngineError(s.text.check(l)!, "A reader context point does not resolve.");
     }
     s.context = { ...context };

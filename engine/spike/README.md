@@ -19,7 +19,8 @@ and [common.ts](common.ts):
 
 - **Open**: open call to first text painted.
 - **Page turn**: 40 turns from the start, each timed from the call to two animation frames after it
-  resolves (so about 33 ms of every figure is the wait for paint).
+  resolves. Headless Chromium does not lock frames to 60 Hz, so these rank the bases; they are not device
+  latencies.
 - **Pagination quality** on every page: line boxes cut by an edge of the reading area, and headings or
   speaker labels left at the foot of a page with what follows them on the next.
 - **500 highlights** through the base's own decoration API, until painted.
