@@ -18,6 +18,8 @@ export interface InstanceKey {
   key: Buffer;
   /** First 16 hex characters of the key's SHA-256: names the key without revealing it. */
   id: string;
+  /** The key file was created by this open. */
+  created?: boolean;
 }
 
 const keyPattern = /^[A-Za-z0-9+/]{43}=$/;
@@ -67,7 +69,7 @@ export function loadOrCreateInstanceKey(db: DatabaseSync, file: string): Instanc
   if (existsSync(file) || liveSecretCount(db) > 0) return undefined;
   const key = randomBytes(32);
   writeKeyFile(file, key);
-  return { key, id: keyId(key) };
+  return { key, id: keyId(key), created: true };
 }
 
 /** Mark every secret not encrypted under `current` for re-entry (after a restore). Returns how many. */
@@ -155,15 +157,19 @@ export class SecretStore {
   /** What is stored, without any value (for admin screens and diagnostics). */
   list(): SecretInfo[] {
     return (
-      this.db.prepare(`SELECT purpose, needs_reentry, created_at, rotated_at FROM secrets ORDER BY purpose`).all() as {
+      this.db
+        .prepare(`SELECT purpose, needs_reentry, key_id, created_at, rotated_at FROM secrets ORDER BY purpose`)
+        .all() as {
         purpose: string;
         needs_reentry: number;
+        key_id: string;
         created_at: string;
         rotated_at: string | null;
       }[]
     ).map((r) => ({
       purpose: r.purpose,
-      needsReentry: r.needs_reentry === 1,
+      // A secret under another key cannot be used, whether or not it was marked (a key file swapped by hand).
+      needsReentry: r.needs_reentry === 1 || r.key_id !== this.key.id,
       createdAt: r.created_at,
       rotatedAt: r.rotated_at,
     }));

@@ -108,6 +108,15 @@ export function bookRoutes(d: { db: DatabaseSync; clock: Clock }): RouteDef[] {
         transaction(db, () => {
           if (visibility === "library") {
             if (book.owner_user_id !== p.userId) throw notAllowed("Only the book's owner can move it to the library.");
+            // Only a private book moves: one on its owner's personal shelf alone, so no other shelf is lost.
+            // SRV-41's "members may add books to the library" setting joins this check at M05.
+            const onlyPersonal = db.prepare(`SELECT shelf_id FROM book_shelves WHERE book_id = ?`).all(bookId) as {
+              shelf_id: string;
+            }[];
+            const personal = personalShelfId(db, p.userId);
+            if (onlyPersonal.length !== 1 || onlyPersonal[0]!.shelf_id !== personal) {
+              throw conflictLibrary();
+            }
             db.prepare(`DELETE FROM book_shelves WHERE book_id = ?`).run(bookId);
             db.prepare(`INSERT INTO book_shelves (book_id, shelf_id, added_by, added_at) VALUES (?, ?, ?, ?)`).run(
               bookId,
@@ -140,4 +149,5 @@ export function bookRoutes(d: { db: DatabaseSync; clock: Clock }): RouteDef[] {
 const notAllowed = (detail: string): ProblemError =>
   new ProblemError(403, "book.visibility-not-allowed", "Not allowed", detail);
 const conflict = (detail: string): ProblemError =>
-  new ProblemError(409, "book.visibility-conflict", "Cannot make the book private", detail);
+  new ProblemError(409, "book.visibility-conflict", "The book's visibility cannot change", detail);
+const conflictLibrary = (): ProblemError => conflict("Only a private book can move to the library.");

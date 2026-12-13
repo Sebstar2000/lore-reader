@@ -98,6 +98,13 @@ describe("accounts", { tags: ["integration"] }, () => {
       email: "Reader@Example.org",
     });
     expect((await api("GET", "/api/v1/me", { cookie: accepted.cookie! })).status).toBe(200);
+    // Shelf grants record the admin who invited the reader.
+    const adminId = (app.instance.db.prepare(`SELECT id FROM users WHERE username = 'admin'`).get() as { id: string })
+      .id;
+    const grants = app.instance.db
+      .prepare(`SELECT DISTINCT granted_by FROM shelf_memberships WHERE user_id = ?`)
+      .all((accepted.body["user"] as { id: string }).id);
+    expect(grants).toEqual([{ granted_by: adminId }]);
 
     // Single use.
     const again = await api("POST", "/api/v1/auth/invites/accept", {
@@ -332,11 +339,15 @@ describe("accounts", { tags: ["integration"] }, () => {
       (await api("POST", "/api/v1/auth/sign-in", { body: { identifier: "reader", password: testPassword } })).status,
     ).toBe(401);
 
-    expect(app.accounts.sessions.purge()).toBeGreaterThanOrEqual(3);
+    // Disabling ended the session, so re-enabling does not revive it.
+    await api("PUT", `/api/v1/admin/users/${id}/status`, { cookie: adminCookie(app), body: { status: "active" } });
+    expect((await api("GET", "/api/v1/me", { cookie: d })).status).toBe(401);
+
+    expect(app.accounts.sessions.purge()).toBeGreaterThanOrEqual(4);
     const left = app.instance.db.prepare(`SELECT COUNT(*) AS n FROM sessions WHERE user_id = ?`).get(id) as {
       n: number;
     };
-    expect(left.n).toBe(1); // only the disabled user's unexpired session remains, and it is refused
+    expect(left.n).toBe(0);
   });
 
   it("refuses cross-origin unsafe requests but not bearer requests (SRV-27, acceptance 7)", async () => {

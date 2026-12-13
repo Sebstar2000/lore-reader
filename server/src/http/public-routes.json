@@ -1,9 +1,12 @@
-[
-  "GET /healthz",
-  "GET /api/v1/meta",
-  "GET /api/v1/setup",
-  "POST /api/v1/setup",
-  "POST /api/v1/auth/sign-in",
-  "POST /api/v1/auth/invites/accept",
-  "POST /api/v1/auth/reset"
-]
+{
+  "routes": [
+    "GET /healthz",
+    "GET /api/v1/meta",
+    "GET /api/v1/setup",
+    "POST /api/v1/setup",
+    "POST /api/v1/auth/sign-in",
+    "POST /api/v1/auth/invites/accept",
+    "POST /api/v1/auth/reset"
+  ],
+  "devOnly": ["POST /api/v1/dev/sign-in"]
+}

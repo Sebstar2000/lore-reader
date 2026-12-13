@@ -7,12 +7,12 @@ import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { App } from "../app.ts";
 import { cookieFor, seedUser, startTestApp, testEnv, testOrigin, type TestEnv } from "../testing/harness.ts";
-import { routeGuardProblems } from "./route-guard.ts";
+import { routeGuardProblems, type PublicSnapshot } from "./route-guard.ts";
 import type { RouteDef } from "./router.ts";
 
 const publicSnapshot = JSON.parse(
   readFileSync(path.join(import.meta.dirname, "public-routes.json"), "utf8"),
-) as string[];
+) as PublicSnapshot;
 
 let app: App;
 let t: TestEnv;
@@ -56,6 +56,18 @@ describe("route guard (SRV-35)", { tags: ["integration"] }, () => {
     expect(routeGuardProblems([...app.router.routes, extraPublic], publicSnapshot)).toEqual([
       "GET /api/v1/open is public but not in the reviewed public list",
     ]);
+  });
+
+  it("allows the dev-agent sign-in as a public route only from the devOnly list", async () => {
+    const dev = testEnv({ LORE_DEV__AGENT_LOGIN: "true", LORE_DEV__AGENT_TOKEN: "d".repeat(40) });
+    const devApp = await startTestApp(dev);
+    try {
+      expect(devApp.router.routes.some((r) => r.operationId === "devSignIn" && r.access === "public")).toBe(true);
+      expect(routeGuardProblems(devApp.router.routes, publicSnapshot)).toEqual([]);
+    } finally {
+      await devApp.stop("test");
+      dev.cleanup();
+    }
   });
 
   it("refuses anonymous requests to every non-public route with 401", async () => {

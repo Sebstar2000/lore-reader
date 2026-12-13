@@ -138,6 +138,12 @@ async function main(argv: string[]): Promise<void> {
           `restored ${r.restored.id} (schema ${r.restored.schemaVersion}, now ${r.schemaVersion})` +
             (r.safetyBackupId ? `; the previous state is in backup ${r.safetyBackupId}` : "") +
             (r.movedAside ? `; the unreadable database was moved to ${r.movedAside}` : "") +
+            (r.secretsNeedReentry
+              ? "; stored secrets (such as AI provider keys) were encrypted under another instance key and must be entered again"
+              : "") +
+            (r.instanceKeyCreated
+              ? `; a new instance key was created at ${config.paths.instanceKeyFile}: keep a copy of it somewhere safe`
+              : "") +
             "\n",
         );
       } catch (e) {

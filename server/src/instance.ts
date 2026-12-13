@@ -34,6 +34,8 @@ export interface Instance {
   secrets: SecretStore;
   /** Secrets marked for re-entry while opening (only when `restoring`). */
   secretsMarkedForReentry: number;
+  /** This open generated a new instance key file (first run, or a restore without the key). */
+  instanceKeyCreated: boolean;
   migration: MigrateResult;
   schemaVersion: number;
   instanceId: string;
@@ -126,6 +128,7 @@ export async function openInstance(opts: OpenInstanceOptions): Promise<Instance>
       errors,
       secrets,
       secretsMarkedForReentry: marked,
+      instanceKeyCreated: key.created === true,
       migration,
       schemaVersion: schema,
       instanceId: id,

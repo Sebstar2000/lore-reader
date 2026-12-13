@@ -18,7 +18,7 @@ Copyright © 2026 Sebastian Samuel McConkey Greene, the project's copyright hold
 
 A `views/` package (MPL-2.0) will be added when the explorer view framework is built.
 
-**Bundled third-party data.** `server/src/auth/common-passwords.bin`, the list of common passwords that sign-up refuses, is derived from `Pwdb_top-1000000.txt` in [SecLists](https://github.com/danielmiessler/SecLists) (MIT licence, copyright (c) 2018 Daniel Miessler). It holds only 4-byte hash prefixes of the entries, no words; [`tools/passwords/build.ts`](tools/passwords/build.ts) rebuilds it from a pinned commit.
+**Bundled third-party data.** `server/src/auth/common-passwords.bin`, the list of common passwords that sign-up refuses, is derived from `Pwdb_top-1000000.txt` in [SecLists](https://github.com/danielmiessler/SecLists) (MIT licence, copyright (c) 2018 Daniel Miessler; the full notice is in [`server/src/auth/common-passwords.LICENSE`](server/src/auth/common-passwords.LICENSE), which ships beside it). It holds only 4-byte hash prefixes of the entries, no words; [`tools/passwords/build.ts`](tools/passwords/build.ts) rebuilds it from a pinned commit.
 
 ## Rules that keep this map true
 

@@ -32,6 +32,6 @@ export function canAccess(db: DatabaseSync, userId: string, bookId: string): boo
  * areas that own such records add theirs here (reading state at M08, annotations at M09); until then no
  * user data exists.
  */
-export const bookUserDataQueries: readonly string[] = [];
+export const bookUserDataQueries: string[] = [];
 
 export const bookNotFound = (): ProblemError => new ProblemError(404, "book.not-found", "Book not found");

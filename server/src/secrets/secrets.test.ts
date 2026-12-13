@@ -70,6 +70,7 @@ describe("secret store", { tags: ["integration"] }, () => {
       backup: id,
     });
     expect(result.secretsNeedReentry).toBe(true);
+    expect(result.instanceKeyCreated).toBe(true);
     const restored = await openTestInstance(fresh);
     expect(restored.secrets.list()).toMatchObject([{ purpose: "provider.test", needsReentry: true }]);
     expect(() => restored.secrets.useSecret("provider.test", (v) => v)).toThrow(SecretNeedsReentryError);
@@ -81,6 +82,19 @@ describe("secret store", { tags: ["integration"] }, () => {
     // With the same key, a restore keeps secrets usable.
     const same = await restore({ config: t.config, clock: t.clock, ids: t.ids, log: t.logs.log, backup: id });
     expect(same.secretsNeedReentry).toBe(false);
+    expect(same.instanceKeyCreated).toBe(false);
+  });
+
+  it("reports a secret under another key as needing re-entry, even when a key file was swapped by hand", async () => {
+    const t = env();
+    const inst = await openTestInstance(t);
+    inst.secrets.putSecret("a", "one");
+    inst.close();
+    writeFileSync(t.config.paths.instanceKeyFile, Buffer.alloc(32, 9).toString("base64") + "\n");
+    const swapped = await openTestInstance(t);
+    expect(swapped.secrets.list()).toMatchObject([{ purpose: "a", needsReentry: true }]);
+    expect(() => swapped.secrets.useSecret("a", (v) => v)).toThrow(SecretNeedsReentryError);
+    swapped.close();
   });
 
   it("rotates the instance key, re-encrypting every secret (SRV-71)", async () => {

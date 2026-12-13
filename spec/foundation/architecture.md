@@ -122,7 +122,7 @@ Each contract has one owning area spec that defines it precisely. Consumers use 
 
 ## 8. Security model
 
-- Deny by default: every API route and page requires a session except **the public list, defined here and only here**: health; meta; setup (only while no admin exists); sign-in; invite and reset acceptance; the OIDC callback (when OIDC is enabled, after Release 1); the device sign-in exchange; static assets. Other specs refer to this list.
+- Deny by default: every API route and page requires a session except **the public list, defined here and only here**: health; meta; setup (only while no admin exists); sign-in; invite and reset acceptance; the OIDC callback (when OIDC is enabled, after Release 1); the device sign-in exchange; static assets; and, only while its development flag is set and the SRV-28 conditions hold, the dev-agent sign-in. Other specs refer to this list.
 - Role checks in one router-level guard; a test fails any admin route without it.
 - Sessions are random tokens stored hashed, with expiry, listing and revocation; CSRF protection on cookie-authenticated requests.
 - Uploaded files are untrusted: size limits, archive-bomb checks, sanitised HTML in canonical text (no scripts), converters run with timeouts in a subprocess.

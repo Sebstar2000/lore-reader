@@ -79,6 +79,7 @@ interface InviteRow {
   expires_at: string;
   used_at: string | null;
   revoked_at: string | null;
+  created_by: string | null;
 }
 
 function fields(...list: (FieldError | undefined)[]): void {
@@ -316,16 +317,26 @@ export class Accounts {
     return invite;
   }
 
-  /** Claim a live link of `kind` inside the caller's transaction; throws when there is none. */
-  private claim(kind: "invite" | "reset", token: unknown, usedBy: (row: InviteRow) => string): InviteRow {
+  /** The live link of `kind` with this token; throws when there is none. */
+  private liveLink(kind: "invite" | "reset", token: unknown): InviteRow {
     if (typeof token !== "string" || token === "") throw problems.validation([{ path: "token", code: "required" }]);
-    const now = this.det.clock.now().toISOString();
     const row = this.db
       .prepare(
         `SELECT * FROM invites WHERE token_hash = ? AND kind = ? AND used_at IS NULL AND revoked_at IS NULL AND expires_at > ?`,
       )
-      .get(hashToken(token), kind, now) as InviteRow | undefined;
+      .get(hashToken(token), kind, this.det.clock.now().toISOString()) as InviteRow | undefined;
     if (!row) throw accountErrors.inviteInvalid();
+    return row;
+  }
+
+  /**
+   * Claim a live link of `kind` inside the caller's transaction; throws when there is none. Callers check
+   * the link with `liveLink` before hashing a password, so a dead token costs no hash, and claim it here
+   * again so two concurrent uses cannot both succeed.
+   */
+  private claim(kind: "invite" | "reset", token: unknown, usedBy: (row: InviteRow) => string): InviteRow {
+    const now = this.det.clock.now().toISOString();
+    const row = this.liveLink(kind, token);
     const user = usedBy(row);
     this.db.prepare(`UPDATE invites SET used_at = ?, used_by = ? WHERE id = ?`).run(now, user, row.id);
     return row;
@@ -334,11 +345,18 @@ export class Accounts {
   /** Accept an invite: choose a username and a password, and be signed in (SRV-17, SRV-18). */
   async acceptInvite(b: NewAccountInput & { token?: unknown }): Promise<{ user: UserRow; token: string }> {
     const input = validateNewAccount(b);
+    this.liveLink("invite", b.token);
     const hash = await hashPassword(input.password);
     const userId = transaction(this.db, () => {
       let created = "";
       this.claim("invite", b.token, (row) => {
-        created = insertUser(this.db, this.det, { ...input, role: row.role!, passwordHash: hash, createdBy: null });
+        // Shelf grants record the admin who invited the user.
+        created = insertUser(this.db, this.det, {
+          ...input,
+          role: row.role!,
+          passwordHash: hash,
+          createdBy: row.created_by,
+        });
         return created;
       });
       return created;
@@ -349,6 +367,7 @@ export class Accounts {
   /** Use a reset link: set a new password, end every other session, and be signed in (SRV-26). */
   async acceptReset(b: { token?: unknown; password?: unknown }): Promise<{ user: UserRow; token: string }> {
     fields(passwordField(b.password, "password"));
+    this.liveLink("reset", b.token);
     const hash = await hashPassword(b.password as string);
     const userId = transaction(this.db, () => {
       const row = this.claim("reset", b.token, (r) => r.target_user_id!);
@@ -408,7 +427,8 @@ export class Accounts {
     }
     const hash = await hashPassword(b.newPassword as string);
     setPasswordHash(this.db, this.det, userId, hash);
-    const revokedSessions = b.revokeOtherSessions ? this.sessions.revokeAll(userId, sessionId) : 0;
+    // Other sessions end unless the user chooses to keep them (SRV-24 offers it; ending is the safe default).
+    const revokedSessions = b.revokeOtherSessions !== false ? this.sessions.revokeAll(userId, sessionId) : 0;
     return { revokedSessions };
   }
 
@@ -439,6 +459,8 @@ export class Accounts {
         throw userErrors.lastAdmin();
       }
       this.db.prepare(`UPDATE users SET status = ? WHERE id = ?`).run(status, userId);
+      // Disabling ends every session, so re-enabling never revives one taken before (SRV-24).
+      if (status === "disabled") this.sessions.revokeAll(userId);
       return { before: u.status, after: getUser(this.db, userId)! };
     });
   }

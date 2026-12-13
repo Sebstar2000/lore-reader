@@ -302,6 +302,36 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/SignedIn" }
         default: { $ref: "#/components/responses/Problem" }
+  /api/v1/dev/sign-in:
+    post:
+      operationId: devSignIn
+      tags: [auth]
+      x-lore-access: public
+      summary: Development only. The dev-agent sign-in for local testing
+      description: >-
+        Exists only when `dev.agentLogin` is set, and refuses (403 dev.login-refused, with the reason)
+        unless the server is outside production mode, the public URL and the caller are on loopback, and
+        the token matches. Never present on a real instance.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token, username]
+              additionalProperties: false
+              properties:
+                token: { type: string }
+                username: { type: string }
+      responses:
+        "200":
+          description: Signed in (the session cookie is set).
+          headers:
+            Set-Cookie: { schema: { type: string } }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SignedIn" }
+        default: { $ref: "#/components/responses/Problem" }
   /api/v1/me:
     get:
       operationId: getMe
@@ -355,7 +385,8 @@ paths:
               properties:
                 currentPassword: { type: string }
                 newPassword: { type: string }
-                revokeOtherSessions: { type: boolean, default: false }
+                revokeOtherSessions:
+                  { type: boolean, default: true, description: Other sessions end unless this is false. }
       responses:
         "200":
           description: Changed.

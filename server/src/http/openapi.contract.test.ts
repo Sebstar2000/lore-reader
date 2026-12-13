@@ -29,9 +29,11 @@ let t: TestEnv;
 const as: Record<string, () => Record<string, string>> = {};
 let memberId = "";
 let bookId = "";
+const devToken = "d".repeat(40);
 
 beforeAll(async () => {
-  t = testEnv();
+  // The dev-agent sign-in is on, so its operation is checked too (SRV-28; off by default).
+  t = testEnv({ LORE_DEV__AGENT_LOGIN: "true", LORE_DEV__AGENT_TOKEN: devToken });
   app = await startTestApp(t);
   const db = app.instance.db;
   const adminId = (db.prepare(`SELECT id FROM users WHERE username = 'admin'`).get() as { id: string }).id;
@@ -141,6 +143,12 @@ describe("OpenAPI contract (SRV-59)", { tags: ["integration"] }, () => {
         path: "/api/v1/auth/reset",
         specPath: "/api/v1/auth/reset",
         body: { token: "x", password: testPassword },
+      },
+      {
+        method: "POST",
+        path: "/api/v1/dev/sign-in",
+        specPath: "/api/v1/dev/sign-in",
+        body: { token: devToken, username: "member" },
       },
       { method: "GET", path: "/api/v1/me", specPath: "/api/v1/me", as: "member" },
       { method: "PATCH", path: "/api/v1/me", specPath: "/api/v1/me", as: "member", body: { displayName: "M" } },

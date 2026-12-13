@@ -155,7 +155,8 @@ export function insertUser(db: DatabaseSync, det: { clock: Clock; ids: Ids }, u:
     `INSERT INTO shelf_memberships (shelf_id, user_id, granted_by, granted_at) VALUES (?, ?, ?, ?)`,
   );
   grant.run(personal, id, u.createdBy, at);
-  grant.run(libraryShelfId(db), id, u.createdBy, at);
+  // Admins and members see the library; a supervised user only the shelves granted to them (D20).
+  if (u.role === "admin" || u.role === "member") grant.run(libraryShelfId(db), id, u.createdBy, at);
   return id;
 }
 

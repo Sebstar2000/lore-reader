@@ -118,7 +118,7 @@ Status rules: 401 when there is no valid session; 403 for a known resource the c
 
 ## book-visibility-conflict
 
-`book.visibility-conflict` (409): the book cannot be made private: it has no owner, or other readers have reading state or notes on it.
+`book.visibility-conflict` (409): the change cannot be made. Only a private book can move to the library; a book cannot be made private when it has no owner or other readers have reading state or notes on it. `detail` says which.
 
 ## dev-login-refused
 

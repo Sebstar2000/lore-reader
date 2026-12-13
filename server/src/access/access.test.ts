@@ -6,7 +6,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { App } from "../app.ts";
 import { libraryShelfId, personalShelfId } from "../accounts/users.ts";
 import { cookieFor, seedUser, startTestApp, testEnv, type TestEnv } from "../testing/harness.ts";
-import { canAccess } from "./books.ts";
+import { bookUserDataQueries, canAccess } from "./books.ts";
 
 let app: App;
 let t: TestEnv;
@@ -113,6 +113,10 @@ describe("book access (SRV-37, P2)", { tags: ["integration"] }, () => {
     expect((await call("PUT", "/api/v1/books/library-a/visibility", "bob", { visibility: "private" })).status).toBe(
       403,
     );
+    // Only a private book moves to the library, so no other shelf is ever dropped.
+    const notPrivate = await call("PUT", "/api/v1/books/library-a/visibility", "alice", { visibility: "library" });
+    expect(notPrivate.status).toBe(409);
+    expect(((await notPrivate.json()) as { code: string }).code).toBe("book.visibility-conflict");
     const toLibrary = await call("PUT", "/api/v1/books/private-a/visibility", "alice", { visibility: "library" });
     expect(toLibrary.status).toBe(200);
     expect(await toLibrary.json()).toMatchObject({ private: false, shelves: [{ kind: "library" }] });
@@ -123,6 +127,15 @@ describe("book access (SRV-37, P2)", { tags: ["integration"] }, () => {
     expect((await call("PUT", "/api/v1/books/private-a/visibility", "alice", { visibility: "private" })).status).toBe(
       403,
     );
+    // While another reader has data on the book, it stays in the library (LIB-38). Areas that own reading
+    // state and notes (M08, M09) register their queries; this one stands in for them.
+    bookUserDataQueries.push(`SELECT 1 FROM shelf_memberships WHERE ? IS NOT NULL AND user_id <> ? LIMIT 1`);
+    try {
+      const blocked = await call("PUT", "/api/v1/books/private-a/visibility", "admin", { visibility: "private" });
+      expect(blocked.status).toBe(409);
+    } finally {
+      bookUserDataQueries.pop();
+    }
     const back = await call("PUT", "/api/v1/books/private-a/visibility", "admin", { visibility: "private" });
     expect(back.status).toBe(200);
     expect((await call("GET", "/api/v1/books/private-a", "bob")).status).toBe(404);
@@ -131,12 +144,12 @@ describe("book access (SRV-37, P2)", { tags: ["integration"] }, () => {
 
   it("ignores an owner id sent by the client (P1)", async () => {
     // The only body on a book route takes no owner; an ownerId is ignored, not honoured.
-    const res = await call("PUT", "/api/v1/books/library-a/visibility", "alice", {
+    const res = await call("PUT", "/api/v1/books/private-a/visibility", "alice", {
       visibility: "library",
       ownerId: u["bob"],
     });
     expect(res.status).toBe(200);
-    expect(app.instance.db.prepare(`SELECT owner_user_id FROM books WHERE id = 'library-a'`).get()).toEqual({
+    expect(app.instance.db.prepare(`SELECT owner_user_id FROM books WHERE id = 'private-a'`).get()).toEqual({
       owner_user_id: u["alice"],
     });
   });
