@@ -185,8 +185,10 @@ export class Layout {
     const before = se.scrollTop;
     const line = parseFloat(this.p.win.getComputedStyle(this.p.content).lineHeight) || 24;
     se.scrollTop = before + dir * Math.max(line, this.height - 2 * line);
+    // Measured before keepWindow, which shifts scrollTop when it detaches sections above.
+    const moved = Math.abs(se.scrollTop - before) > 1;
     this.keepWindow();
-    return Math.abs(se.scrollTop - before) > 1;
+    return moved;
   }
 
   /**
