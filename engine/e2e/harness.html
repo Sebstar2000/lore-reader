@@ -1,0 +1,29 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: MPL-2.0 -->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <!-- The engine's content security policy (ENG-2): no network schemes for data, images or frames. -->
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; img-src blob:; connect-src blob:; frame-src 'self' about:"
+    />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Engine test harness</title>
+    <style>
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+      }
+      #reader {
+        position: fixed;
+        inset: 0;
+      }
+    </style>
+    <script src="harness.js"></script>
+  </head>
+  <body>
+    <div id="reader"></div>
+  </body>
+</html>

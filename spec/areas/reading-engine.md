@@ -14,7 +14,7 @@ In scope:
 - Accessibility as a release gate.
 - Position reporting precise enough for the server to compute the frontier (B6).
 - Performance budgets and testing.
-- The engine base (D13).
+- The engine base (D13: Lore's own engine, decided by the M06 spike).
 
 Not in scope: chrome around the text (toolbars, scrubber widget, panels, action menus) belongs to the hosts ([web-app](web-app.md), [apple-apps](apple-apps.md)); fetching and storing text ([library-and-import](library-and-import.md), [sync-and-offline](sync-and-offline.md)); the frontier and boundary computation (server, B1, B6); audio playback and timing generation ([audio](audio.md)); annotation storage and re-anchoring ([annotations-and-notebook](annotations-and-notebook.md)).
 
@@ -233,7 +233,7 @@ The engine stores nothing. It refines two foundation records that hosts persist:
 
 > **Status, 2026-12-13:** the owner adopted every open recommendation in this section as recommended ([D25](../decisions/D25-open-recommendations-adopted.md)). Where D25 records a different outcome, D25 wins. Items still marked "verify" are checked when the milestone that builds them starts.
 
-**D13, engine base (open; resolved by the engine milestone spike).** Spike Readium ts-toolkit with readium-css (BSD-3-Clause) and foliate-js (MIT). Each spike renders canonical blocks as generated XHTML per section for three fixtures (prose, verse, script) and is scored on: pagination quality and memory in WKWebView on the oldest supported iPhone; word-level read-along performance; screen-reader behaviour in paged mode; decoration API; API stability and maintenance. epub.js is ruled out (unmaintained). **Recommendation:** Readium ts-toolkit plus readium-css, wrapped entirely behind the Engine API so the base can be replaced; borrow foliate-js ideas (overlayer, paginator) only where Readium falls short. Neither base supplies word-level read-along, so the engine implements it either way.
+**D13, engine base (decided by the M06 spike, 2026-12-13: Lore's own engine over its generated DOM, paginated with CSS multi-column, behind the Engine API; WKWebView gate at M31; see [D13](../decisions/D13-reading-engine-base.md)).** The original plan: spike Readium ts-toolkit with readium-css (BSD-3-Clause) and foliate-js (MIT). Each spike renders canonical blocks as generated XHTML per section for three fixtures (prose, verse, script) and is scored on: pagination quality and memory in WKWebView on the oldest supported iPhone; word-level read-along performance; screen-reader behaviour in paged mode; decoration API; API stability and maintenance. epub.js is ruled out (unmaintained). **Recommendation:** Readium ts-toolkit plus readium-css, wrapped entirely behind the Engine API so the base can be replaced; borrow foliate-js ideas (overlayer, paginator) only where Readium falls short. Neither base supplies word-level read-along, so the engine implements it either way.
 
 **D-ENG-1, generated DOM from canonical blocks (decided).** The engine never renders source HTML, only blocks it builds. This makes ENG-I2 checkable and removes the sanitisation burden from the engine.
 
@@ -309,3 +309,16 @@ Which [roadmap](../roadmap.md) milestone builds each requirement (owner decision
 | M07 Web reader | ENG-15 to ENG-28, ENG-37, ENG-38, ENG-46 to ENG-48 |
 | M25 Reader excellence on the web | ENG-39 to ENG-45 |
 | M26 Device read-aloud on the web | ENG-33 to ENG-36 |
+
+### Built at M06 (2026-12-13)
+
+Code in `engine/src/`; contract suite in `engine/src/contract.test.ts` (jsdom, in process and over the bridge); browser tests in `engine/e2e/`; spike in `engine/spike/`.
+
+- **Engine base (D13):** decided by the spike: Lore's own engine. See [D13](../decisions/D13-reading-engine-base.md).
+- **Frame:** the engine renders into a same-origin frame it creates in the host's container, gives the frame its own content security policy (no network sources; images and fonts only from the host's schemes) and runs no script inside it. Rects and `locate` coordinates are relative to the frame, which fills the container. `locate` on a margin marker returns the marker with a null locator. At M06 every section is loaded at `open` and laid out as one column; paged and scroll layouts, lazy section windows (ENG-16), the jump stack (`back`, `forward`, ENG-22) and full position reports (`visibleRange`, progress, pages, reading spans, ENG-46 to ENG-48) are M07's. M06 reports carry the locator, section, location and movement.
+- **Loaders (ENG-2):** return data, or a URL whose scheme the host allows (`blob:` by default; the Apple apps add their custom scheme). Network schemes are always refused. The browser tests serve only the harness and fail on any other request, under a content security policy with no network sources for data or images.
+- **Bridge:** either side may start: the host sends a `hello` event on connecting and a waiting engine answers with a new handshake; a host that hears no handshake in time refuses calls with `unsupported`.
+- **Errors:** besides §6.1's codes, operations can fail with `unknown-section`, `invalid-request` (a malformed call) and `not-open`; `decorate` also skips items with `unknown-style` (not a token) and `invalid-item`.
+- **Decorations (ENG-29, ENG-30):** style tokens are `yellow`, `green`, `blue`, `pink`, `purple`, `orange`, `underline`, `read-along-word`, `read-along-sentence`, `search-hit`, `search-current`, `citation` and `marker`, each resolved per theme. Groups `note`, `bookmark`, `boundary` and `facet:*` paint margin markers (buttons, so they are reachable without a pointer); the others paint ranges. The engine draws the `boundary` marker itself from `setReaderContext`. WebKit starts on the overlay painter (D-ENG-2).
+- **Preferences:** M06 applies `theme` (the six themes and "follow system") and `footnotes`; the rest of ENG-25 is M07's.
+- **Fixtures:** the M04 importer produces paragraphs with line breaks for the verse and script fixtures, since verse and script detection registers after R1 (LIB-19); `line`, `speaker` and `stage` rendering is tested on the synthetic edge-case book and `fixtures/synthetic/synthetic-structure`.

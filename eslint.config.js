@@ -4,7 +4,18 @@ import globals from "globals";
 import tseslint from "typescript-eslint";
 
 export default tseslint.config(
-  { ignores: ["**/node_modules/", "**/dist/", "**/build/", "**/.svelte-kit/", "coverage/", "spec/", "fixtures/"] },
+  {
+    ignores: [
+      "**/node_modules/",
+      "**/.generated/",
+      "**/dist/",
+      "**/build/",
+      "**/.svelte-kit/",
+      "coverage/",
+      "spec/",
+      "fixtures/",
+    ],
+  },
   js.configs.recommended,
   ...tseslint.configs.strict,
   {

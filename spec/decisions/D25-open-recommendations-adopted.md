@@ -53,7 +53,7 @@ Every open recommendation in the area specs and genre profiles is adopted as wri
 | QO1, QO2 | Vitest and Playwright; YAML scenarios with JSON Schema |
 | QO3 | The thresholds as listed; the owner confirms them at the first live baseline (M29) |
 | QO6 | The owner's handcrafted cases (second round) |
-| D13 | Readium ts-toolkit with readium-css behind the Engine API, unless the M06 spike shows otherwise |
+| D13 | Readium ts-toolkit with readium-css behind the Engine API, unless the M06 spike shows otherwise. **The M06 spike showed otherwise: Lore's own engine (see D13).** |
 | SRV-O1 to SRV-O4 | Database snapshot plus content-addressed files; instance key excluded from backups; Argon2id if the binding passes, else scrypt; TOML |
 | SO1 to SO6 | As recommended; SO2's tolerance is also the reader point's cap (BND-2) |
 | WEB-O1 to WEB-O3 | SvelteKit after a one-day spike at M03; a headless primitives library; server-render chrome only |
