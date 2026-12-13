@@ -9,7 +9,11 @@ import { DatabaseSync } from "node:sqlite";
 import { onTestFailed } from "vitest";
 import { startApp, type App, type AppOptions } from "../app.ts";
 import { loadConfig, type Config } from "../config/load.ts";
-import { fixedClock, seededIds, type Ids } from "../determinism.ts";
+import type { Accounts } from "../accounts/service.ts";
+import { insertUser, type Role } from "../accounts/users.ts";
+import { hashPassword } from "../auth/passwords.ts";
+import { transaction } from "../db/database.ts";
+import { fixedClock, seededIds, type Clock, type Ids } from "../determinism.ts";
 import { openInstance, type Instance } from "../instance.ts";
 import { createLogger, type Logger, type ProblemSink } from "../log/logger.ts";
 
@@ -116,7 +120,50 @@ export function openTestInstance(
   });
 }
 
-export function startTestApp(t: TestEnv, extra: Partial<AppOptions> = {}): Promise<App> {
+/** The test instance's public origin, which unsafe requests must send as `Origin` (SRV-27). */
+export const testOrigin = "http://localhost:3000";
+
+/** A password that passes the policy, used for every seeded test user. */
+export const testPassword = "correct horse battery staple";
+
+let testHash: Promise<string> | undefined;
+
+/** Create a user directly (tests). Returns the user id. */
+export async function seedUser(
+  db: DatabaseSync,
+  t: { clock: Clock; ids: Ids },
+  username: string,
+  role: Role = "member",
+  email?: string,
+): Promise<string> {
+  const hash = await (testHash ??= hashPassword(testPassword));
+  return transaction(db, () =>
+    insertUser(db, t, { username, email: email ?? null, role, passwordHash: hash, createdBy: null }),
+  );
+}
+
+/** Mark first-run setup complete by seeding an admin called `admin`. */
+export async function completeTestSetup(db: DatabaseSync, t: { clock: Clock; ids: Ids }): Promise<string> {
+  const id = await seedUser(db, t, "admin", "admin");
+  db.prepare(`UPDATE setup_state SET completed_at = ?, token_hash = NULL`).run(t.clock.now().toISOString());
+  return id;
+}
+
+/** Headers for requests as the given user: a fresh cookie session plus the instance's Origin. */
+export function cookieFor(app: App, userId: string): Record<string, string> {
+  const { token } = app.accounts.sessions.create(userId, "cookie");
+  return { cookie: `${app.accounts.sessions.cookieName}=${token}`, origin: testOrigin };
+}
+
+/**
+ * Start a test app. By default first-run setup is complete (an admin called `admin` exists); pass
+ * `{ setup: "pending" }` to test setup itself.
+ */
+export function startTestApp(
+  t: TestEnv,
+  extra: Partial<AppOptions> & { setup?: "complete" | "pending" } = {},
+): Promise<App> {
+  const { setup = "complete", beforeServe, ...rest } = extra;
   return startApp({
     config: t.config,
     clock: t.clock,
@@ -125,7 +172,11 @@ export function startTestApp(t: TestEnv, extra: Partial<AppOptions> = {}): Promi
     attachSink: (s) => (t.logs.sink.current = s),
     scheduler: false,
     mountinfo: "",
-    ...extra,
+    ...rest,
+    beforeServe: async (instance: Instance, accounts: Accounts) => {
+      if (setup === "complete" && !accounts.setupComplete()) await completeTestSetup(instance.db, t);
+      await beforeServe?.(instance, accounts);
+    },
   });
 }
 

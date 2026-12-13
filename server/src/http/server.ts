@@ -5,6 +5,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { BlockList } from "node:net";
 import type { Clock, Ids } from "../determinism.ts";
 import type { Logger } from "../log/logger.ts";
+import { bookNotFound } from "../access/books.ts";
 import { clientAddress } from "./client-ip.ts";
 import { ProblemError, problems } from "./problem.ts";
 import type { RateLimiter } from "./rate-limit.ts";
@@ -19,9 +20,31 @@ export interface HttpOptions {
   maxBodyBytes: number;
   rateLimiter: RateLimiter;
   limits: { perAddressPerMinute: number; perUserPerMinute: number };
-  /** Reads the session or token and returns who is calling. Sign-in arrives in M02; until then, nobody. */
+  /** Reads the session or token and returns who is calling. */
   authenticate: (req: IncomingMessage) => Promise<Principal | null> | Principal | null;
+  /** Until first-run setup completes, only routes marked `beforeSetup` are served (SRV-15). */
+  setupComplete: () => boolean;
+  /** The book access rule (SRV-37), applied to every route with a `{bookId}` parameter. */
+  canAccessBook: (userId: string, bookId: string) => boolean;
+  /** The public URL's origin, which unsafe browser requests must come from (SRV-27). */
+  publicOrigin: string;
   shutdown: AbortSignal;
+}
+
+const safeMethods = new Set(["GET", "HEAD", "OPTIONS"]);
+
+/**
+ * CSRF rule (SRV-27): an unsafe request that does not carry a bearer token must come from the instance's
+ * own origin, by `Origin`, or by `Sec-Fetch-Site: same-origin` when `Origin` is absent. Bearer requests
+ * (native apps, workers) are exempt: browsers never attach them on their own. The rule covers public
+ * routes too, so a foreign page cannot sign a browser in to an account of its choosing.
+ */
+export function crossOriginRefused(req: IncomingMessage, publicOrigin: string): boolean {
+  if (safeMethods.has(req.method ?? "GET")) return false;
+  if (/^Bearer\s/i.test(req.headers.authorization ?? "")) return false;
+  const origin = req.headers.origin;
+  if (typeof origin === "string") return origin !== publicOrigin;
+  return req.headers["sec-fetch-site"] !== "same-origin";
 }
 
 /** Security headers on every response (SRV-73). No inline scripts; frames only from the instance. */
@@ -86,9 +109,15 @@ async function handle(opts: HttpOptions, req: IncomingMessage, res: ServerRespon
     if ("allow" in match) throw problems.methodNotAllowed(match.allow);
     const { route, params } = match;
     routePattern = route.path;
+    if (!route.beforeSetup && !opts.setupComplete()) throw problems.setupRequired();
+    if (crossOriginRefused(req, opts.publicOrigin)) throw problems.crossOrigin();
 
     principal = await opts.authenticate(req);
     authorize(route.access, principal);
+    // Book-scoped routes: a book the user cannot access does not exist for them (SRV-37, P2).
+    if (params["bookId"] !== undefined && principal?.kind === "user") {
+      if (!opts.canAccessBook(principal.userId, params["bookId"])) throw bookNotFound();
+    }
     if (principal?.kind === "user") {
       const wait = opts.rateLimiter.hit(`user:${principal.userId}`, opts.limits.perUserPerMinute);
       if (wait > 0) throw problems.rateLimited(wait);

@@ -343,9 +343,9 @@ Which [roadmap](../roadmap.md) milestone builds each requirement (owner decision
 
 | Milestone | Requirements |
 |---|---|
-| M02 Accounts, sessions and shelves | LIB-36 to LIB-40 |
+| M02 Accounts, sessions and shelves | LIB-36 to LIB-38 |
 | M04 EPUB and TXT import to canonical text | LIB-1, LIB-2, LIB-5 to LIB-17, LIB-23 to LIB-27, LIB-41 to LIB-46 |
-| M05 Metadata, profile detection and the library | LIB-18 to LIB-22, LIB-28, LIB-28a, LIB-29 to LIB-35, LIB-61, LIB-62 |
+| M05 Metadata, profile detection and the library | LIB-18 to LIB-22, LIB-28, LIB-28a, LIB-29 to LIB-35, LIB-39, LIB-40 (moved from M02 on 2026-12-13: deleting a book and downloading its source need stored books and source files), LIB-61, LIB-62 |
 | M20 Project Gutenberg importer | LIB-53 to LIB-57 |
 | M23 Collections and collection-scoped voices | LIB-47 to LIB-52 |
 | After Release 1 | LIB-3, LIB-4, LIB-58 to LIB-60 |

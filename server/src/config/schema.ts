@@ -110,6 +110,58 @@ export const configSchema = [
     description: "Requests per minute allowed for one signed-in user before 429 responses.",
   },
   {
+    key: "setupToken",
+    type: "string",
+    secret: true,
+    description:
+      "The first-run setup token, if you want to choose it. Without it, Lore generates one at each start while no admin exists and prints the setup URL in its log. Ignored once setup is complete.",
+  },
+  {
+    key: "sessions.cookieIdleDays",
+    type: "integer",
+    default: 30,
+    min: 1,
+    max: 400,
+    description: "A browser session ends after this many days without use.",
+  },
+  {
+    key: "sessions.cookieMaxDays",
+    type: "integer",
+    default: 90,
+    min: 1,
+    max: 400,
+    description: "A browser session ends this many days after sign-in, however often it is used.",
+  },
+  {
+    key: "sessions.deviceIdleDays",
+    type: "integer",
+    default: 180,
+    min: 1,
+    max: 1000,
+    description: "A device session (native apps) ends after this many days without use. Longer, for offline reading.",
+  },
+  {
+    key: "sessions.deviceMaxDays",
+    type: "integer",
+    default: 365,
+    min: 1,
+    max: 1000,
+    description: "A device session ends this many days after sign-in, however often it is used.",
+  },
+  {
+    key: "dev.agentLogin",
+    type: "boolean",
+    default: false,
+    description:
+      "Development only: enable the dev-agent sign-in for local testing. It works only outside production mode, with a loopback public URL, from a loopback address, with `dev.agentToken`. Never set this on a real instance.",
+  },
+  {
+    key: "dev.agentToken",
+    type: "string",
+    secret: true,
+    description: "Development only: the token the dev-agent sign-in requires, at least 32 characters.",
+  },
+  {
     key: "oidc.redirectUri",
     type: "string",
     description:

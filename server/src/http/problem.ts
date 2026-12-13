@@ -91,6 +91,20 @@ export const problems = {
       "Request in progress",
       "A request with this Idempotency-Key is still running. Retry shortly.",
     ),
+  setupRequired: () =>
+    new ProblemError(
+      503,
+      "setup.required",
+      "Setup required",
+      "This instance has no admin yet. Open the setup URL printed in the server log.",
+    ),
+  crossOrigin: () =>
+    new ProblemError(
+      403,
+      "auth.cross-origin",
+      "Cross-origin request refused",
+      "Unsafe requests must come from this instance's own pages, or carry a bearer token.",
+    ),
   internal: () => new ProblemError(500, "server.internal", "Internal error"),
   unavailable: () => new ProblemError(503, "server.unavailable", "Shutting down"),
 };

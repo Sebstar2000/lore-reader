@@ -14,12 +14,19 @@ info:
     name: MPL-2.0
     identifier: MPL-2.0
   description: >-
-    The API of a self-hosted Lore Reader instance. Sign-in arrives in a later version; until then
-    every route that is not public answers 401.
+    The API of a self-hosted Lore Reader instance. Browsers authenticate with the session cookie set at
+    sign-in; native apps send a device session as a bearer token. Until first-run setup completes, only
+    health and setup routes answer; the rest refuse with 503 setup.required. Unsafe requests without a
+    bearer token must come from the instance's own origin (Origin header), or get 403 auth.cross-origin.
+    Every route with a {bookId} answers 404 book.not-found for a book the caller cannot access.
 servers:
   - url: /
 tags:
   - name: system
+  - name: setup
+  - name: auth
+  - name: account
+  - name: books
   - name: admin
 paths:
   /healthz:
@@ -163,6 +170,451 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Backup" }
         default: { $ref: "#/components/responses/Problem" }
+  /api/v1/setup:
+    get:
+      operationId: getSetupState
+      tags: [setup]
+      x-lore-access: public
+      summary: Whether first-run setup is needed, with the boot checks to show while it is
+      responses:
+        "200":
+          description: Setup state.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [setupRequired, checks]
+                additionalProperties: false
+                properties:
+                  setupRequired: { type: boolean }
+                  checks: { type: array, items: { type: string }, description: Boot validation warnings. }
+        default: { $ref: "#/components/responses/Problem" }
+    post:
+      operationId: completeSetup
+      tags: [setup]
+      x-lore-access: public
+      summary: Create the first admin with the setup token printed in the server log (once only)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: "#/components/schemas/NewAccount"
+                - type: object
+                  required: [setupToken]
+                  properties:
+                    setupToken: { type: string }
+      responses:
+        "201":
+          description: The admin exists and is signed in (the session cookie is set).
+          headers:
+            Set-Cookie: { schema: { type: string } }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SignedIn" }
+        default: { $ref: "#/components/responses/Problem" }
+  /api/v1/auth/sign-in:
+    post:
+      operationId: signInPassword
+      tags: [auth]
+      x-lore-access: public
+      summary: Sign in with a username or email address and a password
+      description: The answer never reveals whether an account exists. Failures are limited per identifier and per address (429).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [identifier, password]
+              additionalProperties: false
+              properties:
+                identifier: { type: string, description: Username or email address, matched case-insensitively. }
+                password: { type: string }
+      responses:
+        "200":
+          description: Signed in (the session cookie is set).
+          headers:
+            Set-Cookie: { schema: { type: string } }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SignedIn" }
+        default: { $ref: "#/components/responses/Problem" }
+  /api/v1/auth/sign-out:
+    post:
+      operationId: signOut
+      tags: [auth]
+      x-lore-access: user
+      summary: End this session
+      responses:
+        "204": { description: Signed out. }
+        default: { $ref: "#/components/responses/Problem" }
+  /api/v1/auth/invites/accept:
+    post:
+      operationId: acceptInvite
+      tags: [auth]
+      x-lore-access: public
+      summary: Accept an invite, choosing a username and password
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: "#/components/schemas/NewAccount"
+                - type: object
+                  required: [token]
+                  properties:
+                    token: { type: string }
+      responses:
+        "201":
+          description: The account exists and is signed in.
+          headers:
+            Set-Cookie: { schema: { type: string } }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SignedIn" }
+        default: { $ref: "#/components/responses/Problem" }
+  /api/v1/auth/reset:
+    post:
+      operationId: acceptReset
+      tags: [auth]
+      x-lore-access: public
+      summary: Use a reset link to set a new password; every other session ends
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token, password]
+              additionalProperties: false
+              properties:
+                token: { type: string }
+                password: { type: string }
+      responses:
+        "200":
+          description: The password is set and the user is signed in.
+          headers:
+            Set-Cookie: { schema: { type: string } }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SignedIn" }
+        default: { $ref: "#/components/responses/Problem" }
+  /api/v1/me:
+    get:
+      operationId: getMe
+      tags: [account]
+      x-lore-access: user
+      summary: The signed-in user
+      responses:
+        "200":
+          description: The user.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/User" }
+        default: { $ref: "#/components/responses/Problem" }
+    patch:
+      operationId: updateMe
+      tags: [account]
+      x-lore-access: user
+      summary: Change your username, display name or email address
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                username: { type: string }
+                displayName: { type: string }
+                email: { type: [string, "null"] }
+      responses:
+        "200":
+          description: The user.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/User" }
+        default: { $ref: "#/components/responses/Problem" }
+  /api/v1/me/password:
+    put:
+      operationId: changePassword
+      tags: [account]
+      x-lore-access: user
+      summary: Change your password, optionally ending your other sessions
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [currentPassword, newPassword]
+              additionalProperties: false
+              properties:
+                currentPassword: { type: string }
+                newPassword: { type: string }
+                revokeOtherSessions: { type: boolean, default: false }
+      responses:
+        "200":
+          description: Changed.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RevokedSessions" }
+        default: { $ref: "#/components/responses/Problem" }
+  /api/v1/me/sessions:
+    get:
+      operationId: listSessions
+      tags: [account]
+      x-lore-access: user
+      summary: Your signed-in sessions
+      responses:
+        "200":
+          description: Every live session, most recently used first.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, nextCursor]
+                additionalProperties: false
+                properties:
+                  items: { type: array, items: { $ref: "#/components/schemas/Session" } }
+                  nextCursor: { type: "null" }
+        default: { $ref: "#/components/responses/Problem" }
+  /api/v1/me/sessions/{sessionId}:
+    delete:
+      operationId: revokeSession
+      tags: [account]
+      x-lore-access: user
+      summary: Sign out one of your sessions
+      parameters:
+        - { name: sessionId, in: path, required: true, schema: { type: string } }
+      responses:
+        "204": { description: Revoked. }
+        default: { $ref: "#/components/responses/Problem" }
+  /api/v1/me/sessions/revoke-others:
+    post:
+      operationId: revokeOtherSessions
+      tags: [account]
+      x-lore-access: user
+      summary: Sign out every session except this one
+      responses:
+        "200":
+          description: Revoked.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RevokedSessions" }
+        default: { $ref: "#/components/responses/Problem" }
+  /api/v1/books:
+    get:
+      operationId: listBooks
+      tags: [books]
+      x-lore-access: user
+      summary: The books you can access (yours, and those on shelves you are a member of)
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: A page of books.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, nextCursor]
+                additionalProperties: false
+                properties:
+                  items: { type: array, items: { $ref: "#/components/schemas/Book" } }
+                  nextCursor: { type: [string, "null"] }
+        default: { $ref: "#/components/responses/Problem" }
+  /api/v1/books/{bookId}:
+    get:
+      operationId: getBook
+      tags: [books]
+      x-lore-access: user
+      summary: One book
+      parameters:
+        - $ref: "#/components/parameters/BookId"
+      responses:
+        "200":
+          description: The book.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Book" }
+        default: { $ref: "#/components/responses/Problem" }
+  /api/v1/books/{bookId}/visibility:
+    put:
+      operationId: setBookVisibility
+      tags: [books]
+      x-lore-access: user
+      summary: Move a book to the library (its owner) or make it private again (an admin, while nobody else has data on it)
+      parameters:
+        - $ref: "#/components/parameters/BookId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [visibility]
+              additionalProperties: false
+              properties:
+                visibility: { type: string, enum: [library, private] }
+      responses:
+        "200":
+          description: The book.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Book" }
+        default: { $ref: "#/components/responses/Problem" }
+  /api/v1/admin/users:
+    get:
+      operationId: listUsers
+      tags: [admin]
+      x-lore-access: admin
+      summary: List users, newest first (account fields only; admins never see users' content)
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: A page of users.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, nextCursor]
+                additionalProperties: false
+                properties:
+                  items: { type: array, items: { $ref: "#/components/schemas/User" } }
+                  nextCursor: { type: [string, "null"] }
+        default: { $ref: "#/components/responses/Problem" }
+  /api/v1/admin/users/{userId}/role:
+    put:
+      operationId: setRole
+      tags: [admin]
+      x-lore-access: admin
+      summary: Change a user's role (takes effect on their next request; the last active admin stays)
+      parameters:
+        - $ref: "#/components/parameters/UserId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [role]
+              additionalProperties: false
+              properties:
+                role: { type: string, enum: [admin, member, supervised] }
+      responses:
+        "200":
+          description: The user.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/User" }
+        default: { $ref: "#/components/responses/Problem" }
+  /api/v1/admin/users/{userId}/status:
+    put:
+      operationId: setStatus
+      tags: [admin]
+      x-lore-access: admin
+      summary: Disable or re-enable a user (takes effect on their next request)
+      parameters:
+        - $ref: "#/components/parameters/UserId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status]
+              additionalProperties: false
+              properties:
+                status: { type: string, enum: [active, disabled] }
+      responses:
+        "200":
+          description: The user.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/User" }
+        default: { $ref: "#/components/responses/Problem" }
+  /api/v1/admin/users/{userId}/reset-links:
+    post:
+      operationId: issueResetLink
+      tags: [admin]
+      x-lore-access: admin
+      summary: Issue a single-use password reset link (24 hours); it replaces any earlier one
+      parameters:
+        - $ref: "#/components/parameters/UserId"
+      responses:
+        "201":
+          description: The link, shown once.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/IssuedLink" }
+        default: { $ref: "#/components/responses/Problem" }
+  /api/v1/admin/invites:
+    get:
+      operationId: listInvites
+      tags: [admin]
+      x-lore-access: admin
+      summary: List invites and reset links, newest first (never their tokens)
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: A page of invites.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, nextCursor]
+                additionalProperties: false
+                properties:
+                  items: { type: array, items: { $ref: "#/components/schemas/Invite" } }
+                  nextCursor: { type: [string, "null"] }
+        default: { $ref: "#/components/responses/Problem" }
+    post:
+      operationId: createInvite
+      tags: [admin]
+      x-lore-access: admin
+      summary: Create a single-use invite link with a role and an expiry (default 7 days)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [role]
+              additionalProperties: false
+              properties:
+                role: { type: string, enum: [admin, member, supervised] }
+                expiresInDays: { type: integer, minimum: 1, maximum: 30, default: 7 }
+      responses:
+        "201":
+          description: The invite, with its link shown once.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/IssuedLink" }
+        default: { $ref: "#/components/responses/Problem" }
+  /api/v1/admin/invites/{inviteId}:
+    delete:
+      operationId: revokeInvite
+      tags: [admin]
+      x-lore-access: admin
+      summary: Revoke an unused invite or reset link
+      parameters:
+        - { name: inviteId, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: The invite.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Invite" }
+        default: { $ref: "#/components/responses/Problem" }
 components:
   parameters:
     Limit:
@@ -182,6 +634,26 @@ components:
       required: false
       description: Repeating a request with the same key replays the first response for 24 hours; a different request under the same key gets 422 idempotency.mismatch.
       schema: { type: string, maxLength: 200 }
+    BookId:
+      name: bookId
+      in: path
+      required: true
+      schema: { type: string }
+    UserId:
+      name: userId
+      in: path
+      required: true
+      schema: { type: string }
+  securitySchemes:
+    session:
+      type: apiKey
+      in: cookie
+      name: lore_session
+      description: Browser session (named __Host-lore_session when the public URL is https).
+    device:
+      type: http
+      scheme: bearer
+      description: Device session for native apps.
   responses:
     Problem:
       description: An error, as problem details. See api/errors.md for every code.
@@ -304,3 +776,93 @@ components:
               status: { type: string, enum: [ok, warn, fail] }
               detail: { type: string }
         recentErrors: { type: array, items: { type: object } }
+    NewAccount:
+      type: object
+      required: [username, password]
+      properties:
+        username: { type: string, pattern: "^[\\p{L}\\p{N}._-]{2,40}$", description: Unique, case-insensitive. }
+        displayName: { type: string, maxLength: 100 }
+        email: { type: [string, "null"], description: Optional; unique, case-insensitive. }
+        password: { type: string, minLength: 12, description: At least 12 characters and not a common password. }
+    User:
+      type: object
+      required: [id, username, displayName, email, role, status, createdAt, lastSeenAt]
+      additionalProperties: false
+      properties:
+        id: { type: string }
+        username: { type: string }
+        displayName: { type: string }
+        email: { type: [string, "null"] }
+        role: { type: string, enum: [admin, member, supervised] }
+        status: { type: string, enum: [active, disabled] }
+        createdAt: { type: string, format: date-time }
+        lastSeenAt: { type: [string, "null"], format: date-time }
+    SignedIn:
+      type: object
+      required: [user]
+      additionalProperties: false
+      properties:
+        user: { $ref: "#/components/schemas/User" }
+    Session:
+      type: object
+      required: [id, kind, deviceName, createdAt, lastSeenAt, current]
+      additionalProperties: false
+      properties:
+        id: { type: string }
+        kind: { type: string, enum: [cookie, device] }
+        deviceName: { type: [string, "null"] }
+        createdAt: { type: string, format: date-time }
+        lastSeenAt: { type: string, format: date-time }
+        current: { type: boolean }
+    RevokedSessions:
+      type: object
+      required: [revokedSessions]
+      additionalProperties: false
+      properties:
+        revokedSessions: { type: integer }
+    Invite:
+      type: object
+      required: [id, kind, role, targetUserId, createdAt, expiresAt, status]
+      additionalProperties: false
+      properties:
+        id: { type: string }
+        kind: { type: string, enum: [invite, reset] }
+        role: { type: [string, "null"], enum: [admin, member, supervised, null] }
+        targetUserId: { type: [string, "null"] }
+        createdAt: { type: string, format: date-time }
+        expiresAt: { type: string, format: date-time }
+        status: { type: string, enum: [pending, used, revoked, expired] }
+    IssuedLink:
+      type: object
+      required: [id, kind, role, targetUserId, createdAt, expiresAt, status, token, url]
+      additionalProperties: false
+      properties:
+        id: { type: string }
+        kind: { type: string, enum: [invite, reset] }
+        role: { type: [string, "null"], enum: [admin, member, supervised, null] }
+        targetUserId: { type: [string, "null"] }
+        createdAt: { type: string, format: date-time }
+        expiresAt: { type: string, format: date-time }
+        status: { type: string, enum: [pending, used, revoked, expired] }
+        token: { type: string, description: Shown once; only its hash is stored. }
+        url: { type: string, format: uri }
+    Book:
+      type: object
+      required: [id, createdAt, ownedByMe, private, shelves]
+      additionalProperties: false
+      properties:
+        id: { type: string }
+        createdAt: { type: string, format: date-time }
+        ownedByMe: { type: boolean }
+        private: { type: boolean, description: Only on its owner's personal shelf. }
+        shelves:
+          type: array
+          description: The shelves the book is on that you are a member of.
+          items:
+            type: object
+            required: [id, kind, name]
+            additionalProperties: false
+            properties:
+              id: { type: string }
+              kind: { type: string, enum: [library, personal, shared] }
+              name: { type: string }

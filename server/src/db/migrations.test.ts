@@ -50,9 +50,14 @@ describe("migrations", { tags: ["integration"] }, () => {
     expect(inst.migration).toMatchObject({ from: 0, to: migrations.length, backupId: undefined });
     expect(await inst.backups.list()).toEqual([]);
     const rows = inst.db.prepare(`SELECT version, name, applied_at, app_version FROM schema_migrations`).all();
-    expect(rows).toEqual([
-      { version: 1, name: "instance", applied_at: "2026-03-02T10:00:00.000Z", app_version: "0.0.0" },
-    ]);
+    expect(rows).toEqual(
+      migrations.map((m) => ({
+        version: m.version,
+        name: m.name,
+        applied_at: "2026-03-02T10:00:00.000Z",
+        app_version: "0.0.0",
+      })),
+    );
     inst.close();
   });
 
@@ -66,14 +71,18 @@ describe("migrations", { tags: ["integration"] }, () => {
     const before = dumpDatabase(t.config.paths.database);
 
     const second = await openTestInstance(t, { migrations: [...migrations, addNotes] });
-    expect(second.migration.from).toBe(1);
-    expect(second.migration.to).toBe(2);
+    expect(second.migration.from).toBe(migrations.length);
+    expect(second.migration.to).toBe(migrations.length + 1);
     const backups = await second.backups.list();
     expect(backups).toHaveLength(1);
-    expect(backups[0]).toMatchObject({ kind: "pre-migration", schemaVersion: 1, id: second.migration.backupId });
+    expect(backups[0]).toMatchObject({
+      kind: "pre-migration",
+      schemaVersion: migrations.length,
+      id: second.migration.backupId,
+    });
     // The backup holds the state before the migration, exactly.
     expect(dumpDatabase(path.join(t.config.paths.backups, backups[0]!.id, databaseFileName))).toBe(before);
-    expect(second.schemaVersion).toBe(2);
+    expect(second.schemaVersion).toBe(migrations.length + 1);
     second.close();
   });
 
@@ -83,7 +92,7 @@ describe("migrations", { tags: ["integration"] }, () => {
     await expect(openTestInstance(t, { migrations: [...migrations, addNotes, broken] })).rejects.toBeInstanceOf(
       MigrationFailedError,
     );
-    const inst = await openTestInstance(t); // the original list: still at version 1
+    const inst = await openTestInstance(t); // the original list: still at the real schema version
     const [backup] = await inst.backups.list();
     expect(backup?.kind).toBe("pre-migration");
     inst.close();
@@ -112,7 +121,7 @@ describe("migrations", { tags: ["integration"] }, () => {
         backup: () => Promise.reject(new Error("disk full")),
       }),
     ).rejects.toThrow("disk full");
-    expect(schemaVersion(inst.db)).toBe(1);
+    expect(schemaVersion(inst.db)).toBe(migrations.length);
     inst.close();
   });
 

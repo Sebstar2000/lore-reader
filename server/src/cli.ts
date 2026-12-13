@@ -5,6 +5,8 @@
 //   lore backup [reason]       take a backup (server stopped; use the admin API while it runs)
 //   lore list-backups          list backups, newest first
 //   lore restore <id|path>     restore a backup (server stopped)
+//   lore issue-reset-link <username>   print a single-use reset link for an admin (server stopped)
+//   lore rotate-instance-key   re-encrypt every stored secret under a new instance key (server stopped)
 //   lore config-reference      print the generated config reference (Markdown)
 //   lore healthcheck           exit 0 when the local server answers /healthz (the image's health check)
 import { startApp } from "./app.ts";
@@ -16,12 +18,18 @@ import { validateConfig } from "./config/validate.ts";
 import { DatabaseLockedError } from "./db/database.ts";
 import { MigrationFailedError, SchemaTooNewError } from "./db/migrations.ts";
 import { randomIds, systemClock } from "./determinism.ts";
-import { BootError, openInstance } from "./instance.ts";
+import { BootError, openInstance, type Instance } from "./instance.ts";
+import { Accounts } from "./accounts/service.ts";
+import { findByIdentifier } from "./accounts/users.ts";
+import { Sessions } from "./auth/sessions.ts";
+import { derive } from "./config/validate.ts";
+import { rotateInstanceKey } from "./secrets/store.ts";
 import { createLogger, type Logger, type ProblemSink } from "./log/logger.ts";
 import { serverVersion } from "./version.ts";
 
 const usage = `lore ${serverVersion}
-Usage: lore [serve | check-config | backup [reason] | list-backups | restore <backup-id-or-path> | config-reference | healthcheck]`;
+Usage: lore [serve | check-config | backup [reason] | list-backups | restore <backup-id-or-path> |
+             issue-reset-link <username> | rotate-instance-key | config-reference | healthcheck]`;
 
 function fail(lines: string[]): never {
   for (const l of lines) process.stderr.write(l + "\n");
@@ -137,8 +145,64 @@ async function main(argv: string[]): Promise<void> {
       }
       return;
     }
+    case "issue-reset-link": {
+      // Account recovery without email (SRV-26): a locked-out sole admin can always get back in.
+      const name = args[0];
+      if (!name) fail(["usage: lore issue-reset-link <username>"]);
+      await withStoppedServer(common, (instance) => {
+        const user = findByIdentifier(instance.db, name);
+        if (!user || user.role !== "admin") fail([`error: no admin has the username or email "${name}"`]);
+        const accounts = new Accounts({
+          db: instance.db,
+          sessions: new Sessions(instance.db, systemClock, randomIds, config),
+          clock: systemClock,
+          ids: randomIds,
+          config,
+          log,
+        });
+        const r = accounts.issueResetLink(null, user.id);
+        accounts.audit(null, "reset.issue", [r.invite.id, user.id], undefined, { via: "cli" });
+        process.stdout.write(
+          `${derive(config).publicOrigin}/reset?token=${r.token}\nThis link works once and expires at ${r.invite.expiresAt}.\n`,
+        );
+      });
+      return;
+    }
+    case "rotate-instance-key": {
+      await withStoppedServer(common, (instance) => {
+        const r = rotateInstanceKey(instance.db, config.paths.instanceKeyFile, systemClock);
+        process.stdout.write(
+          `rotated the instance key (new key id ${r.keyId}); re-encrypted ${r.rotated} secrets. Copy the new key file somewhere safe.\n`,
+        );
+      });
+      return;
+    }
     default:
       fail([`unknown command: ${command}`, usage]);
+  }
+}
+
+/** Open the instance for a command that needs the server stopped, explaining the lock if it is not. */
+async function withStoppedServer(
+  common: Parameters<typeof openInstance>[0],
+  fn: (instance: Instance) => void | Promise<void>,
+): Promise<void> {
+  let instance: Instance;
+  try {
+    instance = await openInstance(common);
+  } catch (e) {
+    if (e instanceof DatabaseLockedError) {
+      fail([
+        `error: ${e.message}`,
+        "Stop the server first (docker stop <name>), run this command, then start it again.",
+      ]);
+    }
+    fail(describeBootFailure(e));
+  }
+  try {
+    await fn(instance);
+  } finally {
+    instance.close();
   }
 }
 

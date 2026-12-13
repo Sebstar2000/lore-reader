@@ -52,7 +52,7 @@ describe("backups", { tags: ["integration"] }, () => {
       formatVersion: "1.0.0",
       kind: "manual",
       reason: "test",
-      schemaVersion: 1,
+      schemaVersion: migrations.length,
       instanceId: inst.instanceId,
       pinned: false,
       dataFiles: [],

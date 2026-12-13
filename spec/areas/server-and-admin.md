@@ -90,7 +90,7 @@ services:
 
 ### 4.3 First-run setup
 
-- **SRV-15** While no admin exists, the server MUST generate a one-time **setup token**, store only its hash, and print the setup URL with the token in the logs. `LORE_SETUP_TOKEN` MAY supply it instead. Every route except setup, health and static assets MUST refuse until setup completes.
+- **SRV-15** While no admin exists, the server MUST generate a one-time **setup token**, store only its hash, and print the setup URL with the token in the logs. `LORE_SETUP_TOKEN` MAY supply it instead. Every route except setup, health and static assets MUST refuse until setup completes (built at M02: 503 `setup.required`).
 - **SRV-16** Setup MUST create the first admin with a passkey or password, show the boot validation results, and offer optional provider bindings (skippable; reading works without AI, R1), optional importers and an optional bundled sample book. Setup MUST be impossible once an admin exists.
 
 ### 4.4 Accounts, sign-in and sessions (D08)
@@ -105,7 +105,7 @@ services:
 - **SRV-24** Users MUST be able to list their sessions (device name, created, last seen), revoke one, and revoke all others. Changing a password or removing a sign-in method MUST offer to revoke other sessions. Role and status MUST be read from the database on every request, so disabling a user or changing a role takes effect immediately.
 - **SRV-25** (after Release 1; owner decision 2026-12-13: Google sign-in optional, later) OIDC MAY be enabled in config (issuer, client id, client secret as a secret): authorisation code flow with PKCE, discovery, `state` and `nonce` checks. An OIDC identity signs in only if linked to a user (by accepting an invite or linking from account settings), unless the admin enables sign-up for listed email domains, which creates members. Matching an OIDC identity to an existing user by email is allowed only on a verified email claim. OIDC never grants `admin`.
 - **SRV-26** Account recovery MUST NOT need email. An admin can issue a single-use reset link for a user; a CLI command run inside the container issues one for any admin, so a locked-out sole admin can recover.
-- **SRV-27** Cookie-authenticated requests with unsafe methods MUST pass a CSRF check: `Origin` (or `Sec-Fetch-Site` when `Origin` is absent) must match the public URL. Bearer requests are exempt.
+- **SRV-27** Cookie-authenticated requests with unsafe methods MUST pass a CSRF check: `Origin` (or `Sec-Fetch-Site` when `Origin` is absent) must match the public URL. Bearer requests are exempt. Built at M02 as: every unsafe request without a bearer token passes the check, public routes included, so a foreign page cannot sign a browser in to an account of its choosing (login CSRF).
 - **SRV-28** A dev-agent login MAY exist for local testing. It MUST need an explicit flag, a non-production mode, a loopback host and origin, and a long token compared in constant time, and MUST fail closed with a reason when any condition fails.
 
 ### 4.5 Migrations and upgrades
@@ -249,7 +249,7 @@ This area owns the main tests for **P1**, **P2**, **P4**, **P6** and **S6**, and
 | Backups | `listBackups`, `backupNow(reason)`, `pinBackup` (admin); never downloadable through the web (SRV-52); restore is CLI only in R1 |
 | Diagnostics | `health` (public, `/healthz`), `meta` (public), `diagnostics`, `diagnosticsBundle`, `auditLog` (admin) |
 | Workers | `registerWorker(name)`, `listWorkers`, `revokeWorker` (admin); job protocol routes (worker), defined by ingestion |
-| CLI | `restore`, `list-backups`, `issue-reset-link`, `rotate-instance-key`, `backup` (server stopped), `check-config`, `config-reference`, `healthcheck` |
+| CLI | `restore`, `list-backups`, `issue-reset-link` (server stopped), `rotate-instance-key` (server stopped), `backup` (server stopped), `check-config`, `config-reference`, `healthcheck` |
 
 ### 6.2 Error shape
 
@@ -298,7 +298,7 @@ Refinements of [data model](../foundation/data-model.md) section 10, plus record
 
 - **SRV-O1 Data files in backups.** (a) Each backup copies all data files: simple, but large with audio. (b) Database snapshot plus a manifest; book and audio files are written once per content version or narration and deletions are deferred until no retained backup references them: small and fast; a copy of the backup directory taken off the machine needs the referenced files too (backups are not downloadable through the web, SRV-52). (c) Database only, admins back up the volume: least work, easy to get wrong. **Recommend (b).**
 - **SRV-O2 Instance key and backups.** (a) Exclude the key; restore elsewhere marks secrets for re-entry. (b) Include it, so the archive alone restores everything, and a leaked archive leaks keys. (c) Include it encrypted under an admin passphrase. **Recommend (a) for R1**, with setup telling the admin to store the key file separately; (c) after R1.
-- **SRV-O3 Password hash.** Argon2id through a permissively licensed native binding (verify licence and prebuilt amd64 and arm64 support), or scrypt from Node's standard library (no dependency). **Recommend Argon2id** if the binding passes the licence check and builds in the image; otherwise scrypt with current recommended parameters. The encoded hash names its algorithm so either can be upgraded on next sign-in.
+- **SRV-O3 Password hash.** Argon2id through a permissively licensed native binding (verify licence and prebuilt amd64 and arm64 support), or scrypt from Node's standard library (no dependency). **Recommend Argon2id** if the binding passes the licence check and builds in the image; otherwise scrypt with current recommended parameters. The encoded hash names its algorithm so either can be upgraded on next sign-in. **Resolved at M02:** Node 26's standard library provides Argon2id (`crypto.argon2`), so Lore uses Argon2id with no dependency at all, with OWASP's baseline parameters (19 MiB, 2 passes, 1 lane) in a PHC-format encoded hash.
 - **SRV-O4 Config file format.** TOML or YAML. **Recommend TOML** for fewer type surprises; low risk.
 
 ## 9. Lessons from v1
@@ -323,6 +323,8 @@ Acceptance criteria that use words rather than numbers here (for example "conser
 This area has no AI behaviour, so its checks are deterministic tests run by the [quality-and-evals](../areas/quality-and-evals.md) harness and CI.
 
 **Numbers fixed at M01** (review 3.4): rate limits 600 requests a minute per client address and per signed-in user (config); JSON request bodies up to 1 MiB (config); shutdown grace 10 seconds (config); scheduled backup daily at 03:00 UTC; retention 7 daily and 4 weekly scheduled backups, other kinds kept 30 days with the newest 3 of each kind always kept (instance settings); low-disk warning below 1 GiB or 5% free; idempotency records 24 hours; error store 500 entries and 30 days; SSE heartbeat 15 seconds.
+
+**Numbers fixed at M02**: browser sessions end after 30 days idle or 90 days absolute, device sessions after 180 days idle or 365 absolute (config); sign-in throttling at 10 failures per identifier or 50 per client address within 15 minutes, refused until the window ends, counted in the database; invites expire after 7 days by default, at most 30; reset links after 24 hours, one live link per user; usernames 2 to 40 characters; passwords 12 to 1,024 characters, checked against about 30,000 common passwords of 12 or more characters (SecLists, MIT, stored as hashed prefixes so the repository holds no words); a configured setup token at least 16 characters; a dev-agent token at least 32 characters.
 
 1. From an empty volume, `docker run` prints a setup URL with a token; setup creates an admin (virtual WebAuthn authenticator and password, both paths), imports a bundled sample book and opens it; a scripted run completes in under ten minutes of wall time with no provider configured.
 2. Route table test (SRV-35) passes, and fails on a fixture route added without a declaration or without the admin level.
@@ -377,7 +379,7 @@ Which [roadmap](../roadmap.md) milestone builds each requirement (owner decision
 |---|---|
 | M00a Repository bootstrap | SRV-81 (its smoke and OpenAPI contract gates become blocking at M01, the route guard test at M02) |
 | M01 Server skeleton and backups | SRV-1 to SRV-14 (SRV-11's settings store; its admin API and audit log come with M02's admin routes and M28), SRV-29 to SRV-32, SRV-48 to SRV-51 (SRV-51's secret re-entry marking comes with the secret store, M02), SRV-58 to SRV-69, SRV-79 |
-| M02 Accounts, sessions and shelves | SRV-15 to SRV-18, SRV-20 to SRV-24, SRV-26 to SRV-28, SRV-33 to SRV-37, SRV-39, SRV-56, SRV-57, SRV-70 to SRV-75 |
+| M02 Accounts, sessions and shelves | SRV-15 to SRV-18 (SRV-16's optional steps join setup with what they configure: sample book M05, provider bindings M10, importers M20, passkeys M28), SRV-20 to SRV-24, SRV-26 to SRV-28, SRV-33 to SRV-37, SRV-39, SRV-56, SRV-57, SRV-70 to SRV-75 |
 | M05 Metadata, profile detection and the library | SRV-40 to SRV-42 |
 | M08 Sync protocol, reading state, passes and activity log | SRV-39a |
 | M22 Author voice, stances and real-person policy | SRV-43 to SRV-46 |

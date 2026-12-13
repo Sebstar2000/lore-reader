@@ -18,6 +18,8 @@ Copyright © 2026 Sebastian Samuel McConkey Greene, the project's copyright hold
 
 A `views/` package (MPL-2.0) will be added when the explorer view framework is built.
 
+**Bundled third-party data.** `server/src/auth/common-passwords.bin`, the list of common passwords that sign-up refuses, is derived from `Pwdb_top-1000000.txt` in [SecLists](https://github.com/danielmiessler/SecLists) (MIT licence, copyright (c) 2018 Daniel Miessler). It holds only 4-byte hash prefixes of the entries, no words; [`tools/passwords/build.ts`](tools/passwords/build.ts) rebuilds it from a pinned commit.
+
 ## Rules that keep this map true
 
 - **Permissive dependencies only.** Packages may depend only on MIT, BSD, Apache-2.0, MPL-2.0, ISC, 0BSD, Unlicense, Zlib, BlueOak-1.0.0 or, for fonts, OFL-1.1 code, and on CC0-1.0 or CC-BY-4.0 data. CI fails on anything else unless it is on the reviewed exception list in [`tools/checks/licence-policy.json`](tools/checks/licence-policy.json). GPL tools (for example Calibre, Pandoc or espeak-ng) may only ever be optional external programs an admin installs.

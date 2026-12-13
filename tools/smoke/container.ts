@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Container smoke test (SRV-81, QA smoke suite; blocking from M01). Builds the image, starts it on an
 // empty volume with a read-only root filesystem, checks /healthz and the image's own health check,
-// exercises backup and restore through the CLI, and checks a graceful stop. First-run setup joins this
-// test when it exists (M02).
+// completes first-run setup with the token from the log and signs in with both identifiers (M02),
+// exercises backup, restore and the reset-link command through the CLI, and checks a graceful stop.
 //
 //   node tools/smoke/container.ts                 build and test
 //   SMOKE_IMAGE=lore-reader:dev node ...          test an existing image
@@ -60,6 +60,41 @@ async function main(): Promise<void> {
   const base = await start(first);
   check(true, "starts on an empty volume with a read-only root filesystem");
   check((await (await fetch(`${base}/healthz`)).text()) === "ok", "/healthz answers 200 ok");
+  const waiting = await fetch(`${base}/api/v1/meta`);
+  check(
+    waiting.status === 503 && ((await waiting.json()) as { code: string }).code === "setup.required",
+    "routes other than health and setup wait for first-run setup",
+  );
+  const setupLine = run(["logs", first])
+    .out.split("\n")
+    .find((l) => l.includes("first-run setup: open"));
+  const setupToken = /setup\?token=([A-Za-z0-9_-]+)/.exec(setupLine ?? "")?.[1];
+  check(setupToken !== undefined, "prints the setup URL with a one-time token");
+  const origin = "http://localhost:3000";
+  const post = (path: string, body: unknown, headers: Record<string, string> = {}): Promise<Response> =>
+    fetch(`${base}${path}`, {
+      method: "POST",
+      headers: { origin, "content-type": "application/json", ...headers },
+      body: JSON.stringify(body),
+    });
+  const password = "smoke test passphrase";
+  const setup = await post("/api/v1/setup", {
+    setupToken,
+    username: "smoke-admin",
+    email: "admin@example.org",
+    password,
+  });
+  check(setup.status === 201, "first-run setup creates the first admin");
+  const cookie = (setup.headers.get("set-cookie") ?? "").split(";")[0]!;
+  check(
+    (await fetch(`${base}/api/v1/admin/diagnostics`, { headers: { cookie } })).status === 200,
+    "the admin is signed in after setup",
+  );
+  check((await post("/api/v1/setup", { setupToken, username: "x", password })).status === 409, "setup happens once");
+  for (const identifier of ["Smoke-Admin", "ADMIN@example.org"]) {
+    const r = await post("/api/v1/auth/sign-in", { identifier, password });
+    check(r.status === 200, `signs in with ${identifier.includes("@") ? "the email address" : "the username"}`);
+  }
   const meta = (await (await fetch(`${base}/api/v1/meta`)).json()) as { instanceId: string; apiVersions: unknown };
   check(
     /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(meta.instanceId),
@@ -107,12 +142,21 @@ async function main(): Promise<void> {
   check(backup.code === 0 && /-manual-/.test(backupId), "the backup command takes a backup");
   const restored = once(["restore", backupId]);
   check(restored.code === 0 && restored.out.includes(`restored ${backupId}`), "the restore command restores it");
+  const reset = once(["issue-reset-link", "smoke-admin"]);
+  const resetToken = /\/reset\?token=([A-Za-z0-9_-]+)/.exec(reset.out)?.[1];
+  check(reset.code === 0 && resetToken !== undefined, "the issue-reset-link command prints a reset link for an admin");
 
   const second = `lore-smoke-${tag}-2`;
   const base2 = await start(second);
   const meta2 = (await (await fetch(`${base2}/api/v1/meta`)).json()) as { instanceId: string };
   check(meta2.instanceId === meta.instanceId, "restarts on the restored volume as the same instance");
-  console.log("smoke: passed (first-run setup is added to this test with M02)");
+  const resetRes = await fetch(`${base2}/api/v1/auth/reset`, {
+    method: "POST",
+    headers: { origin, "content-type": "application/json" },
+    body: JSON.stringify({ token: resetToken, password: "a recovered passphrase" }),
+  });
+  check(resetRes.status === 200, "the reset link sets a new password and signs the admin in");
+  console.log("smoke: passed");
 }
 
 try {

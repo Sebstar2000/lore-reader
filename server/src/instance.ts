@@ -11,6 +11,7 @@ import { migrations as allMigrations } from "./db/migrations/index.ts";
 import type { Clock, Ids } from "./determinism.ts";
 import { ErrorStore } from "./log/error-store.ts";
 import type { Logger, ProblemSink } from "./log/logger.ts";
+import { loadOrCreateInstanceKey, markForReentry, readInstanceKey, SecretStore } from "./secrets/store.ts";
 import { Settings } from "./settings.ts";
 import { serverVersion } from "./version.ts";
 
@@ -30,6 +31,9 @@ export interface Instance {
   settings: Settings;
   backups: BackupService;
   errors: ErrorStore;
+  secrets: SecretStore;
+  /** Secrets marked for re-entry while opening (only when `restoring`). */
+  secretsMarkedForReentry: number;
   migration: MigrateResult;
   schemaVersion: number;
   instanceId: string;
@@ -45,6 +49,8 @@ export interface OpenInstanceOptions {
   migrations?: readonly Migration[];
   /** Connects the logger's warnings and errors to the error store once it exists. */
   attachSink?: (sink: ProblemSink) => void;
+  /** Opening a just-restored database: secrets under another instance key are marked for re-entry (SRV-51). */
+  restoring?: boolean;
 }
 
 export async function openInstance(opts: OpenInstanceOptions): Promise<Instance> {
@@ -99,9 +105,16 @@ export async function openInstance(opts: OpenInstanceOptions): Promise<Instance>
     const errors = new ErrorStore(db, clock);
     opts.attachSink?.((level, msg, fields) => errors.record(level, msg, fields));
 
-    const secretsExist = tableExists(db, "secrets") && db.prepare(`SELECT 1 FROM secrets LIMIT 1`).get() !== undefined;
-    const keyProblems = validateInstanceKey(config, secretsExist);
-    if (keyProblems.length > 0) throw new BootError(keyProblems);
+    // The instance key (SRV-71): generated at first run; must be present while usable secrets exist.
+    const keyFile = config.paths.instanceKeyFile;
+    const marked = opts.restoring ? markForReentry(db, readInstanceKey(keyFile)) : 0;
+    if (marked > 0) log.warn(`${marked} stored secrets must be entered again`, { code: "secrets.needs-reentry" });
+    const key = loadOrCreateInstanceKey(db, keyFile);
+    if (!key) {
+      const keyProblems = validateInstanceKey(config, true);
+      throw new BootError(keyProblems);
+    }
+    const secrets = new SecretStore(db, key, clock, ids);
 
     const id = instanceId;
     const s = settings;
@@ -111,6 +124,8 @@ export async function openInstance(opts: OpenInstanceOptions): Promise<Instance>
       settings: s,
       backups,
       errors,
+      secrets,
+      secretsMarkedForReentry: marked,
       migration,
       schemaVersion: schema,
       instanceId: id,

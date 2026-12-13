@@ -8,8 +8,8 @@ import { Ajv2020 } from "ajv/dist/2020.js";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { parse } from "yaml";
 import type { App } from "../app.ts";
-import { startTestApp, testEnv, type TestEnv } from "../testing/harness.ts";
-import type { Principal } from "./router.ts";
+import { cookieFor, seedUser, startTestApp, testEnv, testPassword, type TestEnv } from "../testing/harness.ts";
+import { libraryShelfId } from "../accounts/users.ts";
 
 const apiDir = path.resolve(import.meta.dirname, "../../../api");
 const srcDir = path.resolve(import.meta.dirname, "..");
@@ -26,11 +26,29 @@ const methods = ["get", "post", "put", "patch", "delete"];
 
 let app: App;
 let t: TestEnv;
-const admin: Principal = { kind: "user", userId: "u-admin", role: "admin" };
+const as: Record<string, () => Record<string, string>> = {};
+let memberId = "";
+let bookId = "";
 
 beforeAll(async () => {
   t = testEnv();
-  app = await startTestApp(t, { authenticate: (req) => (req.headers["x-test-as"] === "admin" ? admin : null) });
+  app = await startTestApp(t);
+  const db = app.instance.db;
+  const adminId = (db.prepare(`SELECT id FROM users WHERE username = 'admin'`).get() as { id: string }).id;
+  memberId = await seedUser(db, t, "member", "member", "member@example.org");
+  bookId = "b-contract";
+  db.prepare(`INSERT INTO books (id, owner_user_id, created_at) VALUES (?, ?, ?)`).run(
+    bookId,
+    memberId,
+    "2026-01-01T00:00:00.000Z",
+  );
+  db.prepare(`INSERT INTO book_shelves (book_id, shelf_id, added_at) VALUES (?, ?, ?)`).run(
+    bookId,
+    libraryShelfId(db),
+    "2026-01-01T00:00:00.000Z",
+  );
+  as["admin"] = () => cookieFor(app, adminId);
+  as["member"] = () => cookieFor(app, memberId);
 });
 afterAll(async () => {
   await app.stop("test");
@@ -98,6 +116,96 @@ describe("OpenAPI contract (SRV-59)", { tags: ["integration"] }, () => {
     const base = `http://127.0.0.1:${app.port()}`;
     await app.instance.backups.backupNow("manual", "contract");
     const cases: { method: string; path: string; specPath: string; as?: string; body?: unknown }[] = [
+      { method: "GET", path: "/api/v1/setup", specPath: "/api/v1/setup" },
+      { method: "POST", path: "/api/v1/setup", specPath: "/api/v1/setup", body: { setupToken: "x" } },
+      {
+        method: "POST",
+        path: "/api/v1/auth/sign-in",
+        specPath: "/api/v1/auth/sign-in",
+        body: { identifier: "member@example.org", password: testPassword },
+      },
+      {
+        method: "POST",
+        path: "/api/v1/auth/sign-in",
+        specPath: "/api/v1/auth/sign-in",
+        body: { identifier: "nobody", password: "wrong password" },
+      },
+      {
+        method: "POST",
+        path: "/api/v1/auth/invites/accept",
+        specPath: "/api/v1/auth/invites/accept",
+        body: { token: "x" },
+      },
+      {
+        method: "POST",
+        path: "/api/v1/auth/reset",
+        specPath: "/api/v1/auth/reset",
+        body: { token: "x", password: testPassword },
+      },
+      { method: "GET", path: "/api/v1/me", specPath: "/api/v1/me", as: "member" },
+      { method: "PATCH", path: "/api/v1/me", specPath: "/api/v1/me", as: "member", body: { displayName: "M" } },
+      {
+        method: "PUT",
+        path: "/api/v1/me/password",
+        specPath: "/api/v1/me/password",
+        as: "member",
+        body: { currentPassword: testPassword, newPassword: testPassword, revokeOtherSessions: false },
+      },
+      { method: "GET", path: "/api/v1/me/sessions", specPath: "/api/v1/me/sessions", as: "member" },
+      { method: "DELETE", path: "/api/v1/me/sessions/nope", specPath: "/api/v1/me/sessions/{sessionId}", as: "member" },
+      {
+        method: "POST",
+        path: "/api/v1/me/sessions/revoke-others",
+        specPath: "/api/v1/me/sessions/revoke-others",
+        as: "member",
+      },
+      { method: "GET", path: "/api/v1/books", specPath: "/api/v1/books", as: "member" },
+      { method: "GET", path: `/api/v1/books/${bookId}`, specPath: "/api/v1/books/{bookId}", as: "member" },
+      { method: "GET", path: "/api/v1/books/nope", specPath: "/api/v1/books/{bookId}", as: "member" },
+      {
+        method: "PUT",
+        path: `/api/v1/books/${bookId}/visibility`,
+        specPath: "/api/v1/books/{bookId}/visibility",
+        as: "member",
+        body: { visibility: "library" },
+      },
+      { method: "GET", path: "/api/v1/admin/users", specPath: "/api/v1/admin/users", as: "admin" },
+      { method: "GET", path: "/api/v1/admin/users", specPath: "/api/v1/admin/users", as: "member" },
+      {
+        method: "PUT",
+        path: `/api/v1/admin/users/${memberId}/role`,
+        specPath: "/api/v1/admin/users/{userId}/role",
+        as: "admin",
+        body: { role: "member" },
+      },
+      {
+        method: "PUT",
+        path: `/api/v1/admin/users/${memberId}/status`,
+        specPath: "/api/v1/admin/users/{userId}/status",
+        as: "admin",
+        body: { status: "active" },
+      },
+      {
+        method: "POST",
+        path: `/api/v1/admin/users/${memberId}/reset-links`,
+        specPath: "/api/v1/admin/users/{userId}/reset-links",
+        as: "admin",
+      },
+      {
+        method: "POST",
+        path: "/api/v1/admin/invites",
+        specPath: "/api/v1/admin/invites",
+        as: "admin",
+        body: { role: "member" },
+      },
+      { method: "GET", path: "/api/v1/admin/invites", specPath: "/api/v1/admin/invites", as: "admin" },
+      {
+        method: "DELETE",
+        path: "/api/v1/admin/invites/nope",
+        specPath: "/api/v1/admin/invites/{inviteId}",
+        as: "admin",
+      },
+      { method: "POST", path: "/api/v1/auth/sign-out", specPath: "/api/v1/auth/sign-out", as: "member" },
       { method: "GET", path: "/api/v1/meta", specPath: "/api/v1/meta" },
       { method: "GET", path: "/api/v1/admin/diagnostics", specPath: "/api/v1/admin/diagnostics", as: "admin" },
       {
@@ -128,12 +236,17 @@ describe("OpenAPI contract (SRV-59)", { tags: ["integration"] }, () => {
       const res = await fetch(base + c.path, {
         method: c.method,
         headers: {
-          ...(c.as ? { "x-test-as": c.as } : {}),
+          origin: "http://localhost:3000",
+          ...(c.as ? as[c.as]!() : {}),
           ...(c.body ? { "content-type": "application/json" } : {}),
         },
         ...(c.body ? { body: JSON.stringify(c.body) } : {}),
       });
       const op = doc.paths[c.specPath]![c.method.toLowerCase()]!;
+      if (res.status === 204) {
+        expect(op.responses["204"], `${c.method} ${c.path} -> 204`).toBeDefined();
+        continue;
+      }
       const response = op.responses[String(res.status)] ?? op.responses["default"]!;
       const contentType = (res.headers.get("content-type") ?? "").split(";")[0]!;
       const content = response.$ref
