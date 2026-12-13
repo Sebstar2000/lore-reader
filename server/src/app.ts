@@ -30,7 +30,9 @@ import { SampleBooks } from "./library/samples.ts";
 import { CanonicalText } from "./library/text.ts";
 import { devLoginConfigProblem, devRoutes } from "./routes/dev.ts";
 import { systemRoutes } from "./routes/system.ts";
+import { notebookRoutes } from "./routes/notebook.ts";
 import { syncRoutes } from "./routes/sync.ts";
+import { Annotations, annotationType, tagType } from "./notebook/annotations.ts";
 import { ActivityLog } from "./sync/activity.ts";
 import { ReadingService } from "./sync/reading.ts";
 import { defaultRegistry, type RecordType } from "./sync/registry.ts";
@@ -78,6 +80,7 @@ export interface App {
   sync: SyncService;
   reading: ReadingService;
   activity: ActivityLog;
+  annotations: Annotations;
   /** The bound port (useful with port 0). */
   port(): number;
   /** Graceful shutdown (SRV-5). Resolves when done; never rejects. */
@@ -152,6 +155,8 @@ export async function startApp(opts: AppOptions): Promise<App> {
   });
   const samples = new SampleBooks(imports);
   const registry = defaultRegistry();
+  registry.register(annotationType(text));
+  registry.register(tagType);
   for (const t of opts.syncTypes ?? []) registry.register(t);
   const sync = new SyncService({
     db: instance.db,
@@ -169,6 +174,18 @@ export async function startApp(opts: AppOptions): Promise<App> {
     settings: instance.settings,
     toleranceChars: config.sync.frontierToleranceChars,
   });
+  const annotations = new Annotations({ db: instance.db, text, sync, log });
+  // Re-anchor when a book gets a new content version (NOTE-8), and finish any run a restart cut short.
+  events.on("book.contentVersionChanged", ({ bookId }) => {
+    setImmediate(() => {
+      try {
+        annotations.reanchorBook(bookId);
+      } catch (e) {
+        log.error("re-anchoring failed", { bookId, error: (e as Error).message });
+      }
+    });
+  });
+  annotations.reanchorAll();
   const activity = new ActivityLog({
     db: instance.db,
     dataDir: config.paths.data,
@@ -194,6 +211,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     }),
     ...importRoutes({ imports, text, dataDir: config.paths.data, maxUploadBytes: config.library.maxUploadBytes }),
     ...syncRoutes({ db: instance.db, sync, reading, activity, settings: instance.settings }),
+    ...notebookRoutes({ annotations, clock }),
     ...devRoutes({ config, db: instance.db, sessions }),
     ...(opts.extraRoutes?.({ instance }) ?? []),
   ];
@@ -313,6 +331,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     sync,
     reading,
     activity,
+    annotations,
     port: () => (server.address() as AddressInfo).port,
     stop,
   };

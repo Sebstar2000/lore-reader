@@ -38,11 +38,28 @@ export interface RecordType {
   /** The body field naming the record's book: access is checked on create (P2), and pulls filter by it. */
   bookField?: string;
   /** One live record per owner and scope (for example preferences per user, or per book). */
-  scope?: (body: Record<string, Json>) => string;
+  scope?: (body: Record<string, Json>) => string | undefined;
   /** A rule across fields, checked on create (fields are immutable where it matters); the reason, or undefined. */
   check?: (body: Record<string, Json>) => string | undefined;
+  /**
+   * Runs on every client create and update after field validation, inside the push transaction: checks rules
+   * that need the server's data and fills server-only fields (annotations re-anchor here, NOTE-12). Returns
+   * the body to store, or the reason the mutation is rejected.
+   */
+  prepare?: (w: PrepareInput) => { body: Record<string, Json> } | { reject: string };
   /** Largest JSON body in bytes (SYNC-12). */
   maxBodyBytes: number;
+}
+
+export interface PrepareInput {
+  ownerId: string;
+  op: "create" | "update";
+  /** The body after the client's patch (server-only fields still hold their stored values). */
+  body: Record<string, Json>;
+  /** The stored body before an update. */
+  previous?: Record<string, Json>;
+  /** The fields the client set or cleared. */
+  touched: ReadonlySet<string>;
 }
 
 export class Registry {

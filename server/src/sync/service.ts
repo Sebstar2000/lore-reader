@@ -224,9 +224,14 @@ export class SyncService {
         // Another owner's id: refused without saying anything about that record (SYNC-3).
         return reject("id-taken");
       }
-      const body = cleanBody(t, m.set ?? {});
+      let body = cleanBody(t, m.set ?? {});
       const invalid = validate(t, body, "create");
       if (invalid) return reject(invalid);
+      if (t.prepare) {
+        const p = t.prepare({ ownerId: w.userId, op: "create", body, touched: new Set(Object.keys(body)) });
+        if ("reject" in p) return reject(p.reject);
+        body = p.body;
+      }
       const bookId = t.bookField ? ((body[t.bookField] as string | null | undefined) ?? null) : null;
       if (bookId !== null && !this.canAccess(w.userId, bookId)) return reject("no-access");
       const scope = t.scope?.(body);
@@ -275,15 +280,33 @@ export class SyncService {
       const clearable = f ? f.clearable === true : !!t.open?.pattern.test(k);
       if (!clearable) return reject("not-clearable");
     }
-    const next = applyPatch(current, { set, clear: m.clear ?? [] });
+    let next = applyPatch(current, { set, clear: m.clear ?? [] });
     const invalid = validate(t, next, "update");
     if (invalid) return reject(invalid);
+    if (t.prepare) {
+      const touched = new Set([...Object.keys(set), ...(m.clear ?? [])]);
+      const p = t.prepare({ ownerId: w.userId, op: "update", body: next, previous: current, touched });
+      if ("reject" in p) return reject(p.reject);
+      next = p.body;
+    }
+    // A scoped type whose scope moved (a renamed tag): the new scope must be free.
+    let scopeKey = row.scope_key;
+    if (t.scope) {
+      const s = t.scope(next) ?? null;
+      if (s !== row.scope_key && s !== null) {
+        const taken = this.db
+          .prepare(`SELECT 1 FROM sync_records WHERE owner_id = ? AND type = ? AND scope_key = ? AND deleted = 0`)
+          .get(w.userId, t.name, s);
+        if (taken) return reject("scope-taken");
+      }
+      scopeKey = s;
+    }
 
     const revision = row.revision + 1;
     const meta = JSON.parse(row.meta) as Meta;
     const fieldRevs = { ...(meta.fieldRevs ?? {}) };
     const history = [...(meta.history ?? [])];
-    for (const k of [...Object.keys(set), ...(m.clear ?? [])]) {
+    for (const k of new Set([...Object.keys(set), ...(m.clear ?? []), ...Object.keys(next), ...Object.keys(current)])) {
       const changed = JSON.stringify(current[k]) !== JSON.stringify(next[k]);
       if (!changed) continue;
       // Release 1 keep-both: the later write wins and the text it replaced, if another device wrote it
@@ -308,14 +331,15 @@ export class SyncService {
     const newMeta: Meta = { fieldRevs, ...(history.length ? { history: history.slice(-limits.historyEntries) } : {}) };
     this.db
       .prepare(
-        `UPDATE sync_records SET revision = ?, body = ?, meta = ?, change_number = ?, last_mutation_id = ?,
-           changed_by_device = ?, updated_at = ?
+        `UPDATE sync_records SET revision = ?, body = ?, meta = ?, scope_key = ?, change_number = ?,
+           last_mutation_id = ?, changed_by_device = ?, updated_at = ?
          WHERE owner_id = ? AND type = ? AND id = ?`,
       )
       .run(
         revision,
         JSON.stringify(next),
         JSON.stringify(newMeta),
+        scopeKey,
         change,
         mutationId,
         w.device,
