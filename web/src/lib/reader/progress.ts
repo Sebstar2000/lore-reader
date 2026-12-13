@@ -150,7 +150,13 @@ export class ReadingProgress {
         }
         return;
       }
-      const out = (await res.json()) as ReportResponse;
+      const out = await body<ReportResponse>(res);
+      if (!out) {
+        // The answer was cut off (the page is closing): resend later; ids make that harmless.
+        this.queue.unshift(...reports);
+        this.position ??= position;
+        return;
+      }
       this.state = out.state;
       const spans = out.results.filter((x, i) => reports[i]?.kind === "span" && x.status === "applied");
       this.onState(out.state, spans.length > 0 && spans.every((x) => !x.advanced));
@@ -167,13 +173,17 @@ export class ReadingProgress {
   /** "Mark as read up to here" (SYNC-24). */
   async markRead(locator: Locator): Promise<void> {
     await this.flush();
-    const res = await this.client.send("POST", `/api/v1/books/${encodeURIComponent(this.bookId)}/reading/mark-read`, {
-      expectedOwner: this.client.ownerId,
-      contentVersion: this.contentVersion,
-      locator,
-    });
-    if (res.ok) {
-      this.state = (await res.json()) as ReadingState;
+    // A failure shows in the sync status; the question is asked again on the next jump.
+    const res = await this.client
+      .send("POST", `/api/v1/books/${encodeURIComponent(this.bookId)}/reading/mark-read`, {
+        expectedOwner: this.client.ownerId,
+        contentVersion: this.contentVersion,
+        locator,
+      })
+      .catch(() => null);
+    const state = res?.ok ? await body<ReadingState>(res) : null;
+    if (state) {
+      this.state = state;
       this.onState(this.state, false);
     }
   }
@@ -181,32 +191,41 @@ export class ReadingProgress {
   /** "Move my progress back to here" (SYNC-25), after the reader confirmed. */
   async moveBack(locator: Locator): Promise<boolean> {
     await this.flush();
-    const res = await this.client.send("POST", `/api/v1/books/${encodeURIComponent(this.bookId)}/reading/move-back`, {
-      expectedOwner: this.client.ownerId,
-      contentVersion: this.contentVersion,
-      locator,
-      baseRevision: this.state.revision,
-      confirmed: true,
-    });
-    const body = (await res.json()) as ReadingState | { record?: ReadingState };
-    if (res.ok) this.state = body as ReadingState;
-    else if ("record" in body && body.record) this.state = body.record;
+    const res = await this.client
+      .send("POST", `/api/v1/books/${encodeURIComponent(this.bookId)}/reading/move-back`, {
+        expectedOwner: this.client.ownerId,
+        contentVersion: this.contentVersion,
+        locator,
+        baseRevision: this.state.revision,
+        confirmed: true,
+      })
+      .catch(() => null);
+    const answer = res && (await body<ReadingState | { record?: ReadingState }>(res));
+    if (!res || !answer) return false;
+    if (res.ok) this.state = answer as ReadingState;
+    else if ("record" in answer && answer.record) this.state = answer.record;
     this.onState(this.state, false);
     return res.ok;
   }
 
   /** Re-read the server's state (another device or tab moved it). */
   async refresh(): Promise<void> {
+    // Aborted when the page goes away (Firefox reports that as an error): the next hint tries again.
     const res = await fetch(
       `/api/v1/books/${encodeURIComponent(this.bookId)}/reading?expectedOwner=${encodeURIComponent(this.client.ownerId)}`,
       { credentials: "same-origin" },
-    );
-    if (!res.ok) return;
-    const s = (await res.json()) as ReadingState;
+    ).catch(() => null);
+    const s = res?.ok ? await body<ReadingState>(res) : null;
+    if (!s) return;
     // Revisions only increase: an answer older than what a flush already returned is ignored.
     if (s.revision > this.state.revision) {
       this.state = s;
       this.onState(s, false);
     }
   }
+}
+
+/** A response body, or null when reading it failed (Firefox aborts it when the page goes away). */
+async function body<T>(res: Response): Promise<T | null> {
+  return (res.json() as Promise<T>).catch(() => null);
 }

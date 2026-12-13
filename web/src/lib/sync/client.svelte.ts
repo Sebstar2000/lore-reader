@@ -64,6 +64,8 @@ export class SyncClient {
             return res;
           }
         } catch (e) {
+          // The page is going away: nothing to retry, and no failure to show.
+          if ((e as Error).name === "AbortError") throw e;
           if (attempt >= backoffMs.length) {
             this.failed = true;
             throw e;
