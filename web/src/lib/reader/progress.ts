@@ -167,12 +167,15 @@ export class ReadingProgress {
   /** "Mark as read up to here" (SYNC-24). */
   async markRead(locator: Locator): Promise<void> {
     await this.flush();
-    const res = await this.client.send("POST", `/api/v1/books/${encodeURIComponent(this.bookId)}/reading/mark-read`, {
-      expectedOwner: this.client.ownerId,
-      contentVersion: this.contentVersion,
-      locator,
-    });
-    if (res.ok) {
+    // A failure shows in the sync status; the question is asked again on the next jump.
+    const res = await this.client
+      .send("POST", `/api/v1/books/${encodeURIComponent(this.bookId)}/reading/mark-read`, {
+        expectedOwner: this.client.ownerId,
+        contentVersion: this.contentVersion,
+        locator,
+      })
+      .catch(() => null);
+    if (res?.ok) {
       this.state = (await res.json()) as ReadingState;
       this.onState(this.state, false);
     }
@@ -181,13 +184,16 @@ export class ReadingProgress {
   /** "Move my progress back to here" (SYNC-25), after the reader confirmed. */
   async moveBack(locator: Locator): Promise<boolean> {
     await this.flush();
-    const res = await this.client.send("POST", `/api/v1/books/${encodeURIComponent(this.bookId)}/reading/move-back`, {
-      expectedOwner: this.client.ownerId,
-      contentVersion: this.contentVersion,
-      locator,
-      baseRevision: this.state.revision,
-      confirmed: true,
-    });
+    const res = await this.client
+      .send("POST", `/api/v1/books/${encodeURIComponent(this.bookId)}/reading/move-back`, {
+        expectedOwner: this.client.ownerId,
+        contentVersion: this.contentVersion,
+        locator,
+        baseRevision: this.state.revision,
+        confirmed: true,
+      })
+      .catch(() => null);
+    if (!res) return false;
     const body = (await res.json()) as ReadingState | { record?: ReadingState };
     if (res.ok) this.state = body as ReadingState;
     else if ("record" in body && body.record) this.state = body.record;
@@ -197,11 +203,12 @@ export class ReadingProgress {
 
   /** Re-read the server's state (another device or tab moved it). */
   async refresh(): Promise<void> {
+    // Aborted when the page goes away (Firefox reports that as an error): the next hint tries again.
     const res = await fetch(
       `/api/v1/books/${encodeURIComponent(this.bookId)}/reading?expectedOwner=${encodeURIComponent(this.client.ownerId)}`,
       { credentials: "same-origin" },
-    );
-    if (!res.ok) return;
+    ).catch(() => null);
+    if (!res?.ok) return;
     const s = (await res.json()) as ReadingState;
     // Revisions only increase: an answer older than what a flush already returned is ignored.
     if (s.revision > this.state.revision) {
