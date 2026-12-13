@@ -59,6 +59,14 @@ export const messages = {
   resetExpired: "This reset link has expired. Ask an admin for a new one.",
   resetInvalid: "This reset link isn't valid. Check you copied all of it, or ask an admin for a new one.",
 
+  /** A refusal that lasts a while: the sign-in lock is up to 15 minutes, the request limit a minute. */
+  tryAgainIn: (seconds: number | undefined) => {
+    if (seconds === undefined) return "Too many attempts. Wait a few minutes, then try again.";
+    if (seconds < 60) return `Too many attempts. Try again in ${seconds} ${seconds === 1 ? "second" : "seconds"}.`;
+    const minutes = Math.ceil(seconds / 60);
+    return `Too many attempts. Try again in ${minutes} ${minutes === 1 ? "minute" : "minutes"}.`;
+  },
+
   notFoundTitle: "Not found",
   notFound: "There is nothing at this address.",
   errorTitle: "Something went wrong",

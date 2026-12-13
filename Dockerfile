@@ -3,7 +3,8 @@
 # Runs as the non-root `node` user, works with a read-only root filesystem, and holds no dev sources,
 # compilers, package managers or test fixtures. Node runs the TypeScript sources directly.
 #
-#   docker build -t lore-reader .
+#   docker build --build-arg SOURCE_REVISION=$(git rev-parse HEAD) -t lore-reader .
+#   (the revision is the source every page links to, WEB-4; without it the link names the repository only)
 #   docker run -d --name lore -p 3000:3000 -v lore-data:/data \
 #     -e LORE_PUBLIC_URL=https://lore.example.org lore-reader
 ARG NODE_IMAGE=node:26-bookworm-slim@sha256:4a5807762790d6e489c993634938788d597859e636be4c5219f4f3690119ba2f

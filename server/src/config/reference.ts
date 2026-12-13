@@ -15,7 +15,7 @@ export function configReference(): string {
     "",
     "# Configuration reference",
     "",
-    "Lore reads its instance config once, at start: built-in defaults, then the file `/data/config/lore.toml`, then environment variables. Later sources win. Change the config, then restart.",
+    "Lore reads its instance config once, at start: built-in defaults, then the file `/data/config/lore.toml`, then environment variables. Later sources win; an empty environment variable counts as unset. Change the config, then restart.",
     "",
     "In the file, a dotted key is a TOML table: `server.port` is `port` under `[server]`. In the environment, the key is upper-cased with the `LORE_` prefix, `_` between words and `__` between levels: `server.trustedProxies` is `LORE_SERVER__TRUSTED_PROXIES`. Lists are comma-separated in the environment. Unknown keys and unknown `LORE_` variables stop the server, so typos are caught.",
     "",

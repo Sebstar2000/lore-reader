@@ -118,7 +118,8 @@ export function loadConfig(env: Env, opts: { file?: string } = {}): LoadResult {
         problems.push({ key: f.key, env: name + "_FILE", message: "cannot read the file it names" });
       }
     }
-    if (fromEnv !== undefined) {
+    // An empty variable counts as unset: images and compose files often pass empty values through.
+    if (fromEnv !== undefined && fromEnv !== "") {
       raw = fromEnv;
       sources[f.key] = "env";
     }

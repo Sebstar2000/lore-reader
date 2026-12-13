@@ -9,6 +9,7 @@ import path from "node:path";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { pathToFileURL } from "node:url";
+import { problems } from "../http/problem.ts";
 
 /** What the server tells a page request about itself. */
 export interface WebRequestInfo {
@@ -32,19 +33,23 @@ interface KitServer {
   respond(request: Request, opts: { getClientAddress: () => string; platform?: unknown }): Promise<Response>;
 }
 
-/** Pass a body through, failing once it exceeds `limit` bytes (SRV-74; a declared length was checked before). */
-function limited(limit: number): Transform {
+/**
+ * Pass a body through, failing once it exceeds `limit` bytes (SRV-74; a declared length was checked before).
+ * `over` records it, so the page's answer becomes a 413 whatever the app made of the broken body.
+ */
+function limited(limit: number, over: { exceeded: boolean }): Transform {
   let size = 0;
   return new Transform({
     transform(chunk: Buffer, _enc, done) {
       size += chunk.length;
-      done(size > limit ? new Error("request body too large") : null, chunk);
+      if (size > limit) over.exceeded = true;
+      done(over.exceeded ? new Error("request body too large") : null, chunk);
     },
   });
 }
 
 /** The Node request as a fetch `Request`. */
-function toRequest(req: IncomingMessage, origin: string, maxBodyBytes: number): Request {
+function toRequest(req: IncomingMessage, origin: string, maxBodyBytes: number, over: { exceeded: boolean }): Request {
   const headers = new Headers();
   for (const [k, v] of Object.entries(req.headers)) {
     if (k.startsWith(":") || v === undefined) continue;
@@ -55,7 +60,9 @@ function toRequest(req: IncomingMessage, origin: string, maxBodyBytes: number): 
   return new Request(new URL(req.url ?? "/", origin), {
     method,
     headers,
-    ...(hasBody ? { body: Readable.toWeb(req.pipe(limited(maxBodyBytes))) as ReadableStream, duplex: "half" } : {}),
+    ...(hasBody
+      ? { body: Readable.toWeb(req.pipe(limited(maxBodyBytes, over))) as ReadableStream, duplex: "half" }
+      : {}),
   });
 }
 
@@ -132,10 +139,20 @@ export async function loadWebApp(dir: string, publicOrigin: string, maxBodyBytes
         createReadStream(file).pipe(res);
         return;
       }
-      const response = await kit.respond(toRequest(req, publicOrigin, maxBodyBytes), {
-        getClientAddress: () => info.clientAddress,
-        platform: { api: info.api },
-      });
+      const over = { exceeded: false };
+      let response: Response | undefined;
+      try {
+        response = await kit.respond(toRequest(req, publicOrigin, maxBodyBytes, over), {
+          getClientAddress: () => info.clientAddress,
+          platform: { api: info.api },
+        });
+      } finally {
+        if (over.exceeded) {
+          await response?.body?.cancel();
+          // eslint-disable-next-line no-unsafe-finally -- the size refusal wins over whatever the app answered
+          throw problems.bodyTooLarge(maxBodyBytes);
+        }
+      }
       await sendResponse(res, response);
     },
   };

@@ -12,7 +12,18 @@ describe("form helpers", { tags: ["unit"] }, () => {
   });
 
   it("shows every refusal as a plain message (WEB-8)", () => {
-    expect(problemMessage({ status: 429, code: "rate.limited", title: "Too many requests" })).toMatch(/Wait a minute/);
+    const limited = (retryAfterSeconds?: number) =>
+      problemMessage({
+        status: 429,
+        code: "rate.limited",
+        title: "Too many requests",
+        ...(retryAfterSeconds === undefined ? {} : { retryAfterSeconds }),
+      });
+    expect(limited(840)).toBe("Too many attempts. Try again in 14 minutes.");
+    expect(limited(61)).toBe("Too many attempts. Try again in 2 minutes.");
+    expect(limited(60)).toBe("Too many attempts. Try again in 1 minute.");
+    expect(limited(30)).toBe("Too many attempts. Try again in 30 seconds.");
+    expect(limited()).toBe("Too many attempts. Wait a few minutes, then try again.");
     expect(
       problemMessage({ status: 401, code: "auth.sign-in-failed", title: "Sign-in failed", detail: "Not right." }),
     ).toBe("Not right.");

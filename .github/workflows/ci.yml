@@ -90,7 +90,7 @@ jobs:
       - name: Build for linux/arm64 (SRV-3)
         run: |
           docker buildx create --use
-          docker buildx build --platform linux/arm64 .
+          docker buildx build --platform linux/arm64 --build-arg SOURCE_REVISION=${{ github.sha }} .
 
   secrets:
     name: Secret scan

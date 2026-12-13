@@ -51,7 +51,7 @@
       name="setupToken"
       label={messages.setupToken}
       hint={messages.setupTokenHint}
-      value={data.token}
+      value={form?.values?.["setupToken"] ?? data.token}
       error={form?.fields?.["setupToken"]}
       autocomplete="off"
       spellcheck="false"

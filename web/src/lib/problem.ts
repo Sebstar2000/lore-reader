@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Every refusal the server returns is shown as a plain message (WEB-8; error mapping, web-app section 6.4).
-import { fieldMessage } from "#lib/messages.ts";
+import { fieldMessage, messages } from "#lib/messages.ts";
 import type { Problem } from "#lib/types.ts";
 
 const byCode: Record<string, string> = {
-  "rate.limited": "Too many attempts. Wait a minute, then try again.",
   "server.unavailable": "Lore can't be reached right now. Try again in a moment.",
   "server.internal": "Something went wrong on the server. Try again; if it keeps happening, tell your admin.",
   "auth.cross-origin": "This form was sent from another site, so it was refused. Open Lore directly and try again.",
@@ -14,6 +13,7 @@ const byCode: Record<string, string> = {
 
 /** The message for a problem: Lore's own wording where it has one, otherwise the server's. */
 export function problemMessage(p: Problem): string {
+  if (p.code === "rate.limited") return messages.tryAgainIn(p.retryAfterSeconds);
   return byCode[p.code] ?? p.detail ?? p.title;
 }
 

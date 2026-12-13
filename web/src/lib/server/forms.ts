@@ -7,7 +7,7 @@ import type { Problem } from "#lib/types.ts";
 export interface FormFailure {
   message: string;
   fields: Record<string, string>;
-  /** What the reader typed, to fill the form again. Never passwords or tokens. */
+  /** What the reader typed, to fill the form again. Never passwords or link tokens. */
   values: Record<string, string>;
 }
 

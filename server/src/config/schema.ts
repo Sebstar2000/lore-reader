@@ -166,13 +166,13 @@ export const configSchema = [
     type: "string",
     default: "https://github.com/Sebstar2000/lore-reader",
     description:
-      "Where the source code of the version this instance runs is published. Every page links to it (AGPL-3.0 section 13). If you run a modified version, publish your changes and point this at them.",
+      "Where the source code of the version this instance runs is published. Every page links to it (AGPL-3.0 section 13). If you run a modified version, publish your changes and point this at them. With `source.revision` set, links on github.com, gitlab.com and codeberg.org go to `<url>/tree/<revision>`; for another host, put `{revision}` in the URL where the revision belongs.",
   },
   {
     key: "source.revision",
     type: "string",
     description:
-      "The source revision (commit) this instance runs. The container image sets it when it is built; the source link then points at that exact revision.",
+      "The source revision (commit) this instance runs. Images built with `--build-arg SOURCE_REVISION=$(git rev-parse HEAD)` set it; the source link then points at that exact revision.",
   },
   {
     key: "oidc.redirectUri",

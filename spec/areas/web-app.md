@@ -66,8 +66,8 @@ Not in scope: rendering book text (the [engine](reading-engine.md) does that), b
 
 ### 4.2 First-run setup, sign-in and invites
 
-- **WEB-9** When the server reports that no admin exists, MUST offer only the setup flow, opened with the one-time setup token from the server's logs (SRV-15, SRV-D4): confirm the instance URL (with the server's check that origin, cookie flags and OIDC redirect agree), create the first admin with a passkey or password, optionally bind providers per role with a "Test" button or skip ("Reading works without AI"), optionally enable public-domain importers, optionally import a bundled sample book. It ends in the library.
-- **WEB-10** Sign-in MUST offer passkeys (with browser autofill where supported), password, and OIDC when configured (D08). Messages MUST NOT reveal whether an account exists.
+- **WEB-9** When the server reports that no admin exists, MUST offer only the setup flow, opened with the one-time setup token from the server's logs (SRV-15, SRV-D4): confirm the instance URL (with the server's check that origin, cookie flags and OIDC redirect agree), create the first admin with a passkey or password, optionally bind providers per role with a "Test" button or skip ("Reading works without AI"), optionally enable public-domain importers, optionally import a bundled sample book. It ends in the library. The optional steps and passkeys join with the milestones that build what they configure (sample book M05, provider bindings M10, importers M20, passkeys M28); until then setup creates the admin with a password (SRV-16).
+- **WEB-10** Sign-in MUST offer passkeys (with browser autofill where supported), password, and OIDC when configured (D08). Messages MUST NOT reveal whether an account exists. Password sign-in is built at M03, passkeys at M28 and OIDC after Release 1.
 - **WEB-11** Invite acceptance MUST show the instance name and the role granted, let the invitee choose a sign-in method and display name, and handle expired or used invites with a clear message.
 
 ### 4.3 Library and import

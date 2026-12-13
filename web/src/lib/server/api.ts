@@ -48,10 +48,12 @@ export async function api<T>(
   const text = await res.text();
   const json: unknown = text === "" ? undefined : JSON.parse(text);
   if (res.ok) return { ok: true, status: res.status, data: json as T };
-  const problem =
+  const problem: Problem =
     json && typeof json === "object" && "code" in json
       ? (json as Problem)
       : { status: res.status, code: "server.unavailable", title: "Unavailable" };
+  const retryAfter = Number(res.headers.get("retry-after"));
+  if (Number.isFinite(retryAfter) && retryAfter > 0) problem.retryAfterSeconds = retryAfter;
   return { ok: false, status: res.status, problem };
 }
 

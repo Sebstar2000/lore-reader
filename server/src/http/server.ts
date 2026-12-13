@@ -138,7 +138,7 @@ async function handle(opts: HttpOptions, req: IncomingMessage, res: ServerRespon
     const { route, params } = match;
     routePattern = route.path;
     if (!route.beforeSetup && !opts.setupComplete()) throw problems.setupRequired();
-    // The web app's own calls were checked as the page request they serve (above); page loads only read.
+    // The web app's own calls were checked as the page request they serve (above); see apiCaller.
     if (!internal && crossOriginRefused(req, opts.publicOrigin)) throw problems.crossOrigin();
 
     principal = await opts.authenticate(req);
@@ -207,10 +207,22 @@ function send(res: ServerResponse, reply: Exclude<Reply, { streamed: true }>, he
   }
 }
 
-/** Calls the public API over loopback as the browser behind `req` (WEB-1). */
+/** POST routes that only read, which a page load (a safe request) may call. */
+const readOnlyPosts = new Set(["/api/v1/auth/links/inspect"]);
+
+/**
+ * Calls the public API over loopback as the browser behind `req` (WEB-1). These calls skip the CSRF rule,
+ * which the page request itself passed; so a safe page request (a page load) may make only safe calls and
+ * the read-only POSTs above. Anything that changes state needs an unsafe page request (a form post).
+ */
 function apiCaller(opts: HttpOptions, req: IncomingMessage, address: string): WebRequestInfo["api"] {
+  const outerSafe = safeMethods.has(req.method ?? "GET");
   return (path, init = {}) => {
     if (!path.startsWith("/api/")) return Promise.reject(new Error(`not an API path: ${path}`));
+    const method = (init.method ?? "GET").toUpperCase();
+    if (outerSafe && !safeMethods.has(method) && !(method === "POST" && readOnlyPosts.has(path))) {
+      return Promise.reject(new Error(`a page load may not call ${method} ${path}`));
+    }
     const headers = new Headers(init.headers);
     for (const name of forwardedToApi) {
       const v = headerValue(req.headers[name]);

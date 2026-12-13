@@ -28,4 +28,6 @@ export interface Problem {
   title: string;
   detail?: string;
   fields?: FieldError[];
+  /** From the `Retry-After` header: how long a refusal lasts (rate limits and the sign-in lock). */
+  retryAfterSeconds?: number;
 }

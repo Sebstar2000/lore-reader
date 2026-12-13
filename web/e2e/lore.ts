@@ -35,13 +35,16 @@ export interface Lore {
 interface Options {
   /** Whether first-run setup is already done (an admin `admin` and a member `reader` exist). */
   setupDone: boolean;
+  /** The host Lore is configured for; the browser always opens `localhost`. */
+  publicHost: string;
 }
 
 export const test = base.extend<Options & { lore: Lore; axe: (page: Page) => Promise<void> }>({
   setupDone: [true, { option: true }],
-  lore: async ({ setupDone }, use) => {
+  publicHost: ["localhost", { option: true }],
+  lore: async ({ setupDone, publicHost }, use) => {
     const port = await freePort();
-    const origin = `http://localhost:${port}`;
+    const origin = `http://${publicHost}:${port}`;
     const t = testEnv(
       { LORE_PUBLIC_URL: origin, LORE_SERVER__PORT: String(port), LORE_SETUP_TOKEN: setupToken },
       new Date().toISOString(),
@@ -80,32 +83,46 @@ export const test = base.extend<Options & { lore: Lore; axe: (page: Page) => Pro
     await app.stop("test");
     t.cleanup();
   },
-  baseURL: async ({ lore }, use) => use(lore.origin),
-  page: async ({ page, lore }, use) => {
+  baseURL: async ({ lore }, use) => use(`http://localhost:${lore.app.port()}`),
+  page: async ({ page, baseURL, javaScriptEnabled }, use) => {
+    const instance = new URL(baseURL!).origin;
     const foreign: string[] = [];
     const errors: string[] = [];
     page.on("request", (r) => {
       const u = new URL(r.url());
-      if (u.protocol !== "data:" && u.protocol !== "blob:" && u.origin !== lore.origin) foreign.push(r.url());
+      if (u.protocol !== "data:" && u.protocol !== "blob:" && u.origin !== instance) foreign.push(r.url());
     });
-    // Two kinds of console error are not the page's: refused form posts answer 4xx by design, and leaving a
-    // page while its scripts still load aborts their imports (WebKit and Firefox report that). A script or
-    // page that really fails to load is caught by the response check below instead.
-    const notThePages = [
-      /^Failed to load resource/,
+    // Leaving a page while its scripts still load aborts their imports, which WebKit and Firefox report as
+    // console errors. Those are ignored only when an aborted script request explains them; any other failed
+    // request, and any failed response for a page's resources, is an error. Refused form posts answer 4xx by
+    // design, and each test checks the status of the pages it opens.
+    let abortedScript = false;
+    const importAborted = [
       /^TypeError: Importing a module script failed\.$/,
       /^error loading dynamically imported module/,
     ];
     const report = (text: string): void => {
-      if (!notThePages.some((r) => r.test(text))) errors.push(text);
+      if (text.startsWith("Failed to load resource")) return;
+      if (abortedScript && importAborted.some((r) => r.test(text))) return;
+      errors.push(text);
     };
+    page.on("requestfailed", (r) => {
+      const failure = r.failure()?.errorText ?? "";
+      // With scripts off, the browser refuses the page's script preloads by design.
+      if (javaScriptEnabled === false && r.resourceType() === "script") return;
+      if (/abort|cancel/i.test(failure)) {
+        if (r.resourceType() === "script") abortedScript = true;
+      } else errors.push(`request failed: ${r.url()} ${failure}`);
+    });
     page.on("console", (m) => {
       if (m.type() === "error") report(m.text());
     });
-    page.on("response", (r) => {
-      if (r.request().method() === "GET" && r.status() >= 400) errors.push(`${r.status()} ${r.url()}`);
-    });
     page.on("pageerror", (e) => report(e.message));
+    page.on("response", (r) => {
+      if (r.request().resourceType() !== "document" && r.request().method() === "GET" && r.status() >= 400) {
+        errors.push(`${r.status()} ${r.url()}`);
+      }
+    });
     await use(page);
     expect(foreign, "requests to another origin (WEB-5)").toEqual([]);
     expect(errors, "console errors").toEqual([]);

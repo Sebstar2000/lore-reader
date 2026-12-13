@@ -27,6 +27,8 @@ test.describe("first-run setup (WEB-9)", () => {
     await page.getByRole("button", { name: "Create admin account" }).click();
     await expect(page.getByRole("alert").first()).toContainText("setup token");
     await expect(page.getByLabel("Username")).toHaveValue("keeper");
+    // What the reader typed comes back, token included, so they can correct it.
+    await expect(page.getByLabel("Setup token")).toHaveValue("not the token");
     await axe(page);
 
     await page.getByLabel("Setup token").fill(setupToken);
@@ -42,6 +44,17 @@ test.describe("first-run setup (WEB-9)", () => {
   test("the setup link from the log fills in the token", async ({ page }) => {
     await page.goto(`/setup?token=${setupToken}`);
     await expect(page.getByLabel("Setup token")).toHaveValue(setupToken);
+    await expect(page.getByText("Sign-in cookies will not work")).toHaveCount(0);
+  });
+});
+
+test.describe("first-run setup at the wrong address (WEB-9)", () => {
+  test.use({ setupDone: false, publicHost: "127.0.0.1" });
+
+  test("warns that the configured address differs from the one in use", async ({ page, axe }) => {
+    await page.goto("/setup");
+    await expect(page.getByRole("alert")).toContainText("but you opened it at localhost:");
+    await axe(page);
   });
 });
 
@@ -73,6 +86,21 @@ test.describe("sign-in (WEB-10)", () => {
     await expect(page).toHaveURL(/\/sign-in$/);
     await page.goto("/");
     await expect(page).toHaveURL(/\/sign-in$/);
+  });
+
+  test("a locked sign-in says how long is left (SRV-21)", async ({ page, lore }) => {
+    for (let i = 0; i < 10; i++) {
+      await fetch(`http://127.0.0.1:${lore.app.port()}/api/v1/auth/sign-in`, {
+        method: "POST",
+        headers: { origin: lore.origin, "content-type": "application/json" },
+        body: JSON.stringify({ identifier: "reader", password: "wrong password here" }),
+      });
+    }
+    await page.goto("/sign-in");
+    await page.getByLabel("Username or email").fill("reader");
+    await page.getByLabel("Password", { exact: true }).fill(testPassword);
+    await page.getByRole("button", { name: "Sign in" }).click();
+    await expect(page.getByRole("alert")).toHaveText("Too many attempts. Try again in 15 minutes.");
   });
 
   test("returns to the page that asked for sign-in, never to another site", async ({ page }) => {
@@ -109,28 +137,62 @@ test.describe("invite acceptance (WEB-11)", () => {
     await axe(page);
   });
 
-  test("a link without its token, or a wrong one, says so", async ({ page }) => {
+  test("a link without its token, a wrong one, a revoked one or an expired one says which", async ({ page, lore }) => {
     await page.goto("/invite");
     await expect(page.getByRole("alert")).toContainText("needs the invite link");
     await page.goto("/invite?token=nope");
     await expect(page.getByRole("alert")).toContainText("isn't valid");
+
+    const db = lore.app.instance.db;
+    const revoked = await lore.invite();
+    lore.app.accounts.revokeInvite((db.prepare(`SELECT id FROM invites ORDER BY id DESC`).get() as { id: string }).id);
+    await page.goto(revoked);
+    await expect(page.getByRole("alert")).toContainText("was withdrawn");
+
+    const expired = await lore.invite();
+    db.prepare(`UPDATE invites SET expires_at = '2000-01-01T00:00:00.000Z' WHERE revoked_at IS NULL`).run();
+    await page.goto(expired);
+    await expect(page.getByRole("alert")).toContainText("has expired");
   });
 });
 
 test.describe("reset link (SRV-26)", () => {
-  test("sets a new password and signs in", async ({ page, lore }) => {
+  test("sets a new password and signs in", async ({ page, lore, axe }) => {
     const db = lore.app.instance.db;
     const id = (name: string) => (db.prepare(`SELECT id FROM users WHERE username = ?`).get(name) as { id: string }).id;
     const { token } = lore.app.accounts.issueResetLink(id("admin"), id("reader"));
     await page.goto(`/reset?token=${token}`);
     await expect(page.getByText("For the account reader.")).toBeVisible();
+    await axe(page);
+    await page.getByLabel("New password").fill("password");
+    await page.getByRole("button", { name: "Set password" }).click();
+    await expect(page.getByText("Use at least 12 characters.")).toBeVisible();
     await page.getByLabel("New password").fill("another long passphrase here");
     await page.getByRole("button", { name: "Set password" }).click();
     await signedIn(page, "reader");
+
+    // The link works once.
+    await page.goto(`/reset?token=${token}`);
+    await expect(page.getByRole("alert")).toContainText("already used");
+    await page.goto("/reset?token=nope");
+    await expect(page.getByRole("alert")).toContainText("isn't valid");
+    await axe(page);
   });
 });
 
 test.describe("every page (WEB-4)", () => {
+  test("an unknown page, once signed in, is a plain not-found page", async ({ page, axe }) => {
+    await page.goto("/sign-in");
+    await page.getByLabel("Username or email").fill("reader");
+    await page.getByLabel("Password", { exact: true }).fill(testPassword);
+    await page.getByRole("button", { name: "Sign in" }).click();
+    await expect(page.getByRole("heading", { level: 1, name: "Library" })).toBeVisible();
+    const res = await page.goto("/no/such/page");
+    expect(res?.status()).toBe(404);
+    await expect(page.getByRole("heading", { level: 1, name: "Not found" })).toBeVisible();
+    await axe(page);
+  });
+
   test("links to the source code of the running version", async ({ page }) => {
     await page.goto("/sign-in");
     await expect(page.getByRole("link", { name: "Source code" })).toHaveAttribute(

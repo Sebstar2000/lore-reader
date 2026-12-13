@@ -41,7 +41,8 @@ export const actions: Actions = {
     });
     if (!r.ok) {
       if (r.problem.code === "setup.complete") redirect(303, "/sign-in");
-      const failure = failWith(r.problem, keep(f, kept));
+      // The token goes back too: it is the reader's own entry for this attempt.
+      const failure = failWith(r.problem, keep(f, ["setupToken", ...kept]));
       if (r.problem.code === "setup.invalid-token") failure.data.fields["setupToken"] = failure.data.message;
       return failure;
     }

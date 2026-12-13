@@ -48,11 +48,17 @@ async function start(name: string): Promise<string> {
   return base;
 }
 
+/** The commit being tested: the image records it for the source code link (WEB-4). */
+const revision =
+  process.env["SMOKE_REVISION"] ??
+  process.env["GITHUB_SHA"] ??
+  spawnSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).stdout.trim();
+
 async function main(): Promise<void> {
   if (!process.env["SMOKE_IMAGE"]) {
     const flags = (process.env["SMOKE_BUILD_FLAGS"] ?? "").split(" ").filter(Boolean);
     console.log(`building ${image}`);
-    run(["build", ...flags, "-t", image, "."]);
+    run(["build", ...flags, "--build-arg", `SOURCE_REVISION=${revision}`, "-t", image, "."]);
   }
   run(["volume", "create", volume]);
 
@@ -76,6 +82,12 @@ async function main(): Promise<void> {
       /nonce-/.test(setupPage.headers.get("content-security-policy") ?? ""),
     "the setup page renders with a nonce-based Content Security Policy",
   );
+  if (!process.env["SMOKE_IMAGE"]) {
+    check(
+      setupHtml.includes(`/tree/${revision}"`),
+      "every page links to the source of the exact revision the image was built from",
+    );
+  }
   const asset = /href="\.?(\/_app\/immutable\/[^"]+\.js)"/.exec(setupHtml)?.[1];
   check(asset !== undefined && (await fetch(`${base}${asset}`)).status === 200, "serves the web app's scripts");
   const setupLine = run(["logs", first])
