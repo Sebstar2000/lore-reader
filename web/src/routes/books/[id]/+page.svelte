@@ -49,6 +49,17 @@
     {:else}
       <p class="hint">{messages.bookNotReadable}</p>
     {/if}
+    {#if data.notes?.total}
+      <p class="progress">
+        {messages.bookNotes(data.notes.total)}
+        {#if data.notes.needsRepair}<span class="tag">
+            {messages.readerNotebookRepairCount(data.notes.needsRepair)}
+          </span>{/if}
+        <a href="/api/v1/annotations/export?bookId={encodeURIComponent(book.id)}&format=markdown" download>
+          {messages.bookExportNotes}
+        </a>
+      </p>
+    {/if}
   </div>
 </article>
 
