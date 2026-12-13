@@ -49,6 +49,7 @@
         <option value="title" selected={f["sort"] === "title"}>{messages.sortTitle}</option>
         <option value="author" selected={f["sort"] === "author"}>{messages.sortAuthor}</option>
         <option value="series" selected={f["sort"] === "series"}>{messages.sortSeries}</option>
+        <option value="read" selected={f["sort"] === "read"}>{messages.sortRead}</option>
       </select>
     </label>
     <label>
@@ -58,6 +59,15 @@
         <option value="library" selected={f["visibility"] === "library"}>{messages.visibilityLibrary}</option>
         <option value="private" selected={f["visibility"] === "private"}>{messages.visibilityPrivate}</option>
         <option value="shared" selected={f["visibility"] === "shared"}>{messages.visibilityShared}</option>
+      </select>
+    </label>
+    <label>
+      {messages.filterReading}
+      <select name="reading">
+        <option value="">{messages.filterAny}</option>
+        <option value="not-started" selected={f["reading"] === "not-started"}>{messages.readingNotStarted}</option>
+        <option value="reading" selected={f["reading"] === "reading"}>{messages.readingInProgress}</option>
+        <option value="finished" selected={f["reading"] === "finished"}>{messages.readingFinished}</option>
       </select>
     </label>
     <label>

@@ -107,7 +107,7 @@ export function bookRoutes(d: BookRouteDeps): RouteDef[] {
         const q = ctx.url.searchParams;
         const page = parsePageRequest(q, isSortKey);
         const filter: ListFilter = {
-          sort: oneOf(q, "sort", ["title", "author", "series", "added"] as const) ?? "added",
+          sort: oneOf(q, "sort", ["title", "author", "series", "added", "read"] as const) ?? "added",
         };
         const text = q.get("q")?.trim();
         if (text) {
@@ -118,6 +118,8 @@ export function bookRoutes(d: BookRouteDeps): RouteDef[] {
         if (visibility) filter.visibility = visibility;
         const tier = oneOf(q, "tier", ["readable", "searchable", "full"] as const);
         if (tier) filter.tier = tier;
+        const reading = oneOf(q, "reading", ["not-started", "reading", "finished"] as const);
+        if (reading) filter.reading = reading;
         for (const k of ["contributorId", "profile", "language"] as const) {
           const v = q.get(k);
           if (v) {

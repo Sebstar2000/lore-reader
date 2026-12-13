@@ -489,8 +489,8 @@ paths:
       summary: Browse and search the books you can access (yours, and those on shelves you are a member of)
       description: >-
         Search matches title, subtitle, contributors and their alternate names, series and subjects, case- and
-        diacritic-insensitively (LIB-62). Reading status, last read and collection filters join with reading state
-        (M08) and collections (M23).
+        diacritic-insensitively (LIB-62). Reading status and last read come from the caller's own reading state
+        (M08): not started until the frontier first moves, finished from 99%. Collection filters join with M23.
       parameters:
         - $ref: "#/components/parameters/Limit"
         - $ref: "#/components/parameters/Cursor"
@@ -499,13 +499,19 @@ paths:
             name: sort,
             in: query,
             required: false,
-            schema: { type: string, enum: [title, author, series, added], default: added },
+            schema: { type: string, enum: [title, author, series, added, read], default: added },
           }
         - { name: visibility, in: query, required: false, schema: { type: string, enum: [library, private, shared] } }
         - { name: contributorId, in: query, required: false, schema: { type: string } }
         - { name: profile, in: query, required: false, description: A profile id, or none., schema: { type: string } }
         - { name: language, in: query, required: false, schema: { type: string } }
         - { name: tier, in: query, required: false, schema: { type: string, enum: [readable, searchable, full] } }
+        - {
+            name: reading,
+            in: query,
+            required: false,
+            schema: { type: string, enum: [not-started, reading, finished] },
+          }
       responses:
         "200":
           description: A page of books.

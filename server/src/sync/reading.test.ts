@@ -389,3 +389,27 @@ describe("activity log (SRV-39a)", { tags: ["integration"] }, () => {
     expect((notices.json.items as Json[]).some((n) => n.kind === "activity-log")).toBe(true);
   });
 });
+
+describe("library by reading status (LIB-61, M08)", { tags: ["integration"] }, () => {
+  it("filters by the caller's own reading status and sorts by last read", async () => {
+    const u = await seedUser(app.instance.db, t, "statusreader");
+    const list = async (q: string): Promise<string[]> =>
+      ((await api(as(u), "GET", `/api/v1/books?${q}`)).json.items as Json[]).map((b) => b.id);
+    expect(await list("reading=not-started")).toContain(bookId);
+    expect(await list("reading=reading")).not.toContain(bookId);
+    await report(u, [span(at(0), end(1))]);
+    expect(await list("reading=reading")).toContain(bookId);
+    expect(await list("reading=not-started")).not.toContain(bookId);
+    await api(as(u), "POST", `/api/v1/books/${bookId}/reading/mark-read`, {
+      expectedOwner: u,
+      contentVersion: version,
+      locator: end(body.length - 1),
+    });
+    expect(await list("reading=finished")).toContain(bookId);
+    expect((await list("sort=read"))[0]).toBe(bookId);
+    // Another reader's progress is not this reader's.
+    const other = await seedUser(app.instance.db, t, "statusother");
+    const theirs = (await api(as(other), "GET", `/api/v1/books?reading=finished`)).json.items as Json[];
+    expect(theirs.map((b) => b.id)).not.toContain(bookId);
+  });
+});

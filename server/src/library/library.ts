@@ -80,7 +80,9 @@ export interface ListFilter {
   profile?: string;
   language?: string;
   tier?: "readable" | "searchable" | "full";
-  sort: "title" | "author" | "series" | "added";
+  /** The reader's own progress in the current pass (M08). */
+  reading?: "not-started" | "reading" | "finished";
+  sort: "title" | "author" | "series" | "added" | "read";
 }
 
 type SortKey = [string, string];
@@ -274,15 +276,25 @@ export class LibraryService {
     }
     // Every book is readable; nothing is searchable or full until those tiers exist (M10, M15).
     if (f.tier && f.tier !== "readable") where.push(`0`);
+    // Reading status from the reader's own reading state (M08): not started until the frontier moves;
+    // finished from 99% of the counting text.
+    const pct = `json_extract(rs.body, '$.frontierPercent')`;
+    const started = `json_extract(rs.body, '$.frontier') IS NOT NULL`;
+    if (f.reading === "not-started") where.push(`(rs.id IS NULL OR NOT (${started}))`);
+    if (f.reading === "reading") where.push(`(rs.id IS NOT NULL AND ${started} AND ${pct} < 99)`);
+    if (f.reading === "finished") where.push(`(rs.id IS NOT NULL AND ${started} AND ${pct} >= 99)`);
     const rows = db
       .prepare(
         `SELECT b.id, b.sort_title, b.title, b.series_name, b.series_index, b.created_at,
            (SELECT c.sort_name FROM book_contributors bc JOIN contributors c ON c.id = bc.contributor_id
-            WHERE bc.book_id = b.id AND bc.role = 'author' ORDER BY bc.ordinal LIMIT 1) AS author
+            WHERE bc.book_id = b.id AND bc.role = 'author' ORDER BY bc.ordinal LIMIT 1) AS author,
+           rs.updated_at AS read_at
          FROM books b LEFT JOIN book_profiles bp ON bp.book_id = b.id
+         LEFT JOIN sync_records rs ON rs.owner_id = ? AND rs.type = 'readingState' AND rs.book_id = b.id
+           AND rs.deleted = 0
          WHERE ${where.join(" AND ")}`,
       )
-      .all(...params) as {
+      .all(p.userId, ...params) as {
       id: string;
       sort_title: string | null;
       title: string | null;
@@ -290,6 +302,7 @@ export class LibraryService {
       series_index: number | null;
       created_at: string;
       author: string | null;
+      read_at: string | null;
     }[];
     const t = (r: (typeof rows)[number]): string => fold(r.sort_title ?? r.title ?? "");
     const key = (r: (typeof rows)[number]): SortKey => {
@@ -309,6 +322,9 @@ export class LibraryService {
         case "added":
           // Newest first: invert the timestamp so the order stays ascending.
           return [invert(r.created_at), r.id];
+        case "read":
+          // Last read first, then books never opened, newest added first.
+          return [r.read_at ? `0${invert(r.read_at)}` : `1${invert(r.created_at)}`, r.id];
       }
     };
     const keyed = rows.map((r) => ({ id: r.id, k: key(r) })).sort((a, b) => cmp(a.k, b.k));

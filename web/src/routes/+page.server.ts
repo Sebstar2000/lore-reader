@@ -7,7 +7,7 @@ import { api } from "#lib/server/api.ts";
 import type { Book, Notice, Page } from "#lib/types.ts";
 import type { Actions, PageServerLoad } from "./$types";
 
-const filterNames = ["q", "sort", "visibility", "profile", "language", "contributorId", "cursor"] as const;
+const filterNames = ["q", "sort", "visibility", "reading", "profile", "language", "contributorId", "cursor"] as const;
 
 interface Contributor {
   id: string;
