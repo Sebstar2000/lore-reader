@@ -183,6 +183,8 @@ async function handle(opts: HttpOptions, req: IncomingMessage, res: ServerRespon
       return;
     }
     for (const [k, v] of Object.entries(problem.headers)) res.setHeader(k, v);
+    // A refused body is left unread: close the connection rather than keep a half-sent upload alive.
+    if (problem.status === 413) res.setHeader("connection", "close");
     res.statusCode = problem.status;
     res.setHeader("content-type", "application/problem+json");
     res.setHeader("cache-control", "no-store");

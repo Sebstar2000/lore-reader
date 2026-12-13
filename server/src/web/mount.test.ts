@@ -57,8 +57,8 @@ afterEach(async () => {
   app = t = build = undefined;
 });
 
-async function boot(): Promise<(p: string, init?: RequestInit) => Promise<Response>> {
-  t = testEnv();
+async function boot(env: Record<string, string> = {}): Promise<(p: string, init?: RequestInit) => Promise<Response>> {
+  t = testEnv(env);
   build = fakeBuild();
   app = await startTestApp(t, { webDir: build });
   const port = app.port();
@@ -87,7 +87,7 @@ describe("web app mount (WEB-O1)", { tags: ["integration"] }, () => {
   });
 
   it("refuses cross-origin and oversized posts to pages", async () => {
-    const get = await boot();
+    const get = await boot({ LORE_SERVER__MAX_BODY_BYTES: "4096" });
     const post = (headers: Record<string, string>, body = "x=1") =>
       get("/sign-in", {
         method: "POST",
@@ -98,7 +98,7 @@ describe("web app mount (WEB-O1)", { tags: ["integration"] }, () => {
     expect((await post({ origin: "null" })).status).toBe(403);
     const ok = await post({ origin: testOrigin });
     expect(await ok.json()).toMatchObject({ body: "x=1" });
-    expect((await post({ origin: testOrigin }, "x".repeat(2_000_000))).status).toBe(413);
+    expect((await post({ origin: testOrigin }, "x".repeat(10_000))).status).toBe(413);
   });
 
   it("calls the API as the browser: its cookie and address, and the page's checks (WEB-1)", async () => {
