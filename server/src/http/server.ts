@@ -200,7 +200,7 @@ function send(res: ServerResponse, reply: Exclude<Reply, { streamed: true }>, he
     res.setHeader("content-type", "application/json; charset=utf-8");
     res.end(head ? undefined : JSON.stringify(reply.json));
   } else if ("text" in reply) {
-    res.setHeader("content-type", "text/plain; charset=utf-8");
+    if (!res.hasHeader("content-type")) res.setHeader("content-type", "text/plain; charset=utf-8");
     res.end(head ? undefined : reply.text);
   } else {
     res.end();

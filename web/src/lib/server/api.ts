@@ -31,13 +31,42 @@ export async function api<T>(
   method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE",
   path: string,
   body?: unknown,
+  headers: Record<string, string> = {},
 ): Promise<ApiResult<T>> {
-  const call = event.platform?.api ?? devCaller(event);
-  const init: RequestInit = { method, headers: { accept: "application/json" } };
+  const init: RequestInit = { method, headers: { ...headers, accept: "application/json" } };
   if (body !== undefined) {
     init.body = JSON.stringify(body);
     init.headers = { ...init.headers, "content-type": "application/json" };
   }
+  return send<T>(event, path, init);
+}
+
+/** Send a file's bytes as the request body (book uploads and covers, when scripts are off). */
+export async function apiRaw<T>(
+  event: RequestEvent,
+  method: "POST" | "PUT",
+  path: string,
+  bytes: Uint8Array,
+  contentType: string,
+): Promise<ApiResult<T>> {
+  return send<T>(event, path, {
+    method,
+    headers: { accept: "application/json", "content-type": contentType },
+    body: bytes as BodyInit,
+  });
+}
+
+/**
+ * A cookie header made from the cookies the API set during this request, so a call made right after
+ * signing in (the sample book after setup) acts as the new session rather than as the browser's old one.
+ */
+export function cookiesSetSoFar(event: RequestEvent): Record<string, string> {
+  const pairs = event.locals.setCookies.map((c) => c.split(";")[0]?.trim() ?? "").filter((c) => c.includes("="));
+  return pairs.length > 0 ? { cookie: pairs.join("; ") } : {};
+}
+
+async function send<T>(event: RequestEvent, path: string, init: RequestInit): Promise<ApiResult<T>> {
+  const call = event.platform?.api ?? devCaller(event);
   let res: Response;
   try {
     res = await call(path, init);

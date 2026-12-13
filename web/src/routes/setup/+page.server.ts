@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // First-run setup (WEB-9, SRV-15, SRV-16): confirm the instance address, see the configuration checks and
-// create the first admin with a password. Provider bindings (M10), importers (M20), the sample book (M05)
-// and passkeys (M28) join this page with the milestones that build them.
+// create the first admin with a password, and add the public-domain sample book (M05) unless unticked.
+// Provider bindings (M10), importers (M20) and passkeys (M28) join this page with the milestones that build them.
 import { redirect } from "@sveltejs/kit";
-import { api } from "#lib/server/api.ts";
+import { api, cookiesSetSoFar } from "#lib/server/api.ts";
 import { failWith, keep, optional, readForm } from "#lib/server/forms.ts";
 import type { Actions, PageServerLoad } from "./$types";
 
@@ -14,6 +14,7 @@ interface SetupState {
 }
 
 const kept = ["username", "displayName", "email"];
+const sampleBook = "stevenson-jekyll-hyde";
 
 export const load: PageServerLoad = async (event) => {
   const r = await api<SetupState>(event, "GET", "/api/v1/setup");
@@ -31,7 +32,7 @@ export const load: PageServerLoad = async (event) => {
 
 export const actions: Actions = {
   default: async (event) => {
-    const f = await readForm(event.request, ["setupToken", ...kept, "password"]);
+    const f = await readForm(event.request, ["setupToken", ...kept, "password", "sample"]);
     const r = await api(event, "POST", "/api/v1/setup", {
       setupToken: f["setupToken"],
       username: f["username"],
@@ -45,6 +46,12 @@ export const actions: Actions = {
       const failure = failWith(r.problem, keep(f, ["setupToken", ...kept]));
       if (r.problem.code === "setup.invalid-token") failure.data.fields["setupToken"] = failure.data.message;
       return failure;
+    }
+    // The sample book is a convenience: setup has succeeded whether or not it arrives.
+    if (f["sample"] === "on") {
+      await api(event, "POST", "/api/v1/admin/sample-books", { id: sampleBook }, cookiesSetSoFar(event)).catch(
+        () => null,
+      );
     }
     redirect(303, "/");
   },

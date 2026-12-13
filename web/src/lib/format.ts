@@ -1,0 +1,56 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Small display helpers shared by the library, book and admin pages.
+import { messages } from "#lib/messages.ts";
+import type { Book, FieldProvenance } from "#lib/types.ts";
+
+/** "1.5 MB": decimal units, one decimal place above a kilobyte. */
+export function formatBytes(n: number): string {
+  if (n < 1000) return `${n} B`;
+  const units = ["kB", "MB", "GB", "TB"];
+  let v = n / 1000;
+  let i = 0;
+  while (v >= 1000 && i < units.length - 1) {
+    v /= 1000;
+    i++;
+  }
+  return `${v.toFixed(1)} ${units[i]}`;
+}
+
+/** Authors first, by name, as one line: "Ann Example and Ben Sample". */
+export function authorLine(contributors: { name: string; role: string }[]): string {
+  const authors = contributors.filter((c) => c.role === "author").map((c) => c.name);
+  const names = authors.length ? authors : contributors.map((c) => c.name);
+  if (names.length <= 1) return names[0] ?? "";
+  return `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+}
+
+/** Where a metadata field came from, in a few words (LIB-31). */
+export function provenanceLabel(p: FieldProvenance | undefined): string {
+  switch (p?.kind) {
+    case "source":
+      return messages.fromFile;
+    case "importer":
+      return messages.fromImporter;
+    case "detected":
+      return messages.detected;
+    case "edited":
+      return messages.edited;
+    default:
+      return "";
+  }
+}
+
+/** The rights line on a card: only public-domain books carry one (C3, WEB-13). */
+export function rightsLine(book: Pick<Book, "rights">): string | null {
+  if (book.rights.label !== "public-domain") return null;
+  return book.rights.source ? messages.publicDomainFrom(book.rights.source) : messages.publicDomain;
+}
+
+/** A cover URL at a size (the book's cover URL already carries its version). */
+export function coverAt(url: string, size: "small" | "medium" | "large"): string {
+  return `${url}${url.includes("?") ? "&" : "?"}size=${size}`;
+}
+
+export function formatDate(iso: string): string {
+  return new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
+}
