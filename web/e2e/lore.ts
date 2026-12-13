@@ -96,6 +96,10 @@ export const test = base.extend<Options & { lore: Lore; axe: (page: Page) => Pro
       if (r.request().method() === "GET" && r.status() >= 400) errors.push(`${r.status()} ${r.url()}`);
     });
     page.on("pageerror", (e) => errors.push(e.message));
+    // Wait for a page's scripts to finish loading before the next step. Leaving a page mid-load aborts its
+    // module imports, which WebKit reports as a page error ("Importing a module script failed").
+    const goto = page.goto.bind(page);
+    page.goto = (url, options) => goto(url, { waitUntil: "networkidle", ...options });
     await use(page);
     expect(foreign, "requests to another origin (WEB-5)").toEqual([]);
     expect(errors, "console errors").toEqual([]);
