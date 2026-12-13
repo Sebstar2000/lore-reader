@@ -227,13 +227,20 @@ export class SyncService {
       let body = cleanBody(t, m.set ?? {});
       const invalid = validate(t, body, "create");
       if (invalid) return reject(invalid);
+      const bookId = t.bookField ? ((body[t.bookField] as string | null | undefined) ?? null) : null;
+      if (bookId !== null && !this.canAccess(w.userId, bookId)) return reject("no-access");
+      // After the access check, so a hook never reads a book for someone who may not open it (P2).
       if (t.prepare) {
-        const p = t.prepare({ ownerId: w.userId, op: "create", body, touched: new Set(Object.keys(body)) });
+        const p = t.prepare({
+          ownerId: w.userId,
+          op: "create",
+          body,
+          touched: new Set(Object.keys(body)),
+          canAccessBook: true,
+        });
         if ("reject" in p) return reject(p.reject);
         body = p.body;
       }
-      const bookId = t.bookField ? ((body[t.bookField] as string | null | undefined) ?? null) : null;
-      if (bookId !== null && !this.canAccess(w.userId, bookId)) return reject("no-access");
       const scope = t.scope?.(body);
       if (scope !== undefined) {
         const existing = this.db
@@ -285,7 +292,15 @@ export class SyncService {
     if (invalid) return reject(invalid);
     if (t.prepare) {
       const touched = new Set([...Object.keys(set), ...(m.clear ?? [])]);
-      const p = t.prepare({ ownerId: w.userId, op: "update", body: next, previous: current, touched });
+      const book = t.bookField ? current[t.bookField] : undefined;
+      const p = t.prepare({
+        ownerId: w.userId,
+        op: "update",
+        body: next,
+        previous: current,
+        touched,
+        canAccessBook: typeof book === "string" && this.canAccess(w.userId, book),
+      });
       if ("reject" in p) return reject(p.reject);
       next = p.body;
     }

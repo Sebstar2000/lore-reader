@@ -22,7 +22,7 @@ import {
   normaliseTagName,
   type TextRange,
 } from "@lore/api";
-import { canAccess } from "../access/books.ts";
+import { accessibleBookSql, canAccess } from "../access/books.ts";
 import { transaction } from "../db/database.ts";
 import type { Logger } from "../log/logger.ts";
 import type { Anchor } from "../library/remap.ts";
@@ -262,6 +262,9 @@ function prepareAnnotation(text: CanonicalText, p: PrepareInput): { body: Body }
   const anchor = parseAnchor(body["anchor"]);
   if (!anchor) return { reject: "invalid-anchor" };
   if (p.op === "create" || p.touched.has("anchor")) {
+    // Resolving reads the book's text: never for a reader who can no longer open it (P2, NOTE-40). They
+    // keep editing their note text and tags; the anchor stays as it was.
+    if (!p.canAccessBook) return { reject: "no-access" };
     // The client wrote the anchor: resolve it now (NOTE-12). Writing an anchor in the current version is
     // also how the reader confirms or reattaches one (NOTE-10).
     const [r] = resolveAnchors(text, String(body["bookId"]), [{ anchor, kind }]);
@@ -306,6 +309,14 @@ export const tagType: RecordType = {
   },
   maxBodyBytes: 1024,
 };
+
+/**
+ * SQL: the owner of the `sync_records` row can open its book. Re-anchoring builds quotes from the book's
+ * text, so it skips readers who lost access (P2); their items keep their last anchor and are listed as they
+ * were (NOTE-40), and are re-anchored once access returns and the job next runs.
+ */
+const ownerCanOpen = `EXISTS (SELECT 1 FROM books b WHERE b.id = sync_records.book_id AND b.status = 'ready'
+  AND ${accessibleBookSql("b").replaceAll("?", "sync_records.owner_id")})`;
 
 // ---- The re-import preview ----
 
@@ -418,7 +429,7 @@ export class Annotations {
           .prepare(
             `SELECT owner_id, id, revision, body, meta, created_at, updated_at, book_id FROM sync_records
              WHERE type = 'annotation' AND book_id = ? AND deleted = 0
-               AND COALESCE(json_extract(body, '$.checkedVersion'), '') <> ?
+               AND COALESCE(json_extract(body, '$.checkedVersion'), '') <> ? AND ${ownerCanOpen}
              ORDER BY owner_id, id LIMIT ?`,
           )
           .all(bookId, current, limits.batch) as unknown as Row[];
@@ -473,9 +484,10 @@ export class Annotations {
   reanchorAll(): void {
     const books = this.db
       .prepare(
-        `SELECT DISTINCT s.book_id AS id FROM sync_records s JOIN books b ON b.id = s.book_id
-         WHERE s.type = 'annotation' AND s.deleted = 0 AND b.current_content_version IS NOT NULL
-           AND COALESCE(json_extract(s.body, '$.checkedVersion'), '') <> b.current_content_version`,
+        `SELECT DISTINCT book_id AS id FROM sync_records
+         WHERE type = 'annotation' AND deleted = 0 AND ${ownerCanOpen}
+           AND COALESCE(json_extract(body, '$.checkedVersion'), '') <>
+             (SELECT current_content_version FROM books WHERE id = book_id)`,
       )
       .all() as { id: string }[];
     for (const b of books) this.reanchorBook(b.id);

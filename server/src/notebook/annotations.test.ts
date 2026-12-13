@@ -592,6 +592,23 @@ describe("privacy, access loss and deletion (NOTE-37 to NOTE-41)", { tags: ["int
       },
     ]);
     expect(u.status).toBe("applied");
+    // Her anchor is not resolved against text she cannot open, and the job leaves it as it was.
+    const [a] = await push(cc, carol, [
+      {
+        mutationId: uid("m"),
+        type: "annotation",
+        id: r.record.id,
+        op: "update",
+        baseRevision: 2,
+        set: { anchor: anchor(v, sub(p, "opens")) },
+      },
+    ]);
+    expect(a.reason).toBe("no-access");
+    app.instance.db
+      .prepare(`UPDATE sync_records SET body = json_set(body, '$.checkedVersion', 'old') WHERE id = ?`)
+      .run(r.record.id);
+    expect(app.annotations.reanchorBook(bookId)).toEqual({ exact: 0, moved: 0, fuzzy: 0, orphaned: 0 });
+    app.annotations.reanchorAll();
     expect((await api(cc, "GET", `/api/v1/annotations/export?format=json`)).json.annotations).toHaveLength(1);
     expect(t.logs.lines.join("\n")).not.toContain(secret);
     // Account deletion removes every record (P4).

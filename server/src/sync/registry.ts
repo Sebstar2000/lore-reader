@@ -60,6 +60,8 @@ export interface PrepareInput {
   previous?: Record<string, Json>;
   /** The fields the client set or cleared. */
   touched: ReadonlySet<string>;
+  /** Whether the writer may open the record's book (always true on create, which checks it first). */
+  canAccessBook: boolean;
 }
 
 export class Registry {
