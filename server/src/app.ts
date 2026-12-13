@@ -22,6 +22,9 @@ import { Sessions } from "./auth/sessions.ts";
 import { derive } from "./config/validate.ts";
 import { accountRoutes } from "./routes/accounts.ts";
 import { bookRoutes } from "./routes/books.ts";
+import { importRoutes } from "./routes/imports.ts";
+import { ImportService, LibraryEvents } from "./library/imports.ts";
+import { CanonicalText } from "./library/text.ts";
 import { devLoginConfigProblem, devRoutes } from "./routes/dev.ts";
 import { systemRoutes } from "./routes/system.ts";
 import { serverVersion } from "./version.ts";
@@ -41,6 +44,8 @@ export interface AppOptions {
   scheduler?: boolean;
   /** Read /proc/self/mountinfo from here instead (tests). */
   mountinfo?: string;
+  /** Overrides the configured conversion timeout (tests). */
+  conversionTimeoutMs?: number;
   /** Runs after the instance opens and before the server listens (tests: seed users). */
   beforeServe?: (instance: Instance, accounts: Accounts) => void | Promise<void>;
 }
@@ -51,6 +56,9 @@ export interface App {
   router: Router;
   health: HealthRegistry;
   accounts: Accounts;
+  imports: ImportService;
+  text: CanonicalText;
+  events: LibraryEvents;
   /** The bound port (useful with port 0). */
   port(): number;
   /** Graceful shutdown (SRV-5). Resolves when done; never rejects. */
@@ -98,12 +106,28 @@ export async function startApp(opts: AppOptions): Promise<App> {
     });
   }
 
+  const text = new CanonicalText(instance.db);
+  const events = new LibraryEvents();
+  const imports = new ImportService({
+    db: instance.db,
+    config,
+    clock,
+    ids,
+    log,
+    backups: instance.backups,
+    text,
+    events,
+    ...(opts.conversionTimeoutMs !== undefined ? { conversionTimeoutMs: opts.conversionTimeoutMs } : {}),
+  });
+  imports.resume();
+
   const shutdown = new AbortController();
   const idempotency = new IdempotencyStore(instance.db, clock);
   const routes = [
     ...systemRoutes({ instance, config, clock, health, idempotency, startedAt, warnings }),
     ...accountRoutes({ accounts, config, warnings }),
     ...bookRoutes({ db: instance.db, clock }),
+    ...importRoutes({ imports, text, dataDir: config.paths.data, maxUploadBytes: config.library.maxUploadBytes }),
     ...devRoutes({ config, db: instance.db, sessions }),
     ...(opts.extraRoutes?.({ instance }) ?? []),
   ];
@@ -137,6 +161,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     try {
       const n = sessions.purge();
       accounts.throttle.purge();
+      void imports.expire().catch((e: unknown) => log.warn("import expiry failed", { error: (e as Error).message }));
       if (n > 0) log.debug("purged sessions", { count: n });
     } catch (e) {
       log.warn("session purge failed", { error: (e as Error).message });
@@ -180,6 +205,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
         }, config.server.shutdownGraceSeconds * 1000).unref(),
       );
       await Promise.race([closed, grace]);
+      await imports.close();
       await instance.backups.idle();
       try {
         checkpoint(instance.db);
@@ -190,5 +216,16 @@ export async function startApp(opts: AppOptions): Promise<App> {
       log.info("stopped", { reason });
     })());
 
-  return { instance, server, router, health, accounts, port: () => (server.address() as AddressInfo).port, stop };
+  return {
+    instance,
+    server,
+    router,
+    health,
+    accounts,
+    imports,
+    text,
+    events,
+    port: () => (server.address() as AddressInfo).port,
+    stop,
+  };
 }

@@ -13,6 +13,7 @@ import { ErrorStore } from "./log/error-store.ts";
 import type { Logger, ProblemSink } from "./log/logger.ts";
 import { loadOrCreateInstanceKey, markForReentry, readInstanceKey, SecretStore } from "./secrets/store.ts";
 import { Settings } from "./settings.ts";
+import { libraryDataFiles } from "./library/files.ts";
 import { serverVersion } from "./version.ts";
 
 export class BootError extends Error {
@@ -75,6 +76,7 @@ export async function openInstance(opts: OpenInstanceOptions): Promise<Instance>
       appVersion: serverVersion,
       schemaVersion: () => schema,
       instanceId: () => instanceId,
+      dataFiles: () => (tableExists(db, "content_versions") ? libraryDataFiles(db) : []),
     });
     await backups.cleanPartials();
     if (tableExists(db, "instance")) {

@@ -27,6 +27,8 @@ export class ProblemError extends Error {
   readonly detail: string | undefined;
   readonly fields: FieldError[] | undefined;
   readonly headers: Record<string, string>;
+  /** Extra members for the problem object (for example the existing book's id on a duplicate). */
+  extensions: Record<string, unknown> | undefined;
 
   constructor(
     status: number,
@@ -55,6 +57,7 @@ export class ProblemError extends Error {
       ...(this.detail !== undefined ? { detail: this.detail } : {}),
       requestId,
       ...(this.fields && this.fields.length > 0 ? { fields: this.fields } : {}),
+      ...(this.extensions ?? {}),
     };
   }
 }

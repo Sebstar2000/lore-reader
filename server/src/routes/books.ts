@@ -16,6 +16,10 @@ import { me } from "./accounts.ts";
 
 export interface BookView {
   id: string;
+  title: string | null;
+  language: string | null;
+  /** The content version readers get by default (null for a book with no text yet). */
+  contentVersion: string | null;
   createdAt: string;
   ownedByMe: boolean;
   /** Only on its owner's personal shelf (LIB-36). */
@@ -24,11 +28,7 @@ export interface BookView {
   shelves: { id: string; kind: "library" | "personal" | "shared"; name: string }[];
 }
 
-function view(
-  db: DatabaseSync,
-  userId: string,
-  b: { id: string; owner_user_id: string | null; created_at: string },
-): BookView {
+function view(db: DatabaseSync, userId: string, b: BookRow): BookView {
   const all = db
     .prepare(
       `SELECT s.id, s.kind, s.name, EXISTS (SELECT 1 FROM shelf_memberships m WHERE m.shelf_id = s.id AND m.user_id = ?) AS member
@@ -38,12 +38,26 @@ function view(
   const isPrivate = all.length > 0 && all.every((s) => s.kind === "personal");
   return {
     id: b.id,
+    title: b.title,
+    language: b.language,
+    contentVersion: b.current_content_version,
     createdAt: b.created_at,
     ownedByMe: b.owner_user_id === userId,
     private: isPrivate,
     shelves: all.filter((s) => s.member === 1).map(({ id, kind, name }) => ({ id, kind, name })),
   };
 }
+
+interface BookRow {
+  id: string;
+  owner_user_id: string | null;
+  created_at: string;
+  title: string | null;
+  language: string | null;
+  current_content_version: string | null;
+}
+
+const COLUMNS = `b.id, b.owner_user_id, b.created_at, b.title, b.language, b.current_content_version`;
 
 export function bookRoutes(d: { db: DatabaseSync; clock: Clock }): RouteDef[] {
   const { db } = d;
@@ -58,9 +72,9 @@ export function bookRoutes(d: { db: DatabaseSync; clock: Clock }): RouteDef[] {
         const req = parsePageRequest(ctx.url.searchParams, (v): v is string => typeof v === "string");
         const rows = db
           .prepare(
-            `SELECT b.id, b.owner_user_id, b.created_at FROM books b WHERE ${accessibleBookSql("b")} ORDER BY b.id DESC`,
+            `SELECT ${COLUMNS} FROM books b WHERE b.status = 'ready' AND ${accessibleBookSql("b")} ORDER BY b.id DESC`,
           )
-          .all(userId, userId) as { id: string; owner_user_id: string | null; created_at: string }[];
+          .all(userId, userId) as unknown as BookRow[];
         const page = pageOf(rows, req, (b) => b.id);
         return {
           status: 200,
@@ -75,12 +89,8 @@ export function bookRoutes(d: { db: DatabaseSync; clock: Clock }): RouteDef[] {
       operationId: "getBook",
       handler: (ctx) => {
         const b = db
-          .prepare(`SELECT id, owner_user_id, created_at FROM books WHERE id = ?`)
-          .get(ctx.params["bookId"]!) as {
-          id: string;
-          owner_user_id: string | null;
-          created_at: string;
-        };
+          .prepare(`SELECT ${COLUMNS} FROM books b WHERE b.id = ?`)
+          .get(ctx.params["bookId"]!) as unknown as BookRow;
         return { status: 200, json: view(db, me(ctx).userId, b) };
       },
     },
@@ -99,11 +109,7 @@ export function bookRoutes(d: { db: DatabaseSync; clock: Clock }): RouteDef[] {
           throw problems.validation([{ path: "visibility", code: "invalid" }]);
         }
         const bookId = ctx.params["bookId"]!;
-        const book = db.prepare(`SELECT id, owner_user_id, created_at FROM books WHERE id = ?`).get(bookId) as {
-          id: string;
-          owner_user_id: string | null;
-          created_at: string;
-        };
+        const book = db.prepare(`SELECT ${COLUMNS} FROM books b WHERE b.id = ?`).get(bookId) as unknown as BookRow;
         const at = d.clock.now().toISOString();
         transaction(db, () => {
           if (visibility === "library") {
