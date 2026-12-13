@@ -36,6 +36,9 @@ COPY --from=deps /src/node_modules ./node_modules
 COPY --from=deps /src/server/node_modules ./server/node_modules
 COPY server/package.json server/LICENSE ./server/
 COPY server/src ./server/src
+# The server imports the shared canonical-text types and helpers from the API package (MPL-2.0).
+COPY api/package.json api/LICENSE ./api/
+COPY api/src ./api/src
 USER node
 VOLUME ["/data"]
 EXPOSE 3000

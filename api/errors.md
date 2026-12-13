@@ -120,6 +120,66 @@ Status rules: 401 when there is no valid session; 403 for a known resource the c
 
 `book.visibility-conflict` (409): the change cannot be made. Only a private book can move to the library; a book cannot be made private when it has no owner or other readers have reading state or notes on it. `detail` says which.
 
+## import-not-found
+
+`import.not-found` (404): there is no import with this id that you can see. Imports are visible only to the account that started them.
+
+## import-forbidden
+
+`import.forbidden` (403): this account may not import books. Supervised accounts cannot upload (until supervised libraries arrive), and only a book's owner or an admin may re-import it.
+
+## import-unsupported-format
+
+`import.unsupported-format` (415): the file is not an EPUB or plain-text file. PDF, MOBI, AZW and DOCX are recognised and refused; `detail` names the format when known.
+
+## import-drm-protected
+
+`import.drm-protected` (422): the EPUB is protected by DRM. Lore never removes DRM; import a DRM-free copy instead.
+
+## import-archive-limits
+
+`import.archive-limits` (422): the file is outside the upload limits: too large, too many archive entries, too much unpacked data or a suspicious compression ratio. `detail` says which limit.
+
+## import-invalid-file
+
+`import.invalid-file` (422): the file cannot be read: a damaged archive, an unsafe entry path, an encrypted entry, or an EPUB without a readable package document. `detail` says why.
+
+## import-duplicate
+
+`import.duplicate` (409): you can already see a book with this exact file. `bookId` names it; repeat the upload with `allowDuplicate=true` to import a second copy anyway.
+
+## import-in-progress
+
+`import.in-progress` (409): another import of this book is still being received or converted. Wait for it to finish or cancel it.
+
+## import-not-awaiting-confirmation
+
+`import.not-awaiting-confirmation` (409): the import is not in the `awaiting-confirmation` state, so its preflight cannot be edited, confirmed or cancelled. `GET` the import to see its state.
+
+## import-stale-revision
+
+`import.stale-revision` (409): the preflight changed since you last read it (`revision` does not match). Read the import again and reapply your edits.
+
+## import-conflict
+
+`import.conflict` (409): the book changed while the import was open (its text was replaced, or it has no text to replace). Start the re-import again.
+
+## text-unknown-content-version
+
+`text.unknown-content-version` (404): the book has no content version with this id. Lore never substitutes another version; use the book's `contentVersion` or remap.
+
+## text-unknown-section
+
+`text.unknown-section` (404): the content version has no section with this id.
+
+## text-invalid-locator
+
+`text.invalid-locator` (400): the locator does not point into the content version: the block does not exist or the offset is outside its text.
+
+## text-unknown-asset
+
+`text.unknown-asset` (404): the book has no image with this id.
+
 ## dev-login-refused
 
 `dev.login-refused` (403): the dev-agent sign-in refused the request; `detail` gives the reason. It only works in development on a loopback address.

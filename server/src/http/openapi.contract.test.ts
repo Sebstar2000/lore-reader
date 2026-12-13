@@ -10,6 +10,9 @@ import { parse } from "yaml";
 import type { App } from "../app.ts";
 import { cookieFor, seedUser, startTestApp, testEnv, testPassword, type TestEnv } from "../testing/harness.ts";
 import { libraryShelfId } from "../accounts/users.ts";
+import { buildEpub } from "../testing/zip.ts";
+import type { Json } from "../testing/library.ts";
+import { PNG } from "pngjs";
 
 const apiDir = path.resolve(import.meta.dirname, "../../../api");
 const srcDir = path.resolve(import.meta.dirname, "..");
@@ -70,6 +73,38 @@ function resolveRefs(schema: unknown): unknown {
   return JSON.parse(JSON.stringify(schema).replace(/"#\/components\//g, '"openapi#/components/'));
 }
 
+/** Check one real response against the operation's described responses. */
+async function expectValid(
+  ajv: InstanceType<typeof Ajv2020>,
+  method: string,
+  p: string,
+  specPath: string,
+  res: Response,
+): Promise<void> {
+  const op = doc.paths[specPath]![method.toLowerCase()]!;
+  if (res.status === 204) {
+    expect(op.responses["204"], `${method} ${p} -> 204`).toBeDefined();
+    return;
+  }
+  const response = op.responses[String(res.status)] ?? op.responses["default"]!;
+  const contentType = (res.headers.get("content-type") ?? "").split(";")[0]!;
+  const content = response.$ref
+    ? { "application/problem+json": { schema: { $ref: "#/components/schemas/Problem" } } }
+    : response.content!;
+  if (!contentType.includes("json")) {
+    await res.arrayBuffer();
+    const described = Object.keys(content).some(
+      (k) => k === contentType || (k.endsWith("/*") && contentType.startsWith(k.slice(0, -1))),
+    );
+    expect(described, `${method} ${p} -> ${res.status} ${contentType}`).toBe(true);
+    return;
+  }
+  expect(Object.keys(content), `${method} ${p} -> ${res.status}`).toContain(contentType);
+  const validate = ajv.compile(resolveRefs(content[contentType]!.schema) as object);
+  const body: unknown = await res.json();
+  expect(validate(body), `${method} ${p} -> ${res.status}: ${JSON.stringify(validate.errors)}`).toBe(true);
+}
+
 describe("OpenAPI contract (SRV-59)", { tags: ["integration"] }, () => {
   it("lists exactly the server's routes, with the same access levels", () => {
     const fromSpec = Object.entries(doc.paths)
@@ -101,7 +136,7 @@ describe("OpenAPI contract (SRV-59)", { tags: ["integration"] }, () => {
         if (e.isDirectory()) scan(p);
         else if (e.name.endsWith(".ts") && !e.name.endsWith(".test.ts")) {
           const text = readFileSync(p, "utf8");
-          for (const m of text.matchAll(/ProblemError\(\s*\d+,\s*"([a-z.-]+)"/g)) codes.add(m[1]!);
+          for (const m of text.matchAll(/(?:ProblemError|refused)\(\s*\d+,\s*"([a-z.-]+)"/g)) codes.add(m[1]!);
         }
       }
     };
@@ -250,21 +285,88 @@ describe("OpenAPI contract (SRV-59)", { tags: ["integration"] }, () => {
         },
         ...(c.body ? { body: JSON.stringify(c.body) } : {}),
       });
-      const op = doc.paths[c.specPath]![c.method.toLowerCase()]!;
-      if (res.status === 204) {
-        expect(op.responses["204"], `${c.method} ${c.path} -> 204`).toBeDefined();
-        continue;
-      }
-      const response = op.responses[String(res.status)] ?? op.responses["default"]!;
-      const contentType = (res.headers.get("content-type") ?? "").split(";")[0]!;
-      const content = response.$ref
-        ? { "application/problem+json": { schema: { $ref: "#/components/schemas/Problem" } } }
-        : response.content!;
-      expect(Object.keys(content), `${c.method} ${c.path} -> ${res.status}`).toContain(contentType);
-      const validate = ajv.compile(resolveRefs(content[contentType]!.schema) as object);
-      const body: unknown = await res.json();
-      expect(validate(body), `${c.method} ${c.path} -> ${res.status}: ${JSON.stringify(validate.errors)}`).toBe(true);
+      await expectValid(ajv, c.method, c.path, c.specPath, res);
     }
+  });
+
+  it("import and text responses validate against the described schemas (M04)", async () => {
+    const ajv = ajvFor();
+    const base = `http://127.0.0.1:${app.port()}`;
+    const headers = { origin: "http://localhost:3000", ...as["member"]!() };
+    const call = async (method: string, p: string, specPath: string, body?: unknown, raw?: Buffer): Promise<Json> => {
+      const res = await fetch(base + p, {
+        method,
+        headers: {
+          ...headers,
+          ...(raw
+            ? { "content-type": "application/octet-stream" }
+            : body !== undefined
+              ? { "content-type": "application/json" }
+              : {}),
+        },
+        ...(raw ? { body: new Uint8Array(raw) } : body !== undefined ? { body: JSON.stringify(body) } : {}),
+      });
+      const copy = res.clone();
+      await expectValid(ajv, method, p, specPath, res);
+      return (copy.headers.get("content-type") ?? "").includes("json") ? copy.json() : undefined;
+    };
+    const epub = buildEpub({
+      title: "Contract Book",
+      identifier: "urn:uuid:5b1f0a52-0000-4000-8000-000000000001",
+      language: "en",
+      chapters: [
+        {
+          id: "c1",
+          title: "Chapter One",
+          body: `<p>It was a <em>quiet</em> morning on the hill.</p><p><img src="dot.png" alt="A dot"/></p>`,
+        },
+        { id: "c2", title: "Chapter Two", body: "<p>The second chapter begins here.</p>" },
+      ],
+      extra: [{ name: "OEBPS/dot.png", data: PNG.sync.write(new PNG({ width: 2, height: 2 })) }],
+      manifestExtra: `<item id="dot" href="dot.png" media-type="image/png"/>`,
+    });
+    const started = await call("POST", "/api/v1/imports?fileName=contract.epub", "/api/v1/imports", undefined, epub);
+    await call(
+      "POST",
+      "/api/v1/imports?fileName=contract.pdf",
+      "/api/v1/imports",
+      undefined,
+      Buffer.from("%PDF-1.7\n"),
+    );
+    await app.imports.idle();
+    const rec = await call("GET", `/api/v1/imports/${started.id}`, "/api/v1/imports/{importId}");
+    expect(rec.status).toBe("awaiting-confirmation");
+    await call("GET", "/api/v1/imports/nope", "/api/v1/imports/{importId}");
+    const edited = await call("POST", `/api/v1/imports/${rec.id}/preflight`, "/api/v1/imports/{importId}/preflight", {
+      revision: rec.report.revision,
+      edits: { title: "Contract Book Edited" },
+    });
+    await call("POST", `/api/v1/imports/${rec.id}/preflight`, "/api/v1/imports/{importId}/preflight", {
+      revision: 0,
+      edits: {},
+    });
+    const done = await call("POST", `/api/v1/imports/${rec.id}/confirm`, "/api/v1/imports/{importId}/confirm", {
+      revision: edited.report.revision,
+    });
+    await call("POST", `/api/v1/imports/${rec.id}/cancel`, "/api/v1/imports/{importId}/cancel");
+    const id = done.result.bookId as string;
+    const book = await call("GET", `/api/v1/books/${id}`, "/api/v1/books/{bookId}");
+    expect(book.title).toBe("Contract Book Edited");
+    const manifest = await call("GET", `/api/v1/books/${id}/text`, "/api/v1/books/{bookId}/text");
+    await call("GET", `/api/v1/books/${id}/text?version=cv-nope`, "/api/v1/books/{bookId}/text");
+    const section = manifest.sections.find((s: Json) => s.role === "body");
+    const sec = await call(
+      "GET",
+      `/api/v1/books/${id}/text/sections/${section.id}`,
+      "/api/v1/books/{bookId}/text/sections/{sectionId}",
+    );
+    await call("GET", `/api/v1/books/${id}/text/sections/nope`, "/api/v1/books/{bookId}/text/sections/{sectionId}");
+    const image = sec.blocks.find((b: Json) => b.type === "figure");
+    expect(image).toBeDefined();
+    await call("GET", `/api/v1/books/${id}/assets/${image.attrs.figure}`, "/api/v1/books/{bookId}/assets/{assetId}");
+    await call("GET", `/api/v1/books/${id}/assets/nope`, "/api/v1/books/{bookId}/assets/{assetId}");
+    await call("POST", `/api/v1/books/${id}/reconvert`, "/api/v1/books/{bookId}/reconvert", {});
+    await app.imports.idle();
   });
 
   it("uses camelCase for every described property (SRV-65)", () => {
