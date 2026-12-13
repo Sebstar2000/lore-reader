@@ -140,7 +140,9 @@ export class Decorations {
   /** Repaints everything positioned by layout (the overlay and margin). Called after any reflow. */
   relayout(): void {
     for (const group of this.groups.keys()) {
-      if (this.painter === "overlay" || isMarginGroup(group)) {
+      // Margin buttons stay in place and only move, so a reflow never drops keyboard focus from one.
+      if (isMarginGroup(group) && this.marginLayer(group)) this.placeMargin(group);
+      else if (this.painter === "overlay" || isMarginGroup(group)) {
         this.unpaint(group);
         this.paint(group);
       }
@@ -248,16 +250,9 @@ export class Decorations {
   }
 
   private paintMargin(group: DecorationGroup, items: Map<string, Stored>): void {
-    const origin = this.host.root.getBoundingClientRect();
-    const content = this.host.root.querySelector(".lore-content")?.getBoundingClientRect() ?? origin;
     const layer = this.host.doc.createElement("div");
     layer.dataset["group"] = group;
     for (const s of items.values()) {
-      const el = this.host.blockEl(s.anchor!.blockId)!;
-      const point = this.rects(
-        segments([el], { start: s.anchor!, end: { ...s.anchor!, offset: s.anchor!.offset + 1 } }),
-      );
-      const top = (point[0]?.y ?? el.getBoundingClientRect().top) - origin.top;
       const b = this.host.doc.createElement("button");
       b.type = "button";
       b.dataset["decoration"] = s.item.id;
@@ -265,7 +260,7 @@ export class Decorations {
       b.textContent = Array.from(s.item.label ?? "")
         .slice(0, 2)
         .join("");
-      b.style.cssText = `left:${content.left - origin.left - 28}px;top:${top}px;background:var(--lore-tok-${s.token}-bg);`;
+      b.style.background = `var(--lore-tok-${s.token}-bg)`;
       b.addEventListener("click", (e) => {
         e.stopPropagation();
         this.host.activated(s.item.id, group);
@@ -273,6 +268,38 @@ export class Decorations {
       layer.append(b);
     }
     this.host.margin.append(layer);
+    this.placeMargin(group);
+  }
+
+  /** Moves a margin group's buttons beside their points, measuring all before writing any. */
+  private placeMargin(group: DecorationGroup): void {
+    const items = this.groups.get(group);
+    const layer = this.marginLayer(group);
+    if (!items || !layer) return;
+    const origin = this.host.root.getBoundingClientRect();
+    const content = this.host.root.querySelector(".lore-content")?.getBoundingClientRect() ?? origin;
+    const left = `${content.left - origin.left - 28}px`;
+    const places: [HTMLElement, string][] = [];
+    for (const b of layer.querySelectorAll<HTMLElement>(":scope > button")) {
+      const s = items.get(b.dataset["decoration"] ?? "");
+      if (!s) continue;
+      const el = this.host.blockEl(s.anchor!.blockId)!;
+      const point = this.rects(
+        segments([el], { start: s.anchor!, end: { ...s.anchor!, offset: s.anchor!.offset + 1 } }),
+      );
+      places.push([b, `${(point[0]?.y ?? el.getBoundingClientRect().top) - origin.top}px`]);
+    }
+    for (const [b, top] of places) {
+      b.style.left = left;
+      b.style.top = top;
+    }
+  }
+
+  private marginLayer(group: DecorationGroup): HTMLElement | undefined {
+    for (const el of this.host.margin.querySelectorAll<HTMLElement>(":scope > [data-group]")) {
+      if (el.dataset["group"] === group) return el;
+    }
+    return undefined;
   }
 
   private unpaint(group: DecorationGroup): void {
