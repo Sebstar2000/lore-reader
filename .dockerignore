@@ -18,3 +18,11 @@ api/src/**/*.test.ts
 !web/package.json
 !engine/package.json
 !evals/package.json
+!tsconfig.base.json
+!web/LICENSE
+!web/vite.config.ts
+!web/tsconfig.json
+!web/src/
+!web/static/
+web/src/**/*.test.ts
+web/src/lib/test-utils.ts

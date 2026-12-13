@@ -30,6 +30,7 @@ export interface Config {
   log: { level: "debug" | "info" | "warn" | "error" };
   rateLimit: { perAddressPerMinute: number; perUserPerMinute: number };
   oidc: { redirectUri: string | undefined };
+  source: { url: string; revision: string | undefined };
   setupToken: string | undefined;
   sessions: { cookieIdleDays: number; cookieMaxDays: number; deviceIdleDays: number; deviceMaxDays: number };
   dev: { agentLogin: boolean; agentToken: string | undefined };
@@ -126,7 +127,8 @@ export function loadConfig(env: Env, opts: { file?: string } = {}): LoadResult {
         problems.push({ key: f.key, env: name + "_FILE", message: "cannot read the file it names" });
       }
     }
-    if (fromEnv !== undefined) {
+    // An empty variable counts as unset: images and compose files often pass empty values through.
+    if (fromEnv !== undefined && fromEnv !== "") {
       raw = fromEnv;
       sources[f.key] = "env";
     }
@@ -173,6 +175,7 @@ export function loadConfig(env: Env, opts: { file?: string } = {}): LoadResult {
       perUserPerMinute: get("rateLimit.perUserPerMinute"),
     },
     oidc: { redirectUri: get("oidc.redirectUri") },
+    source: { url: get("source.url"), revision: get("source.revision") },
     setupToken: get("setupToken"),
     sessions: {
       cookieIdleDays: get("sessions.cookieIdleDays"),

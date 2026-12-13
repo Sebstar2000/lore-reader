@@ -13,6 +13,7 @@ const srcDir = import.meta.dirname;
 /** Files allowed to make outbound requests, and why. */
 const allowed: Record<string, string> = {
   "cli.ts": "the container health check calls the local server's /healthz on loopback",
+  "http/server.ts": "the web app's page requests call this server's own public API on loopback (WEB-1)",
 };
 
 const network = [

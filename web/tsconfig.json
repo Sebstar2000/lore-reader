@@ -1,4 +1,7 @@
 {
-  "extends": "../tsconfig.base.json",
-  "include": ["src"]
+  "extends": ["../tsconfig.base.json", "$app/tsconfig"],
+  "compilerOptions": {
+    "types": ["node", "$app/types"]
+  },
+  "include": ["src", "e2e", "*.ts"]
 }

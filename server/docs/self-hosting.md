@@ -2,7 +2,7 @@
 
 Lore Reader runs as one container with one data volume at `/data` and one HTTP port (3000). It needs no other database, queue or service. This guide covers starting it, putting it behind a reverse proxy, upgrades, backups and restore. Every config option is in the [configuration reference](configuration.md).
 
-Lore is still being built. This version serves the API: first-run setup, accounts and sign-in, health and backups. The web pages, the library and the reader arrive in later versions.
+Lore is still being built. This version serves the web pages for first-run setup, sign-in, invites and reset links, and the API behind them: accounts, health and backups. The library and the reader arrive in later versions.
 
 ## Start it
 
@@ -35,17 +35,19 @@ Keep `/data` on a local disk. SQLite does not work reliably on network filesyste
 
 ## First-run setup
 
-On first start, Lore has no admin and answers only health and setup requests. It prints a setup URL with a one-time token in its log:
+On first start, Lore has no admin: every page leads to the setup page, and the API answers only health, instance and setup requests. It prints a setup URL with a one-time token in its log:
 
 ```
 docker logs lore 2>&1 | grep "first-run setup"
 ```
 
-Open that URL to create the first admin account (a username, an optional email address and a password of at least 12 characters). The token changes at every start until setup is done, and setup can happen only once. If you prefer to choose the token, set `LORE_SETUP_TOKEN` (at least 16 characters); Lore then does not print it. The token exists so that whoever first reaches a fresh instance on a network cannot claim it.
+Open that URL to create the first admin account (a username, an optional email address and a password of at least 12 characters). The setup page shows the address Lore is configured for and warns if you opened it at another one: sign-in cookies only work when `LORE_PUBLIC_URL` matches the address readers use. The token changes at every start until setup is done, and setup can happen only once. If you prefer to choose the token, set `LORE_SETUP_TOKEN` (at least 16 characters); Lore then does not print it. The token exists so that whoever first reaches a fresh instance on a network cannot claim it.
 
 ## Accounts and sign-in
 
-There is no open registration. An admin invites each reader with a link that carries a role (`member` or `admin`) and an expiry (7 days by default), works once, and can be revoked. Accepting it asks for a username and a password. Readers sign in with their username or their email address, plus their password. Passkeys arrive in a later version.
+There is no open registration. An admin invites each reader with a link that carries a role (`member` or `admin`) and an expiry (7 days by default), works once, and can be revoked. Accepting it asks for a username and a password. Readers sign in with their username or their email address, plus their password. Passkeys arrive in a later version. Admins create invites through the API for now (`POST /api/v1/admin/invites`); the admin pages arrive in a later version.
+
+Every page links to the source code of the version the instance runs (AGPL-3.0 section 13). Images built from this repository record their revision; if you run a modified version, publish your changes and set `LORE_SOURCE__URL` to them.
 
 - Passwords are hashed with Argon2id. They must be at least 12 characters and not on a list of common passwords; there are no other rules.
 - Repeated wrong passwords are slowed down: 10 failures for one username or email, or 50 from one address, within 15 minutes, and sign-in is refused until the 15 minutes are up. The counters survive a restart.

@@ -90,7 +90,7 @@ services:
 
 ### 4.3 First-run setup
 
-- **SRV-15** While no admin exists, the server MUST generate a one-time **setup token**, store only its hash, and print the setup URL with the token in the logs. `LORE_SETUP_TOKEN` MAY supply it instead. Every route except setup, health and static assets MUST refuse until setup completes (built at M02: 503 `setup.required`).
+- **SRV-15** While no admin exists, the server MUST generate a one-time **setup token**, store only its hash, and print the setup URL with the token in the logs. `LORE_SETUP_TOKEN` MAY supply it instead. Every API route except setup, health and instance meta MUST refuse until setup completes (built at M02: 503 `setup.required`); the web app's pages send every visitor to the setup page until then (M03).
 - **SRV-16** Setup MUST create the first admin with a passkey or password, show the boot validation results, and offer optional provider bindings (skippable; reading works without AI, R1), optional importers and an optional bundled sample book. Setup MUST be impossible once an admin exists. Each optional step joins setup with the milestone that builds what it configures (sample book M05, provider bindings M10, importers M20, passkeys M28); until then setup creates the admin with a password.
 
 ### 4.4 Accounts, sign-in and sessions (D08)
@@ -164,7 +164,7 @@ services:
 
 ### 4.13 API conventions
 
-- **SRV-58** The API MUST live under `/api/v1`. Within a version, changes are additive only; a breaking change needs a new version. `GET /api/v1/meta` (public) returns instance id, instance display name, server version, supported API version range, minimum supported client version, enabled sign-in methods, whether AI conversation is configured, and the web sign-in URL (the instance-info endpoint that [apple-apps](apple-apps.md) §6.1 needs).
+- **SRV-58** The API MUST live under `/api/v1`. Within a version, changes are additive only; a breaking change needs a new version. `GET /api/v1/meta` (public) returns instance id, instance display name, server version, supported API version range, minimum supported client version, enabled sign-in methods, whether AI conversation is configured, the web sign-in URL, and the link to the source code of the exact running version (`sourceCodeUrl`, WEB-4; M03) (the instance-info endpoint that [apple-apps](apple-apps.md) §6.1 needs).
 - **SRV-59** The OpenAPI description in `api/` (MPL-2.0) MUST be the contract, and a CI test MUST fail when server routes and the description disagree.
 - **SRV-60** Errors MUST use the problem-details shape (section 6.2) with a stable machine `code`, never stack traces or internal messages.
 - **SRV-61** Lists MUST use cursor pagination: `limit` (default 50, maximum 200) and opaque `cursor` in, `items` and `nextCursor` out, over a stable order.
@@ -185,7 +185,7 @@ services:
 - **SRV-70** Deny by default, with the public list defined in [architecture](../foundation/architecture.md) section 8 (the only copy).
 - **SRV-71** Secrets MUST be encrypted with authenticated encryption under the **instance key**, held in a key file under `/data/config` with owner-only permissions (generated at first run) or supplied by `LORE_INSTANCE_KEY_FILE`. The instance key is never in the config file, never logged and never in a backup archive by default (open decision SRV-O2). A CLI command MUST rotate it, re-encrypting every secret.
 - **SRV-72** Every token kind (session, device, invite, reset, setup, worker, feed) MUST be shown once, stored only as a hash, and compared in constant time.
-- **SRV-73** Responses MUST carry security headers: a strict Content Security Policy with no inline scripts, `frame-ancestors` limited to the instance, `nosniff`, and a strict referrer policy.
+- **SRV-73** Responses MUST carry security headers: a strict Content Security Policy with no inline scripts (the web framework's bootstrap script is the one exception, allowed by a per-response nonce; M03), `frame-ancestors` limited to the instance, `nosniff`, and a strict referrer policy (`same-origin`: nothing is sent to other sites, and form posts keep their `Origin` for the CSRF rule).
 - **SRV-74** Uploads are untrusted and handled under the limits in [library-and-import](../areas/library-and-import.md). This area enforces the request size limit before the body is read.
 - **SRV-75** Only admins may set provider base URLs, which may point to local networks (for local models). No other user input may cause the server to fetch a URL.
 

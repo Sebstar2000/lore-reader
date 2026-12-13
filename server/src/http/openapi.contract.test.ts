@@ -175,6 +175,12 @@ describe("OpenAPI contract (SRV-59)", { tags: ["integration"] }, () => {
       },
       {
         method: "POST",
+        path: "/api/v1/auth/links/inspect",
+        specPath: "/api/v1/auth/links/inspect",
+        body: { token: "x", kind: "invite" },
+      },
+      {
+        method: "POST",
         path: "/api/v1/auth/reset",
         specPath: "/api/v1/auth/reset",
         body: { token: "x", password: testPassword },

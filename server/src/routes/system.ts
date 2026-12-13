@@ -61,6 +61,8 @@ export function systemRoutes(d: SystemDeps): RouteDef[] {
       path: "/api/v1/meta",
       access: "public",
       operationId: "getMeta",
+      // Setup pages show the instance name and the source link too.
+      beforeSetup: true,
       handler: () => ({
         status: 200,
         json: {
@@ -73,6 +75,7 @@ export function systemRoutes(d: SystemDeps): RouteDef[] {
           signInMethods: ["password"],
           aiConversationConfigured: false,
           webSignInUrl: `${derive(d.config).publicOrigin}/sign-in`,
+          sourceCodeUrl: sourceCodeUrl(d.config),
         },
       }),
     },
@@ -159,4 +162,18 @@ export function systemRoutes(d: SystemDeps): RouteDef[] {
       },
     },
   ];
+}
+
+/**
+ * The link to the exact source this instance runs (WEB-4, AGPL-3.0 section 13). A `{revision}` placeholder
+ * in the URL takes the revision; known forges get `/tree/<revision>`. A revision is never dropped silently:
+ * on an unknown host without the placeholder, it is appended as a `#revision` fragment.
+ */
+export function sourceCodeUrl(config: Config): string {
+  const base = config.source.url.replace(/\/+$/, "");
+  const rev = config.source.revision;
+  if (base.includes("{revision}")) return base.replace("{revision}", encodeURIComponent(rev ?? "HEAD"));
+  if (!rev) return base;
+  const r = encodeURIComponent(rev);
+  return /^https:\/\/(github\.com|gitlab\.com|codeberg\.org)\//.test(base) ? `${base}/tree/${r}` : `${base}#${r}`;
 }

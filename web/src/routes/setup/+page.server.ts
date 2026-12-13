@@ -1,0 +1,51 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// First-run setup (WEB-9, SRV-15, SRV-16): confirm the instance address, see the configuration checks and
+// create the first admin with a password. Provider bindings (M10), importers (M20), the sample book (M05)
+// and passkeys (M28) join this page with the milestones that build them.
+import { redirect } from "@sveltejs/kit";
+import { api } from "#lib/server/api.ts";
+import { failWith, keep, optional, readForm } from "#lib/server/forms.ts";
+import type { Actions, PageServerLoad } from "./$types";
+
+interface SetupState {
+  setupRequired: boolean;
+  checks: string[];
+  publicUrl: string;
+}
+
+const kept = ["username", "displayName", "email"];
+
+export const load: PageServerLoad = async (event) => {
+  const r = await api<SetupState>(event, "GET", "/api/v1/setup");
+  if (r.ok && !r.data.setupRequired) redirect(303, event.locals.user ? "/" : "/sign-in");
+  const state = r.ok ? r.data : { setupRequired: true, checks: [], publicUrl: "" };
+  const configured = state.publicUrl ? new URL(state.publicUrl).host : "";
+  const used = event.request.headers.get("host") ?? "";
+  return {
+    checks: state.checks,
+    publicUrl: state.publicUrl,
+    addressMismatch: configured !== "" && used !== "" && configured !== used ? used : null,
+    token: event.url.searchParams.get("token") ?? "",
+  };
+};
+
+export const actions: Actions = {
+  default: async (event) => {
+    const f = await readForm(event.request, ["setupToken", ...kept, "password"]);
+    const r = await api(event, "POST", "/api/v1/setup", {
+      setupToken: f["setupToken"],
+      username: f["username"],
+      displayName: optional(f["displayName"]),
+      email: optional(f["email"]),
+      password: f["password"],
+    });
+    if (!r.ok) {
+      if (r.problem.code === "setup.complete") redirect(303, "/sign-in");
+      // The token goes back too: it is the reader's own entry for this attempt.
+      const failure = failWith(r.problem, keep(f, ["setupToken", ...kept]));
+      if (r.problem.code === "setup.invalid-token") failure.data.fields["setupToken"] = failure.data.message;
+      return failure;
+    }
+    redirect(303, "/");
+  },
+};

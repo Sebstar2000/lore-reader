@@ -317,6 +317,33 @@ export class Accounts {
     return invite;
   }
 
+  /**
+   * What a link grants and whether it can still be used (WEB-11): role and expiry for an invite, and the
+   * account's username for a reset link (its holder will set that account's password). Unknown tokens are
+   * `invite.invalid`; used, revoked and expired links say which, so the page can explain.
+   */
+  inspectLink(
+    token: unknown,
+    kind: unknown,
+  ): {
+    kind: "invite" | "reset";
+    status: InviteView["status"];
+    role: Role | null;
+    expiresAt: string;
+    username: string | null;
+  } {
+    if (typeof token !== "string" || token === "") throw problems.validation([{ path: "token", code: "required" }]);
+    if (kind !== "invite" && kind !== "reset") throw problems.validation([{ path: "kind", code: "invalid" }]);
+    const row = this.db
+      .prepare(`SELECT * FROM invites WHERE token_hash = ? AND kind = ?`)
+      .get(hashToken(token), kind) as InviteRow | undefined;
+    if (!row) throw accountErrors.inviteInvalid();
+    const view = this.inviteView(row);
+    const username =
+      row.kind === "reset" && row.target_user_id ? (getUser(this.db, row.target_user_id)?.username ?? null) : null;
+    return { kind: row.kind, status: view.status, role: row.role, expiresAt: row.expires_at, username };
+  }
+
   /** The live link of `kind` with this token; throws when there is none. */
   private liveLink(kind: "invite" | "reset", token: unknown): InviteRow {
     if (typeof token !== "string" || token === "") throw problems.validation([{ path: "token", code: "required" }]);

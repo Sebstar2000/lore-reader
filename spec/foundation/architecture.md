@@ -111,7 +111,7 @@ Each contract has one owning area spec that defines it precisely. Consumers use 
 | Server language and runtime | TypeScript on Node LTS | decided (D09) |
 | Database | SQLite in WAL mode, one file, plus sqlite-vec for vectors | decided (D09) |
 | API style | HTTP JSON, SSE for streaming, OpenAPI description in `api/` | decided |
-| Web framework | chosen at bootstrap; a server-rendering TypeScript framework is recommended | open, low risk |
+| Web framework | SvelteKit, built ahead and mounted as a request handler in the server process | decided (M03, [web-app](../areas/web-app.md) WEB-O1) |
 | Reading engine base | Readium ts-toolkit or foliate-js, chosen by a spike against Lore's canonical format | open (D13) |
 | Embedding model bundled | a small MIT- or Apache-licensed English model run in-process; model id recorded with every vector | decided in principle; model chosen at build after licence check |
 | Read-aloud | device speech voices (browser speech synthesis; the Apple system synthesiser) with word highlighting from speech callbacks; no provider, no download | decided (D18) |
@@ -122,7 +122,7 @@ Each contract has one owning area spec that defines it precisely. Consumers use 
 
 ## 8. Security model
 
-- Deny by default: every API route and page requires a session except **the public list, defined here and only here**: health; meta; setup (only while no admin exists); sign-in; invite and reset acceptance; the OIDC callback (when OIDC is enabled, after Release 1); the device sign-in exchange; static assets; and, only while its development flag is set and the SRV-28 conditions hold, the dev-agent sign-in. Other specs refer to this list.
+- Deny by default: every API route and page requires a session except **the public list, defined here and only here**: health; meta; setup (only while no admin exists); sign-in; invite and reset acceptance, with the inspection of an invite or reset link that the acceptance pages show first (M03); the OIDC callback (when OIDC is enabled, after Release 1); the device sign-in exchange; static assets; and, only while its development flag is set and the SRV-28 conditions hold, the dev-agent sign-in. Other specs refer to this list.
 - Role checks in one router-level guard; a test fails any admin route without it.
 - Sessions are random tokens stored hashed, with expiry, listing and revocation; CSRF protection on cookie-authenticated requests.
 - Uploaded files are untrusted: size limits, archive-bomb checks, sanitised HTML in canonical text (no scripts), converters run with timeouts in a subprocess.

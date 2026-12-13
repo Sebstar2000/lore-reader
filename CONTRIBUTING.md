@@ -24,6 +24,15 @@ pnpm check
 
 `pnpm check` runs everything CI runs except the secret scan: lint and formatting, type check, tests, the dependency licence gate, the hygiene scan and the docs link check. See [AGENTS.md](AGENTS.md) for which commands to run for which change.
 
+To run Lore locally with its web app, build the web app, then start the server (it serves the build from `web/build`):
+
+```
+pnpm --filter @lore/web build
+LORE_PUBLIC_URL=http://localhost:3000 LORE_PATHS__DATA=./lore-data pnpm --filter @lore/server start
+```
+
+The web end-to-end tests (Playwright, in `web/e2e/`) start their own servers from that build: `pnpm --filter @lore/web exec playwright install` once, then `pnpm --filter @lore/web e2e`. CI runs them in Chromium, Firefox and WebKit at phone and desktop sizes, with scripts on and off.
+
 ## Rules for changes
 
 - **No live AI calls in tests or CI.** Tests use stubs and recorded cassettes; the default AI budget in tests is zero. Live runs are manual and need the owner's approval.
