@@ -5,6 +5,7 @@
 //
 // Every route here with `{bookId}` is checked by the HTTP pipeline's access rule before it runs.
 import { open } from "node:fs/promises";
+import { pipeline } from "node:stream/promises";
 import type { DatabaseSync } from "node:sqlite";
 import { bookUserDataQueries } from "../access/books.ts";
 import { libraryShelfId, personalShelfId } from "../accounts/users.ts";
@@ -62,15 +63,21 @@ async function sendFile(
   headers: Record<string, string>,
 ): Promise<{ streamed: true }> {
   const fh = await open(file);
-  const { size } = await fh.stat();
+  let size: number;
+  try {
+    size = (await fh.stat()).size;
+  } catch (e) {
+    await fh.close();
+    throw e;
+  }
   const res = ctx.res;
   res.statusCode = 200;
   for (const [k, v] of Object.entries(headers)) res.setHeader(k, v);
   res.setHeader("content-length", String(size));
   res.setHeader("x-content-type-options", "nosniff");
-  const stream = fh.createReadStream();
-  stream.on("error", () => res.destroy());
-  stream.pipe(res);
+  // pipeline closes the file when the client goes away; a bare pipe would leave it to the garbage
+  // collector, which Node treats as a fatal error.
+  void pipeline(fh.createReadStream(), res).catch(() => res.destroy());
   return { streamed: true };
 }
 
@@ -149,6 +156,8 @@ export function bookRoutes(d: BookRouteDeps): RouteDef[] {
         transaction(db, () => {
           if (visibility === "library") {
             if (book.owner_user_id !== p.userId) throw notAllowed("Only the book's owner can move it to the library.");
+            // A supervised reader's books stay on their personal shelf (LIB-37).
+            if (p.role === "supervised") throw notAllowed("Supervised readers cannot add books to the library.");
             if (p.role !== "admin" && !d.settings.get("library.membersMayAdd"))
               throw notAllowed("On this instance only admins add books to the library.");
             // Only a private book moves: one on its owner's personal shelf alone, so no other shelf is lost.
@@ -180,6 +189,7 @@ export function bookRoutes(d: BookRouteDeps): RouteDef[] {
               p.userId,
               at,
             );
+            d.accounts.audit(p.userId, "book.make-private", [bookId]);
           }
         });
         return { status: 200, json: library.view(bookId, p) };
@@ -268,7 +278,16 @@ export function bookRoutes(d: BookRouteDeps): RouteDef[] {
       path: "/api/v1/books/{bookId}",
       access: "user",
       operationId: "deleteBook",
-      handler: async (ctx) => ({ status: 200, json: await library.deleteBook(ctx.params["bookId"]!, me(ctx)) }),
+      handler: async (ctx) => {
+        const p = me(ctx);
+        const bookId = ctx.params["bookId"]!;
+        const owner = (
+          db.prepare(`SELECT owner_user_id FROM books WHERE id = ?`).get(bookId) as { owner_user_id: string | null }
+        ).owner_user_id;
+        const r = await library.deleteBook(bookId, p);
+        if (p.role === "admin" && owner !== p.userId) d.accounts.audit(p.userId, "book.delete", [bookId]);
+        return { status: 200, json: r };
+      },
     },
     {
       method: "GET",
@@ -429,6 +448,7 @@ export function bookRoutes(d: BookRouteDeps): RouteDef[] {
       operationId: "importSampleBook",
       handler: async (ctx) => {
         const r = await d.samples.import((await object(ctx))["id"], me(ctx).userId);
+        d.accounts.audit(me(ctx).userId, "book.sample-import", [r.bookId]);
         return { status: 201, json: r };
       },
     },

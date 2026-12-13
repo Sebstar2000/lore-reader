@@ -137,7 +137,7 @@ export const messages = {
   fieldDateHint: "YYYY, YYYY-MM or YYYY-MM-DD.",
   fieldEditionNote: "Edition note",
   fieldSubjects: "Subjects",
-  fieldSubjectsHint: "Separated by commas.",
+  fieldSubjectsHint: "One per line.",
   fieldSeries: "Series",
   fieldSeriesIndex: "Number in series",
   fieldWorkId: "Work id",

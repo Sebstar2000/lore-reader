@@ -24,6 +24,7 @@ import { accountRoutes } from "./routes/accounts.ts";
 import { bookRoutes } from "./routes/books.ts";
 import { importRoutes } from "./routes/imports.ts";
 import { ImportService, LibraryEvents } from "./library/imports.ts";
+import { collectBookFiles } from "./library/gc.ts";
 import { LibraryService } from "./library/library.ts";
 import { SampleBooks } from "./library/samples.ts";
 import { CanonicalText } from "./library/text.ts";
@@ -200,6 +201,12 @@ export async function startApp(opts: AppOptions): Promise<App> {
       const n = sessions.purge();
       accounts.throttle.purge();
       void imports.expire().catch((e: unknown) => log.warn("import expiry failed", { error: (e as Error).message }));
+      void collectBookFiles({
+        db: instance.db,
+        dataDir: config.paths.data,
+        backupsDir: config.paths.backups,
+        now: clock.now(),
+      }).catch((e: unknown) => log.warn("book file collection failed", { error: (e as Error).message }));
       if (n > 0) log.debug("purged sessions", { count: n });
     } catch (e) {
       log.warn("session purge failed", { error: (e as Error).message });
