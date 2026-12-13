@@ -4,22 +4,27 @@
 // API: operations in, events out (ENG-1). It never opens a network connection (ENG-2, ENG-I4) and stores
 // nothing (P7).
 //
-// Layout at M06 is one continuous column of every section, which is what decorations, selection and the
-// offset mapping need. Paged and scroll modes, spreads, lazy section windows and full position reports are
-// the web reader's (M07, ENG-15 onward); they plug into `layout()` without changing this API.
+// Every section is rendered once at open; the layout (layout.ts) attaches a window of them and pages or
+// scrolls it (ENG-15 to ENG-17). Position reports carry the visible range, progress, pages, time left and
+// an honest movement (ENG-46 to ENG-48): only page turns and scrolling of about a viewport are reading;
+// everything else is a jump, and opening, restoring and reflowing are neither.
 import type { Block, Locator, TextRange } from "@lore/api";
 import { choosePainter, Decorations, isGroup } from "./decorations.ts";
+import { FONT_FAMILIES, FONT_IDS, fontKey, fontStack, type FontId } from "./fonts.ts";
 import { type ResolvedHints, resolveHints } from "./hints.ts";
-import { domPoint, mapped, toDomRange, toLocator } from "./mapping.ts";
+import { Layout } from "./layout.ts";
+import { mapped, toDomRange, toLocator } from "./mapping.ts";
 import {
-  BLOCK_ATTR,
-  DISPLAY_ATTR,
-  SECTION_ATTR,
-  newRegistry,
-  type RenderRegistry,
-  renderBlock,
-  renderSection,
-} from "./render.ts";
+  checkPreferences,
+  DEFAULT_PREFERENCES,
+  FONT_SIZE_PX,
+  mergePreferences,
+  preferenceVars,
+  type ResolvedPreferences,
+} from "./preferences.ts";
+import { BookMetrics, Pace } from "./progress.ts";
+import { BLOCK_ATTR, DISPLAY_ATTR, newRegistry, type RenderRegistry, renderBlock, renderSection } from "./render.ts";
+import { hitRange, MAX_HITS, runSearch, type SearchOptions, snippet } from "./search.ts";
 import { BASE_CSS, themeCss } from "./styles.ts";
 import { BookText } from "./text.ts";
 import {
@@ -43,16 +48,14 @@ import {
   type OpenOptions,
   type Painter,
   type PositionReport,
+  type ProgressModel,
   type RangeInfo,
   type ReaderContext,
   type ReadyEvent,
   type SectionPayload,
-  type Theme,
 } from "./types.ts";
 
-export const ENGINE_VERSION = "0.6.0";
-
-const THEMES: readonly Theme[] = ["light", "sepia", "dark", "black", "contrast-light", "contrast-dark", "system"];
+export const ENGINE_VERSION = "0.7.0";
 
 export interface EngineOptions {
   /** `auto` chooses per platform (D-ENG-2); tests force one painter to run the same suite on both. */
@@ -64,6 +67,8 @@ export interface EngineOptions {
   allowedSchemes?: string[];
   /** Where warnings go (unknown hints). Default `console.warn`. */
   warn?: (message: string) => void;
+  /** Quiet time after the last scroll event before a scroll counts as settled (ENG-48). Default 150 ms. */
+  settleMs?: number;
 }
 
 const JUMP_SOURCES: readonly JumpSource[] = [
@@ -78,20 +83,14 @@ const JUMP_SOURCES: readonly JumpSource[] = [
   "back",
 ];
 
-/** Validates preferences without applying them (ENG-27: the engine applies, never stores or merges). */
-function checkPreferences(p: EnginePreferences): void {
-  if (!p || typeof p !== "object") throw new EngineError("invalid-preferences", "Preferences are an object.");
-  if (p.theme !== undefined && !THEMES.includes(p.theme)) {
-    throw new EngineError("invalid-preferences", `Unknown theme "${String(p.theme)}".`);
-  }
-  if (p.footnotes !== undefined && p.footnotes !== "popover" && p.footnotes !== "jump") {
-    throw new EngineError("invalid-preferences", "Footnotes are shown as a popover or by jumping.");
-  }
-}
-
 // Refused even if a host lists them: these reach the network or run code. `data:` is refused so every byte
 // arrives through a loader the host controls.
 const NETWORK_SCHEMES = /^(https?|wss?|ftp|file|javascript|data):/i;
+
+/** Continuous scrolling of at most this many viewports per gesture is reading; more is a jump (§6.3). */
+const READING_SCROLL_VIEWPORTS = 1.5;
+/** Jumps the back stack remembers (ENG-22). */
+const MAX_STACK = 50;
 
 class Emitter {
   private readonly handlers = new Map<string, Set<(p: unknown) => void>>();
@@ -118,6 +117,7 @@ interface OpenState {
   manifest: EngineManifest;
   sections: Map<string, ManifestSection>;
   text: BookText;
+  metrics: BookMetrics;
   hints: ResolvedHints;
   loaders: HostLoaders;
   frame: HTMLIFrameElement;
@@ -125,18 +125,38 @@ interface OpenState {
   win: Window;
   root: HTMLElement;
   content: HTMLElement;
+  sectionEls: Map<string, HTMLElement>;
+  sectionBlocks: Map<string, Element[]>;
   blockEls: Map<string, Element>;
   ordered: Element[];
   registry: RenderRegistry;
   decorations: Decorations;
-  preferences: Required<EnginePreferences>;
+  layout: Layout;
+  preferences: ResolvedPreferences;
+  pace: Pace;
   context: ReaderContext;
   position: PositionReport | null;
+  /** The point the layout keeps on screen through reflows (ENG-23, ENG-I6). */
+  anchor: Locator;
+  /** When the previous report was made, for dwell (D-ENG-3). */
+  reportedAt: number;
+  backStack: Locator[];
+  forwardStack: Locator[];
+  /** Font faces already added to the frame, by key. */
+  fonts: Set<string>;
+  search: { id: number; cancelled: boolean } | null;
+  /** Scroll mode: distance the reader scrolled since the last settled report, and the last offset seen. */
+  scrolled: number;
+  lastTop: number;
+  /** Scroll events before this time come from the engine's own moves. */
+  quietUntil: number;
   /** The last selection the engine reported or the host set, so neither repeats. */
   selectionKey: string | null;
   cleanup: (() => void)[];
   popover?: { el: HTMLElement; returnTo: HTMLElement | null } | undefined;
 }
+
+const now = (): number => (typeof performance !== "undefined" ? performance.now() : Date.now());
 
 export class InProcessEngine implements Engine {
   private readonly container: HTMLElement;
@@ -152,12 +172,15 @@ export class InProcessEngine implements Engine {
       painter: options.painter ?? "auto",
       allowedSchemes: options.allowedSchemes ?? ["blob:"],
       warn: options.warn ?? ((m) => console.warn(m)),
+      settleMs: options.settleMs ?? 150,
     };
   }
 
   on<K extends EngineEventName>(event: K, handler: (payload: EngineEvents[K]) => void): () => void {
     return this.events.on(event, handler);
   }
+
+  // ---- open and close ----
 
   // ---- open and close ----
 
@@ -192,6 +215,7 @@ export class InProcessEngine implements Engine {
         lastSeq = b.seq;
       }
     }
+    if (!seen.size) throw new EngineError("invalid-request", "The book has no blocks.");
 
     const frame = this.container.ownerDocument.createElement("iframe");
     frame.setAttribute("title", "Book text");
@@ -222,15 +246,14 @@ export class InProcessEngine implements Engine {
     if (!doc.head) doc.documentElement.prepend(doc.createElement("head"));
     if (!doc.body) doc.documentElement.append(doc.createElement("body"));
     // The frame's own content security policy (ENG-2), in addition to the host page's: no network sources;
-    // images only from the host's schemes. The engine runs no script inside the frame.
+    // images and fonts only from the host's schemes. The engine runs no script inside the frame.
     const csp = doc.createElement("meta");
     csp.httpEquiv = "Content-Security-Policy";
     const schemes = this.options.allowedSchemes.join(" ");
     csp.content = `default-src 'none'; img-src ${schemes}; font-src ${schemes}; style-src 'unsafe-inline'`;
     doc.head.append(csp);
-    const style = doc.createElement("style");
-    style.textContent = `${themeCss()}\n${BASE_CSS}`;
-    doc.head.append(style);
+    if (manifest.language) doc.documentElement.lang = manifest.language;
+    installStyles(doc, win, `${themeCss()}\n${BASE_CSS}`);
 
     const root = doc.createElement("div");
     root.className = [
@@ -252,24 +275,48 @@ export class InProcessEngine implements Engine {
     root.append(overlay, content, margin);
     doc.body.append(root);
 
+    // Every section is rendered now, detached; the layout attaches a window of them.
     const registry = newRegistry();
     const unitStarts = new Set<number>(
       hints["units.startOnNewPage"] ? (manifest.units ?? []).map((u) => u.startSeq) : [],
     );
     const allBlocks: Block[] = [];
+    const sectionEls = new Map<string, HTMLElement>();
+    const sectionBlocks = new Map<string, Element[]>();
+    const order: string[] = [];
     sections.forEach((s, i) => {
       const blocks = payloads[i]!.blocks;
       allBlocks.push(...blocks);
-      content.append(renderSection(doc, s, blocks, hints, registry, unitStarts));
+      const el = renderSection(doc, s, blocks, hints, registry, unitStarts);
+      sectionEls.set(s.id, el);
+      sectionBlocks.set(s.id, [...el.querySelectorAll(`[${BLOCK_ATTR}]`)]);
+      if (blocks.length) order.push(s.id);
     });
     const text = new BookText(allBlocks);
-    const ordered = [...content.querySelectorAll(`[${BLOCK_ATTR}]`)];
+    const ordered = order.flatMap((id) => sectionBlocks.get(id)!);
     const blockEls = new Map(ordered.map((el) => [el.getAttribute(BLOCK_ATTR)!, el]));
+    const sectionMap = new Map(sections.map((s) => [s.id, s]));
+    const preferences = mergePreferences(
+      { ...DEFAULT_PREFERENCES, footnotes: hints["notes.style"] },
+      options.preferences ?? {},
+    );
 
+    const layout = new Layout({
+      doc,
+      win,
+      root,
+      content,
+      order,
+      sectionEl: (id) => sectionEls.get(id)!,
+      blocksOf: (id) => sectionBlocks.get(id) ?? [],
+      sectionOf: (blockId) => text.block(blockId)!.sectionId,
+      blockEl: (id) => blockEls.get(id),
+    });
     const state: OpenState = {
       manifest,
-      sections: new Map(sections.map((s) => [s.id, s])),
+      sections: sectionMap,
       text,
+      metrics: new BookMetrics(text, sections, manifest.language ?? undefined),
       hints,
       loaders: options.loaders,
       frame,
@@ -277,13 +324,26 @@ export class InProcessEngine implements Engine {
       win,
       root,
       content,
+      sectionEls,
+      sectionBlocks,
       blockEls,
       ordered,
       registry,
       decorations: undefined as unknown as Decorations,
-      preferences: { theme: "light", footnotes: hints["notes.style"] },
+      layout,
+      preferences,
+      pace: new Pace(preferences.readingPaceWpm),
       context: {},
       position: null,
+      anchor: { blockId: ordered[0]!.getAttribute(BLOCK_ATTR)!, offset: 0 },
+      reportedAt: now(),
+      backStack: [],
+      forwardStack: [],
+      fonts: new Set(),
+      search: null,
+      scrolled: 0,
+      lastTop: 0,
+      quietUntil: 0,
       selectionKey: null,
       cleanup: [],
     };
@@ -298,24 +358,28 @@ export class InProcessEngine implements Engine {
         blockEl: (id) => blockEls.get(id),
         blocksInOrder: () => ordered,
         activated: (id, group) => this.events.emit("decorationActivated", { id, group }),
+        columnLeft: (x) => layout.columnLeft(x),
       },
       choosePainter(win, this.options.painter),
     );
     if (generation !== this.generation) throw new EngineError("invalid-request", "A later open replaced this open.");
     this.state = state;
-    this.applyPreferences(state, options.preferences ?? {});
-    this.wire(state);
-    this.loadFigures(state);
-    this.layout(state);
 
-    const start = options.locator ?? this.firstLocator(state);
+    const start = options.locator ?? state.anchor;
     const bad = text.check(start);
     if (bad) throw new EngineError(bad, `The initial locator does not resolve (${bad}).`);
+    state.anchor = start;
+    await this.loadFonts(state);
+    if (generation !== this.generation) throw new EngineError("invalid-request", "A later open replaced this open.");
+    this.applyLook(state);
+    this.wire(state);
+    this.loadFigures(state);
     if (options.readerContext) await this.setReaderContext(options.readerContext);
-    this.scrollTo(state, start);
+    this.place(state, start);
     const ready: ReadyEvent = { locations: text.locationCount, capabilities: this.caps(state) };
     this.events.emit("ready", ready);
-    this.report(state, start, options.restoring ? "restore" : "open");
+    this.report(state, options.restoring ? "restore" : "open");
+    void state.metrics.prepareWords(() => this.state === state);
     return ready;
   }
 
@@ -328,6 +392,7 @@ export class InProcessEngine implements Engine {
     const s = this.state;
     if (!s) return;
     this.state = null;
+    if (s.search) s.search.cancelled = true;
     for (const f of s.cleanup) f();
     s.decorations.clearAll();
     s.frame.remove();
@@ -405,44 +470,146 @@ export class InProcessEngine implements Engine {
 
   // ---- events from the content ----
 
+  // ---- events from the content ----
+
   private wire(s: OpenState): void {
     const listen = <K extends keyof DocumentEventMap>(
       target: Document | Window,
       type: K,
       fn: (e: DocumentEventMap[K]) => void,
+      opts?: AddEventListenerOptions,
     ): void => {
-      target.addEventListener(type, fn as EventListener);
-      s.cleanup.push(() => target.removeEventListener(type, fn as EventListener));
+      target.addEventListener(type, fn as EventListener, opts);
+      s.cleanup.push(() => target.removeEventListener(type, fn as EventListener, opts));
     };
     listen(s.doc, "click", (e) => this.onClick(s, e));
-    listen(s.doc, "keydown", (e) => {
-      if (e.key === "Escape") this.dismiss(s);
-    });
+    listen(s.doc, "keydown", (e) => this.onKey(s, e));
     let timer: ReturnType<typeof setTimeout> | undefined;
     listen(s.doc, "selectionchange", () => {
       clearTimeout(timer);
       timer = setTimeout(() => this.onSelection(s), 120);
     });
     s.cleanup.push(() => clearTimeout(timer));
-    const RO = (s.win as unknown as { ResizeObserver?: typeof ResizeObserver }).ResizeObserver;
-    if (RO) {
-      let frame = 0;
-      const ro = new RO(() => {
-        s.win.cancelAnimationFrame(frame);
-        frame = s.win.requestAnimationFrame(() => {
-          if (this.state === s) this.layout(s);
-        });
+
+    // Scroll mode: one report when scrolling settles (ENG-48), reading or jump by distance (§6.3).
+    let settle: ReturnType<typeof setTimeout> | undefined;
+    let windowFrame = 0;
+    listen(s.doc, "scroll", () => {
+      if (s.layout.mode !== "scroll") return;
+      const top = s.doc.scrollingElement?.scrollTop ?? 0;
+      if (now() >= s.quietUntil) s.scrolled += Math.abs(top - s.lastTop);
+      s.lastTop = top;
+      s.win.cancelAnimationFrame(windowFrame);
+      windowFrame = s.win.requestAnimationFrame(() => {
+        if (this.state !== s) return;
+        if (s.layout.keepWindow()) {
+          s.lastTop = s.doc.scrollingElement?.scrollTop ?? 0;
+          this.refresh(s);
+        }
       });
-      ro.observe(s.root);
-      s.cleanup.push(() => {
-        s.win.cancelAnimationFrame(frame);
-        ro.disconnect();
+      clearTimeout(settle);
+      settle = setTimeout(() => this.settleScroll(s), this.options.settleMs);
+    });
+    s.cleanup.push(() => {
+      clearTimeout(settle);
+      s.win.cancelAnimationFrame(windowFrame);
+    });
+
+    // Paged mode: swipes and wheel gestures turn one page.
+    let touch: { x: number; y: number; t: number } | null = null;
+    listen(
+      s.doc,
+      "touchstart",
+      (e) => {
+        const t = e.touches[0];
+        touch = e.touches.length === 1 && t ? { x: t.clientX, y: t.clientY, t: now() } : null;
+      },
+      { passive: true },
+    );
+    listen(s.doc, "touchend", (e) => {
+      const t = e.changedTouches[0];
+      const start = touch;
+      touch = null;
+      if (!start || !t || s.layout.mode !== "paged") return;
+      const dx = t.clientX - start.x;
+      const dy = t.clientY - start.y;
+      const sel = s.doc.getSelection();
+      if (Math.abs(dx) < 40 || Math.abs(dy) > Math.abs(dx) || (sel && !sel.isCollapsed)) return;
+      e.preventDefault();
+      void (dx < 0 ? this.next() : this.previous()).catch(() => {});
+    });
+    let wheelLock = 0;
+    listen(
+      s.doc,
+      "wheel",
+      (e) => {
+        if (s.layout.mode !== "paged" || e.ctrlKey) return;
+        e.preventDefault();
+        const d = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
+        if (Math.abs(d) < 4 || now() < wheelLock) return;
+        wheelLock = now() + 350;
+        void (d > 0 ? this.next() : this.previous()).catch(() => {});
+      },
+      { passive: false },
+    );
+
+    // Anything that changes layout re-paginates and keeps the anchor (ENG-23): viewport and font loads.
+    let frame = 0;
+    const reflowSoon = (): void => {
+      s.win.cancelAnimationFrame(frame);
+      frame = s.win.requestAnimationFrame(() => {
+        if (this.state === s) this.reflow(s);
       });
+    };
+    listen(s.win, "resize", () => {
+      if (s.layout.resized) reflowSoon();
+    });
+    const fonts = (s.doc as Document & { fonts?: FontFaceSet }).fonts;
+    if (fonts) {
+      fonts.addEventListener("loadingdone", reflowSoon);
+      s.cleanup.push(() => fonts.removeEventListener("loadingdone", reflowSoon));
     }
+    s.cleanup.push(() => s.win.cancelAnimationFrame(frame));
+  }
+
+  /** Keys the engine uses itself turn pages; every other key goes to the host for its shortcuts (WEB-25). */
+  private onKey(s: OpenState, e: KeyboardEvent): void {
+    if (e.key === "Escape" && s.popover) {
+      this.dismiss(s);
+      return;
+    }
+    const target = e.target as Element | null;
+    if (target?.closest?.("input, textarea, select, [contenteditable]")) return;
+    const plain = !e.ctrlKey && !e.metaKey && !e.altKey;
+    const paged = s.layout.mode === "paged";
+    let move: (() => Promise<PositionReport | null>) | null = null;
+    if (plain && (e.key === "ArrowRight" || (paged && (e.key === "PageDown" || (e.key === " " && !e.shiftKey))))) {
+      move = () => this.next();
+    } else if (plain && (e.key === "ArrowLeft" || (paged && (e.key === "PageUp" || (e.key === " " && e.shiftKey))))) {
+      move = () => this.previous();
+    }
+    if (move) {
+      e.preventDefault();
+      void move().catch(() => {});
+      return;
+    }
+    this.events.emit("key", { key: e.key, shift: e.shiftKey, alt: e.altKey, ctrl: e.ctrlKey, meta: e.metaKey });
+  }
+
+  private settleScroll(s: OpenState): void {
+    if (this.state !== s || s.layout.mode !== "scroll") return;
+    const distance = s.scrolled;
+    s.scrolled = 0;
+    if (!distance) return;
+    const viewport = s.doc.documentElement.clientHeight || s.win.innerHeight;
+    const reading = distance <= viewport * READING_SCROLL_VIEWPORTS;
+    // A fling or a scrollbar drag is a jump with no source; the jump stack remembers where it started.
+    if (!reading) this.pushBack(s);
+    this.report(s, reading ? "read" : "jump");
   }
 
   /** Everything that depends on layout: verse continuations (ENG-8), then the overlay and margin. */
-  private layout(s: OpenState): void {
+  private refresh(s: OpenState): void {
     // Measure every continued line first, then write, so a long play costs one reflow, not one per line.
     const steps: [HTMLElement, number][] = [];
     for (const el of s.content.querySelectorAll<HTMLElement>(".lore-line-continued")) {
@@ -468,7 +635,88 @@ export class InProcessEngine implements Engine {
       if (Math.abs(current - step) > 0.5) el.style.setProperty("--lore-step", `${step}px`);
     }
     s.decorations.relayout();
-    this.events.emit("layout", { painter: s.decorations.painter });
+  }
+
+  private emitLayout(s: OpenState): void {
+    const pages = s.layout.pageInfo?.count;
+    this.events.emit("layout", {
+      painter: s.decorations.painter,
+      mode: s.layout.mode,
+      spread: s.layout.spread,
+      ...(pages !== undefined ? { pages } : {}),
+    });
+  }
+
+  /** Lays out for the current preferences and viewport and shows a point. */
+  private place(s: OpenState, loc: Locator): void {
+    s.layout.configure(s.preferences, FONT_SIZE_PX[s.preferences.fontSize - 1]!);
+    this.showAt(s, loc);
+    this.emitLayout(s);
+  }
+
+  private showAt(s: OpenState, loc: Locator): void {
+    s.quietUntil = now() + 120;
+    s.layout.show(loc);
+    // Scroll mode attaches neighbours on its own; settle it before measuring.
+    s.layout.keepWindow();
+    s.lastTop = s.doc.scrollingElement?.scrollTop ?? 0;
+    s.scrolled = 0;
+    this.refresh(s);
+  }
+
+  /** Re-paginates and restores the anchor (ENG-23, ENG-I6), then reports `reflow`. */
+  private reflow(s: OpenState): void {
+    if (!s.position) return;
+    this.place(s, s.anchor);
+    this.report(s, "reflow");
+  }
+
+  /** The frame's look: preference variables, theme, images, warmth (ENG-25, ENG-26). */
+  private applyLook(s: OpenState): void {
+    const p = s.preferences;
+    const html = s.doc.documentElement;
+    html.dataset["loreTheme"] = p.theme;
+    html.classList.toggle("lore-images-hidden", p.images === "hide");
+    const family = FONT_FAMILIES[p.fontFamily];
+    const loaded = family.faces.every((f) => s.fonts.has(fontKey(family, f)));
+    const vars = preferenceVars(p, loaded ? fontStack(p.fontFamily) : family.fallback);
+    for (const [k, v] of Object.entries(vars)) s.root.style.setProperty(k, v);
+    html.style.setProperty("--lore-warmth", vars["--lore-warmth"]!);
+  }
+
+  /** Loads the chosen family's faces into the frame on first use (D-ENG-4). Failures fall back quietly. */
+  private async loadFonts(s: OpenState): Promise<void> {
+    const family = FONT_FAMILIES[s.preferences.fontFamily];
+    const load = s.loaders.loadFont;
+    const FF = (s.win as unknown as { FontFace?: typeof FontFace }).FontFace;
+    const set = (s.doc as Document & { fonts?: FontFaceSet }).fonts;
+    if (!load || !FF || !set || !family.faces.length) return;
+    const missing = family.faces.filter((f) => !s.fonts.has(fontKey(family, f)));
+    if (!missing.length) return;
+    const timeout = new Promise<void>((resolve) => setTimeout(resolve, 5000));
+    const all = Promise.all(
+      missing.map(async (face) => {
+        const key = fontKey(family, face);
+        try {
+          const data = await load.call(s.loaders, key);
+          let source: ArrayBuffer | string;
+          if (typeof data === "string") {
+            this.checkUrl(data);
+            source = `url(${JSON.stringify(data)})`;
+          } else source = data;
+          const descriptors: FontFaceDescriptors = { style: face.style, weight: face.weight };
+          if (face.unicodeRange) descriptors.unicodeRange = face.unicodeRange;
+          const ff = new FF(family.family, source, descriptors);
+          await ff.load();
+          if (this.state !== s) return;
+          set.add(ff);
+          s.fonts.add(key);
+        } catch {
+          // A face that will not load leaves the fallback stack in place.
+        }
+      }),
+    );
+    await Promise.race([all.then(() => undefined), timeout]);
   }
 
   private previousLine(s: OpenState, el: Element): Element | undefined {
@@ -613,7 +861,8 @@ export class InProcessEngine implements Engine {
     close.textContent = "Close";
     close.addEventListener("click", () => this.dismiss(s));
     view.append(big, close);
-    s.root.append(view);
+    // Outside the root: a paged root is translated, which would carry a fixed view off screen.
+    s.doc.body.append(view);
     s.popover = { el: view, returnTo: holder };
     close.focus();
   }
@@ -629,42 +878,61 @@ export class InProcessEngine implements Engine {
 
   // ---- navigation and position ----
 
-  private firstLocator(s: OpenState): Locator {
-    const b = s.text.blocks[0];
-    if (!b) throw new EngineError("invalid-request", "The book has no blocks.");
-    return { blockId: b.id, offset: 0 };
-  }
+  // ---- navigation and position ----
 
-  private scrollTo(s: OpenState, loc: Locator): void {
-    const el = s.blockEls.get(loc.blockId);
-    if (!el) return;
-    let top = el.getBoundingClientRect().top;
-    const p = domPoint(el, loc.offset, "start");
-    if (p.node.nodeType === 3 && typeof Range.prototype.getClientRects === "function") {
-      const r = s.doc.createRange();
-      r.setStart(p.node, p.offset);
-      r.setEnd(p.node, Math.min(p.offset + 1, (p.node as Text).data.length));
-      const rect = r.getClientRects()[0];
-      if (rect) top = rect.top;
-    }
-    // Without layout (a DOM without rendering) there is nothing to scroll.
-    if (!s.root.getBoundingClientRect().height) return;
-    s.win.scrollTo({ top: Math.max(0, top + s.win.scrollY - 16), behavior: "instant" as ScrollBehavior });
-  }
-
-  private report(s: OpenState, loc: Locator, movement: Movement, jumpSource?: JumpSource): PositionReport {
+  /** Builds and emits a position report for what is on screen now (§6.3). */
+  private report(s: OpenState, movement: Movement, jumpSource?: JumpSource): PositionReport {
+    const visible = s.layout.visible() ?? { start: s.anchor, end: s.anchor };
+    const loc = visible.start;
     const block = s.text.block(loc.blockId)!;
     const section = s.sections.get(block.sectionId)!;
+    const t = now();
+    const previous = s.position;
+    const wordsVisible = previous ? s.metrics.wordsIn(s.text.textOf(previous.visibleRange)) : 0;
+    const dwellMs = previous ? Math.round(t - s.reportedAt) : 0;
+    const forward = previous ? s.text.compare(loc, previous.locator) > 0 : false;
+    const reading = movement === "read" || movement === "follow-audio" || movement === "assistive";
+    if (reading && forward) s.pace.add(wordsVisible, dwellMs);
+    const page = s.layout.pageInfo;
+    const pageLabel = s.metrics.pageLabel(loc);
+    const left = s.metrics.wordsLeft(loc, section.id);
+    const wpm = s.pace.wpm;
+    const frontier = s.context.frontier;
     const report: PositionReport = {
       locator: loc,
+      visibleRange: visible,
       sectionId: section.id,
       sectionRole: section.role,
       counts: section.counts,
       location: { current: s.text.location(loc), total: s.text.locationCount },
+      progress: s.metrics.progress(loc, section.id),
+      ...(page ? { page } : {}),
+      ...(pageLabel !== undefined ? { pageLabel } : {}),
       movement,
       ...(jumpSource ? { jumpSource } : {}),
+      // Only a forward reading movement carries what the reader moved past (ENG-47, ENG-I5).
+      ...(reading && forward && previous ? { readingSpan: { start: previous.locator, end: loc } } : {}),
+      dwellMs,
+      wordsVisible,
+      ...(movement === "jump" && frontier && !s.text.check(frontier)
+        ? { pastFrontier: s.text.compare(loc, frontier) > 0 }
+        : {}),
+      ...(left
+        ? {
+            timeLeft: {
+              sectionMin: Math.ceil(left.section / wpm),
+              bookMin: Math.ceil(left.book / wpm),
+              learning: s.pace.learning,
+              paceWpm: Math.round(wpm),
+            },
+          }
+        : {}),
     };
-    const sectionChanged = s.position?.sectionId !== section.id;
+    if (movement !== "reflow" && movement !== "jump" && movement !== "open" && movement !== "restore") {
+      s.anchor = loc;
+    }
+    s.reportedAt = t;
+    const sectionChanged = previous?.sectionId !== section.id;
     s.position = report;
     this.events.emit("position", report);
     if (sectionChanged) {
@@ -676,14 +944,30 @@ export class InProcessEngine implements Engine {
     return report;
   }
 
+  private pushBack(s: OpenState): void {
+    const from = s.position?.locator;
+    if (!from) return;
+    s.backStack.push(from);
+    if (s.backStack.length > MAX_STACK) s.backStack.shift();
+    s.forwardStack = [];
+  }
+
+  /** A jump: remembered on the back stack unless it walks the stack itself (ENG-22). */
+  private jump(s: OpenState, loc: Locator, source: JumpSource, remember = true): PositionReport {
+    if (remember) this.pushBack(s);
+    s.anchor = loc;
+    this.showAt(s, loc);
+    this.emitLayout(s);
+    return this.report(s, "jump", source);
+  }
+
   private async jumpTo(s: OpenState, loc: Locator, source: JumpSource): Promise<PositionReport> {
     const bad = s.text.check(loc);
     if (bad) {
       this.events.emit("error", { code: bad, message: "A link points to text that is not in this book." });
       throw new EngineError(bad, "The target does not resolve.");
     }
-    this.scrollTo(s, loc);
-    return this.report(s, loc, "jump", source);
+    return this.jump(s, loc, source);
   }
 
   async goTo(target: GoToTarget): Promise<PositionReport> {
@@ -693,15 +977,19 @@ export class InProcessEngine implements Engine {
       loc = target.locator;
     } else if (typeof target?.location === "number") {
       loc = s.text.locatorOfLocation(target.location);
+    } else if (typeof target?.progress === "number") {
+      loc = this.locatorOfProgress(s, target.progress);
     } else if (typeof target?.sectionId === "string") {
       if (!s.sections.has(target.sectionId)) throw new EngineError("unknown-section", "No such section.");
-      const sectionEl = [...s.content.children].find((c) => c.getAttribute(SECTION_ATTR) === target.sectionId);
-      const first = sectionEl?.querySelector(`[${BLOCK_ATTR}]`);
-      const next = first ?? this.nextBlockAfterSection(s, target.sectionId);
+      const ordinal = s.sections.get(target.sectionId)!.ordinal;
+      const next = s.ordered.find((el) => {
+        const b = s.text.block(el.getAttribute(BLOCK_ATTR)!)!;
+        return s.sections.get(b.sectionId)!.ordinal >= ordinal;
+      });
       if (!next) throw new EngineError("unknown-section", "The section has no text.");
       loc = { blockId: next.getAttribute(BLOCK_ATTR)!, offset: 0 };
     } else {
-      throw new EngineError("invalid-request", "goTo needs a locator, location or section id.");
+      throw new EngineError("invalid-request", "goTo needs a locator, location, progress or section id.");
     }
     if (!loc || typeof loc.blockId !== "string") throw new EngineError("invalid-request", "A locator has a block id.");
     const bad = s.text.check(loc);
@@ -709,23 +997,136 @@ export class InProcessEngine implements Engine {
     if (target.source !== undefined && !JUMP_SOURCES.includes(target.source)) {
       throw new EngineError("invalid-request", "Unknown jump source.");
     }
-    this.scrollTo(s, loc);
-    return this.report(s, loc, "jump", target.source ?? "goto");
+    return this.jump(s, loc, target.source ?? "goto");
   }
 
-  private nextBlockAfterSection(s: OpenState, sectionId: string): Element | undefined {
-    const ordinal = s.sections.get(sectionId)!.ordinal;
-    return s.ordered.find((el) => {
-      const b = s.text.block(el.getAttribute(BLOCK_ATTR)!)!;
-      return s.sections.get(b.sectionId)!.ordinal > ordinal;
-    });
+  /** The point at a fraction of the counting text (a scrubber position). */
+  private locatorOfProgress(s: OpenState, fraction: number): Locator {
+    if (!Number.isFinite(fraction)) throw new EngineError("invalid-request", "progress is a number from 0 to 1.");
+    const want = Math.min(1, Math.max(0, fraction)) * s.metrics.countingTotal;
+    let seen = 0;
+    let last: Locator = s.anchor;
+    for (const b of s.text.blocks) {
+      if (!s.sections.get(b.sectionId)!.counts) continue;
+      last = { blockId: b.id, offset: b.text.length };
+      if (seen + b.text.length > want) return { blockId: b.id, offset: Math.floor(want - seen) };
+      seen += b.text.length;
+    }
+    return last;
+  }
+
+  /** A short page-turn animation (ENG-25); none when the reader asks for reduced motion. */
+  private animate(s: OpenState, dir: -1 | 0 | 1): void {
+    const kind = s.preferences.pageTurnAnimation;
+    if (kind === "none" || !dir || typeof s.content.animate !== "function") return;
+    if (s.win.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+    const frames =
+      kind === "fade"
+        ? [{ opacity: 0.2 }, { opacity: 1 }]
+        : [
+            { opacity: 0.4, translate: `${dir * 24}px 0` },
+            { opacity: 1, translate: "0 0" },
+          ];
+    s.content.animate(frames, { duration: 140, easing: "ease-out" });
+  }
+
+  private async turn(dir: 1 | -1): Promise<PositionReport | null> {
+    const s = this.need();
+    this.dismiss(s, false);
+    s.quietUntil = now() + 120;
+    const moved = dir > 0 ? s.layout.next() : s.layout.previous();
+    if (!moved) return null;
+    s.lastTop = s.doc.scrollingElement?.scrollTop ?? 0;
+    s.scrolled = 0;
+    this.refresh(s);
+    this.animate(s, dir);
+    if (s.layout.mode === "paged") this.emitLayout(s);
+    return this.report(s, "read");
+  }
+
+  async next(): Promise<PositionReport | null> {
+    return this.turn(1);
+  }
+
+  async previous(): Promise<PositionReport | null> {
+    return this.turn(-1);
+  }
+
+  async back(): Promise<PositionReport | null> {
+    const s = this.need();
+    const to = s.backStack.pop();
+    if (!to) return null;
+    if (s.position) s.forwardStack.push(s.position.locator);
+    return this.jump(s, to, "back", false);
+  }
+
+  async forward(): Promise<PositionReport | null> {
+    const s = this.need();
+    const to = s.forwardStack.pop();
+    if (!to) return null;
+    if (s.position) s.backStack.push(s.position.locator);
+    return this.jump(s, to, "back", false);
   }
 
   async getPosition(): Promise<PositionReport | null> {
     return this.state?.position ?? null;
   }
 
-  // ---- locate, ranges, selection ----
+  async progressModel(): Promise<ProgressModel> {
+    const s = this.need();
+    const f = s.context.frontier;
+    return s.metrics.model(f && !s.text.check(f) ? f : undefined, (sec) => sec.title ?? null);
+  }
+
+  // ---- search ----
+
+  async search(query: string, options: SearchOptions = {}): Promise<{ searchId: number }> {
+    const s = this.need();
+    if (typeof query !== "string" || query.length > 200) {
+      throw new EngineError("invalid-request", "A search query is a string of at most 200 characters.");
+    }
+    if (!options || typeof options !== "object") throw new EngineError("invalid-request", "Options are an object.");
+    if (s.search) s.search.cancelled = true;
+    const run = { id: (s.search?.id ?? 0) + 1, cancelled: false };
+    s.search = run;
+    const context = { ...s.context };
+    void (async () => {
+      let shown = 0;
+      let truncated = false;
+      const bounded = !options.includeLater && context.policy !== "open";
+      for await (const m of runSearch(s.text, query, options, context)) {
+        if (run.cancelled || this.state !== s) break;
+        if (shown >= MAX_HITS) {
+          truncated = true;
+          break;
+        }
+        shown++;
+        const range = hitRange(m.block.id, m.start, m.end);
+        this.events.emit("searchHit", {
+          searchId: run.id,
+          range,
+          sectionId: m.block.sectionId,
+          location: s.text.location(range.start),
+          snippet: snippet(m.block, m.start, m.end, m.limitInBlock),
+          later: m.later,
+        });
+      }
+      if (this.state !== s) return;
+      this.events.emit("searchDone", {
+        searchId: run.id,
+        shown,
+        laterHidden: bounded,
+        truncated,
+        cancelled: run.cancelled,
+      });
+    })();
+    return { searchId: run.id };
+  }
+
+  async cancelSearch(): Promise<void> {
+    const s = this.need();
+    if (s.search) s.search.cancelled = true;
+  }
 
   private locateIn(s: OpenState, x: number, y: number): LocateResult | null {
     const el = s.doc.elementFromPoint?.(x, y);
@@ -810,21 +1211,27 @@ export class InProcessEngine implements Engine {
   }
 
   // ---- preferences, context, capabilities ----
+  // ---- preferences, context, capabilities ----
 
-  private applyPreferences(s: OpenState, p: EnginePreferences): void {
-    checkPreferences(p);
-    s.preferences = {
-      ...s.preferences,
-      ...(p.theme !== undefined ? { theme: p.theme } : {}),
-      ...(p.footnotes !== undefined ? { footnotes: p.footnotes } : {}),
-    };
-    s.doc.documentElement.dataset["loreTheme"] = s.preferences.theme;
-  }
-
-  async setPreferences(preferences: EnginePreferences): Promise<EnginePreferences> {
+  async setPreferences(preferences: EnginePreferences): Promise<ResolvedPreferences> {
     const s = this.need();
-    this.applyPreferences(s, preferences);
-    this.layout(s);
+    checkPreferences(preferences);
+    const before = s.preferences;
+    s.preferences = mergePreferences(before, preferences);
+    if (preferences.readingPaceWpm !== undefined && preferences.readingPaceWpm !== before.readingPaceWpm) {
+      s.pace = new Pace(s.preferences.readingPaceWpm);
+    }
+    await this.loadFonts(s);
+    if (this.state !== s) return { ...s.preferences };
+    this.applyLook(s);
+    // Only a change that moves text re-paginates; a theme or footnote change keeps the page as it is.
+    const LOOK_ONLY = new Set(["theme", "warmth", "footnotes", "pageTurnAnimation", "readingPaceWpm"]);
+    const moves = Object.keys(preferences).some(
+      (k) =>
+        !LOOK_ONLY.has(k) && (preferences as Record<string, unknown>)[k] !== (before as Record<string, unknown>)[k],
+    );
+    if (moves) this.reflow(s);
+    else this.refresh(s);
     return { ...s.preferences };
   }
 
@@ -842,7 +1249,7 @@ export class InProcessEngine implements Engine {
       if (l && s.text.check(l)) throw new EngineError(s.text.check(l)!, "A reader context point does not resolve.");
     }
     s.context = { ...context };
-    // The boundary marker is engine-drawn from the context; search filtering arrives with search (M07).
+    // The boundary marker is engine-drawn from the context; search reads the context when it starts.
     if (context.boundary && context.policy !== "open") {
       s.decorations.set("boundary", [
         { id: "boundary", point: context.boundary, style: "marker", ariaLabel: "Book knowledge stops here" },
@@ -851,12 +1258,13 @@ export class InProcessEngine implements Engine {
   }
 
   private caps(s: OpenState | null): Capabilities {
+    const hasLoader = !!s?.loaders.loadFont;
     return {
       apiVersion: ENGINE_API_VERSION,
       engineVersion: ENGINE_VERSION,
       painter: s?.decorations.painter ?? "overlay",
-      spread: false,
-      fonts: [],
+      spread: s?.layout.spread ?? false,
+      fonts: FONT_IDS.filter((id: FontId) => hasLoader || !FONT_FAMILIES[id].faces.length),
     };
   }
 
@@ -868,6 +1276,25 @@ export class InProcessEngine implements Engine {
     if (!this.state) throw new EngineError("not-open", "No book is open.");
     return this.state;
   }
+}
+
+/**
+ * Installs the engine's stylesheet in its frame as a constructed sheet where the browser has them, so a
+ * host page whose content security policy forbids inline style elements (the web app's) still styles the
+ * frame: the frame inherits that policy, and constructed sheets are not inline markup.
+ */
+function installStyles(doc: Document, win: Window, css: string): void {
+  const Sheet = (win as unknown as { CSSStyleSheet?: { new (): CSSStyleSheet; prototype: CSSStyleSheet } })
+    .CSSStyleSheet;
+  if (Sheet && "replaceSync" in Sheet.prototype && "adoptedStyleSheets" in doc) {
+    const sheet = new Sheet();
+    sheet.replaceSync(css);
+    doc.adoptedStyleSheets = [...doc.adoptedStyleSheets, sheet];
+    return;
+  }
+  const style = doc.createElement("style");
+  style.textContent = css;
+  doc.head.append(style);
 }
 
 /** Creates an engine that renders into `container` (ENG-1). */

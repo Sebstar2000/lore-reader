@@ -31,8 +31,11 @@ RUN --mount=type=secret,id=ca,required=false \
 FROM deps AS web
 RUN --mount=type=secret,id=ca,required=false \
   if [ -f /run/secrets/ca ]; then export NODE_EXTRA_CA_CERTS=/run/secrets/ca; fi \
-  && pnpm install --frozen-lockfile --filter @lore/web
+  && pnpm install --frozen-lockfile --filter "@lore/web..."
 COPY tsconfig.base.json ./
+# The reader bundles the engine (and its API types) and the reading fonts into the web build.
+COPY api ./api
+COPY engine ./engine
 COPY web ./web
 RUN pnpm --filter @lore/web build
 

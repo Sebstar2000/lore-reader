@@ -1,0 +1,129 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// The web host side of the engine API (web-app §6.2): loaders that fetch canonical text and assets from the
+// public API (WEB-1) and hand them to the engine, which has no network access (ENG-2), and the reader
+// state the host owns: the local reader point, the boundary for search, and which sections are reached.
+import type { EngineManifest, HostLoaders, Locator, PositionReport, ReaderContext, SectionPayload } from "@lore/engine";
+import { FONT_URLS } from "./font-files.ts";
+
+export type Policy = "progressive" | "per-unit" | "open";
+
+/** The parts of the text manifest the reader uses (GET /api/v1/books/{id}/text). */
+export interface TextManifest extends EngineManifest {
+  bookId: string;
+  units: { id: string; kind: string; label: string | null; startSeq: number; endSeq: number }[];
+}
+
+const enc = encodeURIComponent;
+
+/**
+ * Loaders over the public API. Sections arrive as data (the page's policy allows no `blob:` connections),
+ * images as blob URLs, fonts as bytes from the app's own origin. Blob URLs are revoked on `dispose`.
+ */
+export function apiLoaders(bookId: string, contentVersion: string): HostLoaders & { dispose(): void } {
+  const urls: string[] = [];
+  const get = async (path: string): Promise<Response> => {
+    const res = await fetch(path, { credentials: "same-origin", headers: { accept: "application/json" } });
+    if (!res.ok) throw new Error(`${res.status}`);
+    return res;
+  };
+  return {
+    async loadSection(sectionId) {
+      const res = await get(
+        `/api/v1/books/${enc(bookId)}/text/sections/${enc(sectionId)}?version=${enc(contentVersion)}`,
+      );
+      return (await res.json()) as SectionPayload;
+    },
+    async loadAsset(assetId) {
+      const res = await fetch(`/api/v1/books/${enc(bookId)}/assets/${enc(assetId)}`, { credentials: "same-origin" });
+      if (!res.ok) throw new Error(`${res.status}`);
+      const url = URL.createObjectURL(await res.blob());
+      urls.push(url);
+      return url;
+    },
+    async loadFont(key) {
+      const url = FONT_URLS[key];
+      if (!url) throw new Error("not bundled");
+      return (await fetch(url)).arrayBuffer();
+    },
+    dispose() {
+      for (const u of urls.splice(0)) URL.revokeObjectURL(u);
+    },
+  };
+}
+
+/** A position in the book's joined text, for ordering locators (blocks in seq order). */
+export type Order = (loc: Locator) => number;
+
+/**
+ * The reader's local point (BND-2) until the sync protocol keeps reading state on the server (M08): it
+ * starts at the opening point only when that is the start of the book, moves forward with reading spans,
+ * and moves to a jump target only when the reader answers "Mark as read up to here?" (WEB-24, B6). It is
+ * kept in memory only (WEB-3, WEB-I4).
+ */
+export class ReaderPoint {
+  frontier: Locator;
+  private readonly order: Order;
+
+  constructor(start: Locator, order: Order) {
+    this.frontier = start;
+    this.order = order;
+  }
+
+  /** Moves the frontier for a report; returns true when it moved. Only reading spans move it. */
+  advance(report: PositionReport): boolean {
+    const end = report.readingSpan?.end;
+    if (!end || this.order(end) <= this.order(this.frontier)) return false;
+    this.frontier = end;
+    return true;
+  }
+
+  markReadTo(loc: Locator): void {
+    if (this.order(loc) > this.order(this.frontier)) this.frontier = loc;
+  }
+
+  /**
+   * The boundary for search: the frontier, or the end of the page on screen when the reader is at or behind
+   * the frontier, so the visible page is always inside (BND-1, BND-2).
+   */
+  boundary(visible: PositionReport["visibleRange"] | undefined): Locator {
+    if (!visible) return this.frontier;
+    if (this.order(visible.start) <= this.order(this.frontier) && this.order(visible.end) > this.order(this.frontier)) {
+      return visible.end;
+    }
+    return this.frontier;
+  }
+
+  context(policy: Policy, visible: PositionReport["visibleRange"] | undefined): ReaderContext {
+    return { policy, frontier: this.frontier, boundary: this.boundary(visible) };
+  }
+}
+
+/** Parses `?at={blockId}.{offset}` (web-app §6.1). */
+export function parseAt(value: string | null): Locator | undefined {
+  if (!value) return undefined;
+  const dot = value.lastIndexOf(".");
+  if (dot <= 0) return undefined;
+  const offset = Number(value.slice(dot + 1));
+  if (!Number.isInteger(offset) || offset < 0) return undefined;
+  return { blockId: value.slice(0, dot), offset };
+}
+
+export function formatAt(loc: Locator): string {
+  return `${loc.blockId}.${loc.offset}`;
+}
+
+/**
+ * How a section is named in the contents, running head, search results and announcements (WEB-21): by
+ * title, or by number only when "hide chapter titles I have not reached" is on and the reader has not
+ * reached it. Titles are public structure; nothing extracted is ever shown.
+ */
+export function sectionLabel(
+  section: { title?: string | null; ordinal: number },
+  number: number,
+  reached: boolean,
+  hideUnreached: boolean,
+  untitled: (n: number) => string,
+): string {
+  if (!section.title || (hideUnreached && !reached)) return untitled(number);
+  return section.title;
+}

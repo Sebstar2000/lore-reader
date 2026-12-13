@@ -63,6 +63,8 @@ export interface DecorationHost {
   blockEl(id: string): Element | undefined;
   blocksInOrder(): Element[];
   activated(id: string, group: DecorationGroup): void;
+  /** The left edge of the text column holding an x position (paged mode has several). */
+  columnLeft?(x: number): number;
 }
 
 export class Decorations {
@@ -76,10 +78,19 @@ export class Decorations {
   constructor(host: DecorationHost, painter: Painter) {
     this.host = host;
     this.painter = painter;
-    const style = host.doc.createElement("style");
-    style.dataset["lore"] = "highlights";
-    host.doc.head.append(style);
-    this.sheet = style.sheet;
+    // A constructed sheet where the browser has them: the host page's policy may forbid inline styles.
+    const Sheet = (host.win as unknown as { CSSStyleSheet?: { new (): CSSStyleSheet; prototype: CSSStyleSheet } })
+      .CSSStyleSheet;
+    if (Sheet && "replaceSync" in Sheet.prototype && "adoptedStyleSheets" in host.doc) {
+      const sheet = new Sheet();
+      host.doc.adoptedStyleSheets = [...host.doc.adoptedStyleSheets, sheet];
+      this.sheet = sheet;
+    } else {
+      const style = host.doc.createElement("style");
+      style.dataset["lore"] = "highlights";
+      host.doc.head.append(style);
+      this.sheet = style.sheet;
+    }
   }
 
   set(group: DecorationGroup, items: DecorationItem[]): DecorateResult {
@@ -258,6 +269,8 @@ export class Decorations {
         segments([el], { start: s.anchor!, end: { ...s.anchor!, offset: s.anchor!.offset + 1 } }),
       );
       const top = (point[0]?.y ?? el.getBoundingClientRect().top) - origin.top;
+      const x = point[0]?.x ?? el.getBoundingClientRect().left;
+      const columnLeft = this.host.columnLeft?.(x) ?? content.left;
       const b = this.host.doc.createElement("button");
       b.type = "button";
       b.dataset["decoration"] = s.item.id;
@@ -265,7 +278,7 @@ export class Decorations {
       b.textContent = Array.from(s.item.label ?? "")
         .slice(0, 2)
         .join("");
-      b.style.cssText = `left:${content.left - origin.left - 28}px;top:${top}px;background:var(--lore-tok-${s.token}-bg);`;
+      b.style.cssText = `left:${columnLeft - origin.left - 28}px;top:${top}px;background:var(--lore-tok-${s.token}-bg);`;
       b.addEventListener("click", (e) => {
         e.stopPropagation();
         this.host.activated(s.item.id, group);

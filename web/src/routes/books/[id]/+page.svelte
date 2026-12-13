@@ -34,7 +34,11 @@
       {#if book.private}<span class="tag">{messages.privateBook}</span>{/if}
       {#if rights}<span class="tag">{rights}</span>{/if}
     </p>
-    <p class="hint">{messages.bookRead}</p>
+    {#if book.contentVersion}
+      <p><a class="read" href="/read/{book.id}">{messages.bookRead}</a></p>
+    {:else}
+      <p class="hint">{messages.bookNotReadable}</p>
+    {/if}
   </div>
 </article>
 
@@ -222,6 +226,17 @@
     margin-block-start: -0.5rem;
   }
   .by,
+  .read {
+    display: inline-flex;
+    align-items: center;
+    min-block-size: 2.75rem;
+    padding-inline: 1.5rem;
+    border-radius: 0.375rem;
+    background: var(--accent);
+    color: var(--on-accent);
+    font-weight: 600;
+    text-decoration: none;
+  }
   .hint {
     color: var(--muted);
   }

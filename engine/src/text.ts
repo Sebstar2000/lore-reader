@@ -57,6 +57,22 @@ export class BookText {
     return this.joinedStart[e.index]! + loc.offset;
   }
 
+  /** A resolving locator's position in the joined text, for ordering points (blocks joined by "\n"). */
+  position(loc: Locator): number {
+    return this.at(loc);
+  }
+
+  /** Compares two resolving locators in reading order. */
+  compare(a: Locator, b: Locator): number {
+    return this.at(a) - this.at(b);
+  }
+
+  /** A locator's position in the concatenated text (no separators), as locations count it. */
+  plainPosition(loc: Locator): number {
+    const e = this.byId.get(loc.blockId)!;
+    return this.plainStart[e.index]! + loc.offset;
+  }
+
   /** Puts a range's ends in reading order. */
   ordered(r: TextRange): TextRange {
     return this.at(r.start) <= this.at(r.end) ? r : { start: r.end, end: r.start };

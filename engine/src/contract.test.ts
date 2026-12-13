@@ -78,7 +78,7 @@ describe.each(variants)("Engine API contract, %s (ENG-4)", { tags: ["unit"] }, (
     const ready = await open(e);
     expect(ready).toMatchObject({
       locations: expect.any(Number),
-      capabilities: { apiVersion: "1.0", painter: "overlay" },
+      capabilities: { apiVersion: "1.1", painter: "overlay" },
     });
     await vi.waitFor(() => expect(seen.map((s) => s.name)).toEqual(["ready", "position"]));
     expect(seen[1]!.payload).toMatchObject({
@@ -154,7 +154,7 @@ describe.each(variants)("Engine API contract, %s (ENG-4)", { tags: ["unit"] }, (
     const first = open(e);
     const second = open(e);
     await Promise.allSettled([first, second]);
-    await expect(second).resolves.toMatchObject({ capabilities: { apiVersion: "1.0" } });
+    await expect(second).resolves.toMatchObject({ capabilities: { apiVersion: "1.1" } });
     expect(document.querySelectorAll("iframe")).toHaveLength(1);
   });
 
@@ -296,7 +296,7 @@ describe.each(variants)("Engine API contract, %s (ENG-4)", { tags: ["unit"] }, (
   it("reports capabilities and closes", async () => {
     const e = make();
     await open(e);
-    expect(await e.capabilities()).toMatchObject({ apiVersion: "1.0", engineVersion: ENGINE_VERSION });
+    expect(await e.capabilities()).toMatchObject({ apiVersion: "1.1", engineVersion: ENGINE_VERSION });
     await e.close();
     await expect(e.getPosition()).resolves.toBeNull();
     expect(document.querySelector("iframe")).toBeNull();
@@ -362,7 +362,7 @@ describe("message bridge (§6.5)", { tags: ["unit"] }, () => {
     const client = connectEngine(hostPort, { platform: "test", handshakeTimeoutMs: 2000 });
     disposers.push(stop, () => client.disconnect());
     await expect(client.open({ manifest: edgeManifest, loaders: loaders() })).resolves.toMatchObject({
-      capabilities: { apiVersion: "1.0" },
+      capabilities: { apiVersion: "1.1" },
     });
   });
 

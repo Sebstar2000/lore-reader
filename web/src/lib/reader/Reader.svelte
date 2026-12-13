@@ -1,0 +1,687 @@
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<!-- The one reader component (WEB-18, WEB-I1): it hosts the engine through the engine API only and owns the
+     chrome around the text (WEB-19): back to the book, book and section title, a scrubber with location,
+     percentage and time left, and buttons for contents, search and settings. On phones the chrome hides
+     while reading and comes back with a tap in the middle of the page; it respects safe areas.
+     The notebook, conversation and audio buttons join with the milestones that build them (M09, M14, M26). -->
+<script lang="ts">
+  import { onMount } from "svelte";
+  import type { Engine, Locator, PositionReport, ProgressModel, SearchHit, SelectionEvent } from "@lore/engine";
+  import { replaceState } from "$app/navigation";
+  import { page } from "$app/state";
+  import { messages } from "#lib/messages.ts";
+  import type { Book } from "#lib/types.ts";
+  import { apiLoaders, formatAt, parseAt, type Policy, ReaderPoint, sectionLabel, type TextManifest } from "./host.ts";
+  import Panel from "./Panel.svelte";
+  import {
+    DEFAULT_READER_PREFERENCES,
+    enginePart,
+    hidesUnreached,
+    loadPreferences,
+    type ReaderPreferences,
+    savePreferences,
+  } from "./prefs.ts";
+  import SearchPanel, { emptySearch, type SearchState } from "./SearchPanel.svelte";
+  import SettingsPanel from "./SettingsPanel.svelte";
+  import TocPanel, { type TocEntry } from "./TocPanel.svelte";
+
+  interface Props {
+    book: Book;
+    manifest: TextManifest;
+    sourceCodeUrl: string;
+  }
+  let { book, manifest, sourceCodeUrl }: Props = $props();
+
+  const policy = $derived((book.profile.policy ?? "progressive") as Policy);
+  const sections = $derived([...manifest.sections].sort((a, b) => a.ordinal - b.ordinal));
+  const sectionNumber = $derived(new Map(sections.map((s, i) => [s.id, i + 1])));
+
+  let stage = $state<HTMLDivElement | undefined>();
+  let status = $state<"loading" | "ready" | "failed">("loading");
+  let notice = $state("");
+  let position = $state<PositionReport | null>(null);
+  let model = $state<ProgressModel | null>(null);
+  let prefs = $state<ReaderPreferences>({ ...DEFAULT_READER_PREFERENCES });
+  let spreadPossible = $state(false);
+  let chromeShown = $state(true);
+  let panel = $state<"toc" | "search" | "settings" | null>(null);
+  let markRead = $state<PositionReport | null>(null);
+  let markDialog = $state<HTMLDialogElement | undefined>();
+  let announcement = $state("");
+  let canGoBack = $state(false);
+  let scrub = $state<number | null>(null);
+  let search = $state<SearchState>(emptySearch());
+  let selection = $state<SelectionEvent | null>(null);
+  let copied = $state(false);
+  let frontierSection = $state("");
+
+  let engine: Engine | null = null;
+  let point: ReaderPoint | null = null;
+  /** Where each block sits, recorded as sections load, to order locators and name their sections. */
+  const blockSeq = new Map<string, number>();
+  const blockSection = new Map<string, string>();
+  const seqBlock = new Map<number, string>();
+  const order = (l: Locator): number => (blockSeq.get(l.blockId) ?? 0) * 1e7 + l.offset;
+  const compact = (): boolean => typeof window !== "undefined" && window.matchMedia("(max-width: 47.99rem)").matches;
+
+  const hideTitles = $derived(hidesUnreached(prefs, policy));
+  const reached = (sectionId: string): boolean => {
+    const f = frontierSection ? (sectionNumber.get(frontierSection) ?? 0) : 1;
+    return (sectionNumber.get(sectionId) ?? Infinity) <= f;
+  };
+  function label(sectionId: string): string {
+    const s = sections.find((x) => x.id === sectionId);
+    const n = sectionNumber.get(sectionId) ?? 0;
+    if (!s) return messages.readerUntitled(n);
+    return sectionLabel(s, n, reached(sectionId), hideTitles, messages.readerUntitled);
+  }
+
+  const toc: TocEntry[] = $derived(
+    sections.map((s) => {
+      const show = !hideTitles || reached(s.id);
+      return {
+        id: s.id,
+        label: label(s.id),
+        level: s.level ?? 1,
+        apparatus: s.role === "body" ? "" : messages.readerApparatus(s.role),
+        current: position?.sectionId === s.id,
+        units: show
+          ? (manifest.units ?? [])
+              .filter(
+                (u) => u.label && seqBlock.has(u.startSeq) && blockSection.get(seqBlock.get(u.startSeq)!) === s.id,
+              )
+              .map((u) => ({ id: u.id, label: u.label!, locator: { blockId: seqBlock.get(u.startSeq)!, offset: 0 } }))
+          : [],
+      };
+    }),
+  );
+
+  const scrubLocation = $derived(scrub ?? position?.location.current ?? 1);
+  const total = $derived(position?.location.total ?? model?.locations ?? 1);
+  function previewAt(location: number): string {
+    const s = model?.sections.find((x) => location >= x.locations.first && location <= x.locations.last);
+    return `${s ? label(s.id) : ""} · ${messages.readerLocation(location, total)}`;
+  }
+
+  // ---- engine ----
+
+  async function start(): Promise<void> {
+    if (!stage) return;
+    status = "loading";
+    notice = "";
+    const { createEngine } = await import("@lore/engine");
+    engine?.close();
+    const e = createEngine(stage);
+    engine = e;
+    const base = apiLoaders(book.id, manifest.contentVersion);
+    const loaders = {
+      ...base,
+      async loadSection(id: string) {
+        const p = await base.loadSection(id);
+        if (typeof p !== "string") {
+          for (const b of p.blocks) {
+            blockSeq.set(b.id, b.seq);
+            blockSection.set(b.id, b.sectionId);
+            seqBlock.set(b.seq, b.id);
+          }
+        }
+        return p;
+      },
+    };
+    e.on("position", onPosition);
+    e.on("layout", (l) => (spreadPossible = l.mode === "paged" && (l.spread || prefs.spread !== "auto")));
+    e.on("sectionAnnounced", (a) => (announcement = messages.readerSectionAnnounced(label(a.sectionId))));
+    e.on("tap", onTap);
+    e.on("key", (k) => handleKey(k.key, k.ctrl || k.meta || k.alt, null));
+    e.on("selection", (s) => {
+      selection = s;
+      copied = false;
+    });
+    e.on("selectionCleared", () => (selection = null));
+    e.on("linkActivated", (l) => window.open(l.url, "_blank", "noopener,noreferrer"));
+    e.on("searchHit", (h) => {
+      if (search.running) search.hits.push(h);
+    });
+    e.on("searchDone", (d) => {
+      search.running = false;
+      search.done = true;
+      search.laterHidden = d.laterHidden;
+      search.truncated = d.truncated;
+    });
+    const at = parseAt(page.url.searchParams.get("at"));
+    const options = {
+      manifest,
+      preferences: enginePart(prefs),
+      loaders,
+    };
+    try {
+      try {
+        await e.open({ ...options, ...(at ? { locator: at, restoring: true } : {}) });
+      } catch (err) {
+        if (!at || !["unknown-block", "offset-out-of-range"].includes((err as { code?: string }).code ?? "")) throw err;
+        await e.open(options);
+        notice = messages.readerOpenedAtStart;
+      }
+    } catch {
+      if (engine === e) status = "failed";
+      return;
+    }
+    if (engine !== e) return;
+    const first = manifest.sections.length ? await e.getPosition() : null;
+    // The reader's point starts at the start of the book (opening is not reading, B6).
+    const startBlock = [...blockSeq.entries()].sort((a, b) => a[1] - b[1])[0]?.[0];
+    point = new ReaderPoint({ blockId: startBlock ?? first!.locator.blockId, offset: 0 }, order);
+    frontierSection = blockSection.get(point.frontier.blockId) ?? "";
+    await e.setReaderContext(point.context(policy, first?.visibleRange));
+    model = await e.progressModel();
+    status = "ready";
+    if (compact()) chromeShown = false;
+  }
+
+  function onPosition(r: PositionReport): void {
+    position = r;
+    scrub = null;
+    if (point?.advance(r)) {
+      frontierSection = blockSection.get(point.frontier.blockId) ?? frontierSection;
+      void engine?.setReaderContext(point.context(policy, r.visibleRange));
+    }
+    if (r.movement === "jump" && r.jumpSource !== "back") canGoBack = true;
+    if (r.movement === "jump" && r.pastFrontier) markRead = r;
+    if (r.movement === "read" && compact()) chromeShown = false;
+    const url = new URL(page.url.href);
+    url.searchParams.set("at", formatAt(r.locator));
+    try {
+      replaceState(url, page.state);
+    } catch {
+      // Before the router is ready: the next report updates the address.
+    }
+  }
+
+  $effect(() => {
+    const d = markDialog;
+    if (!d) return;
+    if (markRead && !d.open) d.showModal();
+    if (!markRead && d.open) d.close();
+  });
+
+  function answerMarkRead(yes: boolean): void {
+    if (yes && markRead && point) {
+      point.markReadTo(markRead.locator);
+      frontierSection = blockSection.get(point.frontier.blockId) ?? frontierSection;
+      void engine?.setReaderContext(point.context(policy, markRead.visibleRange));
+    }
+    markRead = null;
+  }
+
+  function onTap(t: { zone: "left" | "center" | "right" }): void {
+    if (panel) return;
+    if (t.zone === "center" || prefs.mode === "scroll") {
+      if (compact()) chromeShown = !chromeShown;
+      return;
+    }
+    void (t.zone === "left" ? engine?.previous() : engine?.next());
+  }
+
+  async function setPrefs(p: Partial<ReaderPreferences>): Promise<void> {
+    prefs = { ...prefs, ...p };
+    savePreferences(prefs);
+    if (!engine) return;
+    const { hideUnreachedTitles, ...enginePrefs } = p;
+    void hideUnreachedTitles;
+    if (Object.keys(enginePrefs).length) await engine.setPreferences(enginePrefs);
+  }
+
+  async function resetPrefs(): Promise<void> {
+    prefs = { ...DEFAULT_READER_PREFERENCES };
+    savePreferences(prefs);
+    await engine?.setPreferences(enginePart(prefs));
+  }
+
+  async function runSearch(s: {
+    query: string;
+    wholeWord: boolean;
+    caseSensitive: boolean;
+    includeLater: boolean;
+  }): Promise<void> {
+    if (!engine || !point) return;
+    search = { ...emptySearch(), ...s, running: true };
+    await engine.clearDecorations("search");
+    // The boundary includes the page on screen when the reader is at or behind their point (BND-2).
+    await engine.setReaderContext(point.context(policy, position?.visibleRange));
+    await engine.search(s.query, {
+      wholeWord: s.wholeWord,
+      caseSensitive: s.caseSensitive,
+      includeLater: s.includeLater,
+    });
+  }
+
+  async function pickHit(h: SearchHit): Promise<void> {
+    if (!engine) return;
+    panel = null;
+    await engine.decorate(
+      "search",
+      search.hits.map((x, i) => ({ id: `s${i}`, range: x.range, style: x === h ? "search-current" : "search-hit" })),
+    );
+    await engine.goTo({ locator: h.range.start, source: "search" });
+  }
+
+  async function goSection(id: string): Promise<void> {
+    panel = null;
+    await engine?.goTo({ sectionId: id, source: "toc" });
+  }
+
+  async function goLocator(l: Locator): Promise<void> {
+    panel = null;
+    await engine?.goTo({ locator: l, source: "toc" });
+  }
+
+  async function back(): Promise<void> {
+    const r = await engine?.back();
+    if (!r) canGoBack = false;
+  }
+
+  async function copySelection(): Promise<void> {
+    if (!selection) return;
+    try {
+      await navigator.clipboard.writeText(selection.text);
+      copied = true;
+    } catch {
+      copied = false;
+    }
+  }
+
+  /** Reader shortcuts (WEB-25, WEB-I7): never while typing, never with modifier keys (browser zoom stays). */
+  function handleKey(key: string, modified: boolean, target: EventTarget | null): boolean {
+    if (modified || panel || markRead) return false;
+    const el = target as HTMLElement | null;
+    if (el?.closest?.("input, textarea, select, [contenteditable]:not([contenteditable='false'])")) return false;
+    const act: Record<string, () => void> = {
+      ArrowRight: () => void engine?.next(),
+      ArrowLeft: () => void engine?.previous(),
+      PageDown: () => void engine?.next(),
+      PageUp: () => void engine?.previous(),
+      c: () => (panel = "toc"),
+      "/": () => (panel = "search"),
+      s: () => (panel = "settings"),
+      "+": () => void setPrefs({ fontSize: Math.min(10, prefs.fontSize + 1) }),
+      "=": () => void setPrefs({ fontSize: Math.min(10, prefs.fontSize + 1) }),
+      "-": () => void setPrefs({ fontSize: Math.max(1, prefs.fontSize - 1) }),
+    };
+    const fn = act[key];
+    if (!fn) return false;
+    fn();
+    return true;
+  }
+
+  function onKeydown(e: KeyboardEvent): void {
+    if (status !== "ready") return;
+    if (handleKey(e.key, e.ctrlKey || e.metaKey || e.altKey, e.target)) e.preventDefault();
+  }
+
+  onMount(() => {
+    prefs = loadPreferences();
+    void start();
+    return () => {
+      engine?.close();
+      engine = null;
+    };
+  });
+
+  const timeLeft = $derived(position?.timeLeft);
+  const percent = $derived(Math.round((position?.progress.book ?? 0) * 100));
+</script>
+
+<svelte:window onkeydown={onKeydown} />
+
+<div class="reader" class:chrome-hidden={!chromeShown} data-theme={prefs.theme}>
+  <header class="top" inert={!chromeShown}>
+    <a class="back" href="/books/{book.id}"><span aria-hidden="true">‹</span> {messages.readerBack}</a>
+    <div class="titles">
+      <span class="book-title">{book.title}</span>
+      {#if position}<span class="section">{label(position.sectionId)}</span>{/if}
+    </div>
+    <nav class="tools" aria-label={messages.readerSettings}>
+      <button type="button" onclick={() => (panel = "toc")} aria-haspopup="dialog">{messages.readerContents}</button>
+      <button type="button" onclick={() => (panel = "search")} aria-haspopup="dialog" disabled={status !== "ready"}>
+        {messages.readerSearch}
+      </button>
+      <button type="button" onclick={() => (panel = "settings")} aria-haspopup="dialog">
+        Aa<span class="sr">{messages.readerSettings}</span>
+      </button>
+    </nav>
+  </header>
+
+  <div class="stage-wrap">
+    <div class="stage" bind:this={stage} aria-busy={status === "loading"}></div>
+    {#if status === "loading"}<p class="message overlay">{messages.readerLoading}</p>{/if}
+    <noscript><p class="message overlay noscript">{messages.readerNeedsScript}</p></noscript>
+    {#if status === "failed"}
+      <div class="message overlay" role="alert">
+        <p>{messages.readerFailed}</p>
+        <button type="button" onclick={() => void start()}>{messages.readerRetry}</button>
+      </div>
+    {/if}
+    {#if !chromeShown}
+      <button type="button" class="show-chrome" onclick={() => (chromeShown = true)}>
+        <span class="sr">{messages.readerShowChrome}</span>
+      </button>
+    {/if}
+    {#if selection}
+      <div class="selection" role="toolbar" aria-label={messages.readerSelectionActions}>
+        <button type="button" onclick={() => void copySelection()}>
+          {copied ? messages.readerCopied : messages.readerCopy}
+        </button>
+        <span class="later">{messages.readerSelectionLater}</span>
+      </div>
+    {/if}
+  </div>
+
+  <footer class="bottom" inert={!chromeShown}>
+    {#if notice}<p class="notice" role="status">{notice}</p>{/if}
+    <div class="row">
+      <button
+        type="button"
+        class="turn"
+        aria-label={messages.readerPrevious}
+        onclick={() => void engine?.previous()}
+        disabled={status !== "ready"}
+      >
+        ‹
+      </button>
+      <label class="scrub">
+        <span class="sr">{messages.readerScrubber}</span>
+        <input
+          type="range"
+          min="1"
+          max={total}
+          value={scrubLocation}
+          disabled={status !== "ready"}
+          aria-valuetext={previewAt(scrubLocation)}
+          oninput={(e) => (scrub = Number(e.currentTarget.value))}
+          onchange={(e) => void engine?.goTo({ location: Number(e.currentTarget.value), source: "scrubber" })}
+        />
+      </label>
+      <button
+        type="button"
+        class="turn"
+        aria-label={messages.readerNext}
+        onclick={() => void engine?.next()}
+        disabled={status !== "ready"}
+      >
+        ›
+      </button>
+    </div>
+    <div class="info">
+      {#if scrub !== null}
+        <span>{previewAt(scrub)}</span>
+      {:else if position}
+        <span>{messages.readerPercent(percent)}</span>
+        <span>{messages.readerLocation(position.location.current, position.location.total)}</span>
+        {#if position.pageLabel}<span>{messages.readerPage(position.pageLabel)}</span>{/if}
+        {#if timeLeft}
+          <span>
+            {messages.readerTimeLeft(timeLeft.sectionMin)}{timeLeft.learning ? ` (${messages.readerLearningPace})` : ""}
+          </span>
+        {/if}
+      {/if}
+      {#if canGoBack}<button type="button" class="link" onclick={() => void back()}>
+          {messages.readerBackToWhere}
+        </button>{/if}
+      <a class="source" href={sourceCodeUrl} rel="noreferrer">{messages.sourceCode}</a>
+    </div>
+  </footer>
+
+  <div class="sr" aria-live="polite">{announcement}</div>
+</div>
+
+<Panel id="toc" title={messages.readerContents} open={panel === "toc"} onclose={() => (panel = null)}>
+  <TocPanel entries={toc} onsection={(id) => void goSection(id)} onunit={(l) => void goLocator(l)} />
+</Panel>
+<Panel id="search" title={messages.readerSearch} open={panel === "search"} onclose={() => (panel = null)}>
+  <SearchPanel {search} {label} onsearch={(s) => void runSearch(s)} onpick={(h) => void pickHit(h)} />
+</Panel>
+<Panel id="settings" title={messages.readerSettings} open={panel === "settings"} onclose={() => (panel = null)} clear>
+  <SettingsPanel
+    {prefs}
+    {hideTitles}
+    spreadPossible={spreadPossible || prefs.mode === "paged"}
+    onchange={(p) => void setPrefs(p)}
+    onreset={() => void resetPrefs()}
+  />
+</Panel>
+
+<dialog bind:this={markDialog} class="mark" aria-labelledby="mark-title" onclose={() => (markRead = null)}>
+  <h2 id="mark-title">{messages.readerMarkReadTitle}</h2>
+  <p>{messages.readerMarkReadBody}</p>
+  <div class="actions">
+    <button type="button" class="primary" onclick={() => answerMarkRead(true)}>{messages.readerMarkReadYes}</button>
+    <button type="button" onclick={() => answerMarkRead(false)}>{messages.readerMarkReadNo}</button>
+  </div>
+</dialog>
+
+<style>
+  .reader {
+    position: fixed;
+    inset: 0;
+    display: grid;
+    grid-template-rows: auto 1fr auto;
+    background: var(--page);
+    color: var(--text);
+  }
+  .top,
+  .bottom {
+    background: var(--surface);
+    z-index: 2;
+  }
+  .top {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    padding: max(0.25rem, env(safe-area-inset-top)) max(0.75rem, env(safe-area-inset-right)) 0.25rem
+      max(0.75rem, env(safe-area-inset-left));
+    border-block-end: 1px solid var(--border);
+  }
+  .back {
+    white-space: nowrap;
+    min-block-size: 2.75rem;
+    display: inline-flex;
+    align-items: center;
+  }
+  .titles {
+    flex: 1;
+    min-inline-size: 0;
+    display: flex;
+    flex-direction: column;
+    line-height: 1.2;
+  }
+  .book-title,
+  .section {
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  .book-title {
+    font-weight: 600;
+  }
+  .section {
+    font-size: 0.85rem;
+    color: var(--muted);
+  }
+  .tools {
+    display: flex;
+    gap: 0.25rem;
+  }
+  button {
+    font: inherit;
+    min-block-size: 2.75rem;
+    min-inline-size: 2.75rem;
+    padding-inline: 0.6rem;
+    border: 1px solid var(--border);
+    border-radius: 0.375rem;
+    background: transparent;
+    color: var(--text);
+    cursor: pointer;
+  }
+  button:disabled {
+    opacity: 0.5;
+    cursor: default;
+  }
+  .stage-wrap {
+    grid-row: 2;
+    position: relative;
+    min-block-size: 0;
+  }
+  .stage {
+    position: absolute;
+    inset: 0;
+  }
+  .message {
+    margin: 0;
+    padding: 2rem;
+    text-align: center;
+  }
+  .noscript {
+    z-index: 4;
+  }
+  .overlay {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-content: center;
+    gap: 1rem;
+    background: var(--page);
+  }
+  .bottom {
+    padding: 0.25rem max(0.75rem, env(safe-area-inset-right)) max(0.25rem, env(safe-area-inset-bottom))
+      max(0.75rem, env(safe-area-inset-left));
+    border-block-start: 1px solid var(--border);
+  }
+  .row {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+  }
+  .scrub {
+    flex: 1;
+    display: flex;
+  }
+  .scrub input {
+    inline-size: 100%;
+    min-block-size: 2.75rem;
+  }
+  .turn {
+    font-size: 1.4rem;
+    line-height: 1;
+  }
+  .info {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.25rem 1rem;
+    font-size: 0.85rem;
+    color: var(--muted);
+    min-block-size: 1.5rem;
+  }
+  .info .link {
+    min-block-size: 2rem;
+    font-size: 0.85rem;
+  }
+  .source {
+    margin-inline-start: auto;
+  }
+  .notice {
+    margin: 0.25rem 0;
+  }
+  .selection {
+    position: absolute;
+    inset-block-end: 0.75rem;
+    inset-inline: 0;
+    margin-inline: auto;
+    inline-size: fit-content;
+    max-inline-size: calc(100% - 1.5rem);
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    padding: 0.4rem 0.6rem;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 0.5rem;
+    box-shadow: 0 4px 16px rgb(0 0 0 / 0.2);
+    z-index: 3;
+  }
+  .selection .later {
+    font-size: 0.8rem;
+    color: var(--muted);
+  }
+  .show-chrome {
+    position: absolute;
+    inset-block-start: 0;
+    inset-inline: 0;
+    block-size: 2.75rem;
+    border: 0;
+    background: transparent;
+    opacity: 0;
+  }
+  .show-chrome:focus-visible {
+    opacity: 1;
+    outline: 2px solid var(--focus);
+  }
+  .mark {
+    max-inline-size: min(28rem, calc(100% - 2rem));
+    border: 1px solid var(--border);
+    border-radius: 0.75rem;
+    background: var(--surface);
+    color: var(--text);
+  }
+  .mark .actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+  }
+  .mark .primary {
+    background: var(--accent);
+    color: var(--on-accent);
+  }
+  .sr {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  /* Phones: the text takes the whole screen; the chrome floats over it and hides while reading (WEB-19). */
+  @media (max-width: 47.99rem) {
+    .reader {
+      grid-template-rows: 0 1fr 0;
+    }
+    .top,
+    .bottom {
+      position: fixed;
+      inset-inline: 0;
+      transition: transform 0.2s ease;
+      box-shadow: 0 0 12px rgb(0 0 0 / 0.15);
+    }
+    .top {
+      inset-block-start: 0;
+    }
+    .bottom {
+      inset-block-end: 0;
+    }
+    .chrome-hidden .top {
+      transform: translateY(-110%);
+    }
+    .chrome-hidden .bottom {
+      transform: translateY(110%);
+    }
+    .tools button {
+      padding-inline: 0.4rem;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .top,
+    .bottom {
+      transition: none;
+    }
+  }
+</style>

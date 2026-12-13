@@ -19,6 +19,11 @@ const ORIGIN = "http://engine.test";
 const files: Record<string, { path: string; type: string }> = {
   "/harness.html": { path: path.join(here, "harness.html"), type: "text/html" },
   "/harness.js": { path: path.join(here, ".generated/harness/harness.js"), type: "text/javascript" },
+  // A bundled font file, fetched by the host page (not the engine) and handed over as bytes.
+  "/font.woff2": {
+    path: path.join(here, "../node_modules/@fontsource-variable/literata/files/literata-latin-wght-normal.woff2"),
+    type: "font/woff2",
+  },
 };
 
 /** A fixture book as the Canonical Text API would serve it. */
@@ -56,11 +61,16 @@ test.afterEach(async ({ page }) => {
   expect(extra).toEqual([]);
 });
 
-type OpenArgs = { book?: Book; painter?: "overlay" | "highlight-api"; hints?: Record<string, unknown> };
+type OpenArgs = {
+  book?: Book;
+  painter?: "overlay" | "highlight-api";
+  hints?: Record<string, unknown>;
+  preferences?: Record<string, unknown>;
+};
 
 /** Opens a book in the page. Sections load from blob URLs (the web host's path), assets as PNG blobs. */
 async function open(page: Page, args: OpenArgs = {}): Promise<{ painter: string; locations: number }> {
-  return page.evaluate(async ({ book, painter, hints }) => {
+  return page.evaluate(async ({ book, painter, hints, preferences }) => {
     const T = (window as unknown as Win).LoreTest;
     const w = window as unknown as Win;
     w.events = [];
@@ -92,6 +102,7 @@ async function open(page: Page, args: OpenArgs = {}): Promise<{ painter: string;
     const ready = await engine.open({
       manifest,
       ...(hints ? { hints } : {}),
+      ...(preferences ? { preferences } : {}),
       loaders: {
         loadSection: async (id: string) =>
           URL.createObjectURL(new Blob([JSON.stringify(section(id))], { type: "application/json" })),
@@ -99,6 +110,8 @@ async function open(page: Page, args: OpenArgs = {}): Promise<{ painter: string;
           if (id === "asset-missing") throw new Error("no such asset");
           return URL.createObjectURL(png);
         },
+        // Every face of the catalogue gets the one Latin file the harness serves.
+        loadFont: async () => (await fetch("/font.woff2")).arrayBuffer(),
       },
     });
     return { painter: ready.capabilities.painter, locations: ready.locations };
@@ -111,11 +124,18 @@ for (const id of ["stevenson-jekyll-hyde", "rossetti-goblin-market", "wilde-earn
   test(`renders ${id} with rendered text equal to canonical text (ENG-7, ENG-I2)`, async ({ page }) => {
     const book = fixture(id);
     await open(page, { book });
-    const mismatches = await page.evaluate((blocks) => {
+    // Sections are attached a window at a time: visit each and check its blocks.
+    const mismatches = await page.evaluate(async (blocks) => {
       const T = (window as unknown as Win).LoreTest;
+      const w = window as unknown as Win;
       const doc = (document.querySelector("#reader iframe") as HTMLIFrameElement).contentDocument!;
       const bad: string[] = [];
+      let section = "";
       for (const b of blocks) {
+        if (b.sectionId !== section) {
+          section = b.sectionId;
+          await w.engine.goTo({ sectionId: section });
+        }
         const el = doc.querySelector(`[${T.BLOCK_ATTR}="${b.id}"]`);
         if (!el || T.renderedText(el) !== b.text) bad.push(b.id);
       }
@@ -198,7 +218,8 @@ test("selection events carry range, text, quote and rects; ranges cross blocks a
   page,
   isMobile,
 }) => {
-  await open(page);
+  // Scroll mode keeps neighbouring sections attached, so one range can cross them on screen.
+  await open(page, { preferences: { mode: "scroll" } });
   await page.evaluate(() => (window as unknown as Win).engine.goTo({ locator: { blockId: "b-p1", offset: 0 } }));
   const f = frame(page);
   if (isMobile) {
@@ -357,6 +378,7 @@ test("verse continuations step to where the previous part ended; separators stay
   page,
 }) => {
   await open(page);
+  await page.evaluate(() => (window as unknown as Win).engine.goTo({ locator: { blockId: "b-l1", offset: 0 } }));
   const f = frame(page);
   const step = await f
     .locator('[data-lore-block="b-l3"]')
@@ -365,6 +387,7 @@ test("verse continuations step to where the previous part ended; separators stay
     .locator('[data-lore-block="b-l1"]')
     .evaluate((el) => parseFloat(getComputedStyle(el).paddingLeft));
   expect(step).toBeGreaterThan(plain + 50);
+  await page.evaluate(() => (window as unknown as Win).engine.goTo({ locator: { blockId: "b-sep", offset: 0 } }));
   const sep = await f.locator('[data-lore-block="b-sep"]').boundingBox();
   expect(sep!.height).toBeGreaterThan(8);
 });
@@ -454,4 +477,268 @@ test("the engine works over the message bridge in the browser (ENG-4)", async ({
   });
   expect(ok).toMatchObject({ skipped: [], text: "Wenna" });
   expect(ok.rects).toBeGreaterThan(0);
+});
+
+// ---- M07: layouts, position reports, search, preferences ----
+
+/** Reads the whole book with `next`, returning every report; the engine is already open. */
+async function readToEnd(page: Page): Promise<Payload[]> {
+  return page.evaluate(async () => {
+    const w = window as unknown as Win;
+    const reports: unknown[] = [await w.engine.getPosition()];
+    for (let i = 0; i < 5000; i++) {
+      const r = await w.engine.next();
+      if (!r) break;
+      reports.push(r);
+    }
+    return reports;
+  });
+}
+
+/** The book's joined-text position of a locator, for ordering in tests. */
+function positionOf(book: Book, loc: { blockId: string; offset: number }): number {
+  let at = 0;
+  for (const b of [...book.blocks].sort((a, c) => a.seq - c.seq)) {
+    if (b.id === loc.blockId) return at + loc.offset;
+    at += b.text.length + 1;
+  }
+  throw new Error(`unknown block ${loc.blockId}`);
+}
+
+for (const mode of ["paged", "scroll"] as const) {
+  test(`reads a fixture end to end in ${mode} mode; visible ranges cover the text without gaps (ENG-15, ENG-16, ENG-46)`, async ({
+    page,
+  }) => {
+    const book = fixture("stevenson-jekyll-hyde");
+    await open(page, { book, preferences: { mode } });
+    const reports = await readToEnd(page);
+    const first = reports[0];
+    expect(first.movement).toBe("open");
+    expect(first.readingSpan).toBeUndefined();
+    const blocks = [...book.blocks].sort((a, b) => a.seq - b.seq);
+    expect(positionOf(book, first.visibleRange.start)).toBe(0);
+    const last = reports.at(-1);
+    const lastBlock = blocks.at(-1)!;
+    expect(last.visibleRange.end).toEqual({ blockId: lastBlock.id, offset: lastBlock.text.length });
+    // Each page starts where the previous one ended (paged) or no later (scroll overlaps a line or two).
+    for (let i = 1; i < reports.length; i++) {
+      const prev = reports[i - 1];
+      const r = reports[i];
+      expect(r.movement).toBe("read");
+      const start = positionOf(book, r.visibleRange.start);
+      const prevEnd = positionOf(book, prev.visibleRange.end);
+      const crossesSection = r.sectionId !== prev.sectionId;
+      if (mode === "paged" && !crossesSection) expect(start).toBe(prevEnd);
+      else expect(start).toBeLessThanOrEqual(prevEnd + 1);
+      expect(start).toBeGreaterThan(positionOf(book, prev.visibleRange.start));
+      // A forward reading movement carries exactly what the reader moved past (ENG-I5).
+      expect(r.readingSpan).toEqual({ start: prev.locator, end: r.locator });
+      expect(r.locator).toEqual(r.visibleRange.start);
+      expect(r.location.current).toBeGreaterThanOrEqual(prev.location.current);
+      expect(r.progress.book).toBeGreaterThanOrEqual(prev.progress.book);
+    }
+    if (mode === "paged") expect(reports.some((r) => r.page && r.page.count > 1)).toBe(true);
+    expect(last.progress.book).toBeGreaterThan(0.97);
+    expect(reports.length).toBeGreaterThan(20);
+  });
+}
+
+test("position reports round-trip to locators in both modes (M07 done-when)", async ({ page }) => {
+  const book = fixture("stevenson-jekyll-hyde");
+  await open(page, { book });
+  for (const mode of ["paged", "scroll"] as const) {
+    const result = await page.evaluate(async (m) => {
+      const w = window as unknown as Win;
+      await w.engine.setPreferences({ mode: m });
+      const out: { want: unknown; got: unknown; inRange: boolean }[] = [];
+      for (let i = 0; i < 12; i++) {
+        const r = await w.engine.next();
+        if (!r) break;
+        if (i % 3) continue;
+        // Somewhere else, then back to the reported locator: the same page comes back.
+        await w.engine.goTo({ location: 1 });
+        const back = await w.engine.goTo({ locator: r.locator });
+        out.push({ want: r.locator, got: back.locator, inRange: true });
+      }
+      return out;
+    }, mode);
+    expect(result.length).toBeGreaterThan(2);
+    for (const r of result) expect(r.got).toEqual(r.want);
+  }
+});
+
+test("open, jumps and reflows never carry a reading span; reflow keeps the anchor on screen (ENG-23, ENG-47, ENG-I6)", async ({
+  page,
+}) => {
+  const book = fixture("stevenson-jekyll-hyde");
+  await open(page, { book });
+  const reports = await page.evaluate(async () => {
+    const w = window as unknown as Win;
+    const out: Payload[] = [];
+    await w.engine.goTo({ location: 40, source: "scrubber" });
+    for (let i = 0; i < 3; i++) await w.engine.next();
+    const before = await w.engine.getPosition();
+    out.push(before);
+    for (const p of [
+      { fontSize: 8 },
+      { lineSpacing: "loose" },
+      { mode: "scroll" },
+      { fontSize: 2 },
+      { mode: "paged" },
+    ]) {
+      await w.engine.setPreferences(p as Harness.EnginePreferences);
+      out.push(await w.engine.getPosition());
+    }
+    return out;
+  });
+  const anchor = reports[0].locator;
+  for (const r of reports.slice(1)) {
+    expect(r.movement).toBe("reflow");
+    expect(r.readingSpan).toBeUndefined();
+    const start = positionOf(book, r.visibleRange.start);
+    const end = positionOf(book, r.visibleRange.end);
+    const at = positionOf(book, anchor);
+    expect(at).toBeGreaterThanOrEqual(start);
+    expect(at).toBeLessThan(end);
+  }
+  const jump = await page.evaluate(() => (window as unknown as Win).engine.goTo({ location: 300, source: "toc" }));
+  expect(jump).toMatchObject({ movement: "jump", jumpSource: "toc" });
+  expect(jump.readingSpan).toBeUndefined();
+});
+
+test("a jump past the frontier says so; back and forward walk the jump stack (WEB-24, ENG-22)", async ({ page }) => {
+  const book = fixture("stevenson-jekyll-hyde");
+  await open(page, { book });
+  const r = await page.evaluate(async (frontierBlock) => {
+    const w = window as unknown as Win;
+    await w.engine.setReaderContext({ policy: "progressive", frontier: { blockId: frontierBlock, offset: 0 } });
+    const start = await w.engine.getPosition();
+    const far = await w.engine.goTo({ location: 200, source: "scrubber" });
+    const near = await w.engine.goTo({ locator: start!.locator, source: "toc" });
+    const back1 = await w.engine.back();
+    const back2 = await w.engine.back();
+    const fwd = await w.engine.forward();
+    return { start, far, near, back1, back2, fwd, none: await w.engine.back().then(() => w.engine.back()) };
+  }, book.blocks[30]!.id);
+  expect(r.far.pastFrontier).toBe(true);
+  expect(r.near.pastFrontier).toBe(false);
+  expect(r.back1).toMatchObject({ movement: "jump", jumpSource: "back", locator: r.far.locator });
+  expect(r.back2!.locator).toEqual(r.start!.locator);
+  expect(r.fwd!.locator).toEqual(r.far.locator);
+  expect(r.none).toBeNull();
+});
+
+test("search streams hits and hides matches past the boundary unless revealed (ENG-37, ENG-38)", async ({ page }) => {
+  const book = fixture("stevenson-jekyll-hyde");
+  await open(page, { book });
+  const sorted = [...book.blocks].sort((a, b) => a.seq - b.seq);
+  const boundary = sorted[Math.floor(sorted.length / 2)]!;
+  const run = (ctx: unknown, includeLater: boolean) =>
+    page.evaluate(
+      async ({ ctx, includeLater }) => {
+        const w = window as unknown as Win;
+        await w.engine.setReaderContext(ctx as Harness.ReaderContext);
+        const hits: Payload[] = [];
+        const done = new Promise<Payload>((resolve) => {
+          const offHit = w.engine.on("searchHit", (h) => hits.push(h));
+          const offDone = w.engine.on("searchDone", (d) => {
+            offHit();
+            offDone();
+            resolve(d);
+          });
+        });
+        await w.engine.search("LAWYER", { wholeWord: true, includeLater });
+        return { hits, done: await done };
+      },
+      { ctx, includeLater },
+    );
+  const at = (h: Payload) => positionOf(book, h.range.end);
+  const limit = positionOf(book, { blockId: boundary.id, offset: 0 });
+  const bounded = await run({ policy: "progressive", boundary: { blockId: boundary.id, offset: 0 } }, false);
+  expect(bounded.done).toMatchObject({ laterHidden: true, cancelled: false });
+  expect(bounded.hits.length).toBeGreaterThan(5);
+  expect(bounded.hits.every((h) => at(h) <= limit && !h.later)).toBe(true);
+  expect(bounded.done).not.toHaveProperty("hidden");
+  const hit = bounded.hits[0];
+  expect(hit.snippet.match.toLowerCase()).toBe("lawyer");
+  expect(typeof hit.location).toBe("number");
+  const revealed = await run({ policy: "progressive", boundary: { blockId: boundary.id, offset: 0 } }, true);
+  expect(revealed.done.laterHidden).toBe(false);
+  expect(revealed.hits.some((h) => h.later && at(h) > limit)).toBe(true);
+  // Fail closed: no boundary point means every match is later (B12).
+  const none = await run({ policy: "progressive" }, false);
+  expect(none.hits).toEqual([]);
+  expect(none.done.laterHidden).toBe(true);
+  const open_ = await run({ policy: "open" }, false);
+  expect(open_.done.laterHidden).toBe(false);
+  expect(open_.hits.length).toBe(revealed.hits.length);
+});
+
+test("preferences apply as named steps; a bundled font loads through the host; spreads on wide screens (ENG-17, ENG-25, ENG-28)", async ({
+  page,
+  isMobile,
+}) => {
+  const book = fixture("stevenson-jekyll-hyde");
+  await open(page, { book });
+  const r = await page.evaluate(async () => {
+    const w = window as unknown as Win;
+    const layouts: Payload[] = [];
+    w.engine.on("layout", (l) => layouts.push(l));
+    const applied = await w.engine.setPreferences({
+      fontFamily: "literata",
+      fontSize: 7,
+      align: "justify",
+      theme: "sepia",
+    });
+    const doc = (document.querySelector("#reader iframe") as HTMLIFrameElement).contentDocument!;
+    const p = doc.querySelector("main p")!;
+    const cs = getComputedStyle(p);
+    const spreadAtLarge = layouts.at(-1);
+    await w.engine.setPreferences({ fontSize: 4 });
+    let bad = "";
+    try {
+      await w.engine.setPreferences({ fontSize: 99 } as never);
+    } catch (e) {
+      bad = (e as { code: string }).code;
+    }
+    return {
+      applied,
+      fontSize: cs.fontSize,
+      align: cs.textAlign,
+      family: cs.fontFamily,
+      loaded: doc.fonts.check('20px "Lore Literata"'),
+      theme: doc.documentElement.dataset["loreTheme"],
+      layout: layouts.at(-1),
+      spreadAtLarge,
+      caps: await w.engine.capabilities(),
+      bad,
+    };
+  });
+  expect(r.applied).toMatchObject({ fontFamily: "literata", fontSize: 7, align: "justify" });
+  expect(r.fontSize).toBe("18px");
+  expect(r.align).toBe("justify");
+  expect(r.family).toContain("Lore Literata");
+  expect(r.loaded).toBe(true);
+  expect(r.theme).toBe("sepia");
+  expect(r.bad).toBe("invalid-preferences");
+  expect(r.caps.fonts).toContain("opendyslexic");
+  // Desktop is wide enough for two columns at the default size, not at a large one; a phone never is.
+  expect(r.layout.spread).toBe(!isMobile);
+  expect(r.spreadAtLarge.spread).toBe(false);
+});
+
+test("page turns from keys, taps report zones, and opening makes no network request beyond the harness (ENG-2)", async ({
+  page,
+}) => {
+  const book = fixture("wilde-earnest");
+  await open(page, { book });
+  const f = frame(page);
+  await f.locator("main").click({ position: { x: 5, y: 5 } });
+  await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("t");
+  const events = await page.evaluate(() => (window as unknown as Win).events);
+  const positions = events.filter((e) => e.name === "position").map((e) => e.p.movement);
+  expect(positions).toEqual(["open", "read"]);
+  expect(events.find((e) => e.name === "key")?.p).toMatchObject({ key: "t" });
+  expect(events.some((e) => e.name === "tap")).toBe(true);
 });
