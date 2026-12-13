@@ -50,11 +50,17 @@ test.describe("highlights, notes and bookmarks (M09)", () => {
     await expect.poll(() => annotations(lore).length).toBe(1);
     const h = annotations(lore)[0]!;
     expect(h).toMatchObject({ kind: "highlight", colour: "green", status: "exact", audience: "private" });
-    // It is painted through the engine's decorations (the Highlight API painter in Chromium).
+    // It is painted through the engine's decorations: the Highlight API painter, or the overlay (WebKit).
     const frame = page.frames().find((f) => f !== page.mainFrame())!;
     await expect
-      .poll(() => frame.evaluate(() => [...CSS.highlights.keys()].filter((k) => k.endsWith("-green")).length))
-      .toBe(1);
+      .poll(() =>
+        frame.evaluate(
+          () =>
+            ("highlights" in CSS ? [...CSS.highlights.keys()].filter((k) => k.endsWith("-green")).length : 0) +
+            document.querySelectorAll('.lore-overlay [data-group="highlight"] div').length,
+        ),
+      )
+      .toBeGreaterThan(0);
     // Creating a highlight is not reading (NOTE-5, NOTE-6): no reading state is written.
     expect(
       lore.app.instance.db.prepare(`SELECT COUNT(*) AS n FROM sync_records WHERE type = 'readingState'`).get(),

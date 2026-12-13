@@ -95,12 +95,18 @@ export class AnnotationStore {
 
   /** Reload the list (after a change here or a hint from another device). */
   async refresh(query = ""): Promise<BookNotebook | null> {
-    const res = await fetch(`/api/v1/annotations?bookId=${encodeURIComponent(this.bookId)}${query}`, {
-      credentials: "same-origin",
-      headers: { accept: "application/json" },
-    });
-    if (!res.ok) return null;
-    const nb = (await res.json()) as BookNotebook;
+    let nb: BookNotebook;
+    try {
+      const res = await fetch(`/api/v1/annotations?bookId=${encodeURIComponent(this.bookId)}${query}`, {
+        credentials: "same-origin",
+        headers: { accept: "application/json" },
+      });
+      if (!res.ok) return null;
+      nb = (await res.json()) as BookNotebook;
+    } catch {
+      // Offline, or the page is leaving: keep what is shown; the next change hint reloads it.
+      return null;
+    }
     if (!query) {
       this.notebook = nb;
       for (const i of nb.items) {
