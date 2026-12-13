@@ -376,7 +376,7 @@ Which [roadmap](../roadmap.md) milestone builds each requirement (owner decision
 | Milestone | Requirements |
 |---|---|
 | M00a Repository bootstrap | SRV-81 (its smoke and OpenAPI contract gates become blocking at M01, the route guard test at M02) |
-| M01 Server skeleton and backups | SRV-1 to SRV-14, SRV-29 to SRV-32, SRV-48 to SRV-51, SRV-58 to SRV-69, SRV-79 |
+| M01 Server skeleton and backups | SRV-1 to SRV-14 (SRV-11's settings store; its admin API and audit log come with M02's admin routes and M28), SRV-29 to SRV-32, SRV-48 to SRV-51 (SRV-51's secret re-entry marking comes with the secret store, M02), SRV-58 to SRV-69, SRV-79 |
 | M02 Accounts, sessions and shelves | SRV-15 to SRV-18, SRV-20 to SRV-24, SRV-26 to SRV-28, SRV-33 to SRV-37, SRV-39, SRV-56, SRV-57, SRV-70 to SRV-75 |
 | M05 Metadata, profile detection and the library | SRV-40 to SRV-42 |
 | M08 Sync protocol, reading state, passes and activity log | SRV-39a |

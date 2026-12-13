@@ -227,7 +227,7 @@ components:
         ]
       additionalProperties: false
       properties:
-        instanceId: { type: string }
+        instanceId: { type: string, format: uuid, description: A UUIDv7. }
         displayName: { type: string }
         serverVersion: { type: string }
         apiVersions:

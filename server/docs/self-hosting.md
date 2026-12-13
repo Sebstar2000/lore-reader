@@ -63,7 +63,7 @@ lore.example.org {
 }
 ```
 
-Caddy sets the forwarded headers itself.
+Caddy sets the forwarded headers itself. Set `LORE_SERVER__TRUSTED_PROXIES` to the address Caddy connects from (for example the Docker network's range), or every reader shares one rate-limit bucket.
 
 ### nginx
 
@@ -86,6 +86,8 @@ server {
     }
 }
 ```
+
+With nginx on the same host, set `LORE_SERVER__TRUSTED_PROXIES=127.0.0.1` (or the Docker bridge range if nginx runs in a container).
 
 ### Traefik
 
@@ -122,7 +124,7 @@ A backup is a directory under `/data/backups/` holding a consistent snapshot of 
 Some things to know:
 
 - **Backups hold every reader's data.** They are never downloadable through the web. Anyone with file access to the server can read them.
-- **The instance key is not in backups.** It encrypts stored secrets such as AI provider keys, and lives at `/data/config/instance.key`. Keep a copy somewhere safe and separate. If you restore without it, everything works except that stored secrets must be entered again.
+- **The instance key is not in backups.** Once Lore stores secrets such as AI provider keys (from a later version), they are encrypted with the instance key at `/data/config/instance.key`. Keep a copy of it somewhere safe and separate. Restoring without it will work except that stored secrets must be entered again; that marking arrives with the secret store, and this version has no secrets to lose.
 - **Backups on the same disk do not protect against losing that disk.** Point `LORE_PATHS__BACKUPS` at another disk, and copy the backup directory off the machine with your own tools.
 - Deleted data stays in backups until they expire.
 
@@ -137,7 +139,7 @@ docker run --rm -v lore-data:/data -e LORE_PUBLIC_URL=https://<your-domain> <ima
 docker start lore
 ```
 
-Restore checks every hash in the backup's manifest and the database's integrity, takes a backup of the current state first, puts the backup in place, then migrates it if it is older than the image. To restore onto a new machine, copy the backup directory there and pass its path instead of the id (mount it into the container, for example with `-v /path/to/backups:/restore:ro` and `restore /restore/<backup-id>`).
+Restore checks every hash in the backup's manifest and the database's integrity, takes a backup of the current state first, puts the backup in place, then migrates it if it is older than the image. If the current database is damaged and will not open, restore moves it aside (to `lore.db.corrupt-<time>`, kept for inspection) and goes on. `list-backups` only reads the backup directory, so it is safe to run at any time. To restore onto a new machine, copy the backup directory there and pass its path instead of the id (mount it into the container, for example with `-v /path/to/backups:/restore:ro` and `restore /restore/<backup-id>`).
 
 ## Commands
 

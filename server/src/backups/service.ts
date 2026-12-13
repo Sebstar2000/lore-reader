@@ -46,6 +46,36 @@ export interface BackupManifest {
 }
 
 export const databaseFileName = "lore.db";
+
+const backupIdPattern = /^\d{8}T\d{6}Z-[a-z-]+-[0-9a-f]+$/;
+export function isBackupId(id: string): boolean {
+  return backupIdPattern.test(id);
+}
+
+/** The order backups are listed and paged in: newest first by start time, then by id. */
+export function backupSortKey(m: BackupManifest): string {
+  return `${m.startedAt}|${m.id}`;
+}
+
+/**
+ * Every complete backup in `dir`, newest first. Reads only the directory: no database, no lock, so it
+ * works while the server runs and never migrates anything. A directory whose name is not a backup id, or
+ * whose manifest names a different id, is skipped.
+ */
+export async function listBackupDir(dir: string): Promise<BackupManifest[]> {
+  if (!existsSync(dir)) return [];
+  const out: BackupManifest[] = [];
+  for (const name of await readdir(dir)) {
+    if (!isBackupId(name)) continue;
+    try {
+      const m = await readManifest(path.join(dir, name));
+      if (m.id === name) out.push(m);
+    } catch {
+      // Not a readable backup.
+    }
+  }
+  return out.sort((a, b) => (backupSortKey(a) < backupSortKey(b) ? 1 : -1));
+}
 export const manifestFileName = "manifest.json";
 
 export async function sha256File(file: string): Promise<string> {
@@ -102,6 +132,7 @@ export interface BackupStatus {
 export class BackupService {
   private queue: Promise<unknown> = Promise.resolve();
   private timer: NodeJS.Timeout | undefined;
+  private ticking = false;
   readonly status: BackupStatus = { lastSuccess: null, lastFailure: null };
 
   private readonly deps: BackupServiceDeps;
@@ -175,24 +206,12 @@ export class BackupService {
   }
 
   /** Every complete backup, newest first. */
-  async list(): Promise<BackupManifest[]> {
-    if (!existsSync(this.dir)) return [];
-    const out: BackupManifest[] = [];
-    for (const name of await readdir(this.dir)) {
-      if (name.endsWith(".partial")) continue;
-      try {
-        out.push(await readManifest(path.join(this.dir, name)));
-      } catch {
-        // Not a backup directory.
-      }
-    }
-    return out.sort((a, b) =>
-      a.startedAt < b.startedAt ? 1 : a.startedAt > b.startedAt ? -1 : b.id.localeCompare(a.id),
-    );
+  list(): Promise<BackupManifest[]> {
+    return listBackupDir(this.dir);
   }
 
   async get(id: string): Promise<BackupManifest | undefined> {
-    if (!/^[0-9TZ]+-[a-z-]+-[0-9a-f]+$/.test(id)) return undefined;
+    if (!isBackupId(id)) return undefined;
     const dir = path.join(this.dir, id);
     return existsSync(dir) ? readManifest(dir) : undefined;
   }
@@ -219,7 +238,7 @@ export class BackupService {
     const keep = retainedIds(all, this.retentionPolicy(), this.deps.clock.now());
     const removed: string[] = [];
     for (const m of all) {
-      if (keep.has(m.id)) continue;
+      if (keep.has(m.id) || !isBackupId(m.id)) continue;
       await rm(path.join(this.dir, m.id), { recursive: true, force: true });
       removed.push(m.id);
     }
@@ -259,7 +278,14 @@ export class BackupService {
 
   startScheduler(intervalMs = 60_000): void {
     this.stopScheduler();
-    this.timer = setInterval(() => void this.tick(), intervalMs);
+    this.timer = setInterval(() => {
+      // A scheduled backup that outlasts the interval is not started again.
+      if (this.ticking) return;
+      this.ticking = true;
+      void this.tick().finally(() => {
+        this.ticking = false;
+      });
+    }, intervalMs);
     this.timer.unref();
   }
 

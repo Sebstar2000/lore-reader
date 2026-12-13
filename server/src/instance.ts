@@ -84,6 +84,9 @@ export async function openInstance(opts: OpenInstanceOptions): Promise<Instance>
       },
     });
     schema = migration.to;
+    for (const m of migration.applied) {
+      if (m.releaseNote) log.warn(`migration ${m.version} (${m.name}): ${m.releaseNote}`, { code: "migration.note" });
+    }
     if (migration.applied.length > 0) {
       log.info("database migrated", {
         from: migration.from,

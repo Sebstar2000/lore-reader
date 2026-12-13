@@ -40,6 +40,10 @@ Status rules: 401 when there is no valid session; 403 for a known resource the c
 
 `idempotency.mismatch` (422): this `Idempotency-Key` was already used, within the last 24 hours, for a different request.
 
+## idempotency-in-progress
+
+`idempotency.in-progress` (409): a request with this `Idempotency-Key` is still running. Retry shortly; you will get its response. If the server stopped while it ran, the key stays reserved for 24 hours: use a new key.
+
 ## backup-not-found
 
 `backup.not-found` (404): there is no backup with this id.

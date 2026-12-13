@@ -9,6 +9,7 @@
 //   lore healthcheck           exit 0 when the local server answers /healthz (the image's health check)
 import { startApp } from "./app.ts";
 import { restore } from "./backups/restore.ts";
+import { listBackupDir } from "./backups/service.ts";
 import { formatProblem, loadConfig, processEnv, redactedSummary, type Config } from "./config/load.ts";
 import { configReference } from "./config/reference.ts";
 import { validateConfig } from "./config/validate.ts";
@@ -112,19 +113,11 @@ async function main(argv: string[]): Promise<void> {
       return;
     }
     case "list-backups": {
-      try {
-        const instance = await openInstance(common);
-        try {
-          for (const m of await instance.backups.list()) {
-            process.stdout.write(
-              `${m.id}\t${m.kind}\tschema ${m.schemaVersion}\t${m.pinned ? "pinned" : ""}\t${m.reason}\n`,
-            );
-          }
-        } finally {
-          instance.close();
-        }
-      } catch (e) {
-        fail(describeBootFailure(e));
+      // Reads the backup directory only: works while the server runs and never touches the database.
+      for (const m of await listBackupDir(config.paths.backups)) {
+        process.stdout.write(
+          `${m.id}\t${m.kind}\tschema ${m.schemaVersion}\t${m.pinned ? "pinned" : ""}\t${m.reason}\n`,
+        );
       }
       return;
     }
@@ -136,6 +129,7 @@ async function main(argv: string[]): Promise<void> {
         process.stdout.write(
           `restored ${r.restored.id} (schema ${r.restored.schemaVersion}, now ${r.schemaVersion})` +
             (r.safetyBackupId ? `; the previous state is in backup ${r.safetyBackupId}` : "") +
+            (r.movedAside ? `; the unreadable database was moved to ${r.movedAside}` : "") +
             "\n",
         );
       } catch (e) {

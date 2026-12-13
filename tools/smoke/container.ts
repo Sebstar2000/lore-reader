@@ -61,7 +61,10 @@ async function main(): Promise<void> {
   check(true, "starts on an empty volume with a read-only root filesystem");
   check((await (await fetch(`${base}/healthz`)).text()) === "ok", "/healthz answers 200 ok");
   const meta = (await (await fetch(`${base}/api/v1/meta`)).json()) as { instanceId: string; apiVersions: unknown };
-  check(/^[0-9a-f]{32}$/.test(meta.instanceId), "/api/v1/meta returns the instance id");
+  check(
+    /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(meta.instanceId),
+    "/api/v1/meta returns the instance id (a UUIDv7)",
+  );
   const admin = await fetch(`${base}/api/v1/admin/diagnostics`);
   check(
     admin.status === 401 && admin.headers.get("content-type") === "application/problem+json",

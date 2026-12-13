@@ -4,8 +4,10 @@
 import { statSync } from "node:fs";
 import { afterEach, describe, expect, it } from "vitest";
 import type { App } from "../app.ts";
+import { seededIds, uuid7 } from "../determinism.ts";
 import { startTestApp, testEnv, type TestEnv } from "../testing/harness.ts";
 import { clientAddress, trustedProxyList } from "./client-ip.ts";
+import { IdempotencyStore } from "./idempotency.ts";
 import { encodeCursor, pageOf, parsePageRequest } from "./pagination.ts";
 import { problems } from "./problem.ts";
 import { authorize, type Principal, type RouteDef, Router, RouteTableError } from "./router.ts";
@@ -169,6 +171,122 @@ describe("HTTP server", { tags: ["integration"] }, () => {
     expectProblem(await (await post({ reason: "other" }, "k1")).json(), 422, "idempotency.mismatch");
   });
 
+  it("runs the operation once when two requests share a key concurrently (review must-fix 2)", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    let runs = 0;
+    let idem!: IdempotencyStore;
+    const slow: RouteDef = {
+      method: "POST",
+      path: "/api/v1/test/slow",
+      access: "admin",
+      operationId: "testSlow",
+      handler: (ctx) =>
+        idem.run(ctx, async () => {
+          runs++;
+          await gate;
+          return { status: 201, json: { run: runs } };
+        }),
+    };
+    const t = testEnv();
+    const app = await startTestApp(t, {
+      authenticate: testAuth,
+      extraRoutes: ({ instance }) => {
+        idem = new IdempotencyStore(instance.db, t.clock);
+        return [slow];
+      },
+    });
+    running.push({ app, t });
+    const post = (): Promise<Response> =>
+      fetch(`http://127.0.0.1:${app.port()}/api/v1/test/slow`, {
+        method: "POST",
+        headers: { "x-test-as": "admin", "idempotency-key": "same" },
+      });
+    const first = post();
+    await new Promise((r) => setTimeout(r, 50));
+    const second = await post();
+    expectProblem(await second.json(), 409, "idempotency.in-progress");
+    release();
+    expect((await first).status).toBe(201);
+    const third = await post();
+    expect(third.headers.get("idempotency-replayed")).toBe("true");
+    expect(await third.json()).toEqual({ run: 1 });
+    expect(runs).toBe(1);
+
+    // After 24 hours the key is forgotten and the operation may run again.
+    t.clock.advance(24 * 3600 * 1000 + 1);
+    expect((await post()).status).toBe(201);
+    expect(runs).toBe(2);
+  });
+
+  it("releases the key when the operation fails, so a retry runs it", async () => {
+    let fail = true;
+    let runs = 0;
+    let idem!: IdempotencyStore;
+    const flaky: RouteDef = {
+      method: "POST",
+      path: "/api/v1/test/flaky",
+      access: "admin",
+      operationId: "testFlaky",
+      handler: (ctx) =>
+        idem.run(ctx, async () => {
+          runs++;
+          if (fail) throw new Error("transient");
+          return { status: 204 };
+        }),
+    };
+    const t = testEnv();
+    const app = await startTestApp(t, {
+      authenticate: testAuth,
+      extraRoutes: ({ instance }) => {
+        idem = new IdempotencyStore(instance.db, t.clock);
+        return [flaky];
+      },
+    });
+    running.push({ app, t });
+    const post = (): Promise<Response> =>
+      fetch(`http://127.0.0.1:${app.port()}/api/v1/test/flaky`, {
+        method: "POST",
+        headers: { "x-test-as": "admin", "idempotency-key": "k" },
+      });
+    expect((await post()).status).toBe(500);
+    fail = false;
+    expect((await post()).status).toBe(204);
+    const replay = await post();
+    expect(replay.status).toBe(204);
+    expect(replay.headers.get("idempotency-replayed")).toBe("true");
+    expect(runs).toBe(2);
+  });
+
+  it("rate-limits per signed-in user (SRV-63)", async () => {
+    const { url } = await boot({ env: { LORE_RATE_LIMIT__PER_USER_PER_MINUTE: "2" } });
+    const statuses: number[] = [];
+    for (let i = 0; i < 3; i++) {
+      statuses.push((await fetch(url("/api/v1/admin/backups"), { headers: { "x-test-as": "admin" } })).status);
+    }
+    expect(statuses).toEqual([200, 200, 429]);
+    expect((await fetch(url("/api/v1/meta"))).status).toBe(200); // anonymous: only the address bucket
+  });
+
+  it("keeps error messages, which may quote data, out of logs and the error store (SRV-I7)", async () => {
+    const canary = "canary sentence of book text 7c41";
+    const boom: RouteDef = {
+      method: "GET",
+      path: "/api/v1/test/leak",
+      access: "public",
+      operationId: "testLeak",
+      handler: () => {
+        throw new Error(`SQLITE_CONSTRAINT: value '${canary}' is not unique`);
+      },
+    };
+    const { url, t, app } = await boot({ extraRoutes: [boom] });
+    expect((await fetch(url("/api/v1/test/leak"))).status).toBe(500);
+    expect(t.logs.lines.join("\n")).not.toContain(canary);
+    expect(JSON.stringify(app.instance.errors.recent())).not.toContain(canary);
+    const line = t.logs.lines.find((l) => l.includes("unhandled error"))!;
+    expect(JSON.parse(line).error).toMatchObject({ name: "Error", frames: expect.any(Array) });
+  });
+
   it("lists backups with cursor pagination and pins them (SRV-48, SRV-61)", async () => {
     const { url, app, t } = await boot();
     const ids: string[] = [];
@@ -321,6 +439,13 @@ describe("HTTP building blocks", { tags: ["unit"] }, () => {
     expect(() =>
       parsePageRequest(new URLSearchParams({ cursor: "!!" }), (v): v is string => typeof v === "string"),
     ).toThrow();
+  });
+
+  it("makes UUIDv7 ids", () => {
+    const at = new Date("2026-03-02T10:00:00Z");
+    const id = uuid7(seededIds(1), at);
+    expect(id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+    expect(id.replace(/-/g, "").slice(0, 12)).toBe(at.getTime().toString(16).padStart(12, "0"));
   });
 
   it("formats problems with a documented type", () => {

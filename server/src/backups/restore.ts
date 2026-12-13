@@ -11,7 +11,7 @@ import { copyFile, mkdir, rename, rm } from "node:fs/promises";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { Config } from "../config/load.ts";
-import { openDatabase, tableExists } from "../db/database.ts";
+import { checkpoint, DatabaseLockedError, openDatabase, tableExists } from "../db/database.ts";
 import type { Migration } from "../db/migrations.ts";
 import { migrations as allMigrations } from "../db/migrations/index.ts";
 import type { Clock, Ids } from "../determinism.ts";
@@ -41,6 +41,8 @@ export interface RestoreResult {
   restored: BackupManifest;
   /** The backup of the state that was replaced, if there was one. */
   safetyBackupId: string | undefined;
+  /** Where an unreadable current database was moved, if it was. */
+  movedAside: string | undefined;
   schemaVersion: number;
   secretsNeedReentry: boolean;
 }
@@ -94,41 +96,90 @@ export async function restore(opts: RestoreOptions): Promise<RestoreResult> {
     if ((await sha256File(abs)) !== f.sha256) throw new RestoreError(`data file ${f.path} fails its hash check`);
   }
 
-  // Take the lock and back up what is there now. openDatabase throws if the server is running.
+  // Take the lock and back up what is there now. openDatabase throws if the server is running. A current
+  // database that will not open, or fails its quick check, is the usual reason to restore: it is moved
+  // aside (kept, never deleted) and the restore goes on.
+  const target = config.paths.database;
   let safetyBackupId: string | undefined;
-  if (existsSync(config.paths.database)) {
-    const { db } = openDatabase(config.paths.database);
+  let corrupt = false;
+  if (existsSync(target)) {
+    let opened: DatabaseSync | undefined;
     try {
-      const schema = tableExists(db, "schema_migrations")
-        ? (db.prepare("SELECT COALESCE(MAX(version), 0) AS v FROM schema_migrations").get() as { v: number }).v
-        : 0;
-      const instanceId = tableExists(db, "instance")
-        ? ((db.prepare("SELECT id FROM instance").get() as { id: string } | undefined)?.id ?? null)
-        : null;
-      const backups = new BackupService({
-        db,
-        config,
-        clock,
-        ids,
-        log,
-        settings: () => undefined,
-        appVersion: serverVersion,
-        schemaVersion: () => schema,
-        instanceId: () => instanceId,
+      opened = openDatabase(target).db;
+    } catch (e) {
+      if (e instanceof DatabaseLockedError) throw e;
+      corrupt = true;
+      log.error("the current database does not open; moving it aside", {
+        code: "restore.corrupt-database",
+        error: (e as Error).message,
       });
-      safetyBackupId = await backups.backupNow("pre-destructive", `before restoring ${manifest.id}`);
-    } finally {
-      db.close();
+    }
+    if (opened) {
+      const db = opened;
+      try {
+        let healthy = false;
+        try {
+          const rows = db.prepare("PRAGMA quick_check").all() as { quick_check: string }[];
+          healthy = rows.length === 1 && rows[0]!.quick_check === "ok";
+        } catch {
+          healthy = false;
+        }
+        if (!healthy) {
+          corrupt = true;
+          log.error("the current database fails its integrity check; moving it aside", {
+            code: "restore.corrupt-database",
+          });
+        } else {
+          const schema = tableExists(db, "schema_migrations")
+            ? (db.prepare("SELECT COALESCE(MAX(version), 0) AS v FROM schema_migrations").get() as { v: number }).v
+            : 0;
+          const instanceId = tableExists(db, "instance")
+            ? ((db.prepare("SELECT id FROM instance").get() as { id: string } | undefined)?.id ?? null)
+            : null;
+          const backups = new BackupService({
+            db,
+            config,
+            clock,
+            ids,
+            log,
+            settings: () => undefined,
+            appVersion: serverVersion,
+            schemaVersion: () => schema,
+            instanceId: () => instanceId,
+          });
+          // If this backup fails, nothing is replaced (RL6).
+          safetyBackupId = await backups.backupNow("pre-destructive", `before restoring ${manifest.id}`);
+          checkpoint(db);
+        }
+      } finally {
+        db.close();
+      }
     }
   }
 
-  // Swap the database in: copy beside it, drop the old WAL, then rename over.
-  const target = config.paths.database;
+  // Swap the database in: copy the backup beside it, rename the current files aside, rename the copy in.
+  const stamp = clock
+    .now()
+    .toISOString()
+    .replace(/[-:]/g, "")
+    .replace(/\.\d+Z$/, "Z");
+  const aside = `${target}.${corrupt ? "corrupt" : "replaced"}-${stamp}`;
   const staging = target + ".restoring";
   await copyFile(path.join(dir, databaseFileName), staging);
-  await rm(target + "-wal", { force: true });
-  await rm(target + "-shm", { force: true });
+  const moved: string[] = [];
+  for (const suffix of ["", "-wal", "-shm"]) {
+    if (existsSync(target + suffix)) {
+      await rename(target + suffix, aside + suffix);
+      moved.push(aside + suffix);
+    }
+  }
   await rename(staging, target);
+  if (corrupt) {
+    log.warn("the unreadable database was kept for inspection", { path: aside });
+  } else {
+    // The replaced state is in the safety backup.
+    for (const f of moved) await rm(f, { force: true });
+  }
   if (manifest.files.some((f) => f.path === "config/lore.toml")) {
     await mkdir(path.dirname(config.paths.configFile), { recursive: true });
     await copyFile(path.join(dir, "config", "lore.toml"), config.paths.configFile);
@@ -148,7 +199,13 @@ export async function restore(opts: RestoreOptions): Promise<RestoreResult> {
     schemaVersion: instance.schemaVersion,
     secretsNeedReentry,
   });
-  return { restored: manifest, safetyBackupId, schemaVersion: instance.schemaVersion, secretsNeedReentry };
+  return {
+    restored: manifest,
+    safetyBackupId,
+    movedAside: corrupt ? aside : undefined,
+    schemaVersion: instance.schemaVersion,
+    secretsNeedReentry,
+  };
 }
 
 /**

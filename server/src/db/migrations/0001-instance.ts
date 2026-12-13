@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // The instance record, runtime settings, the diagnostics error store and idempotency records.
 // Users, credentials, sessions and shelves arrive with accounts (M02).
+import { uuid7 } from "../../determinism.ts";
 import type { Migration } from "../migrations.ts";
 
 export const m0001: Migration = {
@@ -51,6 +52,7 @@ export const m0001: Migration = {
       ) STRICT;
       CREATE INDEX idempotency_records_expires_at ON idempotency_records (expires_at);
     `);
-    db.prepare(`INSERT INTO instance (id, created_at) VALUES (?, ?)`).run(ids.hex(16), clock.now().toISOString());
+    const now = clock.now();
+    db.prepare(`INSERT INTO instance (id, created_at) VALUES (?, ?)`).run(uuid7(ids, now), now.toISOString());
   },
 };

@@ -48,3 +48,11 @@ export function seededIds(seed: number): Ids {
     },
   };
 }
+
+/** A UUIDv7 (RFC 9562): 48-bit Unix milliseconds, then random bits. The id form the data model uses. */
+export function uuid7(ids: Ids, now: Date): string {
+  const ts = now.getTime().toString(16).padStart(12, "0").slice(-12);
+  const r = ids.hex(10);
+  const variant = ((parseInt(r[3]!, 16) & 0x3) | 0x8).toString(16);
+  return `${ts.slice(0, 8)}-${ts.slice(8, 12)}-7${r.slice(0, 3)}-${variant}${r.slice(4, 7)}-${r.slice(7, 19)}`;
+}

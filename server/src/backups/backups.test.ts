@@ -9,7 +9,17 @@ import { migrations } from "../db/migrations/index.ts";
 import type { Migration } from "../db/migrations.ts";
 import { dump, dumpDatabase, openTestInstance, testEnv, type TestEnv } from "../testing/harness.ts";
 import { restore, RestoreError, verifyBackup } from "./restore.ts";
-import { type BackupManifest, databaseFileName, isoWeek, manifestFileName, nextSlot, retainedIds } from "./service.ts";
+import { pageOf } from "../http/pagination.ts";
+import {
+  type BackupManifest,
+  backupSortKey,
+  databaseFileName,
+  isoWeek,
+  listBackupDir,
+  manifestFileName,
+  nextSlot,
+  retainedIds,
+} from "./service.ts";
 
 const envs: TestEnv[] = [];
 const env = (): TestEnv => {
@@ -126,6 +136,23 @@ describe("backups", { tags: ["integration"] }, () => {
     expect(dumpDatabase(fresh.config.paths.database)).toBe(golden);
   });
 
+  it("restores over a current database that will not open, keeping it aside (review must-fix 1)", async () => {
+    const t = env();
+    const inst = await openTestInstance(t);
+    writeSome(inst.db, 5, "good");
+    const id = await inst.backups.backupNow("manual", "good");
+    const golden = dump(inst.db);
+    inst.close();
+    writeFileSync(t.config.paths.database, "this is not a database, it is a broken disk");
+    writeFileSync(t.config.paths.database + "-wal", "junk");
+
+    const r = await restore({ config: t.config, clock: t.clock, ids: t.ids, log: t.logs.log, backup: id });
+    expect(r.safetyBackupId).toBeUndefined();
+    expect(r.movedAside).toMatch(/lore\.db\.corrupt-\d{8}T\d{6}Z$/);
+    expect(readFileSync(r.movedAside!, "utf8")).toContain("broken disk");
+    expect(dumpDatabase(t.config.paths.database)).toBe(golden);
+  });
+
   it("refuses a backup that fails its hash check", async () => {
     const t = env();
     const inst = await openTestInstance(t);
@@ -174,6 +201,45 @@ describe("backups", { tags: ["integration"] }, () => {
       migrations: [...migrations, extra],
     });
     expect(r.schemaVersion).toBe(migrations.length + 1);
+  });
+
+  it("lists from the directory alone, skipping anything that is not a backup", async () => {
+    const t = env();
+    const inst = await openTestInstance(t);
+    const id = await inst.backups.backupNow("manual", "x");
+    inst.close();
+    // A manifest that claims another id, and a directory with a hostile name, are both ignored.
+    const fake = path.join(t.config.paths.backups, "20260101T000000Z-manual-abcdef");
+    mkdirSync(fake);
+    writeFileSync(
+      path.join(fake, manifestFileName),
+      readFileSync(path.join(t.config.paths.backups, id, manifestFileName), "utf8").replace(id, "../../escape"),
+    );
+    mkdirSync(path.join(t.config.paths.backups, "not-a-backup"));
+    expect((await listBackupDir(t.config.paths.backups)).map((m) => m.id)).toEqual([id]);
+  });
+
+  it("orders backups taken in the same second consistently for paging", async () => {
+    const t = env();
+    const inst = await openTestInstance(t);
+    const ids: string[] = [];
+    for (let i = 0; i < 5; i++) {
+      ids.push(await inst.backups.backupNow("manual", `same second ${i}`));
+      t.clock.advance(100);
+    }
+    const all = await inst.backups.list();
+    const keys = all.map(backupSortKey);
+    expect([...keys].sort().reverse()).toEqual(keys);
+    const seen: string[] = [];
+    let cursor: string | undefined;
+    do {
+      const page = pageOf(all, { limit: 2, cursor }, backupSortKey);
+      seen.push(...page.items.map((m) => m.id));
+      cursor = page.items.length ? backupSortKey(page.items[page.items.length - 1]!) : undefined;
+      if (!page.nextCursor) break;
+    } while (cursor);
+    expect(seen.sort()).toEqual([...ids].sort());
+    inst.close();
   });
 
   it("pins, lists newest first, and cleans interrupted backups", async () => {

@@ -23,11 +23,25 @@ export type ProblemSink = (level: "warn" | "error", msg: string, fields: Fields)
 
 const secretName = /token|password|passphrase|secret|authorization|cookie|apikey|api_key|instancekey|credential/i;
 
+/**
+ * An error as logs show it: its name and stack frames, never its message, which may quote data (a SQL
+ * error can echo a value; a provider error can echo a prompt). Code that logs an error adds its own
+ * fixed message and a code.
+ */
+export function errorShape(e: Error): { name: string; frames: string[] } {
+  const frames = (e.stack ?? "")
+    .split("\n")
+    .filter((l) => /^\s+at /.test(l))
+    .map((l) => l.trim())
+    .slice(0, 15);
+  return { name: e.name, frames };
+}
+
 export function redact(fields: Fields): Fields {
   const out: Fields = {};
   for (const [k, v] of Object.entries(fields)) {
     if (secretName.test(k)) out[k] = "[redacted]";
-    else if (v instanceof Error) out[k] = { name: v.name, message: v.message, stack: v.stack };
+    else if (v instanceof Error) out[k] = errorShape(v);
     else if (v && typeof v === "object" && !Array.isArray(v)) out[k] = redact(v as Fields);
     else out[k] = v;
   }

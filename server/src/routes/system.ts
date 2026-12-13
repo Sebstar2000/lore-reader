@@ -3,7 +3,7 @@
 import type { Config } from "../config/load.ts";
 import { derive } from "../config/validate.ts";
 import { diagnosticsReport, type HealthRegistry } from "../diagnostics/diagnostics.ts";
-import type { BackupManifest } from "../backups/service.ts";
+import { backupSortKey, type BackupManifest } from "../backups/service.ts";
 import type { Clock } from "../determinism.ts";
 import type { IdempotencyStore } from "../http/idempotency.ts";
 import { pageOf, parsePageRequest } from "../http/pagination.ts";
@@ -123,7 +123,7 @@ export function systemRoutes(d: SystemDeps): RouteDef[] {
       operationId: "listBackups",
       handler: async (ctx) => {
         const req = parsePageRequest(ctx.url.searchParams, (v): v is string => typeof v === "string");
-        const page = pageOf(await d.instance.backups.list(), req, (m) => m.id);
+        const page = pageOf(await d.instance.backups.list(), req, backupSortKey);
         return { status: 200, json: { items: page.items.map(backupView), nextCursor: page.nextCursor } };
       },
     },

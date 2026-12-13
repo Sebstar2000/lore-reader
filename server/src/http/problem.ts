@@ -84,6 +84,13 @@ export const problems = {
       "Idempotency key reused",
       "This Idempotency-Key was used for a different request.",
     ),
+  idempotencyInProgress: () =>
+    new ProblemError(
+      409,
+      "idempotency.in-progress",
+      "Request in progress",
+      "A request with this Idempotency-Key is still running. Retry shortly.",
+    ),
   internal: () => new ProblemError(500, "server.internal", "Internal error"),
   unavailable: () => new ProblemError(503, "server.unavailable", "Shutting down"),
 };
