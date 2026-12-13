@@ -45,8 +45,12 @@ const requests = new WeakMap<Page, string[]>();
 test.beforeEach(async ({ page }) => {
   const seen: string[] = [];
   requests.set(page, seen);
-  page.on("request", (r) => seen.push(r.url()));
+  // WebKit reports reads of blob URLs as requests; they stay in the page and never reach the network.
+  page.on("request", (r) => {
+    if (!r.url().startsWith("blob:")) seen.push(r.url());
+  });
   await page.route("**/*", (route) => {
+    if (route.request().url().startsWith("blob:")) return route.continue();
     const url = new URL(route.request().url());
     const f = url.origin === ORIGIN ? files[url.pathname] : undefined;
     if (!f) return route.abort();
@@ -318,6 +322,16 @@ test("locate finds the locator and decorations under a point", async ({ page }) 
     y: marker!.y + marker!.height / 2,
   });
   expect(onMarker).toEqual({ locator: null, decorations: [{ id: "bm", group: "bookmark" }] });
+  // A reflow moves the marker but keeps it, so keyboard focus on it survives.
+  await frame(page).getByRole("button", { name: "Bookmark" }).focus();
+  await page.evaluate(() => {
+    const w = window as unknown as Win & { laidOut?: boolean };
+    w.engine.on("layout", () => (w.laidOut = true));
+  });
+  // Narrower than the measure, so the text reflows on every project.
+  await page.setViewportSize({ width: 320, height: page.viewportSize()!.height });
+  await expect.poll(() => page.evaluate(() => (window as unknown as { laidOut?: boolean }).laidOut)).toBe(true);
+  await expect(frame(page).getByRole("button", { name: "Bookmark" })).toBeFocused();
 });
 
 test("footnotes open an accessible popover; dismissal returns focus; going to the note is a jump (ENG-11)", async ({
