@@ -212,14 +212,9 @@ export class ImporterService {
     return path.join(this.dir(source), "catalog.json");
   }
 
+  /** The catalogue's size and date, from a small file beside it, so the catalogue loads only for a search. */
   private catalogMeta(source: string): { entries: number; refreshedAt: string | null } {
-    const c = this.catalogs.get(source);
-    if (c) return { entries: c.entries.length, refreshedAt: c.refreshedAt };
-    // Not loaded yet: the file's header line has the count and date.
-    const file = this.catalogFile(source);
-    if (!existsSync(file)) return { entries: 0, refreshedAt: null };
-    const meta = this.metaCache.get(source);
-    return meta ?? { entries: 0, refreshedAt: null };
+    return this.metaCache.get(source) ?? { entries: 0, refreshedAt: null };
   }
 
   private readonly metaCache = new Map<string, { entries: number; refreshedAt: string }>();
@@ -232,15 +227,22 @@ export class ImporterService {
     if (existsSync(file)) {
       const parsed = JSON.parse(await readFile(file, "utf8")) as { refreshedAt: string; entries: CatalogEntry[] };
       cat = { ...parsed, folded: parsed.entries.map(searchText) };
-      this.metaCache.set(source, { entries: cat.entries.length, refreshedAt: cat.refreshedAt });
     }
     this.catalogs.set(source, cat);
     return cat;
   }
 
-  /** Load every cached catalogue's summary at start, so the admin page shows them without a search. */
+  /** Read every cached catalogue's summary at start; the catalogues themselves load on first search. */
   async loadCatalogs(): Promise<void> {
-    for (const a of this.d.adapters) await this.catalog(a.id);
+    for (const a of this.d.adapters) {
+      const file = path.join(this.dir(a.id), "catalog.meta.json");
+      if (!existsSync(file)) continue;
+      try {
+        this.metaCache.set(a.id, JSON.parse(await readFile(file, "utf8")) as { entries: number; refreshedAt: string });
+      } catch (e) {
+        this.d.log.warn("importer catalogue summary unreadable", { source: a.id, error: (e as Error).message });
+      }
+    }
   }
 
   /** Start a refresh of a source's catalogue (on demand only, LIB-54). */
@@ -259,6 +261,10 @@ export class ImporterService {
         const file = this.catalogFile(a.id);
         await writeFile(file + ".partial", JSON.stringify({ refreshedAt, entries }));
         await rename(file + ".partial", file);
+        await writeFile(
+          path.join(this.dir(a.id), "catalog.meta.json"),
+          JSON.stringify({ entries: entries.length, refreshedAt }),
+        );
         this.catalogs.set(a.id, { refreshedAt, entries, folded: entries.map(searchText) });
         this.metaCache.set(a.id, { entries: entries.length, refreshedAt });
         this.refreshState.set(a.id, { refreshing: false, lastError: null });

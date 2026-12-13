@@ -251,6 +251,35 @@ describe("automatic confirmation of importer jobs (LIB-26)", { tags: ["integrati
   });
 });
 
+describe("the cached catalogue across a restart (LIB-54)", { tags: ["integration"] }, () => {
+  it("keeps the catalogue and its summary without asking the source again", async () => {
+    const w = await world();
+    try {
+      await enableAndRefresh(w);
+      await w.app.stop("restart");
+      const source = fakeSource();
+      const app = await startTestApp(w.t, {
+        importerTransport: source.transport,
+        importerSleep: () => Promise.resolve(),
+      });
+      try {
+        const db = app.instance.db;
+        const adminId = (db.prepare(`SELECT id FROM users WHERE username = 'admin'`).get() as { id: string }).id;
+        const admin = { app, headers: cookieFor(app, adminId) };
+        const view = await api(admin, "GET", "/api/v1/admin/importers");
+        expect(view.json.items[0]).toMatchObject({ enabled: true, catalog: { entries: 4 } });
+        const s = await api(admin, "GET", "/api/v1/importers/gutenberg/catalog?q=bacon");
+        expect(s.json.items.map((e: Json) => e.id)).toEqual(["575"]);
+        expect(source.requests).toEqual([]);
+      } finally {
+        await app.stop("test");
+      }
+    } finally {
+      w.t.cleanup();
+    }
+  });
+});
+
 describe("importer pieces", { tags: ["unit"] }, () => {
   it("reads quoted CSV fields with commas, quotes and line breaks", () => {
     const rows = [...csvRows('a,b\r\n1,"x, ""y""\nz"\n2,')];
