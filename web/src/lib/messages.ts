@@ -49,7 +49,6 @@ export const messages = {
     translator: "Translator",
     editor: "Editor",
     illustrator: "Illustrator",
-    contributor: "Contributor",
   } as Record<string, string>,
 
   addTitle: "Add books",

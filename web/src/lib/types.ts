@@ -35,7 +35,7 @@ export interface Problem {
 }
 
 export type BoundaryPolicy = "progressive" | "per-unit" | "open";
-export type ContributorRole = "author" | "translator" | "editor" | "illustrator" | "contributor";
+export type ContributorRole = "author" | "translator" | "editor" | "illustrator";
 
 export interface Rights {
   label: "user-supplied" | "public-domain";

@@ -1654,7 +1654,7 @@ components:
             additionalProperties: false
             properties:
               name: { type: string, maxLength: 500 }
-              role: { type: string, enum: [author, translator, editor, illustrator, contributor] }
+              role: { type: string, enum: [author, translator, editor, illustrator] }
               sortName: { type: string, maxLength: 500 }
         language: { type: [string, "null"], description: A BCP 47 language tag. }
         description: { type: [string, "null"], maxLength: 5000 }
@@ -1722,7 +1722,7 @@ components:
               id: { type: string }
               name: { type: string }
               sortName: { type: string }
-              role: { type: string, enum: [author, translator, editor, illustrator, contributor] }
+              role: { type: string, enum: [author, translator, editor, illustrator] }
         language: { type: [string, "null"] }
         description: { type: [string, "null"], description: Plain text. }
         publisher: { type: [string, "null"] }
@@ -2016,7 +2016,7 @@ components:
                 additionalProperties: false
                 properties:
                   name: { type: string }
-                  role: { type: string, enum: [author, translator, editor, illustrator, contributor] }
+                  role: { type: string, enum: [author, translator, editor, illustrator] }
                   sortName: { type: string }
             language: { type: [string, "null"] }
             description: { type: [string, "null"] }
