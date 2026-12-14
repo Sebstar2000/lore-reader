@@ -2,6 +2,7 @@
 // Import and canonical text routes (LIB §6.1, §6.3). Uploads are the raw file as the request body, one
 // file per request (LIB-8: several files are several requests, each with its own import record).
 import { open } from "node:fs/promises";
+import { pipeline } from "node:stream/promises";
 import path from "node:path";
 import { ProblemError, problems } from "../http/problem.ts";
 import type { RouteDef } from "../http/router.ts";
@@ -81,6 +82,7 @@ export function importRoutes(d: {
         const record = await imports.updatePreflight(
           ctx.params["importId"]!,
           me(ctx).userId,
+          me(ctx).role,
           revisionOf(body),
           body?.edits,
         );
@@ -162,9 +164,8 @@ export function importRoutes(d: {
         res.setHeader("content-security-policy", "default-src 'none'; style-src 'unsafe-inline'; sandbox");
         res.setHeader("x-content-type-options", "nosniff");
         res.setHeader("cache-control", "private, max-age=31536000, immutable");
-        const stream = file.createReadStream();
-        stream.on("error", () => res.destroy());
-        stream.pipe(res);
+        // pipeline closes the file if the client goes away (a bare pipe leaks it to the garbage collector).
+        void pipeline(file.createReadStream(), res).catch(() => res.destroy());
         return { streamed: true };
       },
     },

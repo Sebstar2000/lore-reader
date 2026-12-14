@@ -85,6 +85,14 @@ export const reasons = {
   noModel: "embedding-model-unavailable",
 } as const;
 
+/**
+ * Whether the book's run is approved: waiting to start (reason) or already started (approved_by, which
+ * stays set until the swap), so a run interrupted by a restart resumes without a second approval.
+ */
+function isApproved(r: StatusRow | undefined): boolean {
+  return r !== undefined && (r.reason === reasons.approved || r.approved_by !== null);
+}
+
 function toBlob(v: Float32Array): Uint8Array {
   return new Uint8Array(v.buffer, v.byteOffset, v.byteLength).slice();
 }
@@ -241,6 +249,11 @@ export class PassageIndex {
   /** A book's text is ready or changed: build and embed its passages. */
   bookReady(bookId: string): void {
     const s = this.row(bookId);
+    // An approval was for the old text's cost: new text needs a new one.
+    if (s && isApproved(s)) {
+      this.clearApproval(bookId);
+      if (s.reason === reasons.approved) this.write(bookId, { reason: null });
+    }
     if (s && s.state !== "pending") this.write(bookId, { state: "stale", staleReasons: ["content-version-changed"] });
     this.enqueue(bookId);
   }
@@ -265,7 +278,7 @@ export class PassageIndex {
       )
       .all(space) as unknown as (StatusRow & { book_id: string })[];
     for (const r of rows) {
-      const approvalLapsed = r.reason === reasons.approved && r.space_id !== space;
+      const approvalLapsed = isApproved(r) && r.space_id !== space;
       if (approvalLapsed) this.clearApproval(r.book_id);
       if (r.active_space !== null) {
         this.write(r.book_id, {
@@ -367,7 +380,7 @@ export class PassageIndex {
       .get(bookId) as { v: string | null; owner: string | null; status: string } | undefined;
     if (!book?.v || book.status !== "ready") return;
     const version = book.v;
-    if (this.autoTier === "readable" && this.row(bookId)?.reason !== reasons.approved) {
+    if (this.autoTier === "readable" && !isApproved(this.row(bookId))) {
       this.write(bookId, { state: "pending", reason: reasons.autoTier, contentVersion: version });
       return;
     }
@@ -384,7 +397,7 @@ export class PassageIndex {
     // Cost check (ING-14): free runs start on their own; others wait for approval.
     const estimate = this.estimateFor(bookId);
     const free = estimate !== undefined && estimate.unknownPrices.length === 0 && estimate.high <= 0;
-    if (!free && cur?.reason !== reasons.approved) {
+    if (!free && !isApproved(cur)) {
       this.write(bookId, {
         state: cur?.state === "ready" ? "stale" : "pending",
         reason: reasons.awaitingApproval,
@@ -395,7 +408,7 @@ export class PassageIndex {
     }
 
     // An approved run is charged to the admin who approved it; a free one to the book's owner.
-    const payer = (cur?.reason === reasons.approved ? cur.approved_by : null) ?? book.owner;
+    const payer = cur?.approved_by ?? book.owner;
     const passages = this.passagesFor(bookId, version);
     this.ensureSpace(space);
     this.storePassages(bookId, version, passages);

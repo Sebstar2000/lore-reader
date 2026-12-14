@@ -5,7 +5,8 @@
 // (`accessibleBookSql`), so a list and a single read can never disagree.
 //
 // Every route whose path has a `{bookId}` parameter is checked by the HTTP pipeline before its handler
-// runs, and answers 404 for a book the user cannot access, exactly as for a book that does not exist.
+// runs, and answers 404 for a book the user cannot access, exactly as for a book that does not exist. A
+// deleted book (M05) is accessible to nobody through the API.
 import type { DatabaseSync } from "node:sqlite";
 import { ProblemError } from "../http/problem.ts";
 
@@ -21,8 +22,9 @@ export function accessibleBookSql(alias: string): string {
 
 export function canAccess(db: DatabaseSync, userId: string, bookId: string): boolean {
   return (
-    db.prepare(`SELECT 1 FROM books b WHERE b.id = ? AND ${accessibleBookSql("b")}`).get(bookId, userId, userId) !==
-    undefined
+    db
+      .prepare(`SELECT 1 FROM books b WHERE b.id = ? AND b.status = 'ready' AND ${accessibleBookSql("b")}`)
+      .get(bookId, userId, userId) !== undefined
   );
 }
 
@@ -33,5 +35,19 @@ export function canAccess(db: DatabaseSync, userId: string, bookId: string): boo
  * user data exists.
  */
 export const bookUserDataQueries: string[] = [];
+
+/**
+ * Queries that list the users with reading state or user data on a book (LIB-39 counts them before a
+ * delete): each takes the book id and returns rows with a `user_id`. Registered by the same areas.
+ */
+export const bookUserListQueries: string[] = [];
+
+export function bookUsersWithData(db: DatabaseSync, bookId: string): Set<string> {
+  const out = new Set<string>();
+  for (const sql of bookUserListQueries) {
+    for (const r of db.prepare(sql).all(bookId) as { user_id: string }[]) out.add(r.user_id);
+  }
+  return out;
+}
 
 export const bookNotFound = (): ProblemError => new ProblemError(404, "book.not-found", "Book not found");

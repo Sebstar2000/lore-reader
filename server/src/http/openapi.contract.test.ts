@@ -375,6 +375,93 @@ describe("OpenAPI contract (SRV-59)", { tags: ["integration"] }, () => {
     await app.imports.idle();
   });
 
+  it("library responses validate against the described schemas (M05)", async () => {
+    const ajv = ajvFor();
+    const base = `http://127.0.0.1:${app.port()}`;
+    const call = async (
+      who: string,
+      method: string,
+      p: string,
+      specPath: string,
+      body?: unknown,
+      raw?: Buffer,
+    ): Promise<Json> => {
+      const res = await fetch(base + p, {
+        method,
+        headers: {
+          origin: "http://localhost:3000",
+          ...as[who]!(),
+          ...(raw ? { "content-type": "image/png" } : body !== undefined ? { "content-type": "application/json" } : {}),
+        },
+        ...(raw ? { body: new Uint8Array(raw) } : body !== undefined ? { body: JSON.stringify(body) } : {}),
+      });
+      const copy = res.clone();
+      await expectValid(ajv, method, p, specPath, res);
+      return (copy.headers.get("content-type") ?? "").includes("json") ? copy.json() : undefined;
+    };
+    const sample = await call("admin", "POST", "/api/v1/admin/sample-books", "/api/v1/admin/sample-books", {
+      id: "stevenson-jekyll-hyde",
+    });
+    await call("admin", "POST", "/api/v1/admin/sample-books", "/api/v1/admin/sample-books", { id: "nope" });
+    await call("admin", "GET", "/api/v1/admin/sample-books", "/api/v1/admin/sample-books");
+    const id = sample.bookId as string;
+    const book = await call("member", "GET", `/api/v1/books?q=jekyll&sort=title`, "/api/v1/books");
+    expect(book.items[0].id).toBe(id);
+    await call("member", "GET", `/api/v1/books?sort=bad`, "/api/v1/books");
+    const b = await call("admin", "PATCH", `/api/v1/books/${id}/metadata`, "/api/v1/books/{bookId}/metadata", {
+      revision: book.items[0].revision,
+      metadata: { editionNote: "Sample" },
+    });
+    await call("member", "PATCH", `/api/v1/books/${id}/metadata`, "/api/v1/books/{bookId}/metadata", {
+      revision: b.revision,
+    });
+    await call("admin", "PUT", `/api/v1/books/${id}/profile`, "/api/v1/books/{bookId}/profile", {
+      profileId: "fiction",
+    });
+    await call("member", "GET", `/api/v1/books/${id}/cover?size=small`, "/api/v1/books/{bookId}/cover");
+    await call(
+      "admin",
+      "PUT",
+      `/api/v1/books/${id}/cover`,
+      "/api/v1/books/{bookId}/cover",
+      undefined,
+      PNG.sync.write(new PNG({ width: 4, height: 6 })),
+    );
+    await call("member", "GET", `/api/v1/books/${id}/cover`, "/api/v1/books/{bookId}/cover");
+    await call("admin", "PUT", `/api/v1/books/${id}/cover/choice`, "/api/v1/books/{bookId}/cover/choice", {
+      use: "generated",
+    });
+    await call("member", "GET", `/api/v1/books/${id}/cover`, "/api/v1/books/{bookId}/cover");
+    await call("admin", "GET", `/api/v1/books/${id}/source`, "/api/v1/books/{bookId}/source");
+    await call("member", "GET", `/api/v1/books/${id}/source`, "/api/v1/books/{bookId}/source");
+    const contributors = await call("member", "GET", "/api/v1/contributors", "/api/v1/contributors");
+    const cid = contributors.items[0].id as string;
+    await call("admin", "PATCH", `/api/v1/admin/contributors/${cid}`, "/api/v1/admin/contributors/{contributorId}", {
+      sortName: "Stevenson, R. L.",
+    });
+    await call(
+      "admin",
+      "POST",
+      `/api/v1/admin/contributors/${cid}/merge`,
+      "/api/v1/admin/contributors/{contributorId}/merge",
+      {
+        intoId: "nope",
+      },
+    );
+    await call("member", "GET", "/api/v1/profiles", "/api/v1/profiles");
+    await call("member", "GET", "/api/v1/me/notices", "/api/v1/me/notices");
+    await call("member", "DELETE", "/api/v1/me/notices/nope", "/api/v1/me/notices/{noticeId}");
+    await call("admin", "GET", "/api/v1/admin/storage", "/api/v1/admin/storage");
+    await call("admin", "GET", "/api/v1/admin/library-settings", "/api/v1/admin/library-settings");
+    await call("admin", "PUT", "/api/v1/admin/library-settings", "/api/v1/admin/library-settings", {
+      membersMayAdd: true,
+    });
+    await call("admin", "DELETE", "/api/v1/admin/private-books/nope", "/api/v1/admin/private-books/{privateBookId}");
+    await call("member", "GET", `/api/v1/books/${id}/deletion`, "/api/v1/books/{bookId}/deletion");
+    await call("member", "DELETE", `/api/v1/books/${id}`, "/api/v1/books/{bookId}");
+    await call("admin", "DELETE", `/api/v1/books/${id}`, "/api/v1/books/{bookId}");
+  });
+
   it("provider admin and capability responses validate against the described schemas (M10)", async () => {
     const ajv = ajvFor();
     const base = `http://127.0.0.1:${app.port()}`;

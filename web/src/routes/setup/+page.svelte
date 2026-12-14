@@ -105,6 +105,10 @@
         error={form?.fields?.["aiMonthlyBudget"]}
       />
     {/if}
+    <label class="check">
+      <input type="checkbox" name="sample" checked />
+      {messages.setupSample}
+    </label>
     <p class="help">{messages.setupLater}</p>
     <Button disabled={busy}>{messages.setupSubmit}</Button>
   </form>
@@ -117,5 +121,15 @@
   }
   code {
     overflow-wrap: anywhere;
+  }
+  .check {
+    display: flex;
+    gap: 0.5rem;
+    align-items: flex-start;
+  }
+  .check input {
+    inline-size: 1.25rem;
+    block-size: 1.25rem;
+    flex: none;
   }
 </style>

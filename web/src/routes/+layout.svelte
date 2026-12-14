@@ -21,6 +21,12 @@
     {#if data.user}
       <nav aria-label={messages.primaryNav}>
         <a href="/" aria-current={page.url.pathname === "/" ? "page" : undefined}>{messages.library}</a>
+        <a href="/add" aria-current={page.url.pathname === "/add" ? "page" : undefined}>{messages.addBooks}</a>
+        {#if data.user.role === "admin"}
+          <a href="/admin" aria-current={page.url.pathname.startsWith("/admin") ? "page" : undefined}>
+            {messages.admin}
+          </a>
+        {/if}
       </nav>
       <form method="POST" action="/sign-out" class="account">
         <span class="who">{messages.signedInAs(data.user.displayName)}</span>
@@ -73,6 +79,11 @@
     min-block-size: 2.75rem;
     display: inline-flex;
     align-items: center;
+  }
+  nav {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 1rem;
   }
   nav a {
     min-block-size: 2.75rem;

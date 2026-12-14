@@ -7,8 +7,17 @@
 import { createHash } from "node:crypto";
 import { ConversionError } from "./epub.ts";
 import { normaliseText, TextBuilder } from "./normalise.ts";
+import { isoDate } from "./opf-metadata.ts";
 import { proposeRoles } from "./roles.ts";
-import { CONVERTERS, type RawBlock, type RawBook, type RawSection, type TxtReport, type Warning } from "./types.ts";
+import {
+  type ContributorRole,
+  CONVERTERS,
+  type RawBlock,
+  type RawBook,
+  type RawSection,
+  type TxtReport,
+  type Warning,
+} from "./types.ts";
 
 export function decodeText(bytes: Uint8Array): { text: string; encoding: string; fallback: boolean } {
   if (bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) {
@@ -190,7 +199,7 @@ export function convertTxt(bytes: Uint8Array, fileName: string): RawBook {
     return s;
   });
   const txt: TxtReport = { encoding, wrapWidth, headings, paragraphs: blockNo - headings.length };
-  const metadata: RawBook["metadata"] = { identifiers: [] };
+  const metadata: RawBook["metadata"] = { ...headerMetadata(paras.slice(0, 30)) };
   if (title) metadata.title = title;
   return {
     format: "txt",
@@ -202,5 +211,63 @@ export function convertTxt(bytes: Uint8Array, fileName: string): RawBook {
     txt,
   };
 }
+
+/**
+ * Metadata from "Field: value" lines near the top of a plain-text file, as public-domain archives write
+ * them (LIB-28): authors, translators, editors, illustrators, language, release date and an ebook number.
+ */
+function headerMetadata(paras: Para[]): RawBook["metadata"] {
+  const out: RawBook["metadata"] = { identifiers: [] };
+  const roles: Record<string, ContributorRole> = {
+    author: "author",
+    authors: "author",
+    translator: "translator",
+    "translated by": "translator",
+    editor: "editor",
+    "edited by": "editor",
+    illustrator: "illustrator",
+    "illustrated by": "illustrator",
+  };
+  const contributors: NonNullable<RawBook["metadata"]["contributors"]> = [];
+  for (const p of paras) {
+    for (const line of p.lines) {
+      const m = /^\s*([A-Za-z][A-Za-z ]{1,20}):\s*(.+?)\s*$/.exec(line);
+      const ebook = /\[e-?book #(\d{1,7})\]/i.exec(line);
+      if (ebook && !out.identifiers.some((i) => i.scheme === "gutenberg")) {
+        out.identifiers.push({ scheme: "gutenberg", value: ebook[1]! });
+      }
+      if (!m) continue;
+      const field = m[1]!.toLowerCase().trim();
+      const value = normaliseText(m[2]!).slice(0, 500);
+      if (!value) continue;
+      const role = roles[field];
+      if (role) {
+        for (const name of value.split(/\s*(?:;|\band\b|&)\s*/).filter(Boolean)) {
+          if (contributors.length < 20) contributors.push({ name, role });
+        }
+      } else if (field === "language" && !out.language) {
+        const lang = LANGUAGES[value.toLowerCase()];
+        if (lang) out.language = lang;
+      } else if (field === "release date" && !out.editionDate) {
+        const d = /(\w+ \d{1,2}, \d{4}|\d{4})/.exec(value);
+        const when = d && !/^\d{4}$/.test(d[1]!) ? new Date(`${d[1]} UTC`) : undefined;
+        const parsed = !d
+          ? undefined
+          : when
+            ? Number.isNaN(when.getTime())
+              ? undefined
+              : isoDate(when.toISOString())
+            : d[1];
+        if (parsed) out.editionDate = parsed;
+      }
+    }
+  }
+  if (contributors.length) out.contributors = contributors;
+  const g = out.identifiers.find((i) => i.scheme === "gutenberg");
+  if (g) out.strongestIdentifier = `gutenberg:${g.value}`;
+  return out;
+}
+
+const LANGUAGES: Record<string, string> = { english: "en", french: "fr", german: "de", latin: "la", spanish: "es" };
 
 export const sha256 = (bytes: Uint8Array): string => createHash("sha256").update(bytes).digest("hex");

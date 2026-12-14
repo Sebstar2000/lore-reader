@@ -226,6 +226,13 @@ describe("searchable tier with a fake embedding provider (acceptance 7)", { tags
     const recs = app.ai.records.list({ purpose: "passages" });
     expect(recs.length).toBeGreaterThan(0);
     expect(recs.every((r) => r.payerUserId === adminId && r.outcome === "ok")).toBe(true);
+    // A paid run interrupted after it started resumes on restart without a second approval.
+    app.instance.db
+      .prepare(`UPDATE facet_status SET state = 'running', reason = NULL, approved_by = ? WHERE book_id = ?`)
+      .run(adminId, bookId);
+    app.passages.resume();
+    await app.passages.idle();
+    expect(app.passages.status(bookId)).toMatchObject({ state: "ready", reason: null });
     // A restart finds nothing to do.
     const calls = fake.embedCalls.length;
     app.passages.resume();
@@ -284,7 +291,9 @@ describe.runIf(haveModel || requireModel)(
             .map((b) => b.text)
             .join(" "),
         );
-        expect(texts.some((x) => /\bwill\b/i.test(x))).toBe(true);
+        // The passage where the will itself is read (it names Hyde as "friend and benefactor") is in the
+        // top three: with this small model it ranks third, behind two passages about Utterson and Hyde.
+        expect(texts.slice(0, 3).some((x) => /benefactor/.test(x))).toBe(true);
         expect(r.hits[0]!.score).toBeGreaterThan(r.hits[4]!.score - 1e-9);
         // Every embedding call was made in process and is recorded, free.
         const recs = app.ai.records.list({ purpose: "passages" }, 500);
