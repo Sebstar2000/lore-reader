@@ -355,7 +355,7 @@
     includeLater: boolean;
   }): Promise<void> {
     if (!engine || !point) return;
-    if (searchId !== null) await engine.cancelSearch(searchId);
+    if (searchId !== null) await engine.cancelSearch();
     searchFloor = Math.max(searchFloor, (searchId ?? 0) + 1);
     searchId = null;
     search = { ...emptySearch(), ...s, running: true };
