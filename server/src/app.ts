@@ -24,6 +24,9 @@ import { accountRoutes } from "./routes/accounts.ts";
 import { bookRoutes } from "./routes/books.ts";
 import { importRoutes } from "./routes/imports.ts";
 import { ImportService, LibraryEvents } from "./library/imports.ts";
+import { collectBookFiles } from "./library/gc.ts";
+import { LibraryService } from "./library/library.ts";
+import { SampleBooks } from "./library/samples.ts";
 import { CanonicalText } from "./library/text.ts";
 import { devLoginConfigProblem, devRoutes } from "./routes/dev.ts";
 import { systemRoutes } from "./routes/system.ts";
@@ -67,6 +70,8 @@ export interface App {
   health: HealthRegistry;
   accounts: Accounts;
   imports: ImportService;
+  library: LibraryService;
+  samples: SampleBooks;
   text: CanonicalText;
   events: LibraryEvents;
   ai: Ai;
@@ -129,9 +134,21 @@ export async function startApp(opts: AppOptions): Promise<App> {
     backups: instance.backups,
     text,
     events,
+    settings: instance.settings,
     ...(opts.conversionTimeoutMs !== undefined ? { conversionTimeoutMs: opts.conversionTimeoutMs } : {}),
   });
   imports.resume();
+  const library = new LibraryService({
+    db: instance.db,
+    dataDir: config.paths.data,
+    clock,
+    ids,
+    log,
+    backups: instance.backups,
+    settings: instance.settings,
+    events,
+  });
+  const samples = new SampleBooks(imports);
 
   // The provider layer (RL2) and the searchable tier (M10). Cassettes are for tests, evals and scripts
   // against disposable instances: a production instance serving users refuses them (AI-27).
@@ -175,7 +192,16 @@ export async function startApp(opts: AppOptions): Promise<App> {
     ...systemRoutes({ instance, config, clock, health, idempotency, startedAt, warnings }),
     ...accountRoutes({ accounts, config, warnings, budgets: ai.budgets }),
     ...aiRoutes({ ai, passages }),
-    ...bookRoutes({ db: instance.db, clock }),
+    ...bookRoutes({
+      db: instance.db,
+      clock,
+      library,
+      settings: instance.settings,
+      accounts,
+      samples,
+      maxImagePixels: config.library.maxImagePixels,
+      maxUploadBytes: config.library.maxUploadBytes,
+    }),
     ...importRoutes({ imports, text, dataDir: config.paths.data, maxUploadBytes: config.library.maxUploadBytes }),
     ...devRoutes({ config, db: instance.db, sessions }),
     ...(opts.extraRoutes?.({ instance }) ?? []),
@@ -222,6 +248,12 @@ export async function startApp(opts: AppOptions): Promise<App> {
       ai.records.prune(config.ai.callRecordRetentionDays);
       passages.pruneCache();
       void imports.expire().catch((e: unknown) => log.warn("import expiry failed", { error: (e as Error).message }));
+      void collectBookFiles({
+        db: instance.db,
+        dataDir: config.paths.data,
+        backupsDir: config.paths.backups,
+        now: clock.now(),
+      }).catch((e: unknown) => log.warn("book file collection failed", { error: (e as Error).message }));
       if (n > 0) log.debug("purged sessions", { count: n });
     } catch (e) {
       log.warn("session purge failed", { error: (e as Error).message });
@@ -285,6 +317,8 @@ export async function startApp(opts: AppOptions): Promise<App> {
     health,
     accounts,
     imports,
+    library,
+    samples,
     text,
     events,
     ai,

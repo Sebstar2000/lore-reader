@@ -95,8 +95,8 @@ Split from M00 on 2026-12-13 (owner decision): gates that test a server, storage
 
 ### M05: Metadata, profile detection and the library
 - **Read**: [library-and-import](areas/library-and-import.md), [web-app](areas/web-app.md) (library and import).
-- **Scope**: metadata, standard identifiers and light `workId`; contributors; covers; rights labels; profile detection; upload open to all users; library list and search; admin library storage view.
-- **Delivers**: LIB-18 to LIB-22, LIB-28, LIB-28a, LIB-29 to LIB-35, LIB-39, LIB-40, LIB-61, LIB-62, WEB-12 to WEB-17, SRV-40 to SRV-42.
+- **Scope**: metadata, standard identifiers and light `workId`; contributors; covers; rights labels; profile detection; upload open to all users; library list and search; deleting a book and downloading its source; admin library storage view; the bundled sample book in setup; a small **"Invite a reader"** admin page (create, copy and revoke invite links), brought forward from M28 (owner decision 2026-12-13).
+- **Delivers**: LIB-18 to LIB-22, LIB-28, LIB-28a, LIB-29 to LIB-35, LIB-39, LIB-40, LIB-61, LIB-62, WEB-12 to WEB-17, the invite part of WEB-43, SRV-40 to SRV-42, and SRV-16's sample-book step.
 - **Done when**: a member uploads a book from the web, sees the preflight, and it appears on the library shelf with its identifiers.
 
 ### M06: Reading engine spike and engine API
@@ -236,7 +236,7 @@ Split from M00 on 2026-12-13 (owner decision): gates that test a server, storage
 ### M28: Admin completeness, passkeys and data rights
 - **Read**: [server-and-admin](areas/server-and-admin.md), [web-app](areas/web-app.md) (admin).
 - **Scope**: passkeys; admin pages for users, library, providers, budgets, jobs, backups, health and the activity log; user data export and account deletion.
-- **Delivers**: SRV-19, SRV-38, SRV-47, SRV-52 to SRV-55, WEB-40 to WEB-47, WEB-49, WEB-50.
+- **Delivers**: SRV-19, SRV-38, SRV-47, SRV-52 to SRV-55, WEB-40 to WEB-47 (WEB-43's invite links were built at M05), WEB-49, WEB-50.
 - **Done when**: a new admin goes from `docker run` to reading in under ten minutes with the guide; export and deletion cover every record type.
 
 ### M29: Beta hardening and first live baseline

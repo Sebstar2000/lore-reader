@@ -8,7 +8,9 @@
 // to a generated notes section right after their section (LIB-13, LD2).
 import type { BlockType, SectionRole } from "@lore/api";
 import { DomUtils } from "htmlparser2";
+import { type CoverImage, makeCover } from "./covers.ts";
 import { sanitiseImage, sanitiseSvg, type ImageLimits } from "./images.ts";
+import { coverItemId, readOpfMetadata } from "./opf-metadata.ts";
 import { normaliseText, TextBuilder, type OpenMark } from "./normalise.ts";
 import { proposeRoles, type SectionSignals } from "./roles.ts";
 import { CONVERTERS, type RawAsset, type RawBlock, type RawBook, type RawSection, type Warning } from "./types.ts";
@@ -69,6 +71,8 @@ export type ConvertLimits = ArchiveLimits & ImageLimits;
 export interface Converted {
   book: RawBook;
   assets: Map<string, Buffer>;
+  /** The declared cover in standard sizes (LIB-32). */
+  cover?: CoverImage[];
 }
 
 /** Font obfuscation is not DRM (LIB-5); anything else encrypted is. */
@@ -373,15 +377,47 @@ class EpubConverter {
       const semantic = GUIDE_TYPES[type];
       if (semantic && !this.guideTypes.has(r.path)) this.guideTypes.set(r.path, semantic);
     }
-    const metadata: RawBook["metadata"] = { identifiers };
+    const metadata: RawBook["metadata"] = { identifiers, ...readOpfMetadata(meta) };
     if (title) metadata.title = title;
     if (lang) metadata.language = lang;
     if (strongest) metadata.strongestIdentifier = strongest;
     this.metadata = metadata;
+    this.coverId = coverItemId(meta, this.manifest.values());
     return { spine, tocId: attr(spineEl ?? pkg, "toc"), metadata };
   }
 
   private metadata: RawBook["metadata"] = { identifiers: [] };
+  private coverId: string | undefined;
+
+  /** The declared cover image, scaled to the standard sizes; a cover that cannot be read is a warning. */
+  private readCover(): { raw: NonNullable<RawBook["cover"]>; images: CoverImage[] } | undefined {
+    const item = this.coverId ? this.manifest.get(this.coverId) : undefined;
+    if (!item) return undefined;
+    const bytes = guard(() => this.zip.read(item.path));
+    if (bytes === undefined) {
+      this.warn("missing-asset", `The cover image is missing: ${item.path}`);
+      return undefined;
+    }
+    const r = makeCover(Buffer.from(bytes), this.limits.maxPixels);
+    if (!r.ok) {
+      this.warn("dropped-image", `The cover image was not used: ${r.reason}.`);
+      return undefined;
+    }
+    return {
+      raw: {
+        id: r.id,
+        sourceRef: item.path,
+        sizes: r.images.map((i) => ({
+          size: i.size,
+          mediaType: i.mediaType,
+          width: i.width,
+          height: i.height,
+          bytes: i.data.length,
+        })),
+      },
+      images: r.images,
+    };
+  }
 
   private readToc(ncxId: string | undefined): TocEntry[] {
     const nav = [...this.manifest.values()].find((i) => i.properties.includes("nav"));
@@ -980,17 +1016,17 @@ class EpubConverter {
         `The book's language (${this.metadata.language}) is not tested for AI features yet.`,
       );
     }
-    return {
-      book: {
-        format: "epub",
-        converter: { ...CONVERTERS.epub },
-        metadata: this.metadata,
-        sections: raw,
-        assets: [...this.assetRecords.values()].sort((a, b) => a.id.localeCompare(b.id)),
-        warnings: this.warnings,
-      },
-      assets: this.assets,
+    const cover = this.readCover();
+    const book: RawBook = {
+      format: "epub",
+      converter: { ...CONVERTERS.epub },
+      metadata: this.metadata,
+      sections: raw,
+      assets: [...this.assetRecords.values()].sort((a, b) => a.id.localeCompare(b.id)),
+      warnings: this.warnings,
     };
+    if (cover) book.cover = cover.raw;
+    return cover ? { book, assets: this.assets, cover: cover.images } : { book, assets: this.assets };
   }
 }
 

@@ -380,8 +380,15 @@ Which [roadmap](../roadmap.md) milestone builds each requirement (owner decision
 | M00a Repository bootstrap | SRV-81 (its smoke and OpenAPI contract gates become blocking at M01, the route guard test at M02) |
 | M01 Server skeleton and backups | SRV-1 to SRV-14 (SRV-11's settings store; its admin API and audit log come with M02's admin routes and M28), SRV-29 to SRV-32, SRV-48 to SRV-51 (SRV-51's secret re-entry marking comes with the secret store, M02), SRV-58 to SRV-69, SRV-79 |
 | M02 Accounts, sessions and shelves | SRV-15 to SRV-18 (SRV-16's optional steps join setup with what they configure: sample book M05, provider bindings M10, importers M20, passkeys M28), SRV-20 to SRV-24, SRV-26 to SRV-28, SRV-33 to SRV-37, SRV-39, SRV-56, SRV-57, SRV-70 to SRV-75 |
-| M05 Metadata, profile detection and the library | SRV-40 to SRV-42 |
+| M05 Metadata, profile detection and the library | SRV-40 to SRV-42, and SRV-16's bundled sample book |
 | M08 Sync protocol, reading state, passes and activity log | SRV-39a |
 | M22 Author voice, stances and real-person policy | SRV-43 to SRV-46 |
 | M28 Admin completeness, passkeys and data rights | SRV-19, SRV-38, SRV-47, SRV-52 to SRV-55 |
 | After Release 1 | SRV-25, SRV-76 to SRV-78, SRV-80 |
+
+### Built at M05 (2026-12-13)
+
+- **SRV-16**: the bundled sample book is the Standard Ebooks text of Stevenson's *Strange Case of Dr Jekyll and Mr Hyde* from `fixtures/` (public domain worldwide), the one fixture copied into the image. Importing it runs the normal pipeline, is confirmed automatically, and carries the public-domain label with its source.
+- **SRV-40**: storage per book counts the source files, canonical text, assets and covers; audio and embeddings show 0 until they are stored (M26, M10). The database file is counted in the total. The free-space warning threshold is an instance setting (default 2 GiB).
+- **SRV-41**: instance settings `library.membersMayAdd` (default on, LO1), `library.uploadLimitBytes` (0 means the configured maximum; an admin can only lower it) and `library.privateQuotaBytes` (0 means none), changed through the admin API with the audit log. With members unable to add library books, a member's upload to the library is refused with a pointer to adding it privately, and moving a private book to the library is refused.
+- **SRV-42**: an admin deletes a private book through its own admin route, since the admin cannot otherwise see it; the owner gets a notice (a new `user_notices` record, listed and dismissed by the owner). Notices never hold user content.

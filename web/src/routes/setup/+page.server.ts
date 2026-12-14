@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // First-run setup (WEB-9, SRV-15, SRV-16): confirm the instance address, see the configuration checks and
-// create the first admin with a password, and confirm the monthly AI spending limit (AI-23). Importers
-// (M20), the sample book (M05) and passkeys (M28) join this page with the milestones that build them;
-// provider bindings are set in the admin API until the admin pages (M28).
+// create the first admin with a password, confirm the monthly AI spending limit (AI-23), and add the
+// public-domain sample book (M05) unless unticked. Importers (M20) and passkeys (M28) join this page with
+// the milestones that build them; provider bindings are set in the admin API until the admin pages (M28).
 import { redirect } from "@sveltejs/kit";
-import { api } from "#lib/server/api.ts";
+import { api, cookiesSetSoFar } from "#lib/server/api.ts";
 import { failWith, keep, optional, readForm } from "#lib/server/forms.ts";
 import type { Actions, PageServerLoad } from "./$types";
 
@@ -16,6 +16,7 @@ interface SetupState {
 }
 
 const kept = ["username", "displayName", "email", "aiMonthlyBudget"];
+const sampleBook = "stevenson-jekyll-hyde";
 
 export const load: PageServerLoad = async (event) => {
   const r = await api<SetupState>(event, "GET", "/api/v1/setup");
@@ -34,7 +35,7 @@ export const load: PageServerLoad = async (event) => {
 
 export const actions: Actions = {
   default: async (event) => {
-    const f = await readForm(event.request, ["setupToken", ...kept, "password"]);
+    const f = await readForm(event.request, ["setupToken", ...kept, "password", "sample"]);
     const budget = optional(f["aiMonthlyBudget"]);
     const r = await api(event, "POST", "/api/v1/setup", {
       setupToken: f["setupToken"],
@@ -51,6 +52,12 @@ export const actions: Actions = {
       const failure = failWith(r.problem, keep(f, ["setupToken", ...kept]));
       if (r.problem.code === "setup.invalid-token") failure.data.fields["setupToken"] = failure.data.message;
       return failure;
+    }
+    // The sample book is a convenience: setup has succeeded whether or not it arrives.
+    if (f["sample"] === "on") {
+      await api(event, "POST", "/api/v1/admin/sample-books", { id: sampleBook }, cookiesSetSoFar(event)).catch(
+        () => null,
+      );
     }
     redirect(303, "/");
   },

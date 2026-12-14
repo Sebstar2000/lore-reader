@@ -30,4 +30,168 @@ export interface Problem {
   fields?: FieldError[];
   /** From the `Retry-After` header: how long a refusal lasts (rate limits and the sign-in lock). */
   retryAfterSeconds?: number;
+  /** On `import.duplicate`: the book you already have. */
+  bookId?: string;
+}
+
+export type BoundaryPolicy = "progressive" | "per-unit" | "open";
+export type ContributorRole = "author" | "translator" | "editor" | "illustrator" | "contributor";
+
+export interface Rights {
+  label: "user-supplied" | "public-domain";
+  source?: string;
+  sourceId?: string;
+  note?: string;
+}
+
+export interface FieldProvenance {
+  kind: "source" | "importer" | "detected" | "edited";
+  userId?: string;
+  at?: string;
+}
+
+/** Metadata fields shared by a book and a preflight report (library-and-import LIB-28). */
+export interface BookMetadataFields {
+  title: string;
+  subtitle: string | null;
+  sortTitle: string;
+  language: string | null;
+  description: string | null;
+  publisher: string | null;
+  originalPublished: string | null;
+  editionDate: string | null;
+  editionNote: string | null;
+  subjects: string[];
+  series: { name: string; index: number | null } | null;
+  identifiers: { scheme: string; value: string }[];
+  workId: string | null;
+  provenance: Partial<Record<string, FieldProvenance>>;
+}
+
+export interface Book extends BookMetadataFields {
+  id: string;
+  contributors: { id: string; name: string; sortName: string; role: ContributorRole }[];
+  rights: Rights;
+  cover: { kind: "source" | "upload" | "generated"; url: string; hasSourceCover: boolean };
+  profile: {
+    profileId: string | null;
+    label: string | null;
+    facets: string[];
+    policy: BoundaryPolicy;
+    confidence: number;
+    confirmed: boolean;
+  };
+  capability: { tier: "readable" | "searchable" | "full"; facets: Record<string, string> };
+  contentVersion: string | null;
+  sourceFormat: string | null;
+  createdAt: string;
+  updatedAt: string | null;
+  revision: number;
+  ownedByMe: boolean;
+  private: boolean;
+  shelves: { id: string; kind: "library" | "personal" | "shared"; name: string }[];
+  permissions: {
+    edit: boolean;
+    delete: boolean;
+    downloadSource: boolean;
+    moveToLibrary: boolean;
+    makePrivate: boolean;
+  };
+}
+
+export interface Page<T> {
+  items: T[];
+  nextCursor: string | null;
+}
+
+export interface ProfileInfo {
+  id: string;
+  label: string;
+  policy: BoundaryPolicy;
+}
+
+export interface PreflightSection {
+  key: string;
+  ordinal: number;
+  title: string | null;
+  level: number;
+  proposedRole: string;
+  confidence: number;
+  reason: string;
+  role: string;
+  words: number;
+  blocks: number;
+  preselectedExclusion: string | null;
+  excluded: boolean;
+  mergeWithPrevious: boolean;
+  splitAt: string | null;
+  splitPoints: { blockKey: string; text: string }[];
+}
+
+export interface PreflightReport {
+  revision: number;
+  source: {
+    format: string;
+    fileName: string;
+    size: number;
+    sha256: string;
+    converter: { id: string; version: string };
+    duplicates: string[];
+  };
+  metadata: BookMetadataFields & { contributors: { name: string; role: ContributorRole; sortName?: string }[] };
+  cover: { source: { id: string; width: number; height: number } | null; chosen: "source" | "generated" };
+  rights: Rights;
+  profile: {
+    profileId: string | null;
+    facets: string[];
+    policy: BoundaryPolicy;
+    confidence: number;
+    signals: { name: string; kind: string; weight: number; profileId: string }[];
+    note: string;
+    chosen: { profileId: string | null; facets: string[]; policy: BoundaryPolicy };
+    available: ProfileInfo[];
+  };
+  sections: PreflightSection[];
+  structure: {
+    units: number;
+    note: string;
+    facets: { facet: string; applied: boolean; confidence: number; note: string }[];
+  };
+  txt: {
+    encoding: string;
+    wrapWidth: number;
+    paragraphs: number;
+    headings: { text: string; pattern: string; line: number }[];
+  } | null;
+  warnings: { code: string; message: string; section?: string }[];
+  contentVersion: string;
+  stats: Record<string, number>;
+  reimport: {
+    fromVersion: string;
+    sections: Record<string, number>;
+    blocks: Record<string, number>;
+    anchors: Record<string, number>;
+  } | null;
+}
+
+export interface ImportRecord {
+  id: string;
+  kind: "upload" | "reconvert";
+  status: "received" | "converting" | "awaiting-confirmation" | "confirmed" | "failed" | "cancelled" | "expired";
+  fileName: string;
+  format: string;
+  size: number;
+  targetBookId: string | null;
+  createdAt: string;
+  expiresAt: string;
+  error: { code: string; message: string } | null;
+  report: PreflightReport | null;
+  result: { bookId: string; contentVersion: string } | null;
+}
+
+export interface Notice {
+  id: string;
+  kind: string;
+  message: string;
+  createdAt: string;
 }
