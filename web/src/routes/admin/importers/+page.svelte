@@ -23,12 +23,12 @@
   <form method="POST" action="?/save">
     {#each data.sources as s (s.id)}
       <label class="check">
-        <input type="checkbox" name="enabled-{s.id}" checked={s.enabled} />
+        <input type="checkbox" name="enabled-{s.id}" defaultChecked={s.enabled} />
         {messages.importerEnabled(s.displayName)}
       </label>
     {/each}
     <label class="check">
-      <input type="checkbox" name="autoConfirm" checked={data.autoConfirm} />
+      <input type="checkbox" name="autoConfirm" defaultChecked={data.autoConfirm} />
       {messages.importerAutoConfirm}
     </label>
     <Button>{messages.importerSave}</Button>
