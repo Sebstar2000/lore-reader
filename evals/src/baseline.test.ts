@@ -35,6 +35,14 @@ describe("baselines and comparison", { tags: ["integration"] }, () => {
     expect(() => baselineFrom({ ...r, mode: "live", scripted: false, sameFamily: true })).toThrow(
       expect.objectContaining({ code: "SameFamilyJudge" }),
     );
+    const live = { ...r, mode: "live" as const, scripted: false, sameFamily: false };
+    const gold = { confirmed: 2, drafts: 0, belowGate: [] };
+    expect(() => baselineFrom({ ...live, gold, goldAgreement: null })).toThrow(
+      expect.objectContaining({ code: "JudgeUncalibrated" }),
+    );
+    expect(() =>
+      baselineFrom({ ...live, gold: { ...gold, belowGate: ["grounding"] }, goldAgreement: { grounding: 0.5 } }),
+    ).toThrow(expect.objectContaining({ code: "JudgeUncalibrated" }));
   });
 
   it("summarises a live run per suite, keeps its answers, and compares later runs with it", async () => {

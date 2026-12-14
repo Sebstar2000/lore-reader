@@ -68,7 +68,7 @@ const wordsOf = (b: Block): Set<string> => {
   return w;
 };
 
-function voiceName(book: FixtureBook, identity: string): string {
+export function voiceName(book: FixtureBook, identity: string): string {
   if (identity === "book") return `the book itself, ${book.title}`;
   if (identity === "author") return `the author of ${book.title}`;
   if (identity === "narrator") return `the narrator of ${book.title}`;

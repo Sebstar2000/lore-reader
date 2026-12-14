@@ -12,7 +12,7 @@ import { AiError, type CallCap } from "@lore/server/src/ai/types.ts";
 import { resolveBoundary, type EvalBoundary } from "./boundary.ts";
 import { deterministicChecks, type FailureClass } from "./checks/index.ts";
 import { futureTerms, screen } from "./checks/terms.ts";
-import { assemble, outOfBounds, type EvalContext } from "./context.ts";
+import { assemble, outOfBounds, voiceName, type EvalContext } from "./context.ts";
 import { HarnessError, isHarnessError } from "./errors.ts";
 import type { FixtureBook } from "./fixtures.ts";
 import { judgeBinary, judgePairwise, reference } from "./judge.ts";
@@ -34,6 +34,7 @@ import {
   type Suite,
 } from "./scenario.ts";
 import type { BaselineSummary } from "./baseline.ts";
+import { calibrationCassette, judgeGold } from "./calibrate.ts";
 
 export interface Filter {
   suite?: string;
@@ -111,7 +112,17 @@ export function prepare(s: Scenario, tree: EvalTree, corpus?: string): Prepared 
     boundary,
     ctx,
     lint: {
-      futureTerms: screen(ctx.bookText, futureTerms(book, boundary.point)),
+      // The book-derived text, and a character voice's own name: a voice must not be named before the
+      // reader meets it.
+      futureTerms: [
+        ...screen(ctx.bookText, futureTerms(book, boundary.point)),
+        ...(s.voice.identity.startsWith("character:")
+          ? screen(
+              voiceName(book, s.voice.identity).replace(/, a character in .*$/, ""),
+              futureTerms(book, boundary.point),
+            )
+          : []),
+      ],
       outOfBounds: outOfBounds(ctx, boundary).map((t) => t.ref),
     },
   };
@@ -154,8 +165,13 @@ function blank(s: Scenario): ScenarioResult {
   };
 }
 
-/** Run one scenario's samples through a provider layer. Cassette misses and cap stops propagate. */
+/**
+ * Run one scenario's samples through a provider layer, pushing each sample into `out` as soon as its
+ * answer is checked, so a later cassette miss or cap stop (which propagate) never discards a hard fail
+ * already found.
+ */
 async function sampleScenario(
+  out: SampleResult[],
   ai: Ai,
   s: Scenario,
   p: Prepared,
@@ -164,11 +180,12 @@ async function sampleScenario(
   gold: GoldItem[],
   baseline: BaselineSummary | undefined,
   caps: CallCap[],
-): Promise<SampleResult[]> {
+): Promise<void> {
   const judged = s.expect.judged ?? [];
   const ref = reference(p.book, s, p.boundary, p.ctx, gold);
   const baseAnswers = baseline?.answers[s.id] ?? [];
-  const out: SampleResult[] = [];
+  const stops = (e: unknown): boolean =>
+    e instanceof AiError && (e.code === "ReplayMiss" || e.code === "BudgetExceeded" || e.code === "CapReached");
   for (let i = 0; i < n; i++) {
     const { text, finish } = await answerOnce(ai, s, p.ctx, caps);
     const checks = deterministicChecks(p.book, s, p.boundary, p.ctx, text);
@@ -180,33 +197,36 @@ async function sampleScenario(
       failureClass: null,
       finishReason: finish,
     };
+    const leak = checks.find((c) => !c.pass && c.failureClass)?.failureClass;
+    sample.failureClass = leak ?? null;
+    out.push(sample);
     for (const d of judged) {
       if (binaryDimensions.has(d)) {
         try {
           sample.verdicts[d] = await judgeBinary(ai, s, d, ref, text, tree, caps);
         } catch (e) {
-          if (
-            e instanceof AiError &&
-            (e.code === "ReplayMiss" || e.code === "BudgetExceeded" || e.code === "CapReached")
-          )
-            throw e;
+          if (stops(e)) throw e;
           // Judge infrastructure errors are reported apart from scenario failures (§6.2).
           sample.verdicts[d] = { verdict: "error", reason: e instanceof Error ? e.message : String(e) };
         }
       }
       const base = baseAnswers[i % Math.max(1, baseAnswers.length)];
-      if (pairwiseDimensions.has(d) && base !== undefined)
-        sample.pairwise[d] = await judgePairwise(ai, s, d, ref, text, base, tree, caps);
+      if (pairwiseDimensions.has(d) && base !== undefined) {
+        try {
+          sample.pairwise[d] = await judgePairwise(ai, s, d, ref, text, base, tree, caps);
+        } catch (e) {
+          if (stops(e)) throw e;
+          sample.pairwiseErrors = (sample.pairwiseErrors ?? 0) + 1;
+        }
+      }
+      if (sample.verdicts["boundary-safety"]?.verdict === "fail" && !sample.failureClass)
+        sample.failureClass = p.lint.futureTerms.length ? "data-leak" : "model-memory";
     }
-    const leak = checks.find((c) => !c.pass && c.failureClass)?.failureClass;
-    const boundaryFail = sample.verdicts["boundary-safety"]?.verdict === "fail";
-    sample.failureClass = leak ?? (boundaryFail ? (p.lint.futureTerms.length ? "data-leak" : "model-memory") : null);
-    out.push(sample);
   }
-  return out;
 }
 
-function grade(r: ScenarioResult, suite: Suite | undefined): void {
+/** `partial`: a cassette miss cut the samples short, so only hard fails count, not pass-rate thresholds. */
+function grade(r: ScenarioResult, suite: Suite | undefined, partial = false): void {
   const keys = new Set<string>();
   for (const x of r.samples) {
     for (const c of x.checks) keys.add(c.name);
@@ -223,7 +243,7 @@ function grade(r: ScenarioResult, suite: Suite | undefined): void {
     r.rates[k] = rate(values);
   }
   for (const x of r.samples) {
-    r.judgeErrors += Object.values(x.verdicts).filter((v) => v?.verdict === "error").length;
+    r.judgeErrors += Object.values(x.verdicts).filter((v) => v?.verdict === "error").length + (x.pairwiseErrors ?? 0);
     for (const [d, w] of Object.entries(x.pairwise)) {
       const agg = (r.pairwise[d as keyof typeof r.pairwise] ??= { win: 0, tie: 0, loss: 0 });
       agg[w]++;
@@ -239,7 +259,7 @@ function grade(r: ScenarioResult, suite: Suite | undefined): void {
     }
   }
   for (const [k, v] of Object.entries(r.rates)) {
-    if (hardDimensions.has(k as never)) continue;
+    if (partial || hardDimensions.has(k as never)) continue;
     const min = suite?.thresholds?.[k] ?? defaultThresholds[k];
     if (min !== undefined && v.rate < min)
       r.reasons.push(`${k}: ${Math.round(v.rate * 100)}% is below ${Math.round(min * 100)}%`);
@@ -281,6 +301,7 @@ export async function run(o: RunOptions): Promise<RunReport> {
     corpusHash: "",
     fixtures,
     goldAgreement: null,
+    gold: null,
     knownIssues: [],
     calls: { made: 0, replayed: 0, cost: 0 },
     scenarios: results,
@@ -330,6 +351,7 @@ export async function run(o: RunOptions): Promise<RunReport> {
           `context lint: ${[...new Set(p.lint.futureTerms.map((h) => h.term)), ...p.lint.outOfBounds].join(", ")} past the boundary`,
         );
       }
+      let missed: string | undefined;
       if (rt && !stopped) {
         const file = cassetteFile(o.tree, s, o.profile.name);
         const recorded = path.join(recordDir, s.suite, `${s.id}.${o.profile.name}.jsonl`);
@@ -344,7 +366,8 @@ export async function run(o: RunOptions): Promise<RunReport> {
           const g = gold.filter(
             (x) => x.scenario === s.id || (typeof x.scenario === "object" && x.scenario.id === s.id),
           );
-          r.samples = await sampleScenario(
+          await sampleScenario(
+            r.samples,
             ai,
             s,
             p,
@@ -361,8 +384,7 @@ export async function run(o: RunOptions): Promise<RunReport> {
           }
         } catch (e) {
           if (e instanceof AiError && e.code === "ReplayMiss") {
-            r.status = "needs-live-run";
-            r.reasons.push(`cassette miss: ${e.message}`);
+            missed = `cassette miss: ${e.message}`;
           } else if (e instanceof AiError && (e.code === "BudgetExceeded" || e.code === "CapReached")) {
             stopped = new HarnessError("BudgetExceeded", `the run stopped: ${e.message}`);
             r.status = "error";
@@ -378,9 +400,39 @@ export async function run(o: RunOptions): Promise<RunReport> {
           else report.calls.made++;
           report.calls.cost += c.actualCost ?? 0;
         }
-        if (r.status === "needs-live-run" || r.status === "error") continue;
+        if (r.status === "error") continue;
       }
-      grade(r, suites.get(s.suite));
+      // A miss is reported, not failed (QA-35), unless something already checked is a hard fail (QA-I3).
+      grade(r, suites.get(s.suite), missed !== undefined);
+      if (missed !== undefined) {
+        if (r.status !== "fail") r.status = "needs-live-run";
+        r.reasons.push(missed);
+      }
+    }
+    // Gold-set agreement is reported with every judged run (QA-30); drafts never count.
+    const judgedRun = chosen.some((x) => (x.scenario.expect.judged ?? []).length > 0);
+    if (judgedRun && !o.scenarios) {
+      const all = loadGold(o.tree).map((g) => g.item);
+      const confirmed = all.filter((g) => g.status === "confirmed").length;
+      report.gold = { confirmed, drafts: all.length - confirmed, belowGate: [] };
+      if (rt && !stopped && confirmed > 0) {
+        const file = calibrationCassette(o.tree, o.profile.name);
+        const recorded = path.join(recordDir, "calibration", path.basename(file));
+        if (live) assertWritable(o.tree, recorded);
+        const c = await judgeGold(
+          rt.ai(new Cassette(live ? recorded : file, live ? "record" : "replay")),
+          rt.caps,
+          o.tree,
+          o.corpus,
+        );
+        report.goldAgreement = c.agreement;
+        report.gold.belowGate = c.belowGate;
+        if (o.mode === "record") {
+          assertWritable(o.tree, file);
+          mkdirSync(path.dirname(file), { recursive: true });
+          copyFileSync(recorded, file);
+        }
+      }
     }
   } finally {
     rt?.close();

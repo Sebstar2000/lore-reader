@@ -129,11 +129,12 @@ async function main(): Promise<number> {
           "### Judge calibration against the gold set",
           "",
           ...Object.entries(c.agreement).map(([d, a]) => `- ${d}: ${Math.round(a * 100)}% agreement`),
-          `- ${c.items.length} labels graded, ${c.items.filter((i) => i.judge === "miss").length} cassette misses, ${c.drafts} draft items not counted`,
+          `- ${c.confirmed} confirmed items, ${c.items.length} labels graded, ${c.items.filter((i) => i.judge === "miss").length} cassette misses, ${c.drafts} draft items not counted`,
           c.belowGate.length ? `- **Below the 85% gate**: ${c.belowGate.join(", ")}` : "",
         ].join("\n"),
       );
-      return 0;
+      // QO3: a judge below 85% agreement on a labelled binary dimension cannot gate.
+      return c.belowGate.length ? 1 : 0;
     }
     case "baseline": {
       if (!values.report) throw new Error("--report is required");

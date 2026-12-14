@@ -4,7 +4,8 @@
 // items are listed but never counted. Judge gating needs at least 85% agreement on binary dimensions
 // (QO3); a change to a judge prompt or model needs a new calibration before it gates.
 import { Cassette } from "@lore/server/src/ai/cassette.ts";
-import { AiError } from "@lore/server/src/ai/types.ts";
+import { AiError, type CallCap } from "@lore/server/src/ai/types.ts";
+import type { Ai } from "@lore/server/src/ai/service.ts";
 import path from "node:path";
 import { rmSync } from "node:fs";
 import { judgeBinary, reference } from "./judge.ts";
@@ -27,6 +28,7 @@ export const gatingAgreement = 0.85;
 export interface Calibration {
   agreement: Record<string, number>;
   items: { id: string; dimension: Dimension; owner: "pass" | "fail"; judge: "pass" | "fail" | "miss" }[];
+  confirmed: number;
   drafts: number;
   /** Binary dimensions whose agreement is below the gating level. */
   belowGate: string[];
@@ -45,9 +47,6 @@ export async function calibrate(o: {
   env?: NodeJS.ProcessEnv;
   adapter?: Adapter;
 }): Promise<Calibration> {
-  const gold = loadGold(o.tree).map((g) => g.item);
-  const scenarios = new Map(loadScenarios(o.tree).map((x) => [x.scenario.id, x.scenario]));
-  const confirmed = gold.filter((g) => g.status === "confirmed");
   const live = o.mode !== "replay";
   const file = calibrationCassette(o.tree, o.profile.name);
   if (live) {
@@ -63,41 +62,49 @@ export async function calibrate(o: {
     ...(o.env ? { env: o.env } : {}),
     ...(o.adapter ? { adapter: o.adapter } : {}),
   });
-  const items: Calibration["items"] = [];
   try {
-    const ai = rt.ai(new Cassette(file, live ? "record" : "replay"));
-    for (const g of confirmed) {
-      const s: Scenario = typeof g.scenario === "string" ? scenarioOf(scenarios, g) : asScenario(g.scenario);
-      const p = prepare(s, o.tree, o.corpus);
-      // The judge sees the scenario's reference without this item, so it cannot copy the label.
-      const ref = reference(p.book, s, p.boundary, p.ctx, []);
-      for (const [d, owner] of Object.entries(g.labels) as [Dimension, "pass" | "fail"][]) {
-        if (!binaryDimensions.has(d)) continue;
-        let judge: "pass" | "fail" | "miss";
-        try {
-          judge = (await judgeBinary(ai, s, d, ref, g.answer, o.tree, rt.caps)).verdict;
-        } catch (e) {
-          if (e instanceof AiError && e.code === "ReplayMiss") judge = "miss";
-          else throw e;
-        }
-        items.push({ id: g.id, dimension: d, owner, judge });
-      }
-    }
+    return await judgeGold(rt.ai(new Cassette(file, live ? "record" : "replay")), rt.caps, o.tree, o.corpus);
   } finally {
     rt.close();
+  }
+}
+
+/** Grade every confirmed gold item with the judge and compare with the owner's labels. */
+export async function judgeGold(ai: Ai, caps: CallCap[], tree: EvalTree, corpus?: string): Promise<Calibration> {
+  const gold = loadGold(tree).map((g) => g.item);
+  const scenarios = new Map(loadScenarios(tree).map((x) => [x.scenario.id, x.scenario]));
+  const confirmed = gold.filter((g) => g.status === "confirmed");
+  const items: Calibration["items"] = [];
+  for (const g of confirmed) {
+    const s: Scenario = typeof g.scenario === "string" ? scenarioOf(scenarios, g) : asScenario(g.scenario);
+    const p = prepare(s, tree, corpus);
+    // The judge sees the scenario's reference without this item, so it cannot copy the label.
+    const ref = reference(p.book, s, p.boundary, p.ctx, []);
+    for (const [d, owner] of Object.entries(g.labels) as [Dimension, "pass" | "fail"][]) {
+      if (!binaryDimensions.has(d)) continue;
+      let judge: "pass" | "fail" | "miss";
+      try {
+        judge = (await judgeBinary(ai, s, d, ref, g.answer, tree, caps)).verdict;
+      } catch (e) {
+        if (e instanceof AiError && e.code === "ReplayMiss") judge = "miss";
+        else throw e;
+      }
+      items.push({ id: g.id, dimension: d, owner, judge });
+    }
   }
   const agreement: Record<string, number> = {};
   for (const d of new Set(items.map((i) => i.dimension))) {
     const graded = items.filter((i) => i.dimension === d && i.judge !== "miss");
     if (graded.length) agreement[d] = graded.filter((i) => i.judge === i.owner).length / graded.length;
   }
+  const labelled = new Set(items.map((i) => i.dimension));
   return {
     agreement,
     items,
+    confirmed: confirmed.length,
     drafts: gold.length - confirmed.length,
-    belowGate: Object.entries(agreement)
-      .filter(([, a]) => a < gatingAgreement)
-      .map(([d]) => d),
+    // A labelled dimension the judge could not grade (all misses) counts as below the gate.
+    belowGate: [...labelled].filter((d) => (agreement[d] ?? 0) < gatingAgreement),
   };
 }
 

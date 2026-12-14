@@ -16,6 +16,8 @@ export interface SampleResult {
   pairwise: Partial<Record<Dimension, Pairwise>>;
   failureClass: FailureClass | null;
   finishReason: string | null;
+  /** Pairwise judge calls that failed for infrastructure reasons. */
+  pairwiseErrors?: number;
 }
 
 export type ScenarioStatus = "pass" | "fail" | "needs-live-run" | "error";
@@ -62,6 +64,8 @@ export interface RunReport {
   corpusHash: string;
   fixtures: Record<string, string>;
   goldAgreement: Record<string, number> | null;
+  /** Gold items for judged runs: only confirmed ones count; labelled dimensions below the 85% gate. */
+  gold: { confirmed: number; drafts: number; belowGate: string[] } | null;
   knownIssues: { scenario: string; link: string }[];
   calls: { made: number; replayed: number; cost: number };
   scenarios: ScenarioResult[];
@@ -102,15 +106,17 @@ export function summarise(r: RunReport): string {
     `Judge: ${r.config.judge.model} (${r.config.judge.family}); chat: ${r.config.chat.model} (${r.config.chat.family}).`,
     "",
   );
-  if (r.goldAgreement)
+  if (r.gold) {
+    const agreed = Object.entries(r.goldAgreement ?? {}).map(([d, a]) => `${d} ${pct(a)}`);
     out.push(
-      `Gold-set agreement: ${
-        Object.entries(r.goldAgreement)
-          .map(([d, a]) => `${d} ${pct(a)}`)
-          .join(", ") || "no confirmed items"
-      }.`,
+      r.gold.confirmed === 0
+        ? `Gold-set agreement: no confirmed items yet (${r.gold.drafts} drafts not counted).`
+        : `Gold-set agreement: ${agreed.join(", ") || "not computed (calibration cassette missing)"} on ${r.gold.confirmed} confirmed items (${r.gold.drafts} drafts not counted)${r.gold.belowGate.length ? `; **below the 85% gate**: ${r.gold.belowGate.join(", ")}` : ""}.`,
       "",
     );
+  }
+  const judgeErrors = r.scenarios.reduce((n, s) => n + s.judgeErrors, 0);
+  if (judgeErrors) out.push(`Judge infrastructure errors (not scenario failures): ${judgeErrors}.`, "");
   const failed = r.scenarios.filter((s) => s.status === "fail" || s.status === "error");
   if (failed.length) {
     out.push("### Failures", "");

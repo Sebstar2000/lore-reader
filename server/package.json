@@ -7,7 +7,13 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
-    "./src/*": "./src/*"
+    "./src/ai/*": "./src/ai/*",
+    "./src/library/*": "./src/library/*",
+    "./src/config/load.ts": "./src/config/load.ts",
+    "./src/determinism.ts": "./src/determinism.ts",
+    "./src/instance.ts": "./src/instance.ts",
+    "./src/log/logger.ts": "./src/log/logger.ts",
+    "./src/testing/zip.ts": "./src/testing/zip.ts"
   },
   "scripts": {
     "typecheck": "tsc -p tsconfig.json",

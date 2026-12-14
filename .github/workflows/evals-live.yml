@@ -13,9 +13,8 @@ on:
         required: false
         default: ""
       profile:
-        description: Binding profile, from evals/bindings.yaml or the LORE_EVAL_BINDINGS secret
+        description: Binding profile name, defined in the LORE_EVAL_BINDINGS secret (example-live in evals/bindings.yaml shows the shape)
         required: true
-        default: live
       budget:
         description: Spend cap in USD (at most 5)
         required: true
@@ -78,9 +77,15 @@ jobs:
           pnpm evals "${args[@]}"
           status=$?
           set -e
-          report=$(ls -1d evals/runs/*/report.json | tail -n 1)
-          pnpm evals baseline --report "$report" --write || echo "No baseline proposed (see the summary)."
           echo "status=$status" >> "$GITHUB_ENV"
+          # A baseline is proposed only from a run that passed; a failing run still opens its PR with the
+          # re-recorded cassettes so the failures can be reviewed.
+          if [ "$status" -eq 0 ]; then
+            report=$(ls -1d evals/runs/*/report.json | tail -n 1)
+            pnpm evals baseline --report "$report" --write || echo "No baseline proposed (see the summary)."
+          else
+            echo "The run did not pass; no baseline proposed." | tee -a "$RUNNER_TEMP/summary.md"
+          fi
       - name: Open a pull request with the report, cassettes and proposed baselines
         env:
           GH_TOKEN: ${{ github.token }}

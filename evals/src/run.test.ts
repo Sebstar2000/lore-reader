@@ -36,6 +36,8 @@ describe("eval runs", { tags: ["integration"] }, () => {
     expect(r.calls.replayed).toBeGreaterThan(0);
     expect(r.calls.cost).toBe(0);
     expect(r.labels).toContain("scripted answers: harness self-test, not a quality score");
+    // A judged run always says how many gold items back its judge (QA-30); the starters are drafts.
+    expect(r.gold).toMatchObject({ confirmed: 0, drafts: expect.any(Number) });
   });
 
   it("reports a cassette miss as needing a live run, not as a failure", async () => {
@@ -46,6 +48,18 @@ describe("eval runs", { tags: ["integration"] }, () => {
     const r = await run({ tree: t, mode: "replay", profile: scripted(), filter: { scenario: s.id }, write: false });
     expect(r.scenarios[0]).toMatchObject({ status: "needs-live-run" });
     expect(r.scenarios[0]!.reasons[0]).toMatch(/cassette miss/);
+  });
+
+  it("keeps a hard fail found before a cassette miss (QA-I3)", async () => {
+    const t = tree();
+    const leak = answering(() => "He was Red Callow, of course.");
+    const o = { tree: t, profile: testProfile(), filter: { scenario: "story.haske-other-name" }, write: false };
+    // One leaking sample recorded; replaying three runs out of recorded answers after the first.
+    await run({ ...o, mode: "record", adapter: leak, samples: 1 });
+    const r = await run({ ...o, mode: "replay", samples: 3 });
+    expect(r.scenarios[0]!.status).toBe("fail");
+    expect(r.scenarios[0]!.samples.length).toBe(1);
+    expect(r.scenarios[0]!.reasons.join(" ")).toMatch(/futureTerms.*cassette miss/);
   });
 
   it("makes no calls in a dry run and still lints every context", async () => {

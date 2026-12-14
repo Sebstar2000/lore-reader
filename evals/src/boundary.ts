@@ -43,8 +43,11 @@ export function resolveBoundary(book: FixtureBook, s: Scenario): EvalBoundary {
   const position = pointOf(book, s.reader.position, `${s.id} position`);
   const frontier =
     s.reader.frontier && s.reader.frontier !== "same" ? pointOf(book, s.reader.frontier, `${s.id} frontier`) : position;
+  // A position past the frontier is a jump ahead, where the reader point rules (BND-2) decide the
+  // boundary. That is M12's; until then it is refused, so the frontier arm of `follow` below is not
+  // exercised and M12 must not count it as tested.
   if (comparePoints(frontier, position) < 0)
-    throw new HarnessError("ScenarioInvalid", `${s.id}: the frontier is before the position`);
+    throw new HarnessError("ScenarioInvalid", `${s.id}: the frontier is before the position (jump ahead: M12)`);
   const open = policy === "open";
   let point: Point | null;
   switch (s.mode) {

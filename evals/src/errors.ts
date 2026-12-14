@@ -10,6 +10,7 @@ export const harnessErrorCodes = [
   "ScenarioInvalid",
   "BaselineIncompatible",
   "SameFamilyJudge",
+  "JudgeUncalibrated",
   "NotLive",
   "LiveRefused",
 ] as const;

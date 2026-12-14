@@ -36,6 +36,14 @@ export function baselineFrom(r: RunReport): BaselineSummary[] {
       "SameFamilyJudge",
       "the judge shares a family with the system under test: not a quality score",
     );
+  // A judge must agree with the owner's confirmed labels before its verdicts can make a baseline (QO3).
+  if (r.gold && r.gold.confirmed > 0 && (r.goldAgreement === null || r.gold.belowGate.length > 0))
+    throw new HarnessError(
+      "JudgeUncalibrated",
+      r.goldAgreement === null
+        ? "the run has confirmed gold items but no judge agreement"
+        : `judge agreement is below 85% on ${r.gold.belowGate.join(", ")}`,
+    );
   const suites = [...new Set(r.scenarios.map((s) => s.suite))];
   return suites.map((suite) => {
     const ss = r.scenarios.filter((s) => s.suite === suite);
