@@ -444,7 +444,7 @@
     client.watch(() => void onRemoteChange());
     return () => {
       progress?.close();
-      void prefSync?.flush();
+      prefSync?.close();
       client.close();
       engine?.close();
       engine = null;

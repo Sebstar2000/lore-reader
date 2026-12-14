@@ -72,10 +72,13 @@ export class ReaderPoint {
     this.order = order;
   }
 
-  /** Moves the frontier for a report; returns true when it moved. Only reading spans that start in reach move it. */
+  /**
+   * Moves the frontier for a report; returns true when it moved. Only reading spans that start in reach move
+   * it, and only from reading or following audio: assistive movement is a jump, as the server counts it (B6).
+   */
   advance(report: PositionReport): boolean {
     const span = report.readingSpan;
-    if (!span) return false;
+    if (!span || (report.movement !== "read" && report.movement !== "follow-audio")) return false;
     if (this.order(span.start) > this.order(this.frontier)) return false;
     if (this.order(span.end) <= this.order(this.frontier)) return false;
     this.frontier = span.end;

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // The activity log (SRV-39a): metadata only. Books added and reading sessions; never book, note or
-// conversation text, and a private book only as "private" with its size. Admins can switch it off.
+// conversation text; a private book only as "private" with its owner and size, and no sessions in it. Admins can switch it off.
 import { error, fail } from "@sveltejs/kit";
 import { api } from "#lib/server/api.ts";
 import { problemMessage } from "#lib/problem.ts";
@@ -24,12 +24,12 @@ interface Page {
   enabled: boolean;
   retentionDays: number;
   entries: ActivityEntry[];
-  nextBefore: string | null;
+  nextCursor: string | null;
 }
 
 export const load: PageServerLoad = async (event) => {
-  const before = event.url.searchParams.get("before");
-  const qs = new URLSearchParams({ limit: "50", ...(before ? { before } : {}) });
+  const cursor = event.url.searchParams.get("cursor");
+  const qs = new URLSearchParams({ limit: "50", ...(cursor ? { cursor } : {}) });
   const r = await api<Page>(event, "GET", `/api/v1/admin/activity?${qs}`);
   if (!r.ok) error(r.status, problemMessage(r.problem));
   return r.data;

@@ -1654,10 +1654,11 @@ paths:
       summary: The activity log, metadata only (SRV-39a)
       description: >-
         Books added and reading sessions, newest first. Never book, note or conversation text; a private
-        book shows only that it is private and its size. Empty while the log is switched off.
+        book shows only that it is private, its owner and its size, and reading sessions in private books
+        are not listed. Empty while the log is switched off.
       parameters:
         - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 200, default: 50 } }
-        - { name: before, in: query, description: An ISO time; entries strictly before it., schema: { type: string } }
+        - { name: cursor, in: query, description: The nextCursor of the previous page., schema: { type: string } }
       responses:
         "200":
           description: One page of entries.
@@ -1665,13 +1666,13 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [enabled, retentionDays, entries, nextBefore]
+                required: [enabled, retentionDays, entries, nextCursor]
                 additionalProperties: false
                 properties:
                   enabled: { type: boolean }
                   retentionDays: { type: integer }
                   entries: { type: array, items: { $ref: "#/components/schemas/ActivityEntry" } }
-                  nextBefore: { type: [string, "null"] }
+                  nextCursor: { type: [string, "null"] }
         default: { $ref: "#/components/responses/Problem" }
   /api/v1/admin/activity/settings:
     put:

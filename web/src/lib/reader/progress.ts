@@ -43,6 +43,7 @@ export class ReadingProgress {
   private queue: ReadingReport[] = [];
   private position: { locator: Locator; visibleRange: TextRange } | null = null;
   private last: Locator | null = null;
+  private readonly untrack: () => void;
   private timer: ReturnType<typeof setTimeout> | null = null;
   private flushing: Promise<void> | null = null;
   private rerun = false;
@@ -71,12 +72,19 @@ export class ReadingProgress {
     this.state = d.state;
     this.onState = d.onState;
     this.last = d.state.body.position;
+    this.untrack = d.client.track(this);
     if (typeof document !== "undefined") document.addEventListener("visibilitychange", this.onHide);
   }
 
   close(): void {
     if (typeof document !== "undefined") document.removeEventListener("visibilitychange", this.onHide);
+    this.untrack();
     void this.flush(true);
+  }
+
+  /** Reports or a position not yet sent: waiting for the delay, or kept after a failed flush. */
+  unsent(): boolean {
+    return this.queue.length > 0 || this.position !== null;
   }
 
   /** Record one engine position report. */

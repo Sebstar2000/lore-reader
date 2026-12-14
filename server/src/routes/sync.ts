@@ -6,7 +6,7 @@ import { problems } from "../http/problem.ts";
 import type { RequestContext, RouteDef } from "../http/router.ts";
 import { openSse } from "../http/sse.ts";
 import type { Settings } from "../settings.ts";
-import type { ActivityLog } from "../sync/activity.ts";
+import { type ActivityLog, decodeActivityCursor } from "../sync/activity.ts";
 import type { ReadingService, ReadingWriter } from "../sync/reading.ts";
 import { limits, type SyncService, syncProblems } from "../sync/service.ts";
 import { me } from "./accounts.ts";
@@ -183,10 +183,10 @@ export function syncRoutes(d: {
         const limit = Number(q.get("limit") ?? 50);
         if (!Number.isInteger(limit) || limit < 1 || limit > 200)
           throw problems.validation([{ path: "limit", code: "invalid" }]);
-        const before = q.get("before") ?? undefined;
-        if (before !== undefined && Number.isNaN(Date.parse(before)))
-          throw problems.validation([{ path: "before", code: "invalid" }]);
-        const page = activity.list({ limit, ...(before ? { before } : {}) });
+        const raw = q.get("cursor");
+        const cursor = raw === null ? undefined : decodeActivityCursor(raw);
+        if (cursor === null) throw problems.validation([{ path: "cursor", code: "invalid" }]);
+        const page = activity.list({ limit, ...(cursor ? { cursor } : {}) });
         return {
           status: 200,
           json: { enabled: activity.enabled(), retentionDays: activity.retentionDays, ...page },
