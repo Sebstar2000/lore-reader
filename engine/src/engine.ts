@@ -138,6 +138,14 @@ interface OpenState {
   popover?: { el: HTMLElement; returnTo: HTMLElement | null } | undefined;
 }
 
+/** Checks a group the host may paint. The engine owns `boundary`: it draws it from `setReaderContext`. */
+function hostGroup(group: DecorationGroup): void {
+  if (!isGroup(group)) throw new EngineError("invalid-request", `Unknown decoration group "${String(group)}".`);
+  if (group === "boundary") {
+    throw new EngineError("invalid-request", "The boundary marker is drawn from setReaderContext, not decorate.");
+  }
+}
+
 export class InProcessEngine implements Engine {
   private readonly container: HTMLElement;
   private readonly options: Required<EngineOptions>;
@@ -359,16 +367,20 @@ export class InProcessEngine implements Engine {
         `Section ${section.id} is from content version ${String(p.contentVersion)}, not ${manifest.contentVersion}.`,
       );
     }
-    for (const b of p.blocks) {
+    // Copies, so the host's own objects are never sorted or filled in.
+    const blocks = p.blocks.map((b) => {
       if (!b || typeof b.id !== "string" || typeof b.text !== "string" || b.sectionId !== section.id) {
         throw new EngineError("section-load-failed", `Section ${section.id} holds a block from elsewhere.`);
       }
       if (!Number.isFinite(b.seq)) throw new EngineError("section-load-failed", `Block ${b.id} has no seq.`);
-      if (!Array.isArray(b.marks)) b.marks = [];
-      if (!b.attrs || typeof b.attrs !== "object") b.attrs = {};
-    }
-    p.blocks.sort((a, b) => a.seq - b.seq);
-    return p as SectionPayload;
+      return {
+        ...b,
+        marks: Array.isArray(b.marks) ? b.marks : [],
+        attrs: b.attrs && typeof b.attrs === "object" ? b.attrs : {},
+      };
+    });
+    blocks.sort((a, b) => a.seq - b.seq);
+    return { ...p, blocks } as SectionPayload;
   }
 
   private checkUrl(url: string): void {
@@ -798,14 +810,14 @@ export class InProcessEngine implements Engine {
 
   async decorate(group: DecorationGroup, items: DecorationItem[]): Promise<DecorateResult> {
     const s = this.need();
-    if (!isGroup(group)) throw new EngineError("invalid-request", `Unknown decoration group "${String(group)}".`);
+    hostGroup(group);
     if (!Array.isArray(items)) throw new EngineError("invalid-request", "decorate needs a list of items.");
     return s.decorations.set(group, items);
   }
 
   async clearDecorations(group: DecorationGroup): Promise<void> {
     const s = this.need();
-    if (!isGroup(group)) throw new EngineError("invalid-request", `Unknown decoration group "${String(group)}".`);
+    hostGroup(group);
     s.decorations.clear(group);
   }
 
