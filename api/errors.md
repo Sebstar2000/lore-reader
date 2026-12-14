@@ -166,11 +166,11 @@ Status rules: 401 when there is no valid session; 403 for a known resource the c
 
 ## import-library-admins-only
 
-`import.library-admins-only` (403): on this instance only admins add books to the library (the "members may add books to the library" setting is off). Add the book as a private book instead; an admin can move it to the library.
+`import.library-admins-only` (403): on this instance only admins add books to the library (the "members may add books to the library" setting is off). Add the book as a private book instead; an admin can move it to the library. Checked when the upload starts and again at confirm.
 
 ## import-quota-exceeded
 
-`import.quota-exceeded` (413): adding this private book would go over your storage quota for private books.
+`import.quota-exceeded` (413): adding this private book would go over your storage quota for private books. Checked when the upload starts and again at confirm.
 
 ## import-unsupported-format
 

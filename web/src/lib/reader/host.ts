@@ -90,32 +90,35 @@ export class ReaderPoint {
   }
 
   /**
-   * The boundary for search: the frontier, or the end of the page on screen when the reader is at or behind
-   * the frontier, so the visible page is always inside (BND-1, BND-2).
+   * The reader point (BND-2, glossary): the end of the page on screen when the page starts at or before the
+   * frontier (reading it, or gone back to re-read), otherwise the frontier (jumped ahead).
    */
-  boundary(visible: PositionReport["visibleRange"] | undefined): Locator {
+  readerPoint(visible: PositionReport["visibleRange"] | undefined): Locator {
     if (!visible) return this.frontier;
-    if (this.order(visible.start) <= this.order(this.frontier) && this.order(visible.end) > this.order(this.frontier)) {
-      return visible.end;
-    }
-    return this.frontier;
+    return this.order(visible.start) <= this.order(this.frontier) ? visible.end : this.frontier;
   }
 
   /**
-   * The context for reading. The engine draws the boundary marker only while the frontier is off screen, so the
-   * page being read for the first time is not marked on every turn.
+   * The context while reading. The marker shows only when the reader has jumped ahead of their frontier, at
+   * the frontier; on the pages they are reading or re-reading it would only mark the page end.
    */
   context(policy: Policy, visible: PositionReport["visibleRange"] | undefined): ReaderContext {
-    const onScreen =
-      visible &&
-      this.order(visible.start) <= this.order(this.frontier) &&
-      this.order(visible.end) >= this.order(this.frontier);
-    return onScreen ? { policy, frontier: this.frontier } : this.searchContext(policy, visible);
+    const ahead = visible && this.order(visible.start) > this.order(this.frontier);
+    return ahead ? { policy, frontier: this.frontier, boundary: this.frontier } : { policy, frontier: this.frontier };
   }
 
-  /** The context for a search: always carries the boundary, so search filters on it (BND-1, BND-2). */
-  searchContext(policy: Policy, visible: PositionReport["visibleRange"] | undefined): ReaderContext {
-    return { policy, frontier: this.frontier, boundary: this.boundary(visible) };
+  /**
+   * The context for a search, bounded at the reader point (BND-2, D-ENG-5). Under a per-unit policy the
+   * boundary is the end of the unit holding the reader point (B2); `unitEnd` gives it.
+   */
+  searchContext(
+    policy: Policy,
+    visible: PositionReport["visibleRange"] | undefined,
+    unitEnd?: (at: Locator) => Locator | undefined,
+  ): ReaderContext {
+    const at = this.readerPoint(visible);
+    const boundary = (policy === "per-unit" && unitEnd?.(at)) || at;
+    return { policy, frontier: this.frontier, boundary };
   }
 }
 

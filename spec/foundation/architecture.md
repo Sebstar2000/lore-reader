@@ -112,7 +112,7 @@ Each contract has one owning area spec that defines it precisely. Consumers use 
 | Database | SQLite in WAL mode, one file, plus sqlite-vec for vectors | decided (D09) |
 | API style | HTTP JSON, SSE for streaming, OpenAPI description in `api/` | decided |
 | Web framework | SvelteKit, built ahead and mounted as a request handler in the server process | decided (M03, [web-app](../areas/web-app.md) WEB-O1) |
-| Reading engine base | Own engine over generated DOM, CSS multi-column pagination (spike: Readium ts-toolkit, foliate-js, own) | decided (D13, M06 spike; WKWebView gate at M31) |
+| Reading engine base | Own engine over generated DOM, CSS multi-column pagination (spike: Readium ts-toolkit, foliate-js, own) | confirmed (D13, M06 spike; WKWebView gate at M31) |
 | Embedding model bundled | a small MIT- or Apache-licensed English model run in-process; model id recorded with every vector | decided in principle; model chosen at build after licence check |
 | Read-aloud | device speech voices (browser speech synthesis; the Apple system synthesiser) with word highlighting from speech callbacks; no provider, no download | decided (D18) |
 | Generated narration (later) | a `tts` provider; any bundled speech or alignment component must be permissively licensed in code, weights and transitive dependencies, phonemisers included; a GPL or non-commercial component runs only as a separate process the admin installs | later (D18; audio spec) |

@@ -2010,7 +2010,7 @@ components:
             additionalProperties: false
             properties:
               name: { type: string, maxLength: 500 }
-              role: { type: string, enum: [author, translator, editor, illustrator, contributor] }
+              role: { type: string, enum: [author, translator, editor, illustrator] }
               sortName: { type: string, maxLength: 500 }
         language: { type: [string, "null"], description: A BCP 47 language tag. }
         description: { type: [string, "null"], maxLength: 5000 }
@@ -2078,7 +2078,7 @@ components:
               id: { type: string }
               name: { type: string }
               sortName: { type: string }
-              role: { type: string, enum: [author, translator, editor, illustrator, contributor] }
+              role: { type: string, enum: [author, translator, editor, illustrator] }
         language: { type: [string, "null"] }
         description: { type: [string, "null"], description: Plain text. }
         publisher: { type: [string, "null"] }
@@ -2226,7 +2226,10 @@ components:
       properties:
         title: { type: string, maxLength: 500 }
         metadata: { $ref: "#/components/schemas/MetadataEdit" }
-        cover: { type: string, enum: [source, generated] }
+        cover:
+          type: string
+          enum: [source, generated, keep]
+          description: The source's cover or the generated one. On a re-import, `keep` leaves the book's cover as it is (the default).
         rights: { $ref: "#/components/schemas/Rights" }
         profile:
           type: object
@@ -2369,7 +2372,7 @@ components:
                 additionalProperties: false
                 properties:
                   name: { type: string }
-                  role: { type: string, enum: [author, translator, editor, illustrator, contributor] }
+                  role: { type: string, enum: [author, translator, editor, illustrator] }
                   sortName: { type: string }
             language: { type: [string, "null"] }
             description: { type: [string, "null"] }
@@ -2384,7 +2387,7 @@ components:
             provenance: { $ref: "#/components/schemas/Provenance" }
         cover:
           type: object
-          required: [source, chosen]
+          required: [source, current, chosen]
           additionalProperties: false
           properties:
             source:
@@ -2394,7 +2397,12 @@ components:
                   required: [id, width, height]
                   additionalProperties: false
                   properties: { id: { type: string }, width: { type: integer }, height: { type: integer } }
-            chosen: { type: string, enum: [source, generated] }
+            current:
+              description: On a re-import, the book's cover now; null for a new book.
+              oneOf:
+                - type: "null"
+                - { type: string, enum: [source, upload, generated] }
+            chosen: { type: string, enum: [source, generated, keep] }
         rights: { $ref: "#/components/schemas/Rights" }
         profile:
           type: object

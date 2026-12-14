@@ -7,7 +7,7 @@
   import { FONT_FAMILIES, FONT_IDS, FONT_SIZE_STEPS, fontKey, fontStack, THEME_IDS } from "@lore/engine";
   import { messages } from "#lib/messages.ts";
   import { FONT_URLS } from "./font-files.ts";
-  import { PRESETS, type PresetId, type ReaderPreferences } from "./prefs.ts";
+  import { PRESETS, type PresetId, presetPreferences, type ReaderPreferences } from "./prefs.ts";
 
   interface Props {
     prefs: ReaderPreferences;
@@ -77,7 +77,9 @@
   <legend>{messages.settingsPresets}</legend>
   <div class="presets">
     {#each Object.keys(PRESETS) as id (id)}
-      <button type="button" onclick={() => onchange(PRESETS[id as PresetId])}>{messages.settingsPreset[id]}</button>
+      <button type="button" onclick={() => onchange(presetPreferences(id as PresetId, prefs))}>
+        {messages.settingsPreset[id]}
+      </button>
     {/each}
   </div>
 </fieldset>

@@ -46,6 +46,24 @@ export const PRESETS = {
 
 export type PresetId = keyof typeof PRESETS;
 
+/**
+ * A preset applied from the defaults, so choosing one gives the same text whatever came before. How the
+ * reader moves through the book (mode, spread, images, footnotes, animation, pace) is kept.
+ */
+export function presetPreferences(id: PresetId, from: ReaderPreferences): Partial<ReaderPreferences> {
+  const { mode, spread, images, footnotes, pageTurnAnimation, readingPaceWpm } = from;
+  return {
+    ...DEFAULT_PREFERENCES,
+    mode,
+    spread,
+    images,
+    footnotes,
+    pageTurnAnimation,
+    readingPaceWpm,
+    ...PRESETS[id],
+  };
+}
+
 /** The stored form: only the keys that differ from the defaults (a reset clears the key, §7.2). */
 export function storedForm(p: ReaderPreferences): Body {
   const out: Body = {};

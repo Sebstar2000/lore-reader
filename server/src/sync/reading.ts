@@ -184,7 +184,7 @@ export class ReadingService {
       const next: ReadingStateBody = {
         ...body,
         contentVersion: cur,
-        position,
+        position: position ?? null,
         visibleRange: null,
         frontier: remapped ? this.text.locatorOf(bookId, remapped, cur) : null,
         reachedUnits: body.reachedUnits.filter((u) => units.has(u)),

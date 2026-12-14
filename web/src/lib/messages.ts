@@ -54,7 +54,6 @@ export const messages = {
     translator: "Translator",
     editor: "Editor",
     illustrator: "Illustrator",
-    contributor: "Contributor",
   } as Record<string, string>,
 
   addTitle: "Add books",
@@ -89,6 +88,7 @@ export const messages = {
   preflightDetails: "Details",
   preflightSave: "Save details",
   preflightCover: "Cover",
+  coverKeep: "Keep the book's current cover",
   coverSource: "The book's own cover",
   coverGenerated: "A generated cover with the title and author",
   coverNone: "The file has no cover of its own, so a generated cover is used.",
@@ -162,7 +162,6 @@ export const messages = {
 
   // The reader (WEB-18 to WEB-25).
   readerBack: "Library",
-  readerBackToBook: (title: string) => `Back to ${title}`,
   readerLoading: "Opening the book…",
   readerFailed: "This book could not be opened.",
   readerRetry: "Try again",

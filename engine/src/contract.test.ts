@@ -174,6 +174,25 @@ describe.each(variants)("Engine API contract, %s (ENG-4)", { tags: ["unit"] }, (
     await expect(open(e, { loadSection: repeated })).rejects.toMatchObject({ code: "section-load-failed" });
   });
 
+  it("leaves the host's section objects as they were", async () => {
+    const e = make();
+    const given: SectionPayload[] = [];
+    const reversed = async (id: string): Promise<SectionPayload> => {
+      const p = edgeSection(id);
+      const blocks = p.blocks.reverse().map((b) => {
+        const bare: Partial<typeof b> = { ...b };
+        delete bare.marks;
+        delete bare.attrs;
+        return bare as typeof b;
+      });
+      const out = { ...p, blocks };
+      given.push(structuredClone(out), out);
+      return out;
+    };
+    await open(e, { loadSection: reversed });
+    for (let i = 0; i < given.length; i += 2) expect(given[i + 1]).toEqual(given[i]);
+  });
+
   it("refuses malformed calls with invalid-request, the same in process and over the bridge", async () => {
     const e = make();
     await open(e);
@@ -291,6 +310,9 @@ describe.each(variants)("Engine API contract, %s (ENG-4)", { tags: ["unit"] }, (
     await expect(e.setReaderContext({ boundary: { blockId: "nope", offset: 0 } })).rejects.toMatchObject({
       code: "unknown-block",
     });
+    // The engine owns the boundary marker; the host sets it only through the reader context.
+    await expect(e.decorate("boundary", [])).rejects.toMatchObject({ code: "invalid-request" });
+    await expect(e.clearDecorations("boundary")).rejects.toMatchObject({ code: "invalid-request" });
   });
 
   it("turns pages and returns along the jump stack (M07)", async () => {
