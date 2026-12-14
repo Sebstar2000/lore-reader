@@ -139,7 +139,11 @@ export interface PreflightReport {
     duplicates: string[];
   };
   metadata: BookMetadataFields & { contributors: { name: string; role: ContributorRole; sortName?: string }[] };
-  cover: { source: { id: string; width: number; height: number } | null; chosen: "source" | "generated" };
+  cover: {
+    source: { id: string; width: number; height: number } | null;
+    current: "source" | "upload" | "generated" | null;
+    chosen: "source" | "generated" | "keep";
+  };
   rights: Rights;
   profile: {
     profileId: string | null;
