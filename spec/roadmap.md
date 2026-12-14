@@ -101,7 +101,7 @@ Split from M00 on 2026-12-13 (owner decision): gates that test a server, storage
 
 ### M06: Reading engine spike and engine API
 - **Read**: [reading-engine](areas/reading-engine.md), [D13](decisions/D13-reading-engine-base.md).
-- **Scope**: spike Readium ts-toolkit and foliate-js in desktop and mobile browsers (the WKWebView half of the spike moves to M31); decision record; engine API, generated DOM from canonical blocks, decorations and selection.
+- **Scope**: spike Readium ts-toolkit and foliate-js in desktop and mobile browsers (the WKWebView half of the spike moves to M31); decision record (decided: Lore's own engine, D13); engine API, generated DOM from canonical blocks, decorations and selection.
 - **Delivers**: ENG-1 to ENG-14, ENG-29 to ENG-32.
 - **Done when**: the decision record exists with evidence; a fixture renders and highlights through the API.
 

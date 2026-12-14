@@ -275,7 +275,7 @@ All of these apply to generated narration, which D18 moves later. Recommend: lea
 
 | Id | Question | Options | Rec. | When | Notes |
 |---|---|---|---|---|---|
-| D13 | Engine base | Readium ts-toolkit with readium-css; foliate-js | Readium, behind the Engine API; decided by a spike | Early | Review: highest technical risk in the reader; spike early. With web first, the WKWebView part of the spike can follow later |
+| D13 | Engine base | Readium ts-toolkit with readium-css; foliate-js | Readium, behind the Engine API; decided by a spike (superseded: the M06 spike chose Lore's own engine, owner-confirmed, see D13) | Early | Review: highest technical risk in the reader; spike early. With web first, the WKWebView part of the spike can follow later |
 
 ### D.12 Server and admin (`areas/server-and-admin.md` §8)
 
