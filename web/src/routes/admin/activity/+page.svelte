@@ -60,8 +60,8 @@
         {/each}
       </tbody>
     </table>
-    {#if data.nextBefore}
-      <p><a href="?before={encodeURIComponent(data.nextBefore)}">{messages.activityOlder}</a></p>
+    {#if data.nextCursor}
+      <p><a href="?cursor={encodeURIComponent(data.nextCursor)}">{messages.activityOlder}</a></p>
     {/if}
   {/if}
 {/if}

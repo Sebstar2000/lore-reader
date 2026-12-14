@@ -335,6 +335,51 @@ describe("preflight and the book record (LIB-23, LIB-31, LIB-33, LIB-34)", { tag
     expect((await api(bob, "PUT", `/api/v1/books/${id}/cover/choice`, { use: "generated" })).status).toBe(403);
   });
 
+  it("keeps an uploaded cover through a re-import unless the preflight picks another", async () => {
+    const withCover = (): Buffer =>
+      epub({
+        title: "Cover Kept",
+        manifest: `<item id="cov" href="cover.png" media-type="image/png" properties="cover-image"/>`,
+        extra: [{ name: "OEBPS/cover.png", data: png(300, 450) }],
+      });
+    const id = (await importBook(alice, withCover(), "kept.epub")).result!.bookId as string;
+    const up = await fetch(`http://127.0.0.1:${app.port()}/api/v1/books/${id}/cover`, {
+      method: "PUT",
+      headers: { ...alice.headers, "content-type": "image/png" },
+      body: new Uint8Array(png(200, 300)),
+    });
+    expect(up.status).toBe(200);
+
+    // The report says the upload stays, and confirming as reported keeps it.
+    const again = await upload(alice, withCover(), "kept2.epub", { targetBookId: id });
+    expect(again.json.report.cover).toMatchObject({ current: "upload", chosen: "keep" });
+    let r = await api(alice, "POST", `/api/v1/imports/${again.json.id}/confirm`, {
+      revision: again.json.report.revision,
+    });
+    expect(r.status).toBe(200);
+    expect((await api(alice, "GET", `/api/v1/books/${id}`)).json.cover.kind).toBe("upload");
+
+    // Picking a cover replaces it; picking `keep` again drops that choice.
+    const third = await upload(alice, withCover(), "kept3.epub", { targetBookId: id });
+    let edit = await api(alice, "POST", `/api/v1/imports/${third.json.id}/preflight`, {
+      revision: third.json.report.revision,
+      edits: { cover: "generated" },
+    });
+    expect(edit.json.report.cover.chosen).toBe("generated");
+    edit = await api(alice, "POST", `/api/v1/imports/${third.json.id}/preflight`, {
+      revision: edit.json.report.revision,
+      edits: { cover: "keep" },
+    });
+    expect(edit.json.report.cover.chosen).toBe("keep");
+    edit = await api(alice, "POST", `/api/v1/imports/${third.json.id}/preflight`, {
+      revision: edit.json.report.revision,
+      edits: { cover: "source" },
+    });
+    r = await api(alice, "POST", `/api/v1/imports/${third.json.id}/confirm`, { revision: edit.json.report.revision });
+    expect(r.status).toBe(200);
+    expect((await api(alice, "GET", `/api/v1/books/${id}`)).json.cover.kind).toBe("source");
+  });
+
   it("edits metadata with compare-and-swap, shares contributors, and lets only admins label public domain", async () => {
     const a = (
       await importBook(
@@ -456,6 +501,8 @@ describe("browse and search (LIB-61, LIB-62, LIB-I8)", { tags: ["integration"] }
     const rev = (await api(alice, "GET", `/api/v1/books/${pub}`)).json.revision;
     await api(alice, "PATCH", `/api/v1/books/${pub}/metadata`, { revision: rev, metadata: { language: "fr-FR" } });
     expect((await api(alice, "GET", "/api/v1/books?language=fr")).json.items.map((b: Json) => b.id)).toEqual([pub]);
+    // LIKE wildcards in the filter are literal.
+    expect((await api(alice, "GET", "/api/v1/books?language=__")).json.items).toEqual([]);
     const contributor = (await api(alice, "GET", `/api/v1/books/${pub}`)).json.contributors[0].id;
     expect(
       (await api(alice, "GET", `/api/v1/books?contributorId=${contributor}`)).json.items.map((b: Json) => b.id),
@@ -502,14 +549,15 @@ describe("delete a book and download its source (LIB-39, LIB-40, SRV-42)", { tag
     const preview = await api(alice, "GET", `/api/v1/books/${id}/deletion`);
     expect(preview.json).toEqual({ usersWithData: 0, private: false, allowed: true });
     expect((await api(bob, "DELETE", `/api/v1/books/${id}`)).status).toBe(403);
-    const backups = (await app.instance.backups.list()).length;
+    const before = new Set((await app.instance.backups.list()).map((b) => b.id));
     const del = await api(alice, "DELETE", `/api/v1/books/${id}`);
     expect(del.status).toBe(200);
     expect(del.json).toEqual({ usersWithData: 0 });
     const list = await app.instance.backups.list();
-    expect(list.length).toBe(backups + 1);
+    const made = list.filter((b) => !before.has(b.id));
+    expect(made.length).toBe(1);
     // The files stay while a retained backup names them, so that backup can still be restored (SRV-O1 b).
-    const pre = list[0]!;
+    const pre = made[0]!;
     const named = pre.dataFiles.filter((f) => f.path.startsWith(`books/${id}/`));
     expect(named.length).toBeGreaterThan(0);
     for (const f of named) expect(existsSync(path.join(t.config.paths.data, f.path))).toBe(true);
@@ -582,6 +630,28 @@ describe("library settings (SRV-41)", { tags: ["integration"] }, () => {
       expect(quota.status).toBe(413);
       expect(quota.json.code).toBe("import.quota-exceeded");
       expect((await upload(admin, epub({ title: "Admin May" }), "am.epub")).status).toBe(202);
+
+      // The settings are checked again at confirm: an import that waited in preflight is held to them.
+      await api(admin, "PUT", "/api/v1/admin/library-settings", { membersMayAdd: true, privateQuotaBytes: 0 });
+      const waitingLibrary = await upload(bob, epub({ title: "Waited" }), "w.epub");
+      const waitingPrivate = await upload(
+        bob,
+        Buffer.concat([epub({ title: "Waited Too" }), Buffer.alloc(6000)]),
+        "w2.epub",
+        {
+          visibility: "private",
+        },
+      );
+      expect([waitingLibrary.status, waitingPrivate.status]).toEqual([202, 202]);
+      await api(admin, "PUT", "/api/v1/admin/library-settings", { membersMayAdd: false, privateQuotaBytes: 5000 });
+      const late = await api(bob, "POST", `/api/v1/imports/${waitingLibrary.json.id}/confirm`, {
+        revision: waitingLibrary.json.report.revision,
+      });
+      expect([late.status, late.json.code]).toEqual([403, "import.library-admins-only"]);
+      const full = await api(bob, "POST", `/api/v1/imports/${waitingPrivate.json.id}/confirm`, {
+        revision: waitingPrivate.json.report.revision,
+      });
+      expect([full.status, full.json.code]).toEqual([413, "import.quota-exceeded"]);
       expect((await api(bob, "PUT", "/api/v1/admin/library-settings", { membersMayAdd: true })).status).toBe(403);
       expect((await api(admin, "PUT", "/api/v1/admin/library-settings", { nope: 1 })).status).toBe(400);
       const audit = app.instance.db.prepare(`SELECT action FROM audit_events WHERE action = 'settings.library'`).all();

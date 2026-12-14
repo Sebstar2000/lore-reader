@@ -1,6 +1,6 @@
 # D13: Reading engine base
 
-Status: **decided by the M06 spike (2026-12-13): own engine over Lore's generated DOM, paged with CSS multi-column, behind the Engine API**. The WKWebView half of the spike runs at M31 and can reopen this record (see "Gate"). Owner to confirm at the M06 review.
+Status: **decided by the M06 spike (2026-12-13): own engine over Lore's generated DOM, paged with CSS multi-column, behind the Engine API**. **Confirmed by the owner (2026-12-14)**: Lore builds its own custom engine from the start, because a base like Readium adds overhead while most of Lore's features (boundary, read-along, facets, verse and scripts) need custom engine work anyway. The WKWebView half of the spike still runs at M31 (see "Gate").
 
 ## Context
 The shared web engine must render canonical text in paged and scroll modes, paint decorations (highlights, read-along words, a boundary marker), lay out verse and scripts, and run inside WKWebView. Writing pagination from scratch is months of edge cases.
@@ -47,7 +47,7 @@ What the spike showed beyond the numbers:
 **Option 3: Lore's own engine.** The engine renders canonical blocks into its own same-origin frame and paginates with CSS multi-column (M07), behind the Engine API. It borrows ideas, not code dependencies, from both bases where useful: foliate-js's paginator and overlayer (MIT), readium-css's user-setting model and accessibility defaults (BSD-3-Clause), with attribution in the source where an idea is followed closely.
 
 ## Gate
-The WKWebView half of the spike (pagination quality and memory on the oldest supported iPhone, VoiceOver in paged mode) runs at M31. If the own paginator fails there and cannot be fixed within that milestone, adopt foliate-js's paginator inside the engine's frame (it already loads the engine's generated XHTML in the spike) before reconsidering Readium. The Engine API does not change either way.
+The WKWebView half of the spike (pagination quality and memory on the oldest supported iPhone, VoiceOver in paged mode) runs at M31. If the own paginator falls short there, fix it in the engine. Only if it cannot be fixed within that milestone, port foliate-js's paginator (MIT) into the engine's frame as code Lore owns (it already loads the engine's generated XHTML in the spike). Adopting Readium or another engine base is not reconsidered. The Engine API does not change either way.
 
 ## Consequences
 - M07 builds paged and scroll layouts in `engine/` (ENG-15 to ENG-24) on CSS multi-column, starting from the spike's prototype, with the break rules of ENG-24 (headings and speaker labels not left at a page foot).

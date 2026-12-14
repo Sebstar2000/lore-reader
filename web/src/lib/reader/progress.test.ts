@@ -57,6 +57,10 @@ describe("the local reader point", { tags: ["unit"] }, () => {
     const p = new ReaderPoint(loc("b0"), order);
     expect(p.advance({ ...base, movement: "read", readingSpan: { start: loc("b0"), end: loc("b2") } })).toBe(true);
     expect(p.advance({ ...base, movement: "read", readingSpan: { start: loc("b5"), end: loc("b6") } })).toBe(false);
+    // Assistive movement carries a span but is not reading (B6, SYNC-23).
+    expect(p.advance({ ...base, movement: "assistive", readingSpan: { start: loc("b2"), end: loc("b3") } })).toBe(
+      false,
+    );
     expect(p.frontier).toEqual(loc("b2"));
   });
 });

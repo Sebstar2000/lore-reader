@@ -121,6 +121,16 @@ class Endpoint {
     });
   }
 
+  /** The id of the last message sent. */
+  get lastId(): string {
+    return `${this.side}${this.next - 1}`;
+  }
+
+  /** Stops waiting for a command's reply; the reply, if one ever comes, is ignored. */
+  forget(id: string): void {
+    this.pending.delete(id);
+  }
+
   event(type: string, payload: unknown): void {
     this.send({ v: BRIDGE_VERSION, id: `${this.side}${this.next++}`, kind: "event", type, payload });
   }
@@ -179,8 +189,13 @@ export function serveEngine(engine: Engine, port: BridgePort, engineVersion: str
   let state: "waiting" | "ok" | "refused" = "waiting";
   let settle!: () => void;
   const handshake = new Promise<void>((r) => (settle = r));
+  let sent: string | undefined;
   const shake = (): void => {
-    end.command("handshake", [{ engineVersion, apiVersion: ENGINE_API_VERSION }]).then(
+    // A handshake sent before the host listened is never answered; drop it rather than keep it pending.
+    if (sent) end.forget(sent);
+    const reply = end.command("handshake", [{ engineVersion, apiVersion: ENGINE_API_VERSION }]);
+    sent = end.lastId;
+    reply.then(
       (r) => {
         if (state !== "waiting") return;
         const host = r as { apiVersion?: string } | null;

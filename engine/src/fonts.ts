@@ -79,7 +79,7 @@ export const FONT_FAMILIES: Record<FontId, FontFamilySpec> = {
   },
   atkinson: {
     id: "atkinson",
-    label: "Atkinson Hyperlegible",
+    label: "Atkinson Hyperlegible Next",
     family: "Lore Atkinson Hyperlegible Next",
     fallback: SANS,
     package: "@fontsource-variable/atkinson-hyperlegible-next",

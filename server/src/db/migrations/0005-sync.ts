@@ -6,12 +6,8 @@
 // (SYNC-I1); ids are also unique per type across owners, so a create that reuses another owner's id is
 // refused (SYNC-3). `scope_key` makes a record one per owner and scope (preferences per user or book, the
 // reading state per book).
-//
-// Final numbering (central plan): this migration becomes 0009 when the stack lands on main.
+import { activityNotice } from "../../sync/notice.ts";
 import type { Migration } from "../migrations.ts";
-
-export const activityNotice =
-  "Admins of this instance can see an activity log: which books were added, when you read and for how long, and how far. It never shows your notes, highlights, conversations or the text of private books.";
 
 export const m0005: Migration = {
   version: 5,

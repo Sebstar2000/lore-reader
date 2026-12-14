@@ -2,7 +2,7 @@
 // Users (SRV-17, SRV-18, SRV-20, SRV-33). Accounts are created only by first-run setup or an invite.
 // Ids are stable; username and email are case-insensitive attributes a user may change, never keys.
 import type { DatabaseSync } from "node:sqlite";
-import { activityNotice } from "../db/migrations/0005-sync.ts";
+import { activityNotice } from "../sync/notice.ts";
 import { uuid7, type Clock, type Ids } from "../determinism.ts";
 import { ProblemError, type FieldError } from "../http/problem.ts";
 

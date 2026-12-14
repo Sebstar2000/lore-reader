@@ -46,6 +46,24 @@ export const PRESETS = {
 
 export type PresetId = keyof typeof PRESETS;
 
+/**
+ * A preset applied from the defaults, so choosing one gives the same text whatever came before. How the
+ * reader moves through the book (mode, spread, images, footnotes, animation, pace) is kept.
+ */
+export function presetPreferences(id: PresetId, from: ReaderPreferences): Partial<ReaderPreferences> {
+  const { mode, spread, images, footnotes, pageTurnAnimation, readingPaceWpm } = from;
+  return {
+    ...DEFAULT_PREFERENCES,
+    mode,
+    spread,
+    images,
+    footnotes,
+    pageTurnAnimation,
+    readingPaceWpm,
+    ...PRESETS[id],
+  };
+}
+
 /** The stored form: only the keys that differ from the defaults (a reset clears the key, §7.2). */
 export function storedForm(p: ReaderPreferences): Body {
   const out: Body = {};
@@ -73,10 +91,23 @@ export class PreferenceSync {
   private timer: ReturnType<typeof setTimeout> | null = null;
   private wanted: Body | null = null;
   private saving: Promise<void> | null = null;
+  private readonly untrack: () => void;
 
   constructor(client: SyncClient, docs: Envelope[]) {
     this.client = client;
     this.doc = docs.find((d) => d.type === "preferences" && !d.deleted && d.body?.["scope"] === "user") ?? null;
+    this.untrack = client.track(this);
+  }
+
+  /** A change not yet sent: waiting for the debounce, or kept after a failed save. */
+  unsent(): boolean {
+    return this.wanted !== null;
+  }
+
+  /** The reader closes: send what is waiting, with keepalive. */
+  close(): void {
+    this.untrack();
+    void this.flush(true);
   }
 
   values(): ReaderPreferences {
@@ -99,14 +130,14 @@ export class PreferenceSync {
     this.timer = setTimeout(() => void this.flush(), 800);
   }
 
-  async flush(): Promise<void> {
+  async flush(keepalive = false): Promise<void> {
     if (this.timer) clearTimeout(this.timer);
     this.timer = null;
     await this.saving;
     const working = this.wanted;
     if (!working) return;
     this.wanted = null;
-    const saving = this.write(working).catch(() => {
+    const saving = this.write(working, keepalive).catch(() => {
       this.wanted ??= working;
     });
     this.saving = saving;
@@ -114,7 +145,7 @@ export class PreferenceSync {
     if (this.saving === saving) this.saving = null;
   }
 
-  private async write(working: Body): Promise<void> {
+  private async write(working: Body, keepalive: boolean): Promise<void> {
     let base: Body = this.doc?.body ?? { scope: "user" };
     for (let attempt = 0; attempt < 3; attempt++) {
       const m = this.doc
@@ -132,7 +163,7 @@ export class PreferenceSync {
           })()
         : { mutationId: SyncClient.id("m"), type: "preferences", id: SyncClient.id("p"), op: "create", set: working };
       if (!m) return;
-      const [r] = await this.client.push([m]);
+      const [r] = await this.client.push([m], { keepalive });
       if (!r) return;
       if (r.record) {
         if (r.status === "conflict") base = this.doc?.body ?? { scope: "user" };

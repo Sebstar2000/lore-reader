@@ -8,13 +8,7 @@ import { problems, type ProblemError } from "../http/problem.ts";
 import { isoDate } from "./opf-metadata.ts";
 import type { ContributorRole, RawMetadata } from "./types.ts";
 
-export const CONTRIBUTOR_ROLES: readonly ContributorRole[] = [
-  "author",
-  "translator",
-  "editor",
-  "illustrator",
-  "contributor",
-];
+export const CONTRIBUTOR_ROLES: readonly ContributorRole[] = ["author", "translator", "editor", "illustrator"];
 
 export interface ContributorInput {
   name: string;

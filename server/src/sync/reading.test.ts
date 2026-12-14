@@ -3,7 +3,7 @@
 // apparatus and reading past the frontier never move it; in-order reading does), mark as read, "Move my
 // progress back to here", "Start again" keeping the old pass, position conflicts between devices, racing
 // devices never lowering the frontier, re-import remapping, reading sessions and the activity log.
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { Envelope, Locator, ReadingStateBody } from "@lore/api";
 import type { App } from "../app.ts";
 import { cookieFor, seedUser, startTestApp, testEnv, testSeed, type TestEnv } from "../testing/harness.ts";
@@ -299,6 +299,21 @@ describe("reading state and the frontier (SYNC-21 to SYNC-29, B6)", { tags: ["in
     for (let i = 1; i < seen.length; i++) expect(seen[i]![1], `seed ${seed}`).toBeGreaterThanOrEqual(seen[i - 1]![1]);
   });
 
+  it("reaches every unit a span overlaps, not only those at its ends (SYNC-28)", async () => {
+    const u = await seedUser(app.instance.db, t, "unitreader");
+    const seq = (i: number): number => app.text.toPoint(bookId, at(i), version).seq;
+    const add = app.instance.db.prepare(
+      `INSERT INTO units (book_id, content_version, id, kind, ordinal, start_seq, end_seq) VALUES (?, ?, ?, 'story', ?, ?, ?)`,
+    );
+    for (const i of [1, 2, 3]) add.run(bookId, version, `unit-${i}`, i, seq(i), seq(i));
+    try {
+      await report(u, [span(at(0), end(0)), span(at(1), end(3))]);
+      expect((await state(u)).body.reachedUnits.sort()).toEqual(["unit-1", "unit-2", "unit-3"]);
+    } finally {
+      app.instance.db.prepare(`DELETE FROM units WHERE book_id = ? AND id LIKE 'unit-%'`).run(bookId);
+    }
+  });
+
   it("refuses reports on an unknown content version (B12)", async () => {
     const r = await api(as(aliceId), "POST", `/api/v1/books/${bookId}/reading/reports`, {
       expectedOwner: aliceId,
@@ -335,6 +350,30 @@ describe("reading state and the frontier (SYNC-21 to SYNC-29, B6)", { tags: ["in
     });
     expect(r.status, JSON.stringify(r.json)).toBe(200);
     expect(r.json.results[0].status).toBe("applied");
+  });
+
+  it("keeps the whole state on its old version when the position does not carry over (SYNC-26, B12)", async () => {
+    const u = await seedUser(app.instance.db, t, "remapreader");
+    await report(u, [span(at(0), end(1))], { baseRevision: 0, locator: at(1) });
+    const before = await state(u);
+    expect(before.body.position).not.toBeNull();
+    const miss = vi.spyOn(app.text, "remapLocator").mockReturnValue(undefined);
+    try {
+      await importBook({ app, headers: cookieFor(app, adminId) }, epub("Revised again"), "reading-3.epub", {
+        targetBookId: bookId,
+      });
+      loadBlocks();
+      const held = await state(u);
+      expect(held.body.contentVersion).toBe(before.body.contentVersion);
+      expect(held.body.position).toEqual(before.body.position);
+      expect(held.revision).toBe(before.revision);
+    } finally {
+      miss.mockRestore();
+    }
+    // Once it carries over, the state moves on, position and all.
+    const after = await state(u);
+    expect(after.body.contentVersion).toBe(version);
+    expect(after.body.position).not.toBeNull();
   });
 });
 
@@ -400,7 +439,7 @@ describe("activity log (SRV-39a)", { tags: ["integration"] }, () => {
     expect(JSON.stringify(r.json)).not.toContain("lamplighter");
     expect((await api(as(aliceId), "GET", "/api/v1/admin/activity")).status).toBe(403);
 
-    // A private book: only that it is private, and its size.
+    // A private book: only that it is private, its owner and its size; reading in it is not listed.
     const priv = await importBook(as(bobId), epub(), "private.epub", { visibility: "private", allowDuplicate: "true" });
     const pid = priv.result!.bookId;
     const m = app.text.getManifest(pid);
@@ -413,12 +452,37 @@ describe("activity log (SRV-39a)", { tags: ["integration"] }, () => {
     expect(rep.status).toBe(200);
     const log = (await api(admin, "GET", "/api/v1/admin/activity")).json.entries as Json[];
     const privEntries = log.filter((e) => e.userId === bobId && e.book.private);
-    expect(new Set(privEntries.map((e) => e.kind))).toEqual(new Set(["book-added", "reading-session"]));
+    expect(privEntries.length).toBeGreaterThan(0);
     for (const e of privEntries) {
+      expect(Object.keys(e).sort()).toEqual(["at", "book", "kind", "shelf", "userId", "userName"]);
       expect(Object.keys(e.book).sort()).toEqual(["private", "sizeBytes"]);
-      expect(e.range).toBeUndefined();
     }
+    expect(app.instance.db.prepare(`SELECT 1 FROM reading_sessions WHERE book_id = ?`).get(pid)).toBeDefined();
+    expect(log.some((e) => e.kind === "reading-session" && e.book.private)).toBe(false);
     expect(JSON.stringify(log)).not.toContain(pid);
+  });
+
+  it("pages without skipping entries that share a time", async () => {
+    const admin = as(adminId);
+    const insert = app.instance.db.prepare(
+      `INSERT INTO reading_sessions (id, user_id, book_id, pass_id, medium, content_version, started_at, ended_at,
+         from_seq, from_offset, to_seq, to_offset, from_percent, to_percent)
+       VALUES (?, ?, ?, 'p', 'reading', ?, ?, ?, 0, 0, 0, 0, 0, 1)`,
+    );
+    // Five sessions that end at the same time, inside retention for the test clock.
+    const at0 = new Date(t.clock.now().getTime() - 86_400_000).toISOString();
+    for (let i = 0; i < 5; i++) insert.run(`tie-${i}`, aliceId, bookId, version, `1999-12-31T23:5${i}:00.000Z`, at0);
+    const seen: string[] = [];
+    let cursor: string | null = null;
+    for (let i = 0; i < 100; i++) {
+      const page = (await api(admin, "GET", `/api/v1/admin/activity?limit=2${cursor ? `&cursor=${cursor}` : ""}`)).json;
+      seen.push(...(page.entries as Json[]).filter((e) => e.at === at0).map((e) => e.startedAt as string));
+      cursor = page.nextCursor as string | null;
+      if (!cursor) break;
+    }
+    expect(seen.sort()).toEqual([0, 1, 2, 3, 4].map((i) => `1999-12-31T23:5${i}:00.000Z`));
+    expect((await api(admin, "GET", "/api/v1/admin/activity?cursor=nope")).status).toBe(400);
+    app.instance.db.prepare(`DELETE FROM reading_sessions WHERE id LIKE 'tie-%'`).run();
   });
 
   it("can be switched off; sessions read while off never appear", async () => {

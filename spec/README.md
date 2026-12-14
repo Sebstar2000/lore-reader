@@ -100,7 +100,7 @@ Owner-confirmed decisions (checkpoint, 2026-12-11; D17 to D25 and amendments to 
 | D24 | Release 1 in three stages: web alpha (M19), household beta (M29), Apple and Release 1 (M36) (2026-12-13) |
 | D25 | Every remaining open recommendation adopted; Part E outcomes; versioned export format; instance and owner in every app key (2026-12-13) |
 
-Proposed by the orchestrator and presented at the checkpoint: D12 (facets and profiles), D14 (progressive generation), D15 (voices as identity plus stance). D13 (reading engine base) was resolved by the M06 spike: Lore's own engine. Open decisions inside area specs are listed in each spec's "Decisions" section and collected, with recommendations, in [review/open-decisions.md](review/open-decisions.md).
+Proposed by the orchestrator and presented at the checkpoint: D12 (facets and profiles), D14 (progressive generation), D15 (voices as identity plus stance). D13 (reading engine base) was resolved by the M06 spike and confirmed by the owner: Lore's own engine. Open decisions inside area specs are listed in each spec's "Decisions" section and collected, with recommendations, in [review/open-decisions.md](review/open-decisions.md).
 
 ## Handing a milestone to a building session
 

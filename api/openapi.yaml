@@ -1715,10 +1715,11 @@ paths:
       summary: The activity log, metadata only (SRV-39a)
       description: >-
         Books added and reading sessions, newest first. Never book, note or conversation text; a private
-        book shows only that it is private and its size. Empty while the log is switched off.
+        book shows only that it is private, its owner and its size, and reading sessions in private books
+        are not listed. Empty while the log is switched off.
       parameters:
         - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 200, default: 50 } }
-        - { name: before, in: query, description: An ISO time; entries strictly before it., schema: { type: string } }
+        - { name: cursor, in: query, description: The nextCursor of the previous page., schema: { type: string } }
       responses:
         "200":
           description: One page of entries.
@@ -1726,13 +1727,13 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [enabled, retentionDays, entries, nextBefore]
+                required: [enabled, retentionDays, entries, nextCursor]
                 additionalProperties: false
                 properties:
                   enabled: { type: boolean }
                   retentionDays: { type: integer }
                   entries: { type: array, items: { $ref: "#/components/schemas/ActivityEntry" } }
-                  nextBefore: { type: [string, "null"] }
+                  nextCursor: { type: [string, "null"] }
         default: { $ref: "#/components/responses/Problem" }
   /api/v1/admin/activity/settings:
     put:
@@ -2078,7 +2079,7 @@ components:
             additionalProperties: false
             properties:
               name: { type: string, maxLength: 500 }
-              role: { type: string, enum: [author, translator, editor, illustrator, contributor] }
+              role: { type: string, enum: [author, translator, editor, illustrator] }
               sortName: { type: string, maxLength: 500 }
         language: { type: [string, "null"], description: A BCP 47 language tag. }
         description: { type: [string, "null"], maxLength: 5000 }
@@ -2146,7 +2147,7 @@ components:
               id: { type: string }
               name: { type: string }
               sortName: { type: string }
-              role: { type: string, enum: [author, translator, editor, illustrator, contributor] }
+              role: { type: string, enum: [author, translator, editor, illustrator] }
         language: { type: [string, "null"] }
         description: { type: [string, "null"], description: Plain text. }
         publisher: { type: [string, "null"] }
@@ -2294,7 +2295,10 @@ components:
       properties:
         title: { type: string, maxLength: 500 }
         metadata: { $ref: "#/components/schemas/MetadataEdit" }
-        cover: { type: string, enum: [source, generated] }
+        cover:
+          type: string
+          enum: [source, generated, keep]
+          description: The source's cover or the generated one. On a re-import, `keep` leaves the book's cover as it is (the default).
         rights: { $ref: "#/components/schemas/Rights" }
         profile:
           type: object
@@ -2437,7 +2441,7 @@ components:
                 additionalProperties: false
                 properties:
                   name: { type: string }
-                  role: { type: string, enum: [author, translator, editor, illustrator, contributor] }
+                  role: { type: string, enum: [author, translator, editor, illustrator] }
                   sortName: { type: string }
             language: { type: [string, "null"] }
             description: { type: [string, "null"] }
@@ -2452,7 +2456,7 @@ components:
             provenance: { $ref: "#/components/schemas/Provenance" }
         cover:
           type: object
-          required: [source, chosen]
+          required: [source, current, chosen]
           additionalProperties: false
           properties:
             source:
@@ -2462,7 +2466,12 @@ components:
                   required: [id, width, height]
                   additionalProperties: false
                   properties: { id: { type: string }, width: { type: integer }, height: { type: integer } }
-            chosen: { type: string, enum: [source, generated] }
+            current:
+              description: On a re-import, the book's cover now; null for a new book.
+              oneOf:
+                - type: "null"
+                - { type: string, enum: [source, upload, generated] }
+            chosen: { type: string, enum: [source, generated, keep] }
         rights: { $ref: "#/components/schemas/Rights" }
         profile:
           type: object

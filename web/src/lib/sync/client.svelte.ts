@@ -6,6 +6,14 @@ import type { Envelope, MutationResult } from "@lore/api";
 
 export type SyncStatus = "saved" | "pending" | "attention";
 
+/** Something that holds writes before sending them: a debounce, or a batch kept after a failure. */
+export interface Writer {
+  /** True while it holds writes it has not sent. */
+  unsent(): boolean;
+  /** Send them now, with keepalive, because the page is closing. */
+  flush(keepalive: true): unknown;
+}
+
 /** Retries are bounded (SYNC-16): network and server errors back off with jitter, up to a cap. */
 const backoffMs = [500, 2000, 8000];
 
@@ -18,13 +26,29 @@ export class SyncClient {
   private ownerChanged = false;
   readonly status: SyncStatus = $derived(this.failed ? "attention" : this.pending > 0 ? "pending" : "saved");
   private hints: EventSource | null = null;
+  private readonly writers = new Set<Writer>();
+  /** Writes in flight without keepalive: closing the page would cut them off. */
+  private exposed = 0;
+  /**
+   * Closing sends what is only waiting for its debounce, with keepalive, and warns when that may not be
+   * enough: writes that would be cut off, or writes held after a failure (SYNC-41).
+   */
   private readonly onUnload = (e: BeforeUnloadEvent): void => {
-    if (this.pending > 0) e.preventDefault();
+    const held = [...this.writers].some((w) => w.unsent());
+    const exposed = this.exposed;
+    for (const w of this.writers) void w.flush(true);
+    if (exposed > 0 || (held && this.failed)) e.preventDefault();
   };
 
   constructor(ownerId: string) {
     this.ownerId = ownerId;
     if (typeof window !== "undefined") window.addEventListener("beforeunload", this.onUnload);
+  }
+
+  /** Count `w`'s writes as unsent until the returned function is called. */
+  track(w: Writer): () => void {
+    this.writers.add(w);
+    return () => this.writers.delete(w);
   }
 
   close(): void {
@@ -39,6 +63,8 @@ export class SyncClient {
    */
   async send(method: string, path: string, body?: unknown, opts: { keepalive?: boolean } = {}): Promise<Response> {
     this.pending++;
+    const exposed = method !== "GET" && !opts.keepalive;
+    if (exposed) this.exposed++;
     try {
       for (let attempt = 0; ; attempt++) {
         try {
@@ -75,11 +101,12 @@ export class SyncClient {
       }
     } finally {
       this.pending--;
+      if (exposed) this.exposed--;
     }
   }
 
-  async push(mutations: unknown[]): Promise<MutationResult[]> {
-    const res = await this.send("POST", "/api/v1/sync/push", { expectedOwner: this.ownerId, mutations });
+  async push(mutations: unknown[], opts: { keepalive?: boolean } = {}): Promise<MutationResult[]> {
+    const res = await this.send("POST", "/api/v1/sync/push", { expectedOwner: this.ownerId, mutations }, opts);
     if (!res.ok) throw new Error(`${res.status}`);
     return ((await res.json()) as { results: MutationResult[] }).results;
   }

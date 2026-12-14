@@ -178,6 +178,8 @@ export class ReadingService {
       const remapped = frontierPoint ? this.text.remapPoint(bookId, from, cur, frontierPoint, "down") : null;
       const position = body.position ? this.text.remapLocator(bookId, from, cur, body.position, "down") : null;
       if (frontierPoint && !remapped) throw new Error("frontier did not resolve");
+      // A position that does not carry over is not replaced by none: the whole state waits (B12).
+      if (body.position && !position) throw new Error("position did not resolve");
       const units = new Set(this.units(bookId, cur).map((u) => u.id));
       const next: ReadingStateBody = {
         ...body,
@@ -362,10 +364,9 @@ export class ReadingService {
           results.push({ reportId, status: "rejected", reason: "backwards-span" });
           continue;
         }
-        // Reached units (SYNC-28): a span inside a unit reaches it, wherever the frontier is.
+        // Reached units (SYNC-28): every unit the span overlaps is reached, wherever the frontier is.
         for (const u of units) {
-          const inside =
-            (from.seq >= u.startSeq && from.seq <= u.endSeq) || (to.seq >= u.startSeq && to.seq <= u.endSeq);
+          const inside = from.seq <= u.endSeq && to.seq >= u.startSeq;
           if (inside && !next.reachedUnits.includes(u.id)) {
             next.reachedUnits.push(u.id);
             changed = true;
