@@ -164,7 +164,9 @@ export interface PreflightReport {
   cover: {
     /** The source's declared cover, if it had a usable one. */
     source: { id: string; width: number; height: number } | null;
-    chosen: "source" | "generated";
+    /** On a re-import, the book's cover now; `keep` leaves it as it is. */
+    current: "source" | "upload" | "generated" | null;
+    chosen: "source" | "generated" | "keep";
   };
   rights: RightsChoice;
   profile: ProfileProposal & {
@@ -344,28 +346,7 @@ export class ImportService {
         throw refused(403, "import.forbidden", "Not allowed", "Supervised readers cannot add books yet.");
       }
       if (opts.targetBookId !== undefined) this.checkCanReimport(opts.targetBookId, opts.userId, opts.role);
-      else if (
-        opts.options.visibility === "library" &&
-        opts.role !== "admin" &&
-        !this.d.settings.get("library.membersMayAdd")
-      ) {
-        throw refused(
-          403,
-          "import.library-admins-only",
-          "Only admins add books to the library here",
-          "Add it as a private book instead; an admin can move it to the library.",
-        );
-      } else if (opts.options.visibility === "private") {
-        const quota = this.d.settings.get("library.privateQuotaBytes");
-        if (quota > 0 && privateBytes(this.d.db, this.d.config.paths.data, opts.userId) + staged.size > quota) {
-          throw refused(
-            413,
-            "import.quota-exceeded",
-            "Your private shelf is full",
-            "Adding this book would go over your storage quota for private books. Ask an admin, or remove a private book.",
-          );
-        }
-      }
+      else this.checkShelf(opts.options.visibility, opts.userId, opts.role, staged.size);
       const bytes = await readFile(path.join(this.dir(staged.id), "source"));
       const format = this.sniff(bytes, opts.fileName);
       if (!opts.options.allowDuplicate) {
@@ -396,6 +377,33 @@ export class ImportService {
     } catch (e) {
       await rm(this.dir(staged.id), { recursive: true, force: true });
       throw e;
+    }
+  }
+
+  /**
+   * The library settings a new book must meet (SRV-41): checked when the upload starts and again at
+   * confirm, since an import can wait in preflight while an admin changes the settings or other private
+   * books fill the quota. Admins are exempt from the library rule, as with moving a book.
+   */
+  private checkShelf(visibility: ImportOptions["visibility"], userId: string, role: string, bytes: number): void {
+    if (visibility === "library" && role !== "admin" && !this.d.settings.get("library.membersMayAdd")) {
+      throw refused(
+        403,
+        "import.library-admins-only",
+        "Only admins add books to the library here",
+        "Add it as a private book instead; an admin can move it to the library.",
+      );
+    }
+    if (visibility === "private") {
+      const quota = this.d.settings.get("library.privateQuotaBytes");
+      if (quota > 0 && privateBytes(this.d.db, this.d.config.paths.data, userId) + bytes > quota) {
+        throw refused(
+          413,
+          "import.quota-exceeded",
+          "Your private shelf is full",
+          "Adding this book would go over your storage quota for private books. Ask an admin, or remove a private book.",
+        );
+      }
     }
   }
 
@@ -748,6 +756,7 @@ export class ImportService {
               height: raw.cover.sizes.at(-1)!.height,
             }
           : null,
+        current: book.currentCover,
         chosen: book.cover,
       },
       rights: book.rights,
@@ -804,7 +813,8 @@ export class ImportService {
   ): {
     meta: BookMetadata;
     provenance: Provenance;
-    cover: "source" | "generated";
+    cover: "source" | "generated" | "keep";
+    currentCover: "source" | "upload" | "generated" | null;
     rights: RightsChoice;
     structure: StructureResult[];
     proposal: ProfileProposal;
@@ -842,7 +852,9 @@ export class ImportService {
       if (cur.rights_note) rights.note = cur.rights_note;
       return {
         ...md,
-        cover: b.cover ?? (cur.cover_kind === "source" && raw.cover ? "source" : "generated"),
+        // The cover stays as it is (an upload included) unless the preflight picks one.
+        cover: b.cover ?? "keep",
+        currentCover: cur.cover_kind as "source" | "upload" | "generated",
         rights: b.rights ?? rights,
         structure,
         proposal,
@@ -871,6 +883,7 @@ export class ImportService {
     return {
       ...md,
       cover: b.cover ?? (raw.cover ? "source" : "generated"),
+      currentCover: null,
       rights: b.rights ?? options.preset?.rights ?? { label: "user-supplied" },
       structure,
       proposal,
@@ -950,9 +963,14 @@ export class ImportService {
       );
     if (revision !== row.report_revision)
       throw refused(409, "import.stale-revision", "The report has changed", "Reload the report and try again.");
+    const options = JSON.parse(row.options) as ImportOptions;
+    if (!row.target_book_id) {
+      // Confirms run one at a time, so the quota here counts every book confirmed before this one.
+      const role = (this.d.db.prepare(`SELECT role FROM users WHERE id = ?`).get(userId) as { role: string }).role;
+      this.checkShelf(options.visibility, userId, role, row.size);
+    }
     const raw = await this.raw(id);
     const choices = JSON.parse(row.choices) as PreflightChoices;
-    const options = JSON.parse(row.options) as ImportOptions;
     const { built, prev } = this.build(row, raw, choices);
     const book = this.bookChoices(row, raw, choices);
     const { db, clock } = this.d;
@@ -960,7 +978,7 @@ export class ImportService {
     const bookId = row.target_book_id ?? uuid7(this.d.ids, clock.now());
     const cv = built.contentVersion;
     // The cover is written for a new book, or when the preflight chose one for a re-import.
-    const writeCover = !prev || choices.book?.cover !== undefined;
+    const writeCover = book.cover !== "keep";
     const sourceCover = writeCover && book.cover === "source" ? raw.cover : undefined;
 
     if (prev) {
@@ -1397,12 +1415,15 @@ export function mergeChoices(
     book.metadata = { ...(book.metadata ?? {}), ...edit };
   }
   if (e["cover"] !== undefined) {
-    if (e["cover"] !== "source" && e["cover"] !== "generated") throw bad("edits.cover");
-    book.cover = e["cover"];
+    // `keep` drops an earlier choice, so a re-import leaves the book's cover as it is.
+    if (e["cover"] === "keep") delete book.cover;
+    else if (e["cover"] === "source" || e["cover"] === "generated") book.cover = e["cover"];
+    else throw bad("edits.cover");
   }
   if (e["rights"] !== undefined) book.rights = parseRights(e["rights"], role, "edits.rights");
   if (e["profile"] !== undefined) book.profile = parseProfileChoice(e["profile"], "edits.profile");
   if (Object.keys(book).length) out.book = book;
+  else delete out.book;
   if (e["title"] !== undefined) {
     if (typeof e["title"] !== "string" || !e["title"].trim() || e["title"].length > 500) throw bad("edits.title");
     out.title = e["title"].trim();

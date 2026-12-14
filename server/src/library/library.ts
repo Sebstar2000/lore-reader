@@ -293,8 +293,9 @@ export class LibraryService {
       params.push(f.profile);
     }
     if (f.language) {
-      where.push(`(lower(b.language) = ? OR lower(b.language) LIKE ?)`);
-      params.push(f.language.toLowerCase(), `${f.language.toLowerCase()}-%`);
+      where.push(`(lower(b.language) = ? OR lower(b.language) LIKE ? ESCAPE '\\')`);
+      // LIKE wildcards in the filter are taken literally.
+      params.push(f.language.toLowerCase(), `${f.language.toLowerCase().replace(/[\\%_]/g, "\\$&")}-%`);
     }
     // Every book is readable; nothing is searchable or full until those tiers exist (M10, M15).
     if (f.tier && f.tier !== "readable") where.push(`0`);
@@ -523,13 +524,17 @@ export class LibraryService {
 
   deletionPreview(bookId: string, p: Principal): { usersWithData: number; private: boolean; allowed: boolean } {
     const v = this.view(bookId, p);
-    return { usersWithData: this.othersWithData(bookId, null), private: v.private, allowed: v.permissions.delete };
+    const { owner_user_id: owner } = this.d.db.prepare(`SELECT owner_user_id FROM books WHERE id = ?`).get(bookId) as {
+      owner_user_id: string | null;
+    };
+    return { usersWithData: this.othersWithData(bookId, owner), private: v.private, allowed: v.permissions.delete };
   }
 
   /**
-   * Delete a book: a backup first (RL6), then the book leaves every shelf. Its text, assets, covers and
-   * files are removed later by collectBookFiles, once no retained backup names them. The book record stays as a tombstone so user data on it is kept as `orphaned` with
-   * its quote selectors and stays in user export (P3, P4).
+   * Delete a book: a backup first (RL6), then the book leaves every shelf and its text, asset and cover
+   * rows go in the same transaction. The files wait for collectBookFiles, which removes them once no
+   * retained backup names them. The book record stays as a tombstone so user data on it is kept as
+   * `orphaned` with its quote selectors and stays in user export (P3, P4).
    */
   async deleteBook(bookId: string, p: Principal): Promise<{ usersWithData: number }> {
     const v = this.view(bookId, p);
@@ -560,7 +565,7 @@ export class LibraryService {
       for (const t of ["blocks", "sections", "units", "assets", "book_covers"]) {
         db.prepare(`DELETE FROM ${t} WHERE book_id = ?`).run(bookId);
       }
-      // The content version records stay (user data names them), marked pruned: their files are gone.
+      // The content version records stay (user data names them), marked pruned: their text is gone.
       db.prepare(`UPDATE content_versions SET status = 'pruned' WHERE book_id = ?`).run(bookId);
       db.prepare(`UPDATE books SET cover_kind = 'generated', cover_id = NULL WHERE id = ?`).run(bookId);
       // SRV-42: an admin deleting someone's private book tells them.
