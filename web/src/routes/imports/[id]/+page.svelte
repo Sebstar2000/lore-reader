@@ -79,11 +79,20 @@
 
     <fieldset>
       <legend>{messages.preflightCover}</legend>
+      {#if report.cover.current}
+        <!-- A re-import: the book's cover stays unless another is picked. -->
+        <label>
+          <input type="radio" name="cover" value="keep" checked={report.cover.chosen === "keep"} />
+          {messages.coverKeep}
+        </label>
+      {/if}
       {#if report.cover.source}
         <label>
           <input type="radio" name="cover" value="source" checked={report.cover.chosen === "source"} />
           {messages.coverSource}
         </label>
+      {/if}
+      {#if report.cover.source || report.cover.current}
         <label>
           <input type="radio" name="cover" value="generated" checked={report.cover.chosen === "generated"} />
           {messages.coverGenerated}

@@ -58,7 +58,7 @@ export const m0004: Migration = {
       CREATE TABLE book_contributors (
         book_id TEXT NOT NULL REFERENCES books (id) ON DELETE CASCADE,
         contributor_id TEXT NOT NULL REFERENCES contributors (id) ON DELETE CASCADE,
-        role TEXT NOT NULL CHECK (role IN ('author', 'translator', 'editor', 'illustrator', 'contributor')),
+        role TEXT NOT NULL CHECK (role IN ('author', 'translator', 'editor', 'illustrator')),
         ordinal INTEGER NOT NULL,
         PRIMARY KEY (book_id, contributor_id, role)
       ) STRICT;

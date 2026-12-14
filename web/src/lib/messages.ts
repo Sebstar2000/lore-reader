@@ -49,7 +49,6 @@ export const messages = {
     translator: "Translator",
     editor: "Editor",
     illustrator: "Illustrator",
-    contributor: "Contributor",
   } as Record<string, string>,
 
   addTitle: "Add books",
@@ -84,6 +83,7 @@ export const messages = {
   preflightDetails: "Details",
   preflightSave: "Save details",
   preflightCover: "Cover",
+  coverKeep: "Keep the book's current cover",
   coverSource: "The book's own cover",
   coverGenerated: "A generated cover with the title and author",
   coverNone: "The file has no cover of its own, so a generated cover is used.",

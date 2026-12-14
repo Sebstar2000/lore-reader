@@ -73,7 +73,7 @@ export interface RawAsset {
   sourceRef: string;
 }
 
-export type ContributorRole = "author" | "translator" | "editor" | "illustrator" | "contributor";
+export type ContributorRole = "author" | "translator" | "editor" | "illustrator";
 
 export interface RawMetadata {
   title?: string;
