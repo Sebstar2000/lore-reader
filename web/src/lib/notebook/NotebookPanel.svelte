@@ -42,6 +42,8 @@
     return t?.id ?? id;
   };
   const liveTags = $derived(store.tags.filter((t) => !t.mergedInto));
+  /** The book can be opened: places in the text, Go to and reattaching make sense (NOTE-40). */
+  const available = $derived(store.notebook?.book.available !== false);
 
   const filtered = $derived(
     store.items
@@ -191,7 +193,7 @@
           .join(", ")}
       </p>
     {/if}
-    {#if i.body.status !== "orphaned" && !i.body.detached && i.body.anchor.contentVersion !== contentVersion}
+    {#if available && i.body.status !== "orphaned" && !i.body.detached && i.body.anchor.contentVersion !== contentVersion}
       <p class="hint">{messages.notebookOtherVersion}</p>
     {/if}
     {#if editing === i.id}
@@ -241,7 +243,7 @@
         {#if i.body.status !== "orphaned" && !i.body.detached && i.body.anchor.contentVersion === contentVersion}
           <button type="button" onclick={() => ongo(i.body.anchor.range.start)}>{messages.notebookGoTo}</button>
         {/if}
-        {#if i.needsRepair}
+        {#if i.needsRepair && available}
           {#if i.body.status === "fuzzy"}
             <button type="button" disabled={busy} onclick={() => void confirmMatch(i)}>
               {messages.notebookConfirm}

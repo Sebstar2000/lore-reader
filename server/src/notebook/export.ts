@@ -25,6 +25,22 @@ function tagNames(ids: unknown, tags: Tag[]): string[] {
   return [...names].sort((a, b) => a.localeCompare(b));
 }
 
+/** The tags the exported items carry, and the tags those were merged into: nothing else of the account. */
+function usedTags(books: BookNotebook[], tags: Tag[]): Tag[] {
+  const byId = new Map(tags.map((t) => [t.id, t]));
+  const keep = new Set<string>();
+  for (const b of books)
+    for (const i of b.items)
+      for (const id of (i.body["tagIds"] as string[] | undefined) ?? []) {
+        let t = byId.get(id);
+        for (let n = 0; t && n < 10 && !keep.has(t.id); n++) {
+          keep.add(t.id);
+          t = t.mergedInto ? byId.get(t.mergedInto) : undefined;
+        }
+      }
+  return tags.filter((t) => keep.has(t.id));
+}
+
 /** The lossless JSON export (NOTE-30): every field of every record, with tag names resolved. */
 export function toJson(books: BookNotebook[], tags: Tag[], exportedAt: string): Record<string, unknown> {
   return {
@@ -37,7 +53,11 @@ export function toJson(books: BookNotebook[], tags: Tag[], exportedAt: string): 
       available: b.book.available,
       contentVersion: b.book.contentVersion,
     })),
-    tags: tags.map((t) => ({ id: t.id, name: t.name, ...(t.mergedInto ? { mergedInto: t.mergedInto } : {}) })),
+    tags: usedTags(books, tags).map((t) => ({
+      id: t.id,
+      name: t.name,
+      ...(t.mergedInto ? { mergedInto: t.mergedInto } : {}),
+    })),
     annotations: books.flatMap((b) => b.items.map((i) => jsonItem(i, tags))),
     // The generated-items store arrives with its first writer (ND5); the section is part of the format now.
     generated: [],
@@ -180,6 +200,8 @@ function webItem(i: ListedAnnotation, tags: Tag[]): Record<string, unknown> {
     ...(bodies.length ? { body: bodies } : {}),
     ...(typeof b["colour"] === "string" ? { "lore:colour": b["colour"] } : {}),
     "lore:status": b["status"],
+    // The anchor as the reader made it, when re-anchoring or a repair rewrote it (NOTE-32).
+    ...(b["original"] ? { "lore:original": b["original"] } : {}),
     target: {
       source: `urn:lore:book:${String(b["bookId"])}`,
       selector: [
@@ -209,5 +231,7 @@ export function toWebAnnotation(books: BookNotebook[], tags: Tag[], exportedAt: 
     label: `Lore Reader notebook, exported ${exportedAt.slice(0, 10)}`,
     total: items.length,
     first: { id: "urn:lore:export:notebook:page1", type: "AnnotationPage", startIndex: 0, items },
+    // Generated items stay apart from the reader's notes (G4); none exist until the generated store does.
+    "lore:generated": [],
   };
 }

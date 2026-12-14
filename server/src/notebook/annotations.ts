@@ -539,12 +539,20 @@ export class Annotations {
       for (let i = 0; i < 10 && mergedTo.get(cur); i++) cur = mergedTo.get(cur)!;
       return cur;
     };
-    const rows = this.db
-      .prepare(
-        `SELECT owner_id, id, revision, body, meta, created_at, updated_at, book_id FROM sync_records
-         WHERE owner_id = ? AND type = 'annotation' AND book_id = ? AND deleted = 0`,
-      )
-      .all(ownerId, bookId) as unknown as Row[];
+    const load = (): Row[] =>
+      this.db
+        .prepare(
+          `SELECT owner_id, id, revision, body, meta, created_at, updated_at, book_id FROM sync_records
+           WHERE owner_id = ? AND type = 'annotation' AND book_id = ? AND deleted = 0`,
+        )
+        .all(ownerId, bookId) as unknown as Row[];
+    let rows = load();
+    // Catch up before listing (NOTE-8): items the job skipped while the reader could not open the book, or
+    // a run that failed, are re-anchored as soon as a reader who can open it looks at them.
+    if (available && bookRow?.v && rows.some((r) => (JSON.parse(r.body) as Body)["checkedVersion"] !== bookRow.v)) {
+      this.reanchorBook(bookId);
+      rows = load();
+    }
     const counts: BookNotebook["counts"] = {
       total: rows.length,
       needsRepair: 0,

@@ -119,5 +119,17 @@ test.describe("highlights, notes and bookmarks (M09)", () => {
     // The book page counts what is left and offers the export.
     await page.goto(`/books/${bookId}`);
     await expect(page.getByText("2 highlights, notes and bookmarks")).toBeVisible();
+
+    // The book is deleted: the reader's notes stay, with their quotes, and can be exported (NOTE-40).
+    lore.app.instance.db.prepare(`UPDATE books SET status = 'deleted' WHERE id = ?`).run(bookId);
+    await page.goto(`/read/${bookId}`);
+    await expect(page).toHaveURL(new RegExp(`/notes/${bookId}`));
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Notes on a book that is no longer available");
+    await expect(page.getByText("You can no longer open this book.")).toBeVisible();
+    await expect(page.getByText("Highlight, green")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Go to" })).toHaveCount(0);
+    await expect(page.getByRole("link", { name: "Markdown" })).toBeVisible();
+    await axe(page);
+    lore.app.instance.db.prepare(`UPDATE books SET status = 'ready' WHERE id = ?`).run(bookId);
   });
 });

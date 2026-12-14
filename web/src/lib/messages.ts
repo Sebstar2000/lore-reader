@@ -289,6 +289,7 @@ export const messages = {
   notebookFailed: "Not saved: check your connection or sign in again.",
   notebookDeleteConfirm: "Delete this item? Its note text is deleted too.",
   notebookNewNote: "New note",
+  notesUnavailableTitle: "Notes on a book that is no longer available",
   notebookUnavailable: "You can no longer open this book. Your notes and their quotes are kept.",
   settingsPreview: "The book's text behind this panel changes as you choose.",
   settingsPresets: "Presets",

@@ -610,6 +610,13 @@ describe("privacy, access loss and deletion (NOTE-37 to NOTE-41)", { tags: ["int
     expect(app.annotations.reanchorBook(bookId)).toEqual({ exact: 0, moved: 0, fuzzy: 0, orphaned: 0 });
     app.annotations.reanchorAll();
     expect((await api(cc, "GET", `/api/v1/annotations/export?format=json`)).json.annotations).toHaveLength(1);
+    expect((await list(cc, bookId)).items[0].body.checkedVersion).toBe("old");
+    // Access returns: listing catches the skipped item up at once (NOTE-8).
+    app.instance.db.prepare(`UPDATE books SET status = 'ready' WHERE id = ?`).run(bookId);
+    const back = await list(cc, bookId);
+    expect(back.book.available).toBe(true);
+    expect(back.items[0].body.checkedVersion).toBe(v);
+    app.instance.db.prepare(`UPDATE books SET status = 'deleted' WHERE id = ?`).run(bookId);
     expect(t.logs.lines.join("\n")).not.toContain(secret);
     // Account deletion removes every record (P4).
     app.instance.db.prepare(`DELETE FROM users WHERE id = ?`).run(carol);

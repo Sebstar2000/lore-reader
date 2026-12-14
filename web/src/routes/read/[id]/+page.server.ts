@@ -3,6 +3,7 @@
 // chrome and the table of contents render before scripts run (WEB-O3); the engine renders the text in the
 // browser. The reading state comes from the sync protocol (M08): it says where to reopen and what is read.
 import { error, redirect } from "@sveltejs/kit";
+import { unavailableNotes } from "#lib/server/notes.ts";
 import { api } from "#lib/server/api.ts";
 import { problemMessage } from "#lib/problem.ts";
 import type { TextManifest } from "#lib/reader/host.ts";
@@ -19,7 +20,12 @@ export const load: PageServerLoad = async (event) => {
     api<TextManifest>(event, "GET", `/api/v1/books/${id}/text`),
     api<ReadingState>(event, "GET", `/api/v1/books/${id}/reading?expectedOwner=${encodeURIComponent(user.id)}`),
   ]);
-  if (!book.ok) error(book.status === 404 ? 404 : book.status, problemMessage(book.problem));
+  if (!book.ok) {
+    // A book the reader can no longer open: their notes on it are kept and shown (NOTE-40).
+    const notes = book.status === 404 ? await unavailableNotes(event, event.params.id) : null;
+    if (notes) redirect(303, notes);
+    error(book.status === 404 ? 404 : book.status, problemMessage(book.problem));
+  }
   if (!manifest.ok) error(manifest.status === 404 ? 404 : manifest.status, problemMessage(manifest.problem));
   if (!reading.ok) error(reading.status === 404 ? 404 : reading.status, problemMessage(reading.problem));
   return { book: book.data, manifest: manifest.data, reading: reading.data, ownerId: user.id };

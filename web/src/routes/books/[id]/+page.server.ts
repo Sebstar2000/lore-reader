@@ -2,6 +2,7 @@
 // A book's page (WEB-13): its details, profile, cover, visibility, editing, the original file and deleting
 // it, the reader's progress (M08) and a summary of their notes with export (M09); conversations with M14.
 import { error, fail, redirect } from "@sveltejs/kit";
+import { unavailableNotes } from "#lib/server/notes.ts";
 import { api, apiRaw } from "#lib/server/api.ts";
 import { metadataEdits, text } from "#lib/metadata-form.ts";
 import { messages } from "#lib/messages.ts";
@@ -26,7 +27,12 @@ export const load: PageServerLoad = async (event) => {
       `/api/v1/annotations?bookId=${encodeURIComponent(event.params.id)}&kind=bookmark`,
     ),
   ]);
-  if (!book.ok) error(book.status === 404 ? 404 : book.status, problemMessage(book.problem));
+  if (!book.ok) {
+    // A book the reader can no longer open: their notes on it are kept and shown (NOTE-40).
+    const notes = book.status === 404 ? await unavailableNotes(event, event.params.id) : null;
+    if (notes) redirect(303, notes);
+    error(book.status === 404 ? 404 : book.status, problemMessage(book.problem));
+  }
   type Deletion = { usersWithData: number; private: boolean; allowed: boolean };
   let deletion: Deletion | null = null;
   if (event.url.searchParams.get("delete") === "1") {
