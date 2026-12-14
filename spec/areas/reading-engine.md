@@ -87,7 +87,7 @@ Foundation: [product](../foundation/product.md), [architecture](../foundation/ar
 - **ENG-25** MUST support: font family, size (named steps), bolder text, line spacing, paragraph spacing and indent style, letter and word spacing, margins, maximum line length, alignment (start or justified), hyphenation (on by default with justification, language-aware through `lang`), theme, mode, spread, images shown or hidden, footnote style (popover or jump). Values are named steps, not free sliders.
 - **ENG-26** MUST ship themes: light (paper), sepia, dark, true black, high contrast light, high contrast dark, and "follow system". SHOULD offer a warmth tint.
 - **ENG-27** MUST accept resolved preferences from the host (user-level merged with per-book overrides; data model §6). The engine does not merge or store them.
-- **ENG-28** Fonts: MUST bundle Literata, Source Serif 4, Atkinson Hyperlegible, Lexend and OpenDyslexic, plus system serif and sans stacks (on Apple platforms, the system's own reading fonts). Each font name renders in its own face. Bundling rules in §8 (D-ENG-4).
+- **ENG-28** Fonts: MUST bundle Literata, Source Serif 4, Atkinson Hyperlegible Next, Lexend and OpenDyslexic, plus system serif and sans stacks (on Apple platforms, the system's own reading fonts). Each font name renders in its own face. Bundling rules in §8 (D-ENG-4).
 
 ### Decorations and selection
 - **ENG-29** MUST paint decorations without mutating content DOM: the CSS Custom Highlight API where it is reliable, and an overlay layer otherwise (D-ENG-2). Margin items (note icons, boundary marker, facet cues) use the overlay.

@@ -234,6 +234,80 @@ test.describe("the web reader (M07)", () => {
     expect(res!.status()).toBe(200);
     // Playwright parses <noscript> as text when it turns scripts off, so check the markup the server sends.
     expect(await res!.text()).toMatch(/<noscript>.*The reader needs JavaScript/s);
-    await expect(page.getByRole("link", { name: /Library/ })).toBeVisible();
+    await expect(page.getByRole("link", { name: /Library/ })).toHaveAttribute("href", "/");
+  });
+
+  /** Runs a search for "the" and returns how many matches it shows before the boundary. */
+  async function countThe(page: Page): Promise<number> {
+    await chrome(page);
+    await page.getByRole("button", { name: "Search in book" }).click();
+    const panel = page.getByRole("dialog", { name: "Search in book" });
+    await panel.getByRole("searchbox").fill("the");
+    await panel.getByRole("button", { name: "Search", exact: true }).click();
+    await expect(panel.getByText("Matches later in the book are hidden")).toBeVisible();
+    const n = await panel.getByRole("listitem").count();
+    await page.keyboard.press("Escape");
+    await expect(panel).toBeHidden();
+    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+    return n;
+  }
+
+  test("declining to mark as read keeps the point: a page turn after the jump reveals nothing (WEB-24, SYNC-23)", async ({
+    page,
+    lore,
+    javaScriptEnabled,
+  }) => {
+    test.skip(!javaScriptEnabled, "The reader needs scripts.");
+    const bookId = await lore.sampleBook();
+    await signIn(page, "reader");
+    await openReader(page, bookId);
+    const atStart = await countThe(page);
+    await chrome(page);
+    await page.getByRole("button", { name: "Contents" }).click();
+    const toc = page.getByRole("dialog", { name: "Contents" });
+    const lastTitle = toc.getByRole("button").filter({ hasNotText: "Close" }).last();
+    await expect(lastTitle).toHaveText(/^Section \d+/);
+    await lastTitle.click();
+    await page
+      .getByRole("dialog", { name: "Mark as read up to here?" })
+      .getByRole("button", { name: "Just looking" })
+      .click();
+    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+    const before = at(page);
+    await page.keyboard.press("ArrowRight");
+    await expect.poll(() => at(page)).not.toBe(before);
+    // Still hidden: the last title, and every match past the start of the book.
+    await chrome(page);
+    await page.getByRole("button", { name: "Contents" }).click();
+    await expect(lastTitle).toHaveText(/^Section \d+/);
+    await page.keyboard.press("Escape");
+    expect(await countThe(page)).toBeLessThanOrEqual(atStart);
+  });
+
+  test("search while re-reading is bounded at the page on screen, not the furthest point (BND-2)", async ({
+    page,
+    lore,
+    javaScriptEnabled,
+  }) => {
+    test.skip(!javaScriptEnabled, "The reader needs scripts.");
+    const bookId = await lore.sampleBook();
+    await signIn(page, "reader");
+    await openReader(page, bookId);
+    for (let i = 0; i < 8; i++) {
+      const before = at(page);
+      await page.keyboard.press("ArrowRight");
+      await expect.poll(() => at(page)).not.toBe(before);
+    }
+    const ahead = await countThe(page);
+    for (let i = 0; i < 7; i++) {
+      const before = at(page);
+      await expect
+        .poll(async () => {
+          await page.keyboard.press("ArrowLeft");
+          return at(page);
+        })
+        .not.toBe(before);
+    }
+    expect(await countThe(page)).toBeLessThan(ahead);
   });
 });

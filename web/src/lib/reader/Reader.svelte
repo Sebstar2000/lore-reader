@@ -64,12 +64,28 @@
   let frontierSection = $state("");
 
   let engine: Engine | null = null;
+  /** The running search, and the lowest id a new one can have: events from older searches are ignored. */
+  let searchId: number | null = null;
+  let searchFloor = 0;
+  const current = (id: number): boolean => (searchId === null ? id >= searchFloor : id === searchId);
   let point: ReaderPoint | null = null;
   /** Where each block sits, recorded as sections load, to order locators and name their sections. */
   const blockSeq = new Map<string, number>();
   const blockSection = new Map<string, string>();
   const seqBlock = new Map<number, string>();
+  const blockLength = new Map<string, number>();
   const order = (l: Locator): number => (blockSeq.get(l.blockId) ?? 0) * 1e7 + l.offset;
+  /** The end of the unit holding a point, for per-unit search bounds (B2). */
+  function unitEnd(at: Locator): Locator | undefined {
+    const seq = blockSeq.get(at.blockId);
+    if (seq === undefined) return undefined;
+    const unit = (manifest.units ?? []).find((u) => u.startSeq <= seq && seq <= u.endSeq);
+    if (!unit) return undefined;
+    let last: number | undefined;
+    for (const k of seqBlock.keys()) if (k <= unit.endSeq && (last === undefined || k > last)) last = k;
+    const id = last === undefined ? undefined : seqBlock.get(last);
+    return id ? { blockId: id, offset: blockLength.get(id) ?? 0 } : undefined;
+  }
   const compact = (): boolean => typeof window !== "undefined" && window.matchMedia("(max-width: 47.99rem)").matches;
 
   const hideTitles = $derived(hidesUnreached(prefs, policy));
@@ -131,6 +147,7 @@
             blockSeq.set(b.id, b.seq);
             blockSection.set(b.id, b.sectionId);
             seqBlock.set(b.seq, b.id);
+            blockLength.set(b.id, b.text.length);
           }
         }
         return p;
@@ -146,11 +163,21 @@
       copied = false;
     });
     e.on("selectionCleared", () => (selection = null));
-    e.on("linkActivated", (l) => window.open(l.url, "_blank", "noopener,noreferrer"));
+    e.on("linkActivated", (l) => {
+      // Only web links leave the reader; any other scheme is ignored.
+      let url: URL;
+      try {
+        url = new URL(l.url);
+      } catch {
+        return;
+      }
+      if (url.protocol === "https:" || url.protocol === "http:") window.open(url.href, "_blank", "noopener,noreferrer");
+    });
     e.on("searchHit", (h) => {
-      if (search.running) search.hits.push(h);
+      if (search.running && current(h.searchId)) search.hits.push(h);
     });
     e.on("searchDone", (d) => {
+      if (!current(d.searchId)) return;
       search.running = false;
       search.done = true;
       search.laterHidden = d.laterHidden;
@@ -184,7 +211,6 @@
     sendContext(point.context(policy, first?.visibleRange));
     model = await e.progressModel();
     status = "ready";
-    if (compact()) chromeShown = false;
   }
 
   // Sends the reading context only when it changes (the marker appears once the frontier leaves the screen).
@@ -260,17 +286,21 @@
     includeLater: boolean;
   }): Promise<void> {
     if (!engine || !point) return;
+    if (searchId !== null) await engine.cancelSearch(searchId);
+    searchFloor = Math.max(searchFloor, (searchId ?? 0) + 1);
+    searchId = null;
     search = { ...emptySearch(), ...s, running: true };
     await engine.clearDecorations("search");
-    // The boundary includes the page on screen when the reader is at or behind their point (BND-2).
+    // Bounded at the reader point (BND-2): the page on screen when reading or re-reading, else the frontier.
     // The engine copies the context when a search starts, so the reading context goes straight back after.
-    await engine.setReaderContext(point.searchContext(policy, position?.visibleRange));
+    await engine.setReaderContext(point.searchContext(policy, position?.visibleRange, unitEnd));
     try {
-      await engine.search(s.query, {
+      const started = await engine.search(s.query, {
         wholeWord: s.wholeWord,
         caseSensitive: s.caseSensitive,
         includeLater: s.includeLater,
       });
+      searchId = started.searchId;
     } finally {
       sentContext = "";
       sendContext(point.context(policy, position?.visibleRange));
@@ -357,7 +387,7 @@
 
 <div class="reader" class:chrome-hidden={!chromeShown} data-theme={prefs.theme}>
   <header class="top" inert={!chromeShown}>
-    <a class="back" href="/books/{book.id}"><span aria-hidden="true">‹</span> {messages.readerBack}</a>
+    <a class="back" href="/"><span aria-hidden="true">‹</span> {messages.readerBack}</a>
     <div class="titles">
       <span class="book-title">{book.title}</span>
       {#if position}<span class="section">{label(position.sectionId)}</span>{/if}
@@ -442,7 +472,9 @@
         {#if position.pageLabel}<span>{messages.readerPage(position.pageLabel)}</span>{/if}
         {#if timeLeft}
           <span>
-            {messages.readerTimeLeft(timeLeft.sectionMin)}{timeLeft.learning ? ` (${messages.readerLearningPace})` : ""}
+            {messages.readerTimeLeft(timeLeft.sectionMin)} · {messages.readerTimeLeftBook(
+              timeLeft.bookMin,
+            )}{timeLeft.learning ? ` (${messages.readerLearningPace})` : ""}
           </span>
         {/if}
       {/if}

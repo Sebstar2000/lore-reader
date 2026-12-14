@@ -150,7 +150,6 @@ export const messages = {
 
   // The reader (WEB-18 to WEB-25).
   readerBack: "Library",
-  readerBackToBook: (title: string) => `Back to ${title}`,
   readerLoading: "Opening the book…",
   readerFailed: "This book could not be opened.",
   readerRetry: "Try again",
