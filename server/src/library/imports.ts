@@ -85,6 +85,8 @@ export interface ImportOptions {
   };
   /** Confirm without a person when the preflight is confident and has no warnings (importer jobs, LIB-26). */
   autoConfirm?: boolean;
+  /** The importer job this import comes from: it records the import in the same transaction (RL4). */
+  importerJobId?: string;
 }
 
 /** Where an importer's book came from and what was removed from it (LIB-55). */
@@ -506,27 +508,35 @@ export class ImportService {
     const now = this.d.clock.now();
     const expires = new Date(now.getTime() + this.d.config.library.importExpiryDays * 86_400_000);
     try {
-      this.d.db
-        .prepare(
-          `INSERT INTO imports (id, requested_by, kind, target_book_id, file_name, format, source_hash, size, status,
+      transaction(this.d.db, () => {
+        this.d.db
+          .prepare(
+            `INSERT INTO imports (id, requested_by, kind, target_book_id, file_name, format, source_hash, size, status,
              choices, options, created_at, updated_at, expires_at)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'received', ?, ?, ?, ?, ?)`,
-        )
-        .run(
-          r.id,
-          r.userId,
-          r.kind,
-          r.targetBookId,
-          r.fileName.slice(0, 255),
-          r.format,
-          r.sha256,
-          r.size,
-          JSON.stringify(r.choices),
-          JSON.stringify(r.options),
-          now.toISOString(),
-          now.toISOString(),
-          expires.toISOString(),
-        );
+          )
+          .run(
+            r.id,
+            r.userId,
+            r.kind,
+            r.targetBookId,
+            r.fileName.slice(0, 255),
+            r.format,
+            r.sha256,
+            r.size,
+            JSON.stringify(r.choices),
+            JSON.stringify(r.options),
+            now.toISOString(),
+            now.toISOString(),
+            expires.toISOString(),
+          );
+        // A fetch job and its import are recorded together, so a restart never starts the import twice.
+        if (r.options.importerJobId) {
+          this.d.db
+            .prepare(`UPDATE importer_jobs SET status = 'imported', import_id = ?, updated_at = ? WHERE id = ?`)
+            .run(r.id, now.toISOString(), r.options.importerJobId);
+        }
+      });
     } catch (e) {
       if (/UNIQUE constraint failed: imports.target_book_id/.test((e as Error).message)) {
         throw refused(

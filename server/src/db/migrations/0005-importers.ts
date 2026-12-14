@@ -4,6 +4,11 @@
 //
 // The catalogue itself is a regenerable cache kept as a file under <data>/importers/<source>/, not in the
 // database, so refreshing it is not a bulk database operation and backups stay small (RL6).
+//
+// NUMBERING: version 5 is only for the M05 stack, where the runner needs contiguous versions after M05's
+// 0004. When this lands on main (after M10's 0005-ai and the migration that takes 6), rename this file to
+// 0007-importers.ts, set `version: 7` and update migrations/index.ts. 7 stays in step with M08's sync
+// migration landing as 0009. Do that only once the base already has versions 5 and 6.
 import type { Migration } from "../migrations.ts";
 
 export const m0005: Migration = {

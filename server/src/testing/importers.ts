@@ -44,7 +44,7 @@ function files(dir: string): Map<string, Buffer> {
 export function sourceShapedEpub(
   fixtureId: string,
   sourceId: string,
-  opts: { rights?: string; mention?: boolean; subject?: string } = {},
+  opts: { rights?: string; mention?: boolean; subject?: string; isbn?: string } = {},
 ): Buffer {
   const f = files(path.join(fixturesDir, "books", fixtureId, "epub"));
   const opfPath = [...f.keys()].find((k) => k.endsWith(".opf"))!;
@@ -61,7 +61,7 @@ export function sourceShapedEpub(
     .replace(/<dc:rights>[^<]*<\/dc:rights>/, `<dc:rights>${opts.rights ?? "Public domain in the USA."}</dc:rights>`)
     .replace(
       "</metadata>",
-      `${opts.subject ? `<dc:subject>${opts.subject}</dc:subject>\n` : ""}<dc:source>https://www.gutenberg.org/files/${sourceId}/</dc:source>\n<meta name="cover" content="cover-img"/>\n</metadata>`,
+      `${opts.isbn ? `<dc:identifier>urn:isbn:${opts.isbn}</dc:identifier>\n` : ""}${opts.subject ? `<dc:subject>${opts.subject}</dc:subject>\n` : ""}<dc:source>https://www.gutenberg.org/files/${sourceId}/</dc:source>\n<meta name="cover" content="cover-img"/>\n</metadata>`,
     )
     .replace(
       "</manifest>",

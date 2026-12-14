@@ -23,6 +23,24 @@ export interface StripResult {
   edition: string | null;
   /** The rights statement in the package metadata, if any. */
   rights: string | null;
+  /** ISBNs the package declared (LIB-28a), digits only, read before identifiers are rewritten. */
+  isbns: string[];
+}
+
+/** ISBN-10 or ISBN-13 values among the package's identifiers. */
+function isbnsOf(opf: string): string[] {
+  const out: string[] = [];
+  for (const m of opf.matchAll(/<dc:identifier\b([^>]*)>([^<]*)<\/dc:identifier>/g)) {
+    const raw = decodeEntities(m[2]!).trim();
+    const marked = /^urn:isbn:/i.test(raw) || /scheme="isbn"/i.test(m[1]!);
+    const digits = raw
+      .replace(/^urn:isbn:/i, "")
+      .replace(/[^0-9Xx]/g, "")
+      .toUpperCase();
+    const shaped = /^97[89]\d{10}$/.test(digits) || (/^\d{9}[\dX]$/.test(digits) && /^[\d\s-]+[Xx]?$/.test(raw));
+    if ((marked || shaped) && (digits.length === 10 || digits.length === 13) && !out.includes(digits)) out.push(digits);
+  }
+  return out;
 }
 
 interface Item {
@@ -109,15 +127,18 @@ export function stripGutenbergEpub(input: Buffer, sourceId: string, limits: Arch
   const text = (p: string): string => files.get(p)!.toString("utf8");
   const container = files.get("META-INF/container.xml")?.toString("utf8") ?? "";
   const opfPath = /full-path="([^"]+)"/.exec(container)?.[1];
+  let isbns: string[] = [];
   const unchanged = (rights: string | null, edition: string | null = null): StripResult => ({
     bytes: input,
     treatment: "unchanged",
     removed: [],
     edition,
     rights,
+    isbns,
   });
   if (!opfPath || !files.has(opfPath)) return unchanged(null);
   let opf = text(opfPath);
+  isbns = isbnsOf(opf);
   const rights = /<dc:rights\b[^>]*>([^<]*)<\/dc:rights>/.exec(opf)?.[1]?.trim() ?? null;
   const title = decodeEntities(/<dc:title\b[^>]*>([^<]*)<\/dc:title>/.exec(opf)?.[1]?.trim() ?? "");
   const opfDir = dirOf(opfPath);
@@ -233,5 +254,6 @@ export function stripGutenbergEpub(input: Buffer, sourceId: string, limits: Arch
     removed,
     edition,
     rights,
+    isbns,
   };
 }

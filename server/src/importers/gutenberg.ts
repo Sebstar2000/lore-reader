@@ -143,7 +143,8 @@ export function gutenbergAdapter(o: GutenbergOptions): ImporterAdapter {
       return {
         bytes: stripped.bytes,
         fileName: `gutenberg-${id}.epub`,
-        identifiers: [{ scheme: "gutenberg", value: id }],
+        // The source's id first (the source identity, LD1), then any ISBN the file declared (LIB-28a).
+        identifiers: [{ scheme: "gutenberg", value: id }, ...stripped.isbns.map((v) => ({ scheme: "isbn", value: v }))],
         provenance: {
           sourceUrl,
           edition:

@@ -446,6 +446,8 @@ export class ImporterService {
     if (this.closed) return;
     const r = this.d.db.prepare(`SELECT * FROM importer_jobs WHERE id = ?`).get(jobId) as JobRow | undefined;
     if (!r || (r.status !== "queued" && r.status !== "fetching")) return;
+    // The import was already created (it records itself on the job in the same transaction).
+    if (r.import_id) return this.set(jobId, { status: "imported" });
     const a = this.d.adapters.find((x) => x.id === r.source);
     if (!a)
       return this.set(jobId, { status: "failed", error_code: "importer.not-found", error_message: "Unknown source." });
@@ -471,6 +473,7 @@ export class ImporterService {
           visibility: r.visibility,
           allowDuplicate: false,
           autoConfirm: this.d.settings.get("importers.autoConfirm"),
+          importerJobId: jobId,
           preset: {
             rights: { label: "public-domain", source: a.displayName, sourceId: r.source_book_id, note: a.rightsNote },
             identifiers: fetched.identifiers,

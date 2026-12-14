@@ -37,7 +37,12 @@ export const fetchTransport: Transport = async (url, init) => {
     redirect: "follow",
     signal: AbortSignal.timeout(init.timeoutMs),
   });
-  if (!/^https?:$/.test(new URL(res.url || url).protocol)) throw new SourceError("redirected off http(s)");
+  // A redirect may stay on the requested host only (SRV-75): the source cannot send the server elsewhere.
+  const final = new URL(res.url || url);
+  if (!/^https?:$/.test(final.protocol) || final.host !== new URL(url).host) {
+    await res.body?.cancel();
+    throw new SourceError("the source redirected to another host");
+  }
   const declared = Number(res.headers.get("content-length") ?? "0");
   if (declared > init.maxBytes) {
     await res.body?.cancel();

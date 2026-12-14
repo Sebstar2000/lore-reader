@@ -11,7 +11,9 @@ import { confidentReport } from "../library/imports.ts";
 import { csvRows } from "./csv.ts";
 import { parseGutenbergCatalog } from "./gutenberg.ts";
 import { stripGutenbergEpub } from "./gutenberg-strip.ts";
-import { importerUserAgent, SourceClient } from "./http.ts";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { fetchTransport, importerUserAgent, SourceClient } from "./http.ts";
 
 const unlimited = { LORE_RATE_LIMIT__PER_ADDRESS_PER_MINUTE: "100000", LORE_RATE_LIMIT__PER_USER_PER_MINUTE: "100000" };
 const limits = { maxEntries: 10_000, maxTotalBytes: 1e9, maxRatio: 200 };
@@ -271,6 +273,18 @@ describe("the cached catalogue across a restart (LIB-54)", { tags: ["integration
         const s = await api(admin, "GET", "/api/v1/importers/gutenberg/catalog?q=bacon");
         expect(s.json.items.map((e: Json) => e.id)).toEqual(["575"]);
         expect(source.requests).toEqual([]);
+        // A job whose import was already recorded is never fetched or imported again on resume.
+        const count = (): number => (db.prepare(`SELECT COUNT(*) AS n FROM imports`).get() as { n: number }).n;
+        const before = count();
+        db.prepare(
+          `INSERT INTO importer_jobs (id, source, source_book_id, requested_by, visibility, status, import_id, created_at, updated_at)
+           VALUES ('job-resumed', 'gutenberg', '575', ?, 'library', 'fetching', 'imp-x', 'now', 'now')`,
+        ).run(adminId);
+        app.importers.resume();
+        await app.importers.idle();
+        expect(app.importers.job("job-resumed", adminId).status).toBe("imported");
+        expect(count()).toBe(before);
+        expect(source.requests).toEqual([]);
       } finally {
         await app.stop("test");
       }
@@ -303,9 +317,36 @@ describe("importer pieces", { tags: ["unit"] }, () => {
     expect(z.names[0]).toBe("mimetype");
     for (const n of z.names) if (/\.(x?html|opf|ncx|css)$/.test(n)) expect(z.readText(n)).not.toMatch(/gutenberg/i);
     expect(z.names.some((n) => /wrap0000|pg-footer|cover\.png/.test(n))).toBe(false);
+    expect(a.isbns).toEqual([]);
+    const withIsbn = stripGutenbergEpub(
+      sourceShapedEpub("bacon-essays", "575", { isbn: "978-0-00-000000-2" }),
+      "575",
+      limits,
+    );
+    expect(withIsbn.treatment).toBe("stripped");
+    expect(withIsbn.isbns).toEqual(["9780000000002"]);
     const kept = stripGutenbergEpub(sourceShapedEpub("bacon-essays", "575", { mention: true }), "575", limits);
     expect(kept.treatment).toBe("unchanged");
     expect(kept.removed).toEqual([]);
+  });
+
+  it("follows a redirect only on the requested host (SRV-75)", async () => {
+    const server = createServer((req, res) => {
+      const port = (server.address() as AddressInfo).port;
+      if (req.url === "/same") res.writeHead(302, { location: `http://127.0.0.1:${port}/file` }).end();
+      else if (req.url === "/away") res.writeHead(302, { location: `http://localhost:${port}/file` }).end();
+      else res.writeHead(200).end("ok");
+    });
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    const init = { headers: {}, maxBytes: 100, timeoutMs: 5000 };
+    try {
+      expect((await fetchTransport(`${base}/same`, init)).body.toString()).toBe("ok");
+      await expect(fetchTransport(`${base}/away`, init)).rejects.toThrow(/another host/);
+      await expect(fetchTransport(`${base}/same`, { ...init, maxBytes: 1 })).rejects.toThrow(/larger/);
+    } finally {
+      server.close();
+    }
   });
 
   it("waits between requests to a source and caches downloads (LIB-54)", async () => {
