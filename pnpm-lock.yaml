@@ -215,7 +215,21 @@ importers:
 
   api: {}
 
-  engine: {}
+  engine:
+    dependencies:
+      '@lore/api':
+        specifier: workspace:*
+        version: link:../api
+    devDependencies:
+      '@playwright/test':
+        specifier: 1.66.0
+        version: 1.66.0
+      jsdom:
+        specifier: ^31.2.0
+        version: 31.2.0
+      vite:
+        specifier: ^8.4.2
+        version: 8.4.2(@types/node@26.6.12)(yaml@2.9.1)
 
   evals:
     dependencies:
