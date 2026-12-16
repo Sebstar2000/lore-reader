@@ -59,6 +59,13 @@ class Group {
 }
 
 const sentenceEnd = /[.!?](?=["”’')\]]*(\s|$))/gu;
+/** A full stop after these is an abbreviation, not a sentence end ("Dr. Jekyll"); so is one after an initial. */
+const abbreviations = new Set(["mr", "mrs", "ms", "dr", "st", "sr", "jr", "prof", "rev", "capt", "col", "gen", "lt", "mt", "no", "vs", "etc"]);
+function abbreviationAt(text: string, dot: number): boolean {
+  if (text[dot] !== ".") return false;
+  const m = /([\p{L}]+)$/u.exec(text.slice(Math.max(0, dot - 12), dot));
+  return !!m && (m[1]!.length === 1 || abbreviations.has(m[1]!.toLowerCase()));
+}
 
 /**
  * A stateful screen for one answer. `push` returns what may be shown; `end` flushes the rest once the
@@ -142,6 +149,7 @@ export class StreamScreen {
     const out: { start: number; end: number; complete: boolean }[] = [];
     let start = 0;
     for (const m of this.text.matchAll(sentenceEnd)) {
+      if (abbreviationAt(this.text, m.index)) continue;
       const end = m.index + 1;
       out.push({ start, end, complete: true });
       start = end;
