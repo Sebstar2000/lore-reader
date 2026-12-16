@@ -385,7 +385,8 @@ export class Assembler {
             layer: 3,
             bookId: null,
             contentVersion: null,
-            stamp: null,
+            // The turn's boundary stamp (its first book's point) for the trace; never its words.
+            stamp: t.stamp[0]?.point ?? null,
             citations: [],
             entityIds: [],
             score: rankScore(history.length - 1 - i),

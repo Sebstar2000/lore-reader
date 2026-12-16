@@ -287,9 +287,14 @@ export class BoundedData {
         if (e.kind === "units" && !v.units.every((u) => u.startSeq > p.seq || e.unitIds.includes(u.id))) return false;
         continue;
       }
-      // Stamp under per-unit: its reached units must still be reached (or lie wholly before the point).
+      // Stamp under per-unit: under a per-unit boundary its units must still be reached (a unit before the
+      // point but not reached, as after "start again", is not available, B2); under a point boundary a unit
+      // must lie wholly before the point.
       for (const id of s.unitIds) {
-        if (e.kind === "units" && e.unitIds.includes(id)) continue;
+        if (e.kind === "units") {
+          if (e.unitIds.includes(id)) continue;
+          return false;
+        }
         const u = v.unit(id);
         if (!u || comparePoints(v.blockEnd(u.endSeq), e.point!) > 0) return false;
       }
@@ -341,7 +346,10 @@ export class BoundedData {
         if (e.kind === "units")
           for (const u of v.units) {
             if (!e.unitIds.includes(u.id) || comparePoints(v.blockEnd(u.endSeq), e.point!) <= 0) continue;
-            for (let s = Math.max(u.startSeq, e.point!.seq); s <= u.endSeq; s++)
+            // The point's own block is counted up to the point already; add only its remainder.
+            const p = e.point!;
+            if (u.startSeq <= p.seq && v.counts(p.seq)) n += Math.max(0, v.blocks[p.seq]!.text.length - p.offset);
+            for (let s = Math.max(u.startSeq, p.seq + 1); s <= u.endSeq; s++)
               if (v.counts(s)) n += v.blocks[s]!.text.length;
           }
         out.set(e.bookId, n);

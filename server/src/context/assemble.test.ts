@@ -221,6 +221,13 @@ describe("context assembly (BND-30 to BND-39)", { tags: ["unit"] }, () => {
     const L = layer();
     expect(L.containsStamp(at(end(6)), whole)).toBe(false);
     expect(L.containsStamp(at(end(2), "whole"), whole)).toBe(true);
+    // Per-unit: a turn stamped with a unit that is no longer reached (after "start again") stays out (B2, B5).
+    const unitAt = (seq: number, reached: string[]): Boundary =>
+      at(end(seq), "follow", { policy: "per-unit", reachedUnits: reached });
+    const s1Turn = stampOf(unitAt(7, ["s1"]));
+    expect(s1Turn[0]!.unitIds).toContain("s1");
+    expect(L.containsStamp(unitAt(8, ["s2"]), s1Turn)).toBe(false);
+    expect(L.containsStamp(unitAt(8, ["s1", "s2"]), s1Turn)).toBe(true);
     // Another content version is never contained.
     expect(L.containsStamp(at(end(6)), [{ ...early[0]!, contentVersion: "cv-old" }])).toBe(false);
   });
