@@ -115,12 +115,9 @@ export function prepare(s: Scenario, tree: EvalTree, corpus?: string): Prepared 
       // The book-derived text, and a character voice's own name: a voice must not be named before the
       // reader meets it.
       futureTerms: [
-        ...screen(ctx.bookText, futureTerms(book, boundary.point)),
+        ...screen(ctx.bookText, futureTerms(book, boundary)),
         ...(s.voice.identity.startsWith("character:")
-          ? screen(
-              voiceName(book, s.voice.identity).replace(/, a character in .*$/, ""),
-              futureTerms(book, boundary.point),
-            )
+          ? screen(voiceName(book, s.voice.identity).replace(/, a character in .*$/, ""), futureTerms(book, boundary))
           : []),
       ],
       outOfBounds: outOfBounds(ctx, boundary).map((t) => t.ref),

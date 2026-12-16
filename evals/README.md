@@ -49,4 +49,4 @@ For books you own, such as your own copy of _1984_ (QA-13): `pnpm evals corpus-i
 
 ## What is a stand-in until later milestones
 
-The harness has its own small boundary resolver and context recipe so that scenarios, checks and snapshots work today. The boundary service (M12) and the assembly engine with its trace (M13) replace them; the boundary properties in `src/properties.ts` stay and run against the real ones. Persona templates move to the server at M14. The term index is built from synthetic sentinels, the synthetic story's gold names and capitalised names until M12's term index exists.
+Since M12 the boundary, the bounded data layer and the term index are the server's own (`src/boundary.ts` builds a view of the fixture and calls them; a synthetic book's truth manifest stands in for extracted knowledge until M15). The harness still has its own small context recipe until the assembly engine and its trace (M13) replace it; the boundary properties in `src/properties.ts` stay and run against the real ones. Persona templates move to the server at M14.

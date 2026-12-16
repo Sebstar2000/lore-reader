@@ -225,7 +225,7 @@ describe("local corpus (QA-13)", { tags: ["integration"] }, () => {
     (await import("node:fs")).mkdirSync(bookDir, { recursive: true });
     writeFileSync(
       path.join(bookDir, "owned.txt"),
-      "OWNED BOOK\n\n\nI. ONE\n\nQuennick walked to the mill.\n\n\nII. TWO\n\nAt the mill Quennick met Ostravel, who was waiting.\n",
+      "OWNED BOOK\n\n\nI. ONE\n\nQuennick walked to the mill.\n\n\nII. TWO\n\nAt the mill Quennick met Ostravel, who was waiting, and thanked Ostravel.\n",
     );
     const { loadFixture } = await import("./fixtures.ts");
     const book = loadFixture("owned-book", dir);

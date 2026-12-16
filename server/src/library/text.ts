@@ -22,6 +22,7 @@ import {
   TextIndex,
   type VersionText,
 } from "./remap.ts";
+import { TextView } from "../boundary/view.ts";
 
 export class TextError extends Error {
   readonly code:
@@ -70,6 +71,7 @@ interface Loaded {
   countingBefore: number[];
   countingLength: number;
   index?: TextIndex;
+  view?: TextView;
 }
 
 const CACHE = 8;
@@ -244,6 +246,33 @@ export class CanonicalText {
       assets,
       stats: JSON.parse(cv.stats) as Manifest["stats"],
     };
+  }
+
+  /** The boundary's view of a version (boundary/view.ts); cached with the loaded version. */
+  view(bookId: string, version?: string): TextView {
+    const l = this.load(bookId, version);
+    if (l.view) return l.view;
+    const units = (
+      this.db
+        .prepare(
+          `SELECT id, kind, label, start_seq, end_seq FROM units WHERE book_id = ? AND content_version = ? ORDER BY ordinal`,
+        )
+        .all(bookId, l.version) as {
+        id: string;
+        kind: string;
+        label: string | null;
+        start_seq: number;
+        end_seq: number;
+      }[]
+    ).map((u) => ({ id: u.id, kind: u.kind, label: u.label, startSeq: u.start_seq, endSeq: u.end_seq }));
+    l.view = new TextView({
+      bookId,
+      contentVersion: l.version,
+      blocks: l.blocks,
+      sections: l.sections.map((s) => ({ id: s.id, ordinal: s.ordinal, counts: s.counts, title: s.title })),
+      units,
+    });
+    return l.view;
   }
 
   getSection(bookId: string, sectionId: string, version?: string): { section: ManifestSection; blocks: Block[] } {

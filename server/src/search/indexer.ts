@@ -552,17 +552,19 @@ export class PassageIndex {
     });
   }
 
-  // ---- Search (not reader-facing until M12 wraps it) ----------------------------------------------
+  // ---- Search (unbounded: reader-facing code reaches it only through the bounded data layer) ------
 
   /**
    * The passages nearest a query, by cosine similarity, from the book's active vector set. The query is
    * embedded in that set's space (AI-I4). Returns "reindexing" rather than mixing spaces or serving an
-   * old content version.
+   * old content version. `within` filters candidates before the top `limit` are taken, so a bounded
+   * search returns its best in-bounds passages, not the in-bounds remainder of the best overall (BND-12).
+   * Reader-facing modules may not call this (BND-20, boundary/static.test.ts).
    */
-  async search(
+  async searchUnbounded(
     bookId: string,
     query: string,
-    opts: { limit?: number; payerUserId?: string } = {},
+    opts: { limit?: number; payerUserId?: string; within?: (h: Omit<SearchHit, "score">) => boolean } = {},
   ): Promise<SearchResult> {
     const book = this.db.prepare(`SELECT current_content_version AS v FROM books WHERE id = ?`).get(bookId) as
       { v: string | null } | undefined;
@@ -589,8 +591,11 @@ export class PassageIndex {
       for (let k = 0; k < v.length; k++) dot += v[k]! * q[k]!;
       return { i, dot };
     });
-    scored.sort((a, b) => b.dot - a.dot || a.i - b.i);
-    const hits = scored.slice(0, opts.limit ?? 10).map(({ i, dot }) => ({ ...set.meta.get(set.ids[i]!)!, score: dot }));
+    const allowed = opts.within ? scored.filter(({ i }) => opts.within!(set.meta.get(set.ids[i]!)!)) : scored;
+    allowed.sort((a, b) => b.dot - a.dot || a.i - b.i);
+    const hits = allowed
+      .slice(0, opts.limit ?? 10)
+      .map(({ i, dot }) => ({ ...set.meta.get(set.ids[i]!)!, score: dot }));
     return { status: "ok", spaceId: s.active.spaceId, contentVersion: s.active.contentVersion, hits };
   }
 
