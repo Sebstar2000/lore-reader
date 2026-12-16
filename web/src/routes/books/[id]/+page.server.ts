@@ -7,15 +7,18 @@ import { metadataEdits, text } from "#lib/metadata-form.ts";
 import { messages } from "#lib/messages.ts";
 import { fieldErrors, problemMessage } from "#lib/problem.ts";
 import type { Book, ProfileInfo } from "#lib/types.ts";
+import type { ReadingState } from "#lib/reader/progress.ts";
 import type { Actions, PageServerLoad, RequestEvent } from "./$types";
 
 const path = (event: RequestEvent | Parameters<PageServerLoad>[0]): string =>
   `/api/v1/books/${encodeURIComponent(event.params.id)}`;
 
 export const load: PageServerLoad = async (event) => {
-  const [book, profiles] = await Promise.all([
+  const owner = encodeURIComponent(event.locals.user?.id ?? "");
+  const [book, profiles, reading] = await Promise.all([
     api<Book>(event, "GET", path(event)),
     api<{ items: ProfileInfo[] }>(event, "GET", "/api/v1/profiles"),
+    api<ReadingState>(event, "GET", `${path(event)}/reading?expectedOwner=${owner}`),
   ]);
   if (!book.ok) error(book.status === 404 ? 404 : book.status, problemMessage(book.problem));
   type Deletion = { usersWithData: number; private: boolean; allowed: boolean };
@@ -29,6 +32,9 @@ export const load: PageServerLoad = async (event) => {
     profiles: profiles.ok ? profiles.data.items : [],
     admin: event.locals.user?.role === "admin",
     deletion,
+    // The reader's progress in this pass (M08); null when the book has no text yet.
+    reading: reading.ok ? reading.data : null,
+    startAgain: event.url.searchParams.get("startAgain") === "1",
   };
 };
 
@@ -103,6 +109,17 @@ export const actions: Actions = {
     const r = await api<Book>(event, "PUT", `${path(event)}/cover/choice`, { use });
     if (!r.ok) return failed(r);
     return { saved: true };
+  },
+  // "Start again" (SYNC-25a): a new reading pass; the old one is kept with its progress and conversations.
+  startAgain: async (event) => {
+    const f = await event.request.formData();
+    const r = await api<ReadingState>(event, "POST", `${path(event)}/reading/start-again`, {
+      expectedOwner: event.locals.user?.id ?? "",
+      baseRevision: Number(f.get("revision")),
+      confirmed: true,
+    });
+    if (!r.ok) return failed(r);
+    redirect(303, `/books/${encodeURIComponent(event.params.id)}`);
   },
   delete: async (event) => {
     const r = await api(event, "DELETE", path(event));

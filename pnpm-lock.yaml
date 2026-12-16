@@ -318,6 +318,9 @@ importers:
       '@fontsource/opendyslexic':
         specifier: 5.3.1
         version: 5.3.1
+      '@lore/api':
+        specifier: workspace:*
+        version: link:../api
       '@lore/engine':
         specifier: workspace:*
         version: link:../engine

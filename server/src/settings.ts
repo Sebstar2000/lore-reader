@@ -24,6 +24,8 @@ export const settingDefaults = {
   "library.privateQuotaBytes": 0,
   /** Warn admins when free disk space falls below this many bytes (SRV-40). */
   "storage.freeSpaceWarningBytes": 2_147_483_648,
+  /** The admin activity log (SRV-39a); when off, reading sessions are still kept for the reader but never logged. */
+  "activity.logEnabled": true,
   /** The Project Gutenberg importer is enabled (LIB-53, SRV-45). Importers are off until an admin turns one on. */
   "importers.gutenberg.enabled": false,
   /** Importer jobs confirm themselves when the preflight is confident and has no warnings (LIB-26). */

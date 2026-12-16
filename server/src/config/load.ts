@@ -43,6 +43,8 @@ export interface Config {
     conversionTimeoutSeconds: number;
     importExpiryDays: number;
   };
+  sync: { tombstoneRetentionDays: number; frontierToleranceChars: number };
+  activity: { retentionDays: number };
   importers: { gutenbergCatalogUrl: string; gutenbergMirrorUrl: string };
   ai: { modelsDir: string | undefined; embedThreads: number; callRecordRetentionDays: number };
   ingestion: { autoTier: "readable" | "searchable" | "full" };
@@ -196,6 +198,11 @@ export function loadConfig(env: Env, opts: { file?: string } = {}): LoadResult {
       conversionTimeoutSeconds: get("library.conversionTimeoutSeconds"),
       importExpiryDays: get("library.importExpiryDays"),
     },
+    sync: {
+      tombstoneRetentionDays: get("sync.tombstoneRetentionDays"),
+      frontierToleranceChars: get("sync.frontierToleranceChars"),
+    },
+    activity: { retentionDays: get("activity.retentionDays") },
     importers: {
       gutenbergCatalogUrl: get("importers.gutenbergCatalogUrl"),
       gutenbergMirrorUrl: get("importers.gutenbergMirrorUrl"),

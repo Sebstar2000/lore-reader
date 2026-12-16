@@ -316,6 +316,36 @@ export class CanonicalText {
     return { seq: first.seq, offset: 0 };
   }
 
+  /** Counting characters before a point (for tolerances and percentages; apparatus counts nothing, B6). */
+  countingAt(bookId: string, point: Point, version?: string): number {
+    const l = this.load(bookId, version);
+    const b = l.blocks[point.seq];
+    if (!b) throw new TextError("offset-out-of-range", "The point is outside the text.");
+    return l.countingBefore[point.seq]! + (l.sectionOf.get(b.id)!.counts ? point.offset : 0);
+  }
+
+  /** Percentage of the book's counting text before a point. */
+  percentAt(bookId: string, point: Point, version?: string): number {
+    const l = this.load(bookId, version);
+    if (l.countingLength === 0) return 0;
+    return Math.round((this.countingAt(bookId, point, version) / l.countingLength) * 10000) / 100;
+  }
+
+  /** The locator of a point. */
+  locatorOf(bookId: string, point: Point, version?: string): Locator {
+    const l = this.load(bookId, version);
+    const b = l.blocks[point.seq];
+    if (!b) throw new TextError("offset-out-of-range", "The point is outside the text.");
+    return { blockId: b.id, offset: Math.min(point.offset, b.text.length) };
+  }
+
+  /** The first point of counting text: where a reader who has read nothing stands (B6). */
+  startPoint(bookId: string, version?: string): Point {
+    const l = this.load(bookId, version);
+    const first = l.blocks.find((x) => l.sectionOf.get(x.id)!.counts) ?? l.blocks[0];
+    return { seq: first?.seq ?? 0, offset: 0 };
+  }
+
   compare(a: Point, b: Point): number {
     return Math.sign(comparePoints(a, b));
   }

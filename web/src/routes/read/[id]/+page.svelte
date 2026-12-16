@@ -8,4 +8,10 @@
 
 <svelte:head><title>{data.book.title}</title></svelte:head>
 
-<Reader book={data.book} manifest={data.manifest} sourceCodeUrl={data.meta.sourceCodeUrl} />
+<Reader
+  book={data.book}
+  manifest={data.manifest}
+  sourceCodeUrl={data.meta.sourceCodeUrl}
+  ownerId={data.ownerId}
+  reading={data.reading}
+/>

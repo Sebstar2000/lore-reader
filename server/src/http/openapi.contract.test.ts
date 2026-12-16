@@ -11,7 +11,7 @@ import type { App } from "../app.ts";
 import { cookieFor, seedUser, startTestApp, testEnv, testPassword, type TestEnv } from "../testing/harness.ts";
 import { libraryShelfId } from "../accounts/users.ts";
 import { buildEpub } from "../testing/zip.ts";
-import type { Json } from "../testing/library.ts";
+import { importBook, type Json } from "../testing/library.ts";
 import { PNG } from "pngjs";
 import { fakeSource, importerEnv } from "../testing/importers.ts";
 
@@ -461,6 +461,103 @@ describe("OpenAPI contract (SRV-59)", { tags: ["integration"] }, () => {
     await call("member", "GET", `/api/v1/books/${id}/deletion`, "/api/v1/books/{bookId}/deletion");
     await call("member", "DELETE", `/api/v1/books/${id}`, "/api/v1/books/{bookId}");
     await call("admin", "DELETE", `/api/v1/books/${id}`, "/api/v1/books/{bookId}");
+  });
+
+  it("sync, reading and activity responses validate against the described schemas (M08)", async () => {
+    const ajv = ajvFor();
+    const base = `http://127.0.0.1:${app.port()}`;
+    const call = async (who: string, method: string, p: string, specPath: string, body?: unknown): Promise<Json> => {
+      const res = await fetch(base + p, {
+        method,
+        headers: {
+          origin: "http://localhost:3000",
+          ...as[who]!(),
+          ...(body !== undefined ? { "content-type": "application/json" } : {}),
+        },
+        ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+      });
+      const copy = res.clone();
+      await expectValid(ajv, method, p, specPath, res);
+      return (copy.headers.get("content-type") ?? "").includes("json") ? copy.json() : undefined;
+    };
+    const rec = await importBook(
+      { app, headers: as["member"]!() },
+      buildEpub({
+        identifier: "urn:uuid:00000000-0000-4000-8000-0000000000c8",
+        chapters: [{ id: "c1", title: "One", body: "<p>The ship came in at dawn and the harbour woke.</p>" }],
+      }),
+      "sync.epub",
+    );
+    const id = rec.result!.bookId;
+    const m = app.text.getManifest(id);
+    const block = app.text.getSection(id, m.sections.find((s) => s.counts)!.id).blocks[0]!;
+    const loc = { blockId: block.id, offset: 0 };
+    const owner = `expectedOwner=${memberId}`;
+    await call("member", "GET", `/api/v1/sync/changes?${owner}`, "/api/v1/sync/changes");
+    await call("member", "GET", `/api/v1/sync/changes?expectedOwner=nobody`, "/api/v1/sync/changes");
+    await call("member", "GET", `/api/v1/sync/changes?${owner}&cursor=bad`, "/api/v1/sync/changes");
+    await call("member", "GET", `/api/v1/sync/types`, "/api/v1/sync/types");
+    await call("member", "POST", `/api/v1/sync/push`, "/api/v1/sync/push", {
+      expectedOwner: memberId,
+      mutations: [
+        {
+          mutationId: "contract-01",
+          type: "preferences",
+          id: "contract-prefs-1",
+          op: "create",
+          set: { scope: "user", theme: "sepia" },
+        },
+        {
+          mutationId: "contract-02",
+          type: "preferences",
+          id: "contract-prefs-1",
+          op: "update",
+          baseRevision: 9,
+          set: { theme: "black" },
+        },
+        { mutationId: "contract-03", type: "nothing", id: "contract-none-1", op: "create" },
+      ],
+    });
+    const reading = `/api/v1/books/${id}/reading`;
+    await call("member", "GET", `${reading}?${owner}`, "/api/v1/books/{bookId}/reading");
+    const r = await call("member", "POST", `${reading}/reports`, "/api/v1/books/{bookId}/reading/reports", {
+      expectedOwner: memberId,
+      contentVersion: m.contentVersion,
+      reports: [
+        {
+          reportId: "contract-r1",
+          kind: "span",
+          from: loc,
+          to: { blockId: block.id, offset: block.text.length },
+          via: "reading",
+        },
+      ],
+      position: { baseRevision: 0, locator: loc },
+    });
+    await call("member", "POST", `${reading}/reports`, "/api/v1/books/{bookId}/reading/reports", {
+      expectedOwner: memberId,
+      contentVersion: "nope",
+    });
+    await call("member", "POST", `${reading}/mark-read`, "/api/v1/books/{bookId}/reading/mark-read", {
+      expectedOwner: memberId,
+      contentVersion: m.contentVersion,
+      locator: loc,
+    });
+    await call("member", "POST", `${reading}/move-back`, "/api/v1/books/{bookId}/reading/move-back", {
+      expectedOwner: memberId,
+      contentVersion: m.contentVersion,
+      locator: loc,
+      baseRevision: 0,
+      confirmed: true,
+    });
+    await call("member", "POST", `${reading}/start-again`, "/api/v1/books/{bookId}/reading/start-again", {
+      expectedOwner: memberId,
+      baseRevision: r.state.revision + 1,
+      confirmed: true,
+    });
+    await call("admin", "GET", "/api/v1/admin/activity", "/api/v1/admin/activity");
+    await call("member", "GET", "/api/v1/admin/activity", "/api/v1/admin/activity");
+    await call("admin", "PUT", "/api/v1/admin/activity/settings", "/api/v1/admin/activity/settings", { enabled: true });
   });
 
   it("importer responses validate against the described schemas (M20)", async () => {

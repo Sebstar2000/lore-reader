@@ -1,0 +1,71 @@
+{
+  "format": "lore-sync-merge-vectors",
+  "formatVersion": 1,
+  "description": "Shared test vectors for the client merge after a conflict (sync-and-offline §7.1, SD2). Given the base the client edited, its working copy, the server's record and each field's strategy, `rebase` returns the patch to push on the server's revision. Every client engine must produce the same patch.",
+  "vectors": [
+    {
+      "name": "a field only the client changed is reapplied",
+      "strategies": { "colour": "rebase", "text": "keep-both" },
+      "base": { "colour": "yellow", "text": "one" },
+      "working": { "colour": "blue", "text": "one" },
+      "server": { "colour": "yellow", "text": "two" },
+      "patch": { "set": { "colour": "blue" }, "clear": [] }
+    },
+    {
+      "name": "both changed a rebase field: the local change wins on rebase",
+      "strategies": { "colour": "rebase" },
+      "base": { "colour": "yellow" },
+      "working": { "colour": "blue" },
+      "server": { "colour": "green" },
+      "patch": { "set": { "colour": "blue" }, "clear": [] }
+    },
+    {
+      "name": "keep-both text: the later write is sent and the server keeps the earlier text in history",
+      "strategies": { "text": "keep-both" },
+      "base": { "text": "one" },
+      "working": { "text": "mine" },
+      "server": { "text": "theirs" },
+      "patch": { "set": { "text": "mine" }, "clear": [] }
+    },
+    {
+      "name": "set-merge adds and removes relative to the base",
+      "strategies": { "tags": "set-merge" },
+      "base": { "tags": ["a", "b"] },
+      "working": { "tags": ["a", "c"] },
+      "server": { "tags": ["a", "b", "d"] },
+      "patch": { "set": { "tags": ["a", "d", "c"] }, "clear": [] }
+    },
+    {
+      "name": "a set-merge that changes nothing on the server sends nothing",
+      "strategies": { "tags": "set-merge" },
+      "base": { "tags": ["a"] },
+      "working": { "tags": ["a", "b"] },
+      "server": { "tags": ["a", "b"] },
+      "patch": { "set": {}, "clear": [] }
+    },
+    {
+      "name": "an explicit clear is kept when the server still has the field",
+      "strategies": { "colour": "rebase" },
+      "base": { "colour": "yellow", "text": "one" },
+      "working": { "text": "one" },
+      "server": { "colour": "yellow", "text": "two" },
+      "patch": { "set": {}, "clear": ["colour"] }
+    },
+    {
+      "name": "server-only fields are never sent",
+      "strategies": { "frontier": "server-only", "colour": "rebase" },
+      "base": { "frontier": 1, "colour": "yellow" },
+      "working": { "frontier": 9, "colour": "blue" },
+      "server": { "frontier": 2, "colour": "yellow" },
+      "patch": { "set": { "colour": "blue" }, "clear": [] }
+    },
+    {
+      "name": "fields not declared rebase per key (preferences)",
+      "strategies": {},
+      "base": { "fontSize": 4, "theme": "light" },
+      "working": { "fontSize": 6, "theme": "light" },
+      "server": { "fontSize": 4, "theme": "sepia" },
+      "patch": { "set": { "fontSize": 6 }, "clear": [] }
+    }
+  ]
+}

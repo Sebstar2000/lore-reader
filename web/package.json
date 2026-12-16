@@ -31,6 +31,7 @@
     "@fontsource-variable/literata": "5.3.1",
     "@fontsource-variable/source-serif-4": "5.3.2",
     "@fontsource/opendyslexic": "5.3.1",
+    "@lore/api": "workspace:*",
     "@lore/engine": "workspace:*"
   }
 }

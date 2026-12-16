@@ -11,6 +11,7 @@
   <li><a href="/admin/invites">{messages.adminInvites}</a></li>
   <li><a href="/admin/storage">{messages.adminStorage}</a></li>
   <li><a href="/admin/library">{messages.adminLibrary}</a></li>
+  <li><a href="/admin/activity">{messages.adminActivity}</a></li>
   <li><a href="/admin/importers">{messages.adminImporters}</a></li>
 </ul>
 

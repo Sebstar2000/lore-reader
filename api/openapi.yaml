@@ -29,6 +29,8 @@ tags:
   - name: books
   - name: imports
   - name: text
+  - name: sync
+  - name: reading
   - name: admin
   - name: importers
   - name: ai
@@ -503,8 +505,8 @@ paths:
       summary: Browse and search the books you can access (yours, and those on shelves you are a member of)
       description: >-
         Search matches title, subtitle, contributors and their alternate names, series and subjects, case- and
-        diacritic-insensitively (LIB-62). Reading status, last read and collection filters join with reading state
-        (M08) and collections (M23).
+        diacritic-insensitively (LIB-62). Reading status and last read come from the caller's own reading state
+        (M08): not started until the frontier first moves, finished from 99%. Collection filters join with M23.
       parameters:
         - $ref: "#/components/parameters/Limit"
         - $ref: "#/components/parameters/Cursor"
@@ -513,13 +515,19 @@ paths:
             name: sort,
             in: query,
             required: false,
-            schema: { type: string, enum: [title, author, series, added], default: added },
+            schema: { type: string, enum: [title, author, series, added, read], default: added },
           }
         - { name: visibility, in: query, required: false, schema: { type: string, enum: [library, private, shared] } }
         - { name: contributorId, in: query, required: false, schema: { type: string } }
         - { name: profile, in: query, required: false, description: A profile id, or none., schema: { type: string } }
         - { name: language, in: query, required: false, schema: { type: string } }
         - { name: tier, in: query, required: false, schema: { type: string, enum: [readable, searchable, full] } }
+        - {
+            name: reading,
+            in: query,
+            required: false,
+            schema: { type: string, enum: [not-started, reading, finished] },
+          }
       responses:
         "200":
           description: A page of books.
@@ -1988,8 +1996,353 @@ paths:
                 properties:
                   approved: { type: array, items: { type: string } }
         default: { $ref: "#/components/responses/Problem" }
+  /api/v1/sync/changes:
+    get:
+      operationId: pullChanges
+      tags: [sync]
+      x-lore-access: user
+      summary: Pull the caller's synced records changed after a cursor (SYNC-2, SYNC-11)
+      description: >-
+        The latest state of each record changed after the cursor, tombstones included, in change order. A
+        filtered pull (types, bookId) does not replace the client's main cursor. A cursor older than purged
+        tombstones gets 410 sync.cursor-expired: pull again without one.
+      parameters:
+        - $ref: "#/components/parameters/ExpectedOwner"
+        - { name: cursor, in: query, schema: { type: string } }
+        - { name: types, in: query, description: Comma-separated type names., schema: { type: string } }
+        - { name: bookId, in: query, schema: { type: string } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 500 } }
+      responses:
+        "200":
+          description: One page of changes.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [changes, nextCursor, hasMore]
+                additionalProperties: false
+                properties:
+                  changes: { type: array, items: { $ref: "#/components/schemas/SyncEnvelope" } }
+                  nextCursor: { type: string }
+                  hasMore: { type: boolean }
+        default: { $ref: "#/components/responses/Problem" }
+  /api/v1/sync/push:
+    post:
+      operationId: pushChanges
+      tags: [sync]
+      x-lore-access: user
+      summary: Push mutations with client ids and base revisions (SYNC-3 to SYNC-10)
+      description: >-
+        Results are independent and in order; mutations to one record in one batch apply in order. A
+        conflict carries the authoritative record. Server-owned fields in bodies are ignored.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [expectedOwner, mutations]
+              additionalProperties: false
+              properties:
+                expectedOwner: { type: string }
+                mutations:
+                  { type: array, minItems: 1, maxItems: 200, items: { $ref: "#/components/schemas/SyncMutation" } }
+      responses:
+        "200":
+          description: One result per mutation.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [results]
+                additionalProperties: false
+                properties:
+                  results: { type: array, items: { $ref: "#/components/schemas/SyncResult" } }
+        default: { $ref: "#/components/responses/Problem" }
+  /api/v1/sync/hints:
+    get:
+      operationId: syncHints
+      tags: [sync]
+      x-lore-access: user
+      summary: Change hints as server-sent events (SYNC-42)
+      description: >-
+        A `changes` event carrying only the latest change number, at once and after every change; clients
+        pull when it moves.
+      parameters:
+        - $ref: "#/components/parameters/ExpectedOwner"
+      responses:
+        "200":
+          description: An event stream.
+          content:
+            text/event-stream:
+              schema: { type: string }
+        default: { $ref: "#/components/responses/Problem" }
+  /api/v1/sync/types:
+    get:
+      operationId: listSyncTypes
+      tags: [sync]
+      x-lore-access: user
+      summary: The registered record types and each field's merge strategy (§7.1)
+      responses:
+        "200":
+          description: The types.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                additionalProperties: false
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required: [name, clientCreate, clientWrite, fields, maxBodyBytes]
+                      additionalProperties: false
+                      properties:
+                        name: { type: string }
+                        clientCreate: { type: boolean }
+                        clientWrite: { type: boolean }
+                        fields:
+                          type: object
+                          additionalProperties: { $ref: "#/components/schemas/MergeStrategy" }
+                        openFields: { $ref: "#/components/schemas/MergeStrategy" }
+                        maxBodyBytes: { type: integer }
+        default: { $ref: "#/components/responses/Problem" }
+  /api/v1/books/{bookId}/reading:
+    get:
+      operationId: getReadingState
+      tags: [reading]
+      x-lore-access: user
+      summary: The caller's reading state for the book, on the current content version
+      description: >-
+        Revision 0 with no pass means "not started" (B12). Reading this never moves anything (B6).
+      parameters:
+        - $ref: "#/components/parameters/BookId"
+        - $ref: "#/components/parameters/ExpectedOwner"
+      responses:
+        "200":
+          description: The reading state.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ReadingState" }
+        default: { $ref: "#/components/responses/Problem" }
+  /api/v1/books/{bookId}/reading/reports:
+    post:
+      operationId: reportReading
+      tags: [reading]
+      x-lore-access: user
+      summary: Report reading movement and the current position (SYNC-21 to SYNC-29)
+      description: >-
+        Spans read in order advance the frontier when they start at or before it plus the tolerance; jumps
+        never do. Reports are idempotent by id. The position is applied only on the revision the device last
+        saw (active device wins); otherwise `position` is `conflict` and the state is attached.
+      parameters:
+        - $ref: "#/components/parameters/BookId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [expectedOwner, contentVersion]
+              additionalProperties: false
+              properties:
+                expectedOwner: { type: string }
+                contentVersion: { type: string }
+                reports:
+                  type: array
+                  maxItems: 200
+                  items:
+                    type: object
+                    required: [reportId, kind, from, to, via]
+                    additionalProperties: false
+                    properties:
+                      reportId: { type: string }
+                      kind: { type: string, enum: [span, jump] }
+                      from: { $ref: "#/components/schemas/Locator" }
+                      to: { $ref: "#/components/schemas/Locator" }
+                      via: { type: string, enum: [reading, listening] }
+                position:
+                  type: object
+                  required: [baseRevision, locator]
+                  additionalProperties: false
+                  properties:
+                    baseRevision: { type: integer, minimum: 0 }
+                    locator: { $ref: "#/components/schemas/Locator" }
+                    visibleRange: { $ref: "#/components/schemas/TextRange" }
+      responses:
+        "200":
+          description: The results and the state after them.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [state, results, position]
+                additionalProperties: false
+                properties:
+                  state: { $ref: "#/components/schemas/ReadingState" }
+                  position: { type: string, enum: [applied, conflict, none, kept] }
+                  results:
+                    type: array
+                    items:
+                      type: object
+                      required: [reportId, status]
+                      additionalProperties: false
+                      properties:
+                        reportId: { type: string }
+                        status: { type: string, enum: [applied, duplicate, rejected] }
+                        advanced: { type: boolean }
+                        reason: { type: string }
+        default: { $ref: "#/components/responses/Problem" }
+  /api/v1/books/{bookId}/reading/mark-read:
+    post:
+      operationId: markReadUpTo
+      tags: [reading]
+      x-lore-access: user
+      summary: Mark as read up to here (SYNC-24); the frontier never moves back this way
+      parameters:
+        - $ref: "#/components/parameters/BookId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [expectedOwner, contentVersion, locator]
+              additionalProperties: false
+              properties:
+                expectedOwner: { type: string }
+                contentVersion: { type: string }
+                locator: { $ref: "#/components/schemas/Locator" }
+      responses:
+        "200":
+          description: The reading state.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ReadingState" }
+        default: { $ref: "#/components/responses/Problem" }
+  /api/v1/books/{bookId}/reading/move-back:
+    post:
+      operationId: moveProgressBack
+      tags: [reading]
+      x-lore-access: user
+      summary: Move my progress back to here (SYNC-25); confirmed, on the current revision
+      parameters:
+        - $ref: "#/components/parameters/BookId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [expectedOwner, contentVersion, locator, baseRevision, confirmed]
+              additionalProperties: false
+              properties:
+                expectedOwner: { type: string }
+                contentVersion: { type: string }
+                locator: { $ref: "#/components/schemas/Locator" }
+                baseRevision: { type: integer, minimum: 0 }
+                confirmed: { type: boolean, const: true }
+      responses:
+        "200":
+          description: The reading state.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ReadingState" }
+        default: { $ref: "#/components/responses/Problem" }
+  /api/v1/books/{bookId}/reading/start-again:
+    post:
+      operationId: startAgain
+      tags: [reading]
+      x-lore-access: user
+      summary: Start again (SYNC-25a); the old pass is kept with its frontier
+      parameters:
+        - $ref: "#/components/parameters/BookId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [expectedOwner, baseRevision, confirmed]
+              additionalProperties: false
+              properties:
+                expectedOwner: { type: string }
+                baseRevision: { type: integer, minimum: 0 }
+                confirmed: { type: boolean, const: true }
+      responses:
+        "200":
+          description: The reading state in the new pass.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ReadingState" }
+        default: { $ref: "#/components/responses/Problem" }
+  /api/v1/admin/activity:
+    get:
+      operationId: listActivity
+      tags: [admin]
+      x-lore-access: admin
+      summary: The activity log, metadata only (SRV-39a)
+      description: >-
+        Books added and reading sessions, newest first. Never book, note or conversation text; a private
+        book shows only that it is private, its owner and its size, and reading sessions in private books
+        are not listed. Empty while the log is switched off.
+      parameters:
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 200, default: 50 } }
+        - { name: cursor, in: query, description: The nextCursor of the previous page., schema: { type: string } }
+      responses:
+        "200":
+          description: One page of entries.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [enabled, retentionDays, entries, nextCursor]
+                additionalProperties: false
+                properties:
+                  enabled: { type: boolean }
+                  retentionDays: { type: integer }
+                  entries: { type: array, items: { $ref: "#/components/schemas/ActivityEntry" } }
+                  nextCursor: { type: [string, "null"] }
+        default: { $ref: "#/components/responses/Problem" }
+  /api/v1/admin/activity/settings:
+    put:
+      operationId: updateActivitySettings
+      tags: [admin]
+      x-lore-access: admin
+      summary: Switch the activity log on or off
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [enabled]
+              additionalProperties: false
+              properties:
+                enabled: { type: boolean }
+      responses:
+        "200":
+          description: The log's settings.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [enabled, retentionDays]
+                additionalProperties: false
+                properties:
+                  enabled: { type: boolean }
+                  retentionDays: { type: integer }
+        default: { $ref: "#/components/responses/Problem" }
 components:
   parameters:
+    ExpectedOwner:
+      name: expectedOwner
+      in: query
+      required: true
+      description: The user id the client expects to be signed in as (SYNC-9). A guard, never an identity.
+      schema: { type: string }
     Limit:
       name: limit
       in: query
@@ -2098,6 +2451,9 @@ components:
               code: { type: string }
         bookId:
           { type: string, description: "import.duplicate: the book you can already open that came from the same file." }
+        record:
+          $ref: "#/components/schemas/SyncEnvelope"
+          description: "reading.conflict: the current reading state."
         data:
           {
             $ref: "#/components/schemas/AiDataNotes",
@@ -3305,3 +3661,122 @@ components:
         tier: { type: string, enum: [readable, searchable, full] }
         contentVersion: { type: [string, "null"] }
         passages: { $ref: "#/components/schemas/PassageStatus" }
+    Locator:
+      type: object
+      required: [blockId, offset]
+      additionalProperties: false
+      properties:
+        blockId: { type: string }
+        offset: { type: integer, minimum: 0 }
+    TextRange:
+      type: object
+      required: [start, end]
+      additionalProperties: false
+      properties:
+        start: { $ref: "#/components/schemas/Locator" }
+        end: { $ref: "#/components/schemas/Locator" }
+    MergeStrategy: { type: string, enum: [rebase, keep-both, set-merge, server-only] }
+    SyncEnvelope:
+      type: object
+      required: [type, id, ownerId, revision, deleted, updatedAt]
+      additionalProperties: false
+      properties:
+        type: { type: string }
+        id: { type: string }
+        ownerId: { type: string }
+        revision: { type: integer, minimum: 0 }
+        deleted: { type: boolean }
+        updatedAt: { type: string, format: date-time }
+        changedByDevice: { type: string }
+        body: { type: object, description: Absent on tombstones. }
+        history:
+          type: array
+          items:
+            type: object
+            required: [field, text, revision, at]
+            additionalProperties: false
+            properties:
+              field: { type: string }
+              text: {}
+              revision: { type: integer }
+              device: { type: string }
+              at: { type: string, format: date-time }
+    SyncMutation:
+      type: object
+      required: [mutationId, type, id, op]
+      properties:
+        mutationId: { type: string }
+        type: { type: string }
+        id: { type: string }
+        op: { type: string, enum: [create, update, delete] }
+        baseRevision: { type: integer, description: Required on update and delete (RL5). }
+        set: { type: object }
+        clear: { type: array, items: { type: string } }
+        rebasedFrom: { type: integer, description: After a conflict, the revision the client first edited. }
+    SyncResult:
+      type: object
+      required: [mutationId, status]
+      additionalProperties: false
+      properties:
+        mutationId: { type: string }
+        status: { type: string, enum: [applied, conflict, rejected] }
+        record: { $ref: "#/components/schemas/SyncEnvelope" }
+        reason: { type: string }
+        permanent: { type: boolean }
+    ReadingState:
+      allOf:
+        - { $ref: "#/components/schemas/SyncEnvelope" }
+        - type: object
+          required: [body]
+          properties:
+            body:
+              type: object
+              required:
+                [bookId, passId, contentVersion, position, visibleRange, frontier, reachedUnits, frontierPercent]
+              additionalProperties: false
+              properties:
+                bookId: { type: string }
+                passId: { type: [string, "null"] }
+                contentVersion: { type: [string, "null"] }
+                position: { oneOf: [{ $ref: "#/components/schemas/Locator" }, { type: "null" }] }
+                visibleRange: { oneOf: [{ $ref: "#/components/schemas/TextRange" }, { type: "null" }] }
+                frontier: { oneOf: [{ $ref: "#/components/schemas/Locator" }, { type: "null" }] }
+                reachedUnits: { type: array, items: { type: string } }
+                frontierPercent: { type: number }
+    ActivityBook:
+      oneOf:
+        - type: object
+          required: [id, title, private]
+          additionalProperties: false
+          properties:
+            id: { type: string }
+            title: { type: [string, "null"] }
+            private: { const: false }
+        - type: object
+          required: [private, sizeBytes]
+          additionalProperties: false
+          properties:
+            private: { const: true }
+            sizeBytes: { type: integer }
+    ActivityEntry:
+      type: object
+      required: [kind, at, userId, userName, book]
+      additionalProperties: false
+      properties:
+        kind: { type: string, enum: [book-added, reading-session] }
+        at: { type: string, format: date-time }
+        userId: { type: [string, "null"] }
+        userName: { type: [string, "null"] }
+        book: { $ref: "#/components/schemas/ActivityBook" }
+        shelf: { type: string, enum: [library, personal, shared] }
+        startedAt: { type: string, format: date-time }
+        endedAt: { type: string, format: date-time }
+        durationSeconds: { type: integer }
+        medium: { type: string, enum: [reading, listening] }
+        range:
+          type: object
+          required: [fromPercent, toPercent]
+          additionalProperties: false
+          properties:
+            fromPercent: { type: number }
+            toPercent: { type: number }

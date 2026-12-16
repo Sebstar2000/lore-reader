@@ -31,16 +31,22 @@ export function canAccess(db: DatabaseSync, userId: string, bookId: string): boo
 /**
  * Queries that find another user's reading state or user data on a book (LIB-38): each takes the book id
  * and the owner's id, and returns a row when someone other than the owner has data on the book. The
- * areas that own such records add theirs here (reading state at M08, annotations at M09); until then no
- * user data exists.
+ * areas that own such records add theirs here. Every synced record type shares one table (M08), so one
+ * query covers reading state, passes and, from M09, annotations.
  */
-export const bookUserDataQueries: string[] = [];
+export const bookUserDataQueries: string[] = [
+  // Synced user records on the book (M08: reading state and passes; M09 adds annotations to the same table).
+  // Preferences are settings, not user data about the book.
+  `SELECT 1 FROM sync_records WHERE book_id = ? AND owner_id <> ? AND deleted = 0 AND type <> 'preferences' LIMIT 1`,
+];
 
 /**
  * Queries that list the users with reading state or user data on a book (LIB-39 counts them before a
  * delete): each takes the book id and returns rows with a `user_id`. Registered by the same areas.
  */
-export const bookUserListQueries: string[] = [];
+export const bookUserListQueries: string[] = [
+  `SELECT DISTINCT owner_id AS user_id FROM sync_records WHERE book_id = ? AND deleted = 0 AND type <> 'preferences'`,
+];
 
 export function bookUsersWithData(db: DatabaseSync, bookId: string): Set<string> {
   const out = new Set<string>();

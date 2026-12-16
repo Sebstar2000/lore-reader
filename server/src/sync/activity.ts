@@ -1,0 +1,164 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// The admin activity log (SRV-39a): metadata only. Books added (by whom, when, which shelf) and reading
+// sessions (who, which book, when, how long, how far). Never book text, annotation or note text, or
+// conversation text. A private book shows only that it is private, its owner and its size (P1, P2,
+// SRV-I9): its added entry has no title or id, and reading sessions in it are left out of the log, since
+// their times, duration and medium are more than owner and size. Conversations join at M14. An instance setting switches the log off; sessions read while it is
+// off never appear in it.
+import type { DatabaseSync } from "node:sqlite";
+import { PRIVATE_SQL, bookStorage } from "../library/storage.ts";
+import type { Clock } from "../determinism.ts";
+import type { Settings } from "../settings.ts";
+
+export type ActivityBook = { id: string; title: string | null; private: false } | { private: true; sizeBytes: number };
+
+/** Where a page of the log ends: entries sort newest first by (at, kind, id). */
+type Key = [at: string, kind: string, id: string];
+
+const encodeCursor = (k: Key): string => Buffer.from(JSON.stringify(k)).toString("base64url");
+
+/** The key a cursor names, or null if it is not one this log made. */
+export function decodeActivityCursor(c: string): Key | null {
+  try {
+    const k = JSON.parse(Buffer.from(c, "base64url").toString()) as unknown;
+    return Array.isArray(k) && k.length === 3 && k.every((x) => typeof x === "string") ? (k as Key) : null;
+  } catch {
+    return null;
+  }
+}
+
+export type ActivityEntry =
+  | {
+      kind: "book-added";
+      at: string;
+      userId: string | null;
+      userName: string | null;
+      book: ActivityBook;
+      shelf: "library" | "personal" | "shared";
+    }
+  | {
+      kind: "reading-session";
+      at: string;
+      userId: string;
+      userName: string | null;
+      book: ActivityBook;
+      startedAt: string;
+      endedAt: string;
+      durationSeconds: number;
+      medium: "reading" | "listening";
+      /** Percent of the book's counting text. */
+      range: { fromPercent: number; toPercent: number };
+    };
+
+export class ActivityLog {
+  private readonly db: DatabaseSync;
+  private readonly dataDir: string;
+  private readonly clock: Clock;
+  private readonly settings: Settings;
+  readonly retentionDays: number;
+
+  constructor(d: { db: DatabaseSync; dataDir: string; clock: Clock; settings: Settings; retentionDays: number }) {
+    this.db = d.db;
+    this.dataDir = d.dataDir;
+    this.clock = d.clock;
+    this.settings = d.settings;
+    this.retentionDays = d.retentionDays;
+  }
+
+  enabled(): boolean {
+    return this.settings.get("activity.logEnabled");
+  }
+
+  /** Newest first, at most `limit` entries after the cursor. */
+  list(opts: { limit: number; cursor?: Key }): { entries: ActivityEntry[]; nextCursor: string | null } {
+    if (!this.enabled()) return { entries: [], nextCursor: null };
+    const since = new Date(this.clock.now().getTime() - this.retentionDays * 86_400_000).toISOString();
+    const after = opts.cursor ?? ["9999", "", ""];
+    const limit = opts.limit;
+    const sizes = new Map<string, number>();
+    const bookView = (id: string, title: string | null, isPrivate: number): ActivityBook => {
+      if (!isPrivate) return { id, title, private: false };
+      if (!sizes.has(id)) sizes.set(id, bookStorage(this.db, this.dataDir, "b.id = ?", id)[0]?.totalBytes ?? 0);
+      return { private: true, sizeBytes: sizes.get(id)! };
+    };
+    // Each kind is read in (at, kind, id) order from the cursor, so equal times never fall between pages.
+    const added = this.db
+      .prepare(
+        `SELECT bs.added_at AS at, bs.book_id || ':' || bs.shelf_id AS key, bs.added_by AS user_id,
+           u.display_name AS user_name, b.id, b.title, s.kind AS shelf, ${PRIVATE_SQL("b")} AS private
+         FROM book_shelves bs JOIN books b ON b.id = bs.book_id JOIN shelves s ON s.id = bs.shelf_id
+         LEFT JOIN users u ON u.id = bs.added_by
+         WHERE b.status = 'ready' AND bs.added_at >= ?
+           AND (bs.added_at, 'book-added', bs.book_id || ':' || bs.shelf_id) < (?, ?, ?)
+         ORDER BY bs.added_at DESC, key DESC LIMIT ?`,
+      )
+      .all(since, ...after, limit) as {
+      at: string;
+      key: string;
+      user_id: string | null;
+      user_name: string | null;
+      id: string;
+      title: string | null;
+      shelf: "library" | "personal" | "shared";
+      private: number;
+    }[];
+    const sessions = this.db
+      .prepare(
+        `SELECT rs.*, u.display_name AS user_name, b.title
+         FROM reading_sessions rs JOIN books b ON b.id = rs.book_id LEFT JOIN users u ON u.id = rs.user_id
+         WHERE rs.logged = 1 AND NOT ${PRIVATE_SQL("b")} AND rs.ended_at >= ?
+           AND (rs.ended_at, 'reading-session', rs.id) < (?, ?, ?)
+         ORDER BY rs.ended_at DESC, rs.id DESC LIMIT ?`,
+      )
+      .all(since, ...after, limit) as {
+      id: string;
+      user_id: string;
+      user_name: string | null;
+      book_id: string;
+      title: string | null;
+      started_at: string;
+      ended_at: string;
+      medium: "reading" | "listening";
+      from_percent: number;
+      to_percent: number;
+    }[];
+    const keyed: [Key, ActivityEntry][] = [
+      ...added.map((a): [Key, ActivityEntry] => [
+        [a.at, "book-added", a.key],
+        {
+          kind: "book-added",
+          at: a.at,
+          userId: a.user_id,
+          userName: a.user_name,
+          book: bookView(a.id, a.title, a.private),
+          shelf: a.shelf,
+        },
+      ]),
+      ...sessions.map((s): [Key, ActivityEntry] => [
+        [s.ended_at, "reading-session", s.id],
+        {
+          kind: "reading-session",
+          at: s.ended_at,
+          userId: s.user_id,
+          userName: s.user_name,
+          book: { id: s.book_id, title: s.title, private: false },
+          startedAt: s.started_at,
+          endedAt: s.ended_at,
+          durationSeconds: Math.round((Date.parse(s.ended_at) - Date.parse(s.started_at)) / 1000),
+          medium: s.medium,
+          range: { fromPercent: s.from_percent, toPercent: s.to_percent },
+        },
+      ]),
+    ];
+    const cmp = (x: Key, y: Key): number => {
+      for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i]! < y[i]! ? 1 : -1;
+      return 0;
+    };
+    const page = keyed.sort((x, y) => cmp(x[0], y[0])).slice(0, limit);
+    const full = added.length === limit || sessions.length === limit;
+    return {
+      entries: page.map((x) => x[1]),
+      nextCursor: full && page.length ? encodeCursor(page.at(-1)![0]) : null,
+    };
+  }
+}

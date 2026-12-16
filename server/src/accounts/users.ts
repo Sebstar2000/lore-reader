@@ -2,6 +2,7 @@
 // Users (SRV-17, SRV-18, SRV-20, SRV-33). Accounts are created only by first-run setup or an invite.
 // Ids are stable; username and email are case-insensitive attributes a user may change, never keys.
 import type { DatabaseSync } from "node:sqlite";
+import { activityNotice } from "../sync/notice.ts";
 import { uuid7, type Clock, type Ids } from "../determinism.ts";
 import { ProblemError, type FieldError } from "../http/problem.ts";
 
@@ -157,6 +158,10 @@ export function insertUser(db: DatabaseSync, det: { clock: Clock; ids: Ids }, u:
   grant.run(personal, id, u.createdBy, at);
   // Admins and members see the library; a supervised user only the shelves granted to them (D20).
   if (u.role === "admin" || u.role === "member") grant.run(libraryShelfId(db), id, u.createdBy, at);
+  // Every user is told at first sign-in that admins can see the activity log (SRV-39a).
+  db.prepare(
+    `INSERT INTO user_notices (id, user_id, kind, message, created_at) VALUES (?, ?, 'activity-log', ?, ?)`,
+  ).run(uuid7(det.ids, now), id, activityNotice, at);
   return id;
 }
 

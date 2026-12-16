@@ -25,10 +25,11 @@
     DEFAULT_READER_PREFERENCES,
     enginePart,
     hidesUnreached,
-    loadPreferences,
+    PreferenceSync,
     type ReaderPreferences,
-    savePreferences,
   } from "./prefs.ts";
+  import { ReadingProgress, type ReadingState } from "./progress.ts";
+  import { SyncClient } from "../sync/client.svelte.ts";
   import SearchPanel, { emptySearch, type SearchState } from "./SearchPanel.svelte";
   import SettingsPanel from "./SettingsPanel.svelte";
   import TocPanel, { type TocEntry } from "./TocPanel.svelte";
@@ -37,8 +38,12 @@
     book: Book;
     manifest: TextManifest;
     sourceCodeUrl: string;
+    /** The signed-in user (the owner every sync request names, SYNC-9). */
+    ownerId: string;
+    /** The reader's state for this book from the server (M08). */
+    reading: ReadingState;
   }
-  let { book, manifest, sourceCodeUrl }: Props = $props();
+  let { book, manifest, sourceCodeUrl, ownerId, reading }: Props = $props();
 
   const policy = $derived((book.profile.policy ?? "progressive") as Policy);
   const sections = $derived([...manifest.sections].sort((a, b) => a.ordinal - b.ordinal));
@@ -62,6 +67,16 @@
   let selection = $state<SelectionEvent | null>(null);
   let copied = $state(false);
   let frontierSection = $state("");
+  let moveBackAsk = $state(false);
+  let moveBackDialog = $state<HTMLDialogElement | undefined>();
+  let frontierOrder = $state(-1);
+  /** The section in which "Mark as read up to here?" was last asked, so reading on asks again once (SYNC-24). */
+  let askedIn = "";
+
+  // svelte-ignore state_referenced_locally
+  const client = new SyncClient(ownerId);
+  let progress: ReadingProgress | null = null;
+  let prefSync: PreferenceSync | null = null;
 
   let engine: Engine | null = null;
   /** The running search, and the lowest id a new one can have: events from older searches are ignored. */
@@ -183,7 +198,9 @@
       search.laterHidden = d.laterHidden;
       search.truncated = d.truncated;
     });
-    const at = parseAt(page.url.searchParams.get("at"));
+    // An address with ?at= opens there; otherwise the reader's last position from the server (restoring is
+    // not reading, B6).
+    const at = parseAt(page.url.searchParams.get("at")) ?? reading.body.position ?? undefined;
     const options = {
       manifest,
       preferences: enginePart(prefs),
@@ -203,10 +220,19 @@
     }
     if (engine !== e) return;
     const first = manifest.sections.length ? await e.getPosition() : null;
-    // The reader's point starts at the start of the book (opening is not reading, B6).
+    // The reader's point is the server's frontier, or the start of the book when nothing is read yet (B6).
     const startBlock = [...blockSeq.entries()].sort((a, b) => a[1] - b[1])[0]?.[0];
-    point = new ReaderPoint({ blockId: startBlock ?? first!.locator.blockId, offset: 0 }, order);
-    frontierSection = blockSection.get(point.frontier.blockId) ?? "";
+    const start: Locator = { blockId: startBlock ?? first!.locator.blockId, offset: 0 };
+    point = new ReaderPoint(start, order);
+    progress?.close();
+    progress = new ReadingProgress({
+      client,
+      bookId: book.id,
+      contentVersion: manifest.contentVersion,
+      state: reading,
+      onState: (s, stalled) => applyState(s, stalled),
+    });
+    applyState(reading, false);
     sentContext = "";
     sendContext(point.context(policy, first?.visibleRange));
     model = await e.progressModel();
@@ -222,13 +248,35 @@
     void engine?.setReaderContext(c);
   }
 
+  /** The server's reading state is the truth; the local point only runs ahead until it answers. */
+  function applyState(s: ReadingState, stalled: boolean): void {
+    if (!point) return;
+    const startLoc = point.start;
+    point.frontier = s.body.frontier && blockSeq.has(s.body.frontier.blockId) ? s.body.frontier : startLoc;
+    frontierSection = blockSection.get(point.frontier.blockId) ?? frontierSection;
+    frontierOrder = s.body.frontier ? order(point.frontier) : -1;
+    sendContext(point.context(policy, position?.visibleRange));
+    // Sustained reading past the frontier asks again, once per section (SYNC-24, SO2).
+    const here = position;
+    if (stalled && here && !markRead && order(here.visibleRange.start) > order(point.frontier)) {
+      if (here.sectionId !== askedIn) {
+        askedIn = here.sectionId;
+        markRead = here;
+      }
+    }
+  }
+
   function onPosition(r: PositionReport): void {
     position = r;
     scrub = null;
+    progress?.record(r);
     if (point?.advance(r)) frontierSection = blockSection.get(point.frontier.blockId) ?? frontierSection;
     if (point) sendContext(point.context(policy, r.visibleRange));
     if (r.movement === "jump" && r.jumpSource !== "back") canGoBack = true;
-    if (r.movement === "jump" && r.pastFrontier) markRead = r;
+    if (r.movement === "jump" && r.pastFrontier) {
+      askedIn = r.sectionId;
+      markRead = r;
+    }
     if (r.movement === "read" && compact()) chromeShown = false;
     const url = new URL(page.url.href);
     url.searchParams.set("at", formatAt(r.locator));
@@ -251,9 +299,30 @@
       point.markReadTo(markRead.locator);
       frontierSection = blockSection.get(point.frontier.blockId) ?? frontierSection;
       sendContext(point.context(policy, markRead.visibleRange));
+      void progress?.markRead(markRead.locator);
     }
     markRead = null;
   }
+
+  $effect(() => {
+    const d = moveBackDialog;
+    if (!d) return;
+    if (moveBackAsk && !d.open) d.showModal();
+    if (!moveBackAsk && d.open) d.close();
+  });
+
+  /** "Move my progress back to here" (SYNC-25): only after the reader confirms. */
+  async function answerMoveBack(yes: boolean): Promise<void> {
+    moveBackAsk = false;
+    if (!yes || !position || !progress) return;
+    const ok = await progress.moveBack(position.locator);
+    notice = ok ? messages.readerMovedBack : messages.readerMoveBackFailed;
+  }
+
+  /** Behind the frontier: the page on screen ends before it. */
+  const behind = $derived(
+    frontierOrder >= 0 && position !== null && position.counts && order(position.visibleRange.end) < frontierOrder,
+  );
 
   function onTap(t: { zone: "left" | "center" | "right" }): void {
     if (panel) return;
@@ -266,7 +335,7 @@
 
   async function setPrefs(p: Partial<ReaderPreferences>): Promise<void> {
     prefs = { ...prefs, ...p };
-    savePreferences(prefs);
+    prefSync?.save(prefs);
     if (!engine) return;
     const { hideUnreachedTitles, ...enginePrefs } = p;
     void hideUnreachedTitles;
@@ -275,7 +344,7 @@
 
   async function resetPrefs(): Promise<void> {
     prefs = { ...DEFAULT_READER_PREFERENCES };
-    savePreferences(prefs);
+    prefSync?.save(prefs);
     await engine?.setPreferences(enginePart(prefs));
   }
 
@@ -370,10 +439,43 @@
     if (handleKey(e.key, e.ctrlKey || e.metaKey || e.altKey, e.target)) e.preventDefault();
   }
 
+  /** Preferences come from the reader's synced document; with no connection the defaults still read. */
+  async function loadPrefs(): Promise<void> {
+    try {
+      prefSync = new PreferenceSync(client, await client.pull({ types: ["preferences"] }));
+      prefs = prefSync.values();
+    } catch {
+      prefSync = new PreferenceSync(client, []);
+    }
+  }
+
+  /** Another device or tab changed something: re-read reading state and preferences (SYNC-42). */
+  async function onRemoteChange(): Promise<void> {
+    await progress?.refresh();
+    try {
+      const next = prefSync?.adopt(await client.pull({ types: ["preferences"] }));
+      if (next) {
+        // Only what another device changed, so the page is not laid out again for nothing.
+        const was = enginePart(prefs) as unknown as Record<string, unknown>;
+        const now = enginePart(next) as unknown as Record<string, unknown>;
+        const changed = Object.fromEntries(
+          Object.entries(now).filter(([k, v]) => JSON.stringify(v) !== JSON.stringify(was[k])),
+        );
+        prefs = next;
+        if (Object.keys(changed).length) await engine?.setPreferences(changed);
+      }
+    } catch {
+      // The next change hint tries again.
+    }
+  }
+
   onMount(() => {
-    prefs = loadPreferences();
-    void start();
+    void loadPrefs().then(() => start());
+    client.watch(() => void onRemoteChange());
     return () => {
+      progress?.close();
+      prefSync?.close();
+      client.close();
       engine?.close();
       engine = null;
     };
@@ -481,6 +583,14 @@
       {#if canGoBack}<button type="button" class="link" onclick={() => void back()}>
           {messages.readerBackToWhere}
         </button>{/if}
+      {#if behind}<button type="button" class="link" onclick={() => (moveBackAsk = true)}>
+          {messages.readerMoveBack}
+        </button>{/if}
+      {#if client.status !== "saved"}
+        <span class="sync" role="status">
+          {client.status === "pending" ? messages.readerNotSavedYet : messages.readerNotSaved}
+        </span>
+      {/if}
       <a class="source" href={sourceCodeUrl} rel="noreferrer">{messages.sourceCode}</a>
     </div>
   </footer>
@@ -510,6 +620,17 @@
   <div class="actions">
     <button type="button" class="primary" onclick={() => answerMarkRead(true)}>{messages.readerMarkReadYes}</button>
     <button type="button" onclick={() => answerMarkRead(false)}>{messages.readerMarkReadNo}</button>
+  </div>
+</dialog>
+
+<dialog bind:this={moveBackDialog} class="mark" aria-labelledby="move-back-title" onclose={() => (moveBackAsk = false)}>
+  <h2 id="move-back-title">{messages.readerMoveBackTitle}</h2>
+  <p>{messages.readerMoveBackBody}</p>
+  <div class="actions">
+    <button type="button" class="primary" onclick={() => void answerMoveBack(true)}>
+      {messages.readerMoveBackYes}
+    </button>
+    <button type="button" onclick={() => void answerMoveBack(false)}>{messages.readerMoveBackNo}</button>
   </div>
 </dialog>
 
