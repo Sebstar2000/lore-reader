@@ -5,7 +5,7 @@
   import Button from "#lib/components/Button.svelte";
   import PasswordField from "#lib/components/PasswordField.svelte";
   import TextField from "#lib/components/TextField.svelte";
-  import { messages } from "#lib/messages.ts";
+  import { dateLocale, messages } from "#lib/messages.ts";
 
   let { data, form } = $props();
   let busy = $state(false);
@@ -17,7 +17,7 @@
     revoked: messages.inviteRevoked,
   };
   const expires = $derived(
-    data.link ? new Intl.DateTimeFormat(undefined, { dateStyle: "long" }).format(new Date(data.link.expiresAt)) : "",
+    data.link ? new Intl.DateTimeFormat(dateLocale, { dateStyle: "long" }).format(new Date(data.link.expiresAt)) : "",
   );
 </script>
 

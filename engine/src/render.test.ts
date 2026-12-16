@@ -8,7 +8,7 @@ import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { DEFAULT_HINTS, resolveHints } from "./hints.ts";
 import { blockOffset, domPoint, renderedText, segments } from "./mapping.ts";
-import { BLOCK_ATTR, newRegistry, renderSection } from "./render.ts";
+import { BLOCK_ATTR, directionOf, newRegistry, renderSection } from "./render.ts";
 import { edgeBlocks, edgeManifest } from "./testing/edge-book.ts";
 import type { ManifestSection } from "./types.ts";
 
@@ -197,6 +197,31 @@ describe("generated DOM", { tags: ["unit"] }, () => {
     expect(segs.map((s) => s.node.data.slice(s.start, s.end)).join("|")).toBe(
       "lamps go out along the bay,|the boats come home,|and rest.|A second",
     );
+  });
+
+  it("marks table headers' scope, and keeps short stanzas whole (ENG-39, verse.keepStanzas)", () => {
+    const root = render(edgeBlocks(), edgeManifest.sections);
+    const scopes = [...root.querySelectorAll("th")].map((th) => th.getAttribute("scope"));
+    expect(scopes).toEqual(["col", "col", "col"]);
+    const stanzas = [...root.querySelectorAll(".lore-stanza")];
+    expect(stanzas.length).toBeGreaterThan(1);
+    expect(stanzas.every((g) => g.classList.contains("lore-stanza-keep"))).toBe(true);
+    const tight = render(edgeBlocks(), edgeManifest.sections, { ...DEFAULT_HINTS, "verse.keepStanzas": 2 });
+    const kept = [...tight.querySelectorAll(".lore-stanza")].map((g) => g.classList.contains("lore-stanza-keep"));
+    expect(kept).toContain(false);
+  });
+
+  it("gives blocks in a right-to-left language their direction (ENG-39, WEB-54)", () => {
+    expect(directionOf("en")).toBe("ltr");
+    expect(directionOf("he")).toBe("rtl");
+    expect(directionOf("ar-EG")).toBe("rtl");
+    expect(directionOf("not a tag")).toBeUndefined();
+    const blocks = edgeBlocks().map((b) => (b.id === "b-p1" ? { ...b, attrs: { ...b.attrs, lang: "he" } } : b));
+    const root = render(blocks, edgeManifest.sections);
+    const p = root.querySelector('[data-lore-block="b-p1"]')!;
+    expect(p.getAttribute("lang")).toBe("he");
+    expect(p.getAttribute("dir")).toBe("rtl");
+    expect(root.querySelector('[data-lore-block="b-p2"]')!.hasAttribute("dir")).toBe(false);
   });
 
   it("ignores unknown hints with a warning (ENG-14)", () => {

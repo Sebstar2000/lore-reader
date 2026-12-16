@@ -40,12 +40,15 @@ interface Options {
   setupDone: boolean;
   /** The host Lore is configured for; the browser always opens `localhost`. */
   publicHost: string;
+  /** The web build to serve: `build`, or `build-pseudo` for the pseudo-locale checks (WEB-54). */
+  webBuild: string;
 }
 
 export const test = base.extend<Options & { lore: Lore; axe: (page: Page) => Promise<void> }>({
   setupDone: [true, { option: true }],
   publicHost: ["localhost", { option: true }],
-  lore: async ({ setupDone, publicHost }, use) => {
+  webBuild: ["build", { option: true }],
+  lore: async ({ setupDone, publicHost, webBuild }, use) => {
     const port = await freePort();
     const origin = `http://${publicHost}:${port}`;
     const t = testEnv(
@@ -57,7 +60,7 @@ export const test = base.extend<Options & { lore: Lore; axe: (page: Page) => Pro
       setup: "pending",
       importerTransport: fakeSource().transport,
       importerSleep: () => Promise.resolve(),
-      webDir: path.resolve(import.meta.dirname, "../build"),
+      webDir: path.resolve(import.meta.dirname, "..", webBuild),
       beforeServe: async (instance) => {
         if (!setupDone) return;
         await completeTestSetup(instance.db, t);

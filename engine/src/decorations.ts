@@ -160,6 +160,39 @@ export class Decorations {
     }
   }
 
+  /** Every decoration with its place and label (ENG-45): a range's start, or a marker's point. */
+  list(): { id: string; group: DecorationGroup; label: string; at: Locator; range?: TextRange; point?: Locator }[] {
+    const out: ReturnType<Decorations["list"]> = [];
+    for (const [group, items] of this.groups) {
+      for (const s of items.values()) {
+        const at = s.anchor;
+        if (!at) continue;
+        const range = s.item.range ? this.host.text.ordered(s.item.range) : undefined;
+        out.push({
+          id: s.item.id,
+          group,
+          label: s.item.ariaLabel ?? s.item.label ?? group,
+          at,
+          ...(range ? { range } : {}),
+          ...(s.item.point ? { point: s.item.point } : {}),
+        });
+      }
+    }
+    return out;
+  }
+
+  /** Where a decoration sits, or null when there is no such decoration. */
+  anchorOf(group: DecorationGroup, id: string): Locator | null {
+    return this.groups.get(group)?.get(id)?.anchor ?? null;
+  }
+
+  /** Moves keyboard focus to a margin marker's button, if the decoration has one. */
+  focus(group: DecorationGroup, id: string): void {
+    for (const b of this.marginLayer(group)?.querySelectorAll<HTMLElement>(":scope > button") ?? []) {
+      if (b.dataset["decoration"] === id) b.focus({ preventScroll: true });
+    }
+  }
+
   /** The decorations under a point, topmost group first. */
   hitTest(x: number, y: number): { id: string; group: DecorationGroup }[] {
     const out: { id: string; group: DecorationGroup; p: number }[] = [];
@@ -272,6 +305,8 @@ export class Decorations {
         .slice(0, 2)
         .join("");
       b.style.background = `var(--lore-tok-${s.token}-bg)`;
+      // Pale tokens carry the text colour; the dark marker token carries the page colour (ENG-44).
+      if (s.token === "marker") b.classList.add("lore-marker-dark");
       b.addEventListener("click", (e) => {
         e.stopPropagation();
         this.host.activated(s.item.id, group);

@@ -23,7 +23,15 @@ import {
   type ResolvedPreferences,
 } from "./preferences.ts";
 import { BookMetrics, Pace } from "./progress.ts";
-import { BLOCK_ATTR, DISPLAY_ATTR, newRegistry, type RenderRegistry, renderBlock, renderSection } from "./render.ts";
+import {
+  BLOCK_ATTR,
+  directionOf,
+  DISPLAY_ATTR,
+  newRegistry,
+  type RenderRegistry,
+  renderBlock,
+  renderSection,
+} from "./render.ts";
 import { hitRange, MAX_HITS, runSearch, type SearchOptions, snippet } from "./search.ts";
 import { BASE_CSS, themeCss } from "./styles.ts";
 import { BookText } from "./text.ts";
@@ -32,6 +40,7 @@ import {
   type DecorateResult,
   type DecorationGroup,
   type DecorationItem,
+  type DecorationVisit,
   type Engine,
   ENGINE_API_VERSION,
   EngineError,
@@ -45,6 +54,7 @@ import {
   type LocateResult,
   type ManifestSection,
   type Movement,
+  type NextDecorationOptions,
   type OpenOptions,
   type Painter,
   type PositionReport,
@@ -53,9 +63,33 @@ import {
   type ReaderContext,
   type ReadyEvent,
   type SectionPayload,
+  type EngineStrings,
 } from "./types.ts";
 
-export const ENGINE_VERSION = "0.7.0";
+export const ENGINE_VERSION = "0.8.0";
+
+/** The engine's own words in English, for any the host leaves out (API 1.2). */
+export const DEFAULT_STRINGS: EngineStrings = {
+  frameTitle: "Book text",
+  textLabel: "Book text",
+  note: "Note",
+  noteNumbered: "Note {label}",
+  goToNote: "Go to note",
+  close: "Close",
+  figure: "Figure",
+  imageUnavailable: "Image unavailable",
+  boundary: "Book knowledge stops here",
+};
+
+/** The host's strings over the defaults; anything that is not a string is ignored. */
+function resolveStrings(given: Partial<EngineStrings> | undefined): EngineStrings {
+  const out = { ...DEFAULT_STRINGS };
+  for (const k of Object.keys(out) as (keyof EngineStrings)[]) {
+    const v = given?.[k];
+    if (typeof v === "string" && v.trim()) out[k] = v.slice(0, 200);
+  }
+  return out;
+}
 
 export interface EngineOptions {
   /** `auto` chooses per platform (D-ENG-2); tests force one painter to run the same suite on both. */
@@ -156,6 +190,11 @@ interface OpenState {
   selectionKey: string | null;
   cleanup: (() => void)[];
   popover?: { el: HTMLElement; returnTo: HTMLElement | null } | undefined;
+  strings: EngineStrings;
+  /** Scroll mode: a scroll that settles before this time followed keyboard or assistive focus (ENG-40). */
+  assistiveUntil: number;
+  /** The decoration `nextDecoration` last visited, while the reader stays on its page (ENG-45). */
+  visited: { key: string; at: Locator; report: PositionReport | null } | null;
 }
 
 const now = (): number => (typeof performance !== "undefined" ? performance.now() : Date.now());
@@ -227,12 +266,13 @@ export class InProcessEngine implements Engine {
     }
     if (!seen.size) throw new EngineError("invalid-request", "The book has no blocks.");
 
+    const strings = resolveStrings(options.strings);
     const frame = this.container.ownerDocument.createElement("iframe");
-    frame.setAttribute("title", "Book text");
+    frame.setAttribute("title", strings.frameTitle);
     frame.style.cssText = "border:0;width:100%;height:100%;display:block;";
     this.container.append(frame);
     try {
-      return await this.build(options, generation, frame, manifest, sections, payloads, hints);
+      return await this.build(options, generation, frame, manifest, sections, payloads, hints, strings);
     } catch (e) {
       // A failed open leaves nothing behind: no frame, no half-built state.
       if (this.state?.frame === frame) this.teardown();
@@ -249,6 +289,7 @@ export class InProcessEngine implements Engine {
     sections: ManifestSection[],
     payloads: SectionPayload[],
     hints: ResolvedHints,
+    strings: EngineStrings,
   ): Promise<ReadyEvent> {
     const doc = frame.contentDocument;
     const win = frame.contentWindow;
@@ -269,7 +310,12 @@ export class InProcessEngine implements Engine {
     const schemes = this.options.allowedSchemes.join(" ");
     csp.content = `default-src 'none'; img-src ${schemes}; font-src ${schemes}; style-src 'unsafe-inline'`;
     doc.head.append(csp);
-    if (manifest.language) doc.documentElement.lang = manifest.language;
+    // The book's language and direction (ENG-39, WEB-54); blocks in another language carry their own.
+    const dir = directionOf(manifest.language);
+    if (dir) {
+      doc.documentElement.lang = manifest.language!;
+      doc.documentElement.dir = dir;
+    }
     installStyles(doc, win, `${themeCss()}\n${BASE_CSS}`);
 
     const root = doc.createElement("div");
@@ -277,6 +323,7 @@ export class InProcessEngine implements Engine {
       "lore-root",
       `lore-script-${hints["script.layout"]}`,
       hints["script.stageStyle"] === "bracketed" ? "lore-stage-bracketed" : "",
+      hints["verse.lineNumbers"] !== "off" ? "lore-line-numbers" : "",
     ]
       .filter(Boolean)
       .join(" ");
@@ -286,6 +333,7 @@ export class InProcessEngine implements Engine {
     overlay.setAttribute(DISPLAY_ATTR, "");
     const content = doc.createElement("main");
     content.className = "lore-content";
+    content.setAttribute("aria-label", strings.textLabel);
     const margin = doc.createElement("div");
     margin.className = "lore-margin";
     margin.setAttribute(DISPLAY_ATTR, "");
@@ -364,6 +412,9 @@ export class InProcessEngine implements Engine {
       faces: new WeakSet(),
       selectionKey: null,
       cleanup: [],
+      strings,
+      assistiveUntil: 0,
+      visited: null,
     };
     state.decorations = new Decorations(
       {
@@ -470,7 +521,7 @@ export class InProcessEngine implements Engine {
       const showAlt = (): void => {
         const alt = s.doc.createElement("span");
         alt.className = "lore-figure-alt";
-        alt.textContent = f.alt || "Image unavailable";
+        alt.textContent = f.alt || s.strings.imageUnavailable;
         f.holder.replaceChildren(alt);
       };
       s.loaders
@@ -516,8 +567,21 @@ export class InProcessEngine implements Engine {
     // Scroll mode: one report when scrolling settles (ENG-48), reading or jump by distance (§6.3).
     let settle: ReturnType<typeof setTimeout> | undefined;
     let windowFrame = 0;
+    listen(s.doc, "focusin", (e) => this.followFocus(s, e.target as Element | null));
+    // In paged mode the body is a scroll container too, and element scrolls do not bubble: listen in capture.
+    listen(
+      s.doc,
+      "scroll",
+      (e) => {
+        if (s.layout.mode === "paged" && e.target !== s.doc) this.guardPagedScroll(s);
+      },
+      { capture: true },
+    );
     listen(s.doc, "scroll", () => {
-      if (s.layout.mode !== "scroll") return;
+      if (s.layout.mode !== "scroll") {
+        this.guardPagedScroll(s);
+        return;
+      }
       const top = s.doc.scrollingElement?.scrollTop ?? 0;
       if (now() >= s.quietUntil) s.scrolled += Math.abs(top - s.lastTop);
       s.lastTop = top;
@@ -617,6 +681,8 @@ export class InProcessEngine implements Engine {
     } else if (plain && (e.key === "ArrowLeft" || (paged && (e.key === "PageUp" || (e.key === " " && e.shiftKey))))) {
       move = () => this.previous();
     }
+    // Home and End go to the start and end of the section (ENG-41).
+    if (plain && (e.key === "Home" || e.key === "End")) move = () => this.sectionEdge(s, e.key === "End");
     if (move) {
       e.preventDefault();
       void move().catch(() => {});
@@ -625,11 +691,85 @@ export class InProcessEngine implements Engine {
     this.events.emit("key", { key: e.key, shift: e.shiftKey, alt: e.altKey, ctrl: e.ctrlKey, meta: e.metaKey });
   }
 
+  /**
+   * Paged mode never scrolls: pages move by translation. When the browser scrolls anyway, to bring focus or
+   * a screen reader's cursor into view on another page, the engine takes the scroll back and turns to that
+   * page instead, as an assistive movement (ENG-40).
+   */
+  private guardPagedScroll(s: OpenState): void {
+    if (this.state !== s || !this.scrolledPaged(s)) return;
+    const W = s.doc.documentElement.clientWidth || 1;
+    const dx = this.scrollers(s).reduce((sum, e) => sum + e.scrollLeft, 0);
+    const active = s.doc.activeElement;
+    this.unscroll(s);
+    // Focus moved: follow it exactly. Otherwise turn by the pages the browser scrolled, so a nudge of a few
+    // pixels (bringing a box fully into view) turns nothing.
+    if (active && active !== s.doc.body && s.root.contains(active)) {
+      this.followFocus(s, active);
+      return;
+    }
+    const pages = Math.round(dx / W);
+    if (!pages || !s.layout.turnBy(pages)) return;
+    s.quietUntil = now() + 120;
+    this.refresh(s);
+    this.emitLayout(s);
+    this.report(s, "assistive");
+  }
+
+  /** The paged layout's scroll containers: the document, the body and the layout's own boxes. */
+  private scrollers(s: OpenState): Element[] {
+    return [s.doc.scrollingElement, s.doc.body, s.root, s.content].filter((e): e is Element => !!e);
+  }
+
+  private scrolledPaged(s: OpenState): boolean {
+    return this.scrollers(s).some((e) => e.scrollLeft || e.scrollTop);
+  }
+
+  private unscroll(s: OpenState): void {
+    for (const e of this.scrollers(s)) {
+      if (e.scrollLeft) e.scrollLeft = 0;
+      if (e.scrollTop) e.scrollTop = 0;
+    }
+  }
+
+  /** Turns to the page holding an element that keyboard or assistive focus moved into (ENG-40). */
+  private followFocus(s: OpenState, el: Element | null): void {
+    if (this.state !== s || !el || s.popover?.el.contains(el)) return;
+    let loc: Locator | null = null;
+    const marker = el.closest<HTMLElement>("[data-decoration]");
+    if (marker && s.root.contains(marker)) {
+      const group = marker.parentElement?.dataset["group"] as DecorationGroup | undefined;
+      loc = group ? s.decorations.anchorOf(group, marker.dataset["decoration"] ?? "") : null;
+    } else if (s.content.contains(el)) {
+      loc = toLocator(s.content, el, 0, "start");
+    }
+    if (!loc) return;
+    if (s.layout.mode === "scroll") {
+      // The browser scrolls focus into view itself; the settled scroll is reported as assistive.
+      s.assistiveUntil = now() + this.options.settleMs + 400;
+      return;
+    }
+    // The browser may already have scrolled the page to the focus; measure from the unscrolled page.
+    this.unscroll(s);
+    const visible = s.layout.visible();
+    if (!visible || (s.text.compare(loc, visible.start) >= 0 && s.text.compare(loc, visible.end) < 0)) return;
+    s.quietUntil = now() + 120;
+    s.layout.show(loc);
+    this.refresh(s);
+    this.emitLayout(s);
+    this.report(s, "assistive");
+  }
+
   private settleScroll(s: OpenState): void {
     if (this.state !== s || s.layout.mode !== "scroll") return;
     const distance = s.scrolled;
     s.scrolled = 0;
     if (!distance) return;
+    if (now() < s.assistiveUntil) {
+      s.assistiveUntil = 0;
+      this.report(s, "assistive");
+      return;
+    }
     const viewport = s.doc.documentElement.clientHeight || s.win.innerHeight;
     const reading = distance <= viewport * READING_SCROLL_VIEWPORTS;
     // A fling or a scrollbar drag is a jump with no source; the jump stack remembers where it started.
@@ -844,7 +984,8 @@ export class InProcessEngine implements Engine {
     pop.className = "lore-popover";
     pop.setAttribute(DISPLAY_ATTR, "");
     pop.setAttribute("role", "dialog");
-    pop.setAttribute("aria-label", note.attrs.note?.label ? `Note ${note.attrs.note.label}` : "Note");
+    const noteLabel = note.attrs.note?.label;
+    pop.setAttribute("aria-label", noteLabel ? s.strings.noteNumbered.replace("{label}", noteLabel) : s.strings.note);
     const section = s.sections.get(note.sectionId)!;
     const body = renderBlock(s.doc, note, section, s.hints, newRegistry());
     body.removeAttribute(BLOCK_ATTR);
@@ -854,24 +995,41 @@ export class InProcessEngine implements Engine {
     actions.className = "lore-popover-actions";
     const go = s.doc.createElement("button");
     go.type = "button";
-    go.textContent = "Go to note";
+    go.textContent = s.strings.goToNote;
     go.addEventListener("click", () => {
       this.dismiss(s, false);
       this.jumpTo(s, { blockId: noteId, offset: 0 }, "footnote").catch(() => {});
     });
     const done = s.doc.createElement("button");
     done.type = "button";
-    done.textContent = "Close";
+    done.textContent = s.strings.close;
     done.addEventListener("click", () => this.dismiss(s));
     actions.append(go, done);
     pop.append(body, actions);
-    const origin = s.root.getBoundingClientRect();
-    const at = anchor.getBoundingClientRect();
-    pop.style.left = `${Math.max(0, at.left - origin.left - 40)}px`;
-    pop.style.top = `${at.bottom - origin.top + 6}px`;
     s.root.append(pop);
+    this.placePopover(s, pop, anchor);
     s.popover = { el: pop, returnTo: anchor };
     done.focus();
+  }
+
+  /**
+   * Puts a popover below its marker, or above it when there is no room, always inside the frame so nothing
+   * is clipped at any text size (ENG-43); a note taller than the frame scrolls inside the popover.
+   */
+  private placePopover(s: OpenState, pop: HTMLElement, anchor: HTMLElement): void {
+    const W = s.doc.documentElement.clientWidth || s.win.innerWidth;
+    const H = s.doc.documentElement.clientHeight || s.win.innerHeight;
+    const gap = 8;
+    pop.style.maxHeight = `${Math.max(80, H - 2 * gap)}px`;
+    const origin = s.root.getBoundingClientRect();
+    const at = anchor.getBoundingClientRect();
+    const box = pop.getBoundingClientRect();
+    const left = Math.min(Math.max(gap, at.left - 40), Math.max(gap, W - box.width - gap));
+    let top = at.bottom + 6;
+    if (top + box.height > H - gap) top = at.top - 6 - box.height;
+    if (top < gap) top = gap;
+    pop.style.left = `${left - origin.left}px`;
+    pop.style.top = `${top - origin.top}px`;
   }
 
   private zoom(s: OpenState, holder: HTMLElement): void {
@@ -882,13 +1040,13 @@ export class InProcessEngine implements Engine {
     view.className = "lore-zoom";
     view.setAttribute(DISPLAY_ATTR, "");
     view.setAttribute("role", "dialog");
-    view.setAttribute("aria-label", img.alt || "Figure");
+    view.setAttribute("aria-label", img.alt || s.strings.figure);
     const big = s.doc.createElement("img");
     big.src = img.src;
     big.alt = img.alt;
     const close = s.doc.createElement("button");
     close.type = "button";
-    close.textContent = "Close";
+    close.textContent = s.strings.close;
     close.addEventListener("click", () => this.dismiss(s));
     view.append(big, close);
     // Outside the root: a paged root is translated, which would carry a fixed view off screen.
@@ -1076,6 +1234,20 @@ export class InProcessEngine implements Engine {
 
   async next(): Promise<PositionReport | null> {
     return this.turn(1);
+  }
+
+  /** The start or the end of the section on screen, as a jump (ENG-41). */
+  private async sectionEdge(s: OpenState, end: boolean): Promise<PositionReport | null> {
+    const here = s.position?.sectionId;
+    const blocks = here ? s.sectionBlocks.get(here) : undefined;
+    const el = end ? blocks?.at(-1) : blocks?.[0];
+    if (!el) return null;
+    const blockId = el.getAttribute(BLOCK_ATTR)!;
+    const len = s.text.block(blockId)?.text.length ?? 0;
+    const loc = { blockId, offset: end ? Math.max(0, len - 1) : 0 };
+    const visible = s.layout.visible();
+    if (visible && s.text.compare(loc, visible.start) >= 0 && s.text.compare(loc, visible.end) < 0) return null;
+    return this.jump(s, loc, "goto");
   }
 
   async previous(): Promise<PositionReport | null> {
@@ -1281,7 +1453,7 @@ export class InProcessEngine implements Engine {
     // The boundary marker is engine-drawn from the context; search reads the context when it starts.
     if (context.boundary && context.policy !== "open") {
       s.decorations.set("boundary", [
-        { id: "boundary", point: context.boundary, style: "marker", ariaLabel: "Book knowledge stops here" },
+        { id: "boundary", point: context.boundary, style: "marker", ariaLabel: s.strings.boundary },
       ]);
     } else s.decorations.clear("boundary");
   }
@@ -1294,6 +1466,53 @@ export class InProcessEngine implements Engine {
       painter: s?.decorations.painter ?? "overlay",
       spread: s?.layout.spread ?? false,
       fonts: FONT_IDS.filter((id: FontId) => hasLoader || !FONT_FAMILIES[id].faces.length),
+    };
+  }
+
+  async nextDecoration(options: NextDecorationOptions = {}): Promise<DecorationVisit | null> {
+    const s = this.need();
+    if (!options || typeof options !== "object") throw new EngineError("invalid-request", "Options are an object.");
+    const dir = options.direction ?? 1;
+    if (dir !== 1 && dir !== -1) throw new EngineError("invalid-request", "direction is 1 or -1.");
+    const groups = options.groups;
+    if (groups !== undefined && (!Array.isArray(groups) || !groups.every(isGroup))) {
+      throw new EngineError("invalid-request", "groups lists decoration groups.");
+    }
+    const wanted = (g: DecorationGroup): boolean =>
+      groups ? groups.includes(g) : !g.startsWith("read-along") && g !== "search";
+    const items = s.decorations.list().filter((d) => wanted(d.group));
+    // Ordered by place, then group and id, so decorations at one place are visited one by one.
+    const key = (at: Locator, rest: string): [Locator, string] => [at, rest];
+    const cmp = (a: [Locator, string], b: [Locator, string]): number =>
+      s.text.compare(a[0], b[0]) || (a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0);
+    items.sort((a, b) => cmp(key(a.at, `${a.group}\u0000${a.id}`), key(b.at, `${b.group}\u0000${b.id}`)));
+    const visible = s.layout.visible() ?? s.position?.visibleRange ?? { start: s.anchor, end: s.anchor };
+    const onPage = (at: Locator): boolean =>
+      s.text.compare(at, visible.start) >= 0 && s.text.compare(at, visible.end) < 0;
+    // From the decoration visited last while the reader has not moved since, else from the start of the page.
+    const fromVisit = s.visited !== null && s.visited.report === s.position;
+    const from: [Locator, string] = fromVisit ? key(s.visited!.at, s.visited!.key) : key(visible.start, "");
+    const pick =
+      dir > 0
+        ? items.find((d) => {
+            const c = cmp(key(d.at, `${d.group}\u0000${d.id}`), from);
+            return fromVisit ? c > 0 : c >= 0;
+          })
+        : [...items].reverse().find((d) => cmp(key(d.at, `${d.group}\u0000${d.id}`), from) < 0);
+    if (!pick) return null;
+    const position = onPage(pick.at) && s.position ? s.position : this.jump(s, pick.at, "annotation");
+    s.visited = { key: `${pick.group}\u0000${pick.id}`, at: pick.at, report: s.position };
+    // A margin marker takes focus, so its button is the next thing a keyboard reaches.
+    s.decorations.focus(pick.group, pick.id);
+    const text = pick.range ? s.text.textOf(pick.range).slice(0, 200) : "";
+    return {
+      id: pick.id,
+      group: pick.group,
+      label: pick.label,
+      ...(pick.range ? { range: pick.range } : {}),
+      ...(pick.point ? { point: pick.point } : {}),
+      text,
+      position,
     };
   }
 

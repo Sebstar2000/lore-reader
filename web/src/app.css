@@ -42,6 +42,93 @@
   }
 }
 
+/* The reader's themes also colour its chrome and panels (WEB-20, WEB-52); "follow system" keeps the above.
+   Every palette is checked for contrast in web/src/app.test.ts. */
+[data-theme="light"] {
+  color-scheme: light;
+  --text: #1c1b1a;
+  --muted: #55524d;
+  --surface: #ffffff;
+  --page: #f7f5f2;
+  --border: #8a857d;
+  --accent: #1f5f8b;
+  --on-accent: #ffffff;
+  --accent-surface: #e6f0f7;
+  --danger: #a4161a;
+  --danger-surface: #fbeaea;
+  --focus: #1f5f8b;
+}
+[data-theme="sepia"] {
+  color-scheme: light;
+  --text: #2b2216;
+  --muted: #5a4729;
+  --surface: #f7eedb;
+  --page: #f3e9d2;
+  --border: #8a7550;
+  --accent: #7a3e10;
+  --on-accent: #ffffff;
+  --accent-surface: #ecdcb8;
+  --danger: #8f1414;
+  --danger-surface: #f5dada;
+  --focus: #7a3e10;
+}
+[data-theme="dark"] {
+  color-scheme: dark;
+  --text: #ecebe8;
+  --muted: #b9b5ae;
+  --surface: #1d1c1a;
+  --page: #121110;
+  --border: #8f8a82;
+  --accent: #8cc4ec;
+  --on-accent: #0b1a26;
+  --accent-surface: #16293a;
+  --danger: #ff9b9b;
+  --danger-surface: #3a1616;
+  --focus: #8cc4ec;
+}
+[data-theme="black"] {
+  color-scheme: dark;
+  --text: #e6e1d6;
+  --muted: #b0aa9f;
+  --surface: #0d0d0d;
+  --page: #000000;
+  --border: #8a857d;
+  --accent: #8cc4ec;
+  --on-accent: #0b1a26;
+  --accent-surface: #10202c;
+  --danger: #ff9b9b;
+  --danger-surface: #2a0f0f;
+  --focus: #8cc4ec;
+}
+[data-theme="contrast-light"] {
+  color-scheme: light;
+  --text: #000000;
+  --muted: #1f1f1f;
+  --surface: #ffffff;
+  --page: #ffffff;
+  --border: #000000;
+  --accent: #0000c0;
+  --on-accent: #ffffff;
+  --accent-surface: #e6e6ff;
+  --danger: #a00000;
+  --danger-surface: #fff0f0;
+  --focus: #0000c0;
+}
+[data-theme="contrast-dark"] {
+  color-scheme: dark;
+  --text: #ffffff;
+  --muted: #e5e5e5;
+  --surface: #000000;
+  --page: #000000;
+  --border: #ffffff;
+  --accent: #9fd0ff;
+  --on-accent: #000000;
+  --accent-surface: #0a1a2a;
+  --danger: #ff9b9b;
+  --danger-surface: #2a0000;
+  --focus: #ffff00;
+}
+
 *,
 *::before,
 *::after {

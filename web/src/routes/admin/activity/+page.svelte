@@ -4,11 +4,11 @@
   import Alert from "#lib/components/Alert.svelte";
   import Button from "#lib/components/Button.svelte";
   import { formatBytes } from "#lib/format.ts";
-  import { messages } from "#lib/messages.ts";
+  import { dateLocale, messages } from "#lib/messages.ts";
 
   let { data, form: result } = $props();
   const form = $derived(result as { message?: string; saved?: boolean } | null);
-  const when = (iso: string): string => new Date(iso).toLocaleString();
+  const when = (iso: string): string => new Date(iso).toLocaleString(dateLocale);
 </script>
 
 <svelte:head><title>{messages.adminActivity}</title></svelte:head>
@@ -46,7 +46,7 @@
                 {messages.activityAdded(e.shelf ?? "library")}
               {:else}
                 {messages.activityRead(Math.round((e.durationSeconds ?? 0) / 60), e.medium ?? "reading")}
-                {#if e.range}({Math.round(e.range.fromPercent)}% to {Math.round(e.range.toPercent)}%){/if}
+                {#if e.range}{messages.activityRange(e.range.fromPercent, e.range.toPercent)}{/if}
               {/if}
             </td>
             <td>

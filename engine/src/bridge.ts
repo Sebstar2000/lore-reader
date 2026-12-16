@@ -63,6 +63,7 @@ export const BRIDGE_OPERATIONS = [
   "cancelSearch",
   "progressModel",
   "capabilities",
+  "nextDecoration",
 ] as const;
 
 export const BRIDGE_EVENTS: readonly EngineEventName[] = [
@@ -331,6 +332,7 @@ export function connectEngine(port: BridgePort, host: HostInfo): Engine & { disc
     setPreferences: (p: unknown) => call("setPreferences", p),
     setReaderContext: (c: unknown) => call("setReaderContext", c),
     capabilities: () => call("capabilities"),
+    nextDecoration: (o: unknown) => call("nextDecoration", o ?? {}),
     on<K extends EngineEventName>(event: K, handler: (payload: EngineEvents[K]) => void): () => void {
       let set = handlers.get(event);
       if (!set) handlers.set(event, (set = new Set()));
