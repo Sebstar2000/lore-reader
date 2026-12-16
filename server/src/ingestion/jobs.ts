@@ -787,7 +787,7 @@ export class JobProtocol {
       this.db
         .prepare(
           `UPDATE jobs SET state = 'queued', lease_holder = NULL, lease_token_hash = NULL, lease_expires_at = NULL,
-             attempts = attempts + 1, error = ?, updated_at = ? WHERE id = ?`,
+             lease_generation = lease_generation + 1, attempts = attempts + 1, error = ?, updated_at = ? WHERE id = ?`,
         )
         .run(JSON.stringify(e), this.now(), r.id);
       const out = this.get(r.id)!;
