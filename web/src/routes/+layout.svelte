@@ -7,43 +7,49 @@
   import { page } from "$app/state";
 
   let { data, children } = $props();
+  // The reader is full screen: its own chrome carries navigation and the source code link (WEB-4, WEB-19).
+  const immersive = $derived(page.route.id?.startsWith("/read/") ?? false);
 </script>
 
 <svelte:head>
   <title>{data.meta.displayName}</title>
 </svelte:head>
 
-<a class="skip" href="#main">{messages.skipToContent}</a>
-
-<header>
-  <div class="bar">
-    <a class="brand" href="/">{data.meta.displayName}</a>
-    {#if data.user}
-      <nav aria-label={messages.primaryNav}>
-        <a href="/" aria-current={page.url.pathname === "/" ? "page" : undefined}>{messages.library}</a>
-        <a href="/add" aria-current={page.url.pathname === "/add" ? "page" : undefined}>{messages.addBooks}</a>
-        {#if data.user.role === "admin"}
-          <a href="/admin" aria-current={page.url.pathname.startsWith("/admin") ? "page" : undefined}>
-            {messages.admin}
-          </a>
-        {/if}
-      </nav>
-      <form method="POST" action="/sign-out" class="account">
-        <span class="who">{messages.signedInAs(data.user.displayName)}</span>
-        <button type="submit">{messages.signOut}</button>
-      </form>
-    {/if}
-  </div>
-</header>
-
-<main id="main" tabindex="-1">
+{#if immersive}
   {@render children()}
-</main>
+{:else}
+  <a class="skip" href="#main">{messages.skipToContent}</a>
 
-<footer>
-  <a href={data.meta.sourceCodeUrl} rel="noreferrer">{messages.sourceCode}</a>
-  {#if data.meta.serverVersion}<span>{data.meta.serverVersion}</span>{/if}
-</footer>
+  <header>
+    <div class="bar">
+      <a class="brand" href="/">{data.meta.displayName}</a>
+      {#if data.user}
+        <nav aria-label={messages.primaryNav}>
+          <a href="/" aria-current={page.url.pathname === "/" ? "page" : undefined}>{messages.library}</a>
+          <a href="/add" aria-current={page.url.pathname === "/add" ? "page" : undefined}>{messages.addBooks}</a>
+          {#if data.user.role === "admin"}
+            <a href="/admin" aria-current={page.url.pathname.startsWith("/admin") ? "page" : undefined}>
+              {messages.admin}
+            </a>
+          {/if}
+        </nav>
+        <form method="POST" action="/sign-out" class="account">
+          <span class="who">{messages.signedInAs(data.user.displayName)}</span>
+          <button type="submit">{messages.signOut}</button>
+        </form>
+      {/if}
+    </div>
+  </header>
+
+  <main id="main" tabindex="-1">
+    {@render children()}
+  </main>
+
+  <footer>
+    <a href={data.meta.sourceCodeUrl} rel="noreferrer">{messages.sourceCode}</a>
+    {#if data.meta.serverVersion}<span>{data.meta.serverVersion}</span>{/if}
+  </footer>
+{/if}
 
 <style>
   .skip {

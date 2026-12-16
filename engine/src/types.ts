@@ -2,11 +2,16 @@
 // The Engine API's shapes (spec/areas/reading-engine.md §6). Locators, ranges and blocks are the
 // foundation's (data model §2); DOM positions never leave the engine (ENG-I1).
 import type { Block, Locator, SectionRole, TextRange } from "@lore/api";
+import type { EnginePreferences } from "./preferences.ts";
+import type { SearchDone, SearchHit, SearchOptions } from "./search.ts";
+
+export type { EnginePreferences } from "./preferences.ts";
+export type { SearchDone, SearchHit, SearchOptions, SearchSnippet } from "./search.ts";
 
 export type { Block, Locator, TextRange };
 
 /** Major.minor of the Engine API. A new hint or event is a minor version; a breaking change is a major. */
-export const ENGINE_API_VERSION = "1.0";
+export const ENGINE_API_VERSION = "1.1";
 
 /** A section as the Canonical Text API's manifest lists it. */
 export interface ManifestSection {
@@ -21,6 +26,8 @@ export interface ManifestSection {
 /** The parts of the Canonical Text API manifest (`getManifest`) the engine reads. Hosts pass it as served. */
 export interface EngineManifest {
   contentVersion: string;
+  /** The book's language (BCP 47), for hyphenation and word counting. */
+  language?: string | null;
   sections: ManifestSection[];
   /** Units (poems, essays, letters), for `units.*` hints. */
   units?: { id: string; startSeq: number }[];
@@ -41,6 +48,11 @@ export interface SectionPayload {
 export interface HostLoaders {
   loadSection(sectionId: string): Promise<SectionPayload | string>;
   loadAsset(assetId: string): Promise<string>;
+  /**
+   * Bundled font files (ENG-28), by key (`<package>/<file>` from the font catalogue): the bytes, or a URL on
+   * a host-controlled scheme. Optional: without it only the system stacks are offered.
+   */
+  loadFont?(key: string): Promise<ArrayBuffer | string>;
 }
 
 /** Rendering hints (§6.6). Unknown hints are ignored with a warning (ENG-14). */
@@ -56,16 +68,6 @@ export interface RenderingHints {
 }
 
 export type Theme = "light" | "sepia" | "dark" | "black" | "contrast-light" | "contrast-dark" | "system";
-
-/**
- * Resolved preferences (ENG-27): the host merges user-level preferences with per-book overrides; the engine
- * applies them and stores nothing. M06 applies the theme and the footnote style; the rest arrive with the
- * web reader (M07, ENG-25).
- */
-export interface EnginePreferences {
-  theme?: Theme;
-  footnotes?: "popover" | "jump";
-}
 
 /** What the reader is allowed to see, from the host (§6.1 `setReaderContext`). Used by search and the boundary marker. */
 export interface ReaderContext {
@@ -106,23 +108,70 @@ export type Movement = "open" | "restore" | "read" | "jump" | "reflow" | "follow
 export type JumpSource =
   "toc" | "link" | "footnote" | "search" | "scrubber" | "goto" | "annotation" | "citation" | "back";
 
-/**
- * A position report (§6.3). M06 reports the locator, section and location; `visibleRange`, progress,
- * pages, reading spans, dwell and time left arrive with the web reader's layouts (M07, ENG-46 to ENG-48).
- */
+/** A position report (§6.3, ENG-46 to ENG-48), emitted once per settled movement. */
 export interface PositionReport {
+  /** The first character of the first line on the visible page or viewport. */
   locator: Locator;
+  /** The whole page, spread or viewport; the server computes the reader point from it (BND-2). */
+  visibleRange: TextRange;
   sectionId: string;
   sectionRole: SectionRole;
   counts: boolean;
   location: { current: number; total: number };
+  /** Counting sections only (ENG-19, B6). */
+  progress: { book: number; section: number };
+  /** Paged mode: the page within the section. */
+  page?: { index: number; count: number };
+  /** The source page in force, when the book has page break marks. */
+  pageLabel?: string;
   movement: Movement;
   jumpSource?: JumpSource;
+  /** Only on forward reading movements (ENG-I5): the range the reader just moved past. */
+  readingSpan?: TextRange;
+  /** Time on, and words in, the previous view (D-ENG-3). */
+  dwellMs: number;
+  wordsVisible: number;
+  /** A jump that lands beyond the frontier the host supplied (WEB-24). */
+  pastFrontier?: boolean;
+  /** Minutes left at the reader's pace (ENG-21); `learning` while the pace is still the default. */
+  timeLeft?: { sectionMin: number; bookMin: number; learning: boolean; paceWpm: number };
+}
+
+/** The progress model for a host scrubber (ENG-20). Hosts derive a preview for any location from it. */
+export interface ProgressModel {
+  locations: number;
+  sections: {
+    id: string;
+    title: string | null;
+    role: SectionRole;
+    counts: boolean;
+    locations: { first: number; last: number };
+  }[];
+  frontier?: { locator: Locator; location: number };
+}
+
+export interface LayoutEvent {
+  painter: Painter;
+  mode: "paged" | "scroll";
+  spread: boolean;
+  /** Paged mode: pages in the current section. */
+  pages?: number;
+}
+
+/** A key the engine did not use itself, for host shortcuts (WEB-25). Never sent while a field has focus. */
+export interface KeyEvent {
+  key: string;
+  shift: boolean;
+  alt: boolean;
+  ctrl: boolean;
+  meta: boolean;
 }
 
 export interface GoToTarget {
   locator?: Locator;
   location?: number;
+  /** Book progress from 0 to 1 (counting sections only), for a scrubber. */
+  progress?: number;
   sectionId?: string;
   source?: JumpSource;
 }
@@ -191,7 +240,7 @@ export type SelectionEvent = RangeInfo;
 export interface EngineEvents {
   ready: ReadyEvent;
   position: PositionReport;
-  layout: { painter: Painter };
+  layout: LayoutEvent;
   selection: SelectionEvent;
   selectionCleared: Record<string, never>;
   tap: { zone: "left" | "center" | "right"; x: number; y: number; locator?: Locator };
@@ -200,6 +249,9 @@ export interface EngineEvents {
   linkActivated: { url: string };
   figureActivated: { blockId: string; assetId: string };
   sectionAnnounced: { sectionId: string; title?: string };
+  searchHit: SearchHit;
+  searchDone: SearchDone;
+  key: KeyEvent;
   error: { code: EngineErrorCode; message: string };
 }
 
@@ -235,13 +287,23 @@ export interface Engine {
   close(): Promise<void>;
   goTo(target: GoToTarget): Promise<PositionReport>;
   getPosition(): Promise<PositionReport | null>;
+  /** One page (paged) or one viewport (scroll); a reading movement. Resolves null at the end of the book. */
+  next(): Promise<PositionReport | null>;
+  previous(): Promise<PositionReport | null>;
+  /** Walk the jump stack (ENG-22); null when there is nowhere to go. */
+  back(): Promise<PositionReport | null>;
+  forward(): Promise<PositionReport | null>;
+  progressModel(): Promise<ProgressModel>;
+  /** Starts a search (cancelling any running one); hits stream as `searchHit`, then `searchDone`. */
+  search(query: string, options?: SearchOptions): Promise<{ searchId: number }>;
+  cancelSearch(): Promise<void>;
   locate(x: number, y: number): Promise<LocateResult | null>;
   rangeInfo(range: TextRange): Promise<RangeInfo>;
   decorate(group: DecorationGroup, items: DecorationItem[]): Promise<DecorateResult>;
   clearDecorations(group: DecorationGroup): Promise<void>;
   setSelection(range: TextRange): Promise<void>;
   clearSelection(): Promise<void>;
-  setPreferences(preferences: EnginePreferences): Promise<EnginePreferences>;
+  setPreferences(preferences: EnginePreferences): Promise<Required<EnginePreferences>>;
   setReaderContext(context: ReaderContext): Promise<void>;
   capabilities(): Promise<Capabilities>;
   on<K extends EngineEventName>(event: K, handler: (payload: EngineEvents[K]) => void): () => void;

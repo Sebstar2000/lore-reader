@@ -78,7 +78,7 @@ describe.each(variants)("Engine API contract, %s (ENG-4)", { tags: ["unit"] }, (
     const ready = await open(e);
     expect(ready).toMatchObject({
       locations: expect.any(Number),
-      capabilities: { apiVersion: "1.0", painter: "overlay" },
+      capabilities: { apiVersion: "1.1", painter: "overlay" },
     });
     await vi.waitFor(() => expect(seen.map((s) => s.name)).toEqual(["ready", "position"]));
     expect(seen[1]!.payload).toMatchObject({
@@ -154,7 +154,7 @@ describe.each(variants)("Engine API contract, %s (ENG-4)", { tags: ["unit"] }, (
     const first = open(e);
     const second = open(e);
     await Promise.allSettled([first, second]);
-    await expect(second).resolves.toMatchObject({ capabilities: { apiVersion: "1.0" } });
+    await expect(second).resolves.toMatchObject({ capabilities: { apiVersion: "1.1" } });
     expect(document.querySelectorAll("iframe")).toHaveLength(1);
   });
 
@@ -315,10 +315,48 @@ describe.each(variants)("Engine API contract, %s (ENG-4)", { tags: ["unit"] }, (
     await expect(e.clearDecorations("boundary")).rejects.toMatchObject({ code: "invalid-request" });
   });
 
+  it("turns pages and returns along the jump stack (M07)", async () => {
+    const e = make();
+    await open(e);
+    const reports: { movement: string; jumpSource?: string }[] = [];
+    e.on("position", (r) => reports.push(r));
+    await e.next();
+    await e.previous();
+    await e.goTo({ sectionId: "sec-scene" });
+    expect((await e.getPosition())?.locator.blockId).toBe("b-st1");
+    await e.back();
+    expect((await e.getPosition())?.locator.blockId).not.toBe("b-st1");
+    await e.forward();
+    expect((await e.getPosition())?.locator.blockId).toBe("b-st1");
+    await vi.waitFor(() => expect(reports.filter((r) => r.jumpSource === "back")).toHaveLength(2));
+  });
+
+  it("gives a progress model with one entry per section (M07)", async () => {
+    const e = make();
+    await open(e);
+    const m = await e.progressModel();
+    expect(m.sections.map((x) => x.id)).toEqual(edgeManifest.sections.map((x) => x.id));
+  });
+
+  it("streams search hits within the boundary and a done event (M07)", async () => {
+    const e = make();
+    await open(e);
+    const hits: { later: boolean }[] = [];
+    const done: { shown: number; laterHidden: boolean }[] = [];
+    e.on("searchHit", (h) => hits.push(h));
+    e.on("searchDone", (d) => done.push(d));
+    await e.setReaderContext({ policy: "progressive", boundary: { blockId: "b-l1", offset: 0 } });
+    await e.search("light");
+    await vi.waitFor(() => expect(done).toHaveLength(1));
+    expect(hits.length).toBeGreaterThan(0);
+    expect(done[0]).toMatchObject({ shown: hits.length, laterHidden: true });
+    expect(hits.every((h) => !h.later)).toBe(true);
+  });
+
   it("reports capabilities and closes", async () => {
     const e = make();
     await open(e);
-    expect(await e.capabilities()).toMatchObject({ apiVersion: "1.0", engineVersion: ENGINE_VERSION });
+    expect(await e.capabilities()).toMatchObject({ apiVersion: "1.1", engineVersion: ENGINE_VERSION });
     await e.close();
     await expect(e.getPosition()).resolves.toBeNull();
     expect(document.querySelector("iframe")).toBeNull();
@@ -384,7 +422,7 @@ describe("message bridge (§6.5)", { tags: ["unit"] }, () => {
     const client = connectEngine(hostPort, { platform: "test", handshakeTimeoutMs: 2000 });
     disposers.push(stop, () => client.disconnect());
     await expect(client.open({ manifest: edgeManifest, loaders: loaders() })).resolves.toMatchObject({
-      capabilities: { apiVersion: "1.0" },
+      capabilities: { apiVersion: "1.1" },
     });
   });
 

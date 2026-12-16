@@ -63,6 +63,8 @@ export interface DecorationHost {
   blockEl(id: string): Element | undefined;
   blocksInOrder(): Element[];
   activated(id: string, group: DecorationGroup): void;
+  /** The left edge of the text column holding an x position (paged mode has several). */
+  columnLeft?(x: number): number;
 }
 
 export class Decorations {
@@ -76,10 +78,19 @@ export class Decorations {
   constructor(host: DecorationHost, painter: Painter) {
     this.host = host;
     this.painter = painter;
-    const style = host.doc.createElement("style");
-    style.dataset["lore"] = "highlights";
-    host.doc.head.append(style);
-    this.sheet = style.sheet;
+    // A constructed sheet where the browser has them: the host page's policy may forbid inline styles.
+    const Sheet = (host.win as unknown as { CSSStyleSheet?: { new (): CSSStyleSheet; prototype: CSSStyleSheet } })
+      .CSSStyleSheet;
+    if (Sheet && "replaceSync" in Sheet.prototype && "adoptedStyleSheets" in host.doc) {
+      const sheet = new Sheet();
+      host.doc.adoptedStyleSheets = [...host.doc.adoptedStyleSheets, sheet];
+      this.sheet = sheet;
+    } else {
+      const style = host.doc.createElement("style");
+      style.dataset["lore"] = "highlights";
+      host.doc.head.append(style);
+      this.sheet = style.sheet;
+    }
   }
 
   set(group: DecorationGroup, items: DecorationItem[]): DecorateResult {
@@ -278,8 +289,7 @@ export class Decorations {
     if (!items || !layer) return;
     const origin = this.host.root.getBoundingClientRect();
     const content = this.host.root.querySelector(".lore-content")?.getBoundingClientRect() ?? origin;
-    const left = `${content.left - origin.left - 28}px`;
-    const places: [HTMLElement, string][] = [];
+    const places: [HTMLElement, string, string][] = [];
     for (const b of layer.querySelectorAll<HTMLElement>(":scope > button")) {
       const s = items.get(b.dataset["decoration"] ?? "");
       if (!s) continue;
@@ -287,9 +297,16 @@ export class Decorations {
       const point = this.rects(
         segments([el], { start: s.anchor!, end: { ...s.anchor!, offset: s.anchor!.offset + 1 } }),
       );
-      places.push([b, `${(point[0]?.y ?? el.getBoundingClientRect().top) - origin.top}px`]);
+      // Beside the column the point is in: paged layouts have several.
+      const x = point[0]?.x ?? el.getBoundingClientRect().left;
+      const column = this.host.columnLeft?.(x) ?? content.left;
+      places.push([
+        b,
+        `${column - origin.left - 28}px`,
+        `${(point[0]?.y ?? el.getBoundingClientRect().top) - origin.top}px`,
+      ]);
     }
-    for (const [b, top] of places) {
+    for (const [b, left, top] of places) {
       b.style.left = left;
       b.style.top = top;
     }

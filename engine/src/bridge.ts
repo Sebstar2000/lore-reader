@@ -46,6 +46,10 @@ export const BRIDGE_OPERATIONS = [
   "open",
   "close",
   "goTo",
+  "next",
+  "previous",
+  "back",
+  "forward",
   "getPosition",
   "locate",
   "rangeInfo",
@@ -55,6 +59,9 @@ export const BRIDGE_OPERATIONS = [
   "clearSelection",
   "setPreferences",
   "setReaderContext",
+  "search",
+  "cancelSearch",
+  "progressModel",
   "capabilities",
 ] as const;
 
@@ -70,6 +77,9 @@ export const BRIDGE_EVENTS: readonly EngineEventName[] = [
   "linkActivated",
   "figureActivated",
   "sectionAnnounced",
+  "searchHit",
+  "searchDone",
+  "key",
   "error",
 ];
 
@@ -206,6 +216,8 @@ export function serveEngine(engine: Engine, port: BridgePort, engineVersion: str
   const loaders: HostLoaders = {
     loadSection: (id) => end.command("loadSection", [id]) as ReturnType<HostLoaders["loadSection"]>,
     loadAsset: (id) => end.command("loadAsset", [id]) as Promise<string>,
+    // Over the bridge a font arrives as a URL on the host's own scheme (bytes are not JSON).
+    loadFont: (key) => end.command("loadFont", [key]) as Promise<string>,
   };
   end.onCommand = async (type, payload) => {
     await handshake;
@@ -263,6 +275,12 @@ export function connectEngine(port: BridgePort, host: HostInfo): Engine & { disc
     if (!loaders) throw new EngineError("not-open", "No book is open.");
     if (type === "loadSection") return loaders.loadSection(String(args[0]));
     if (type === "loadAsset") return loaders.loadAsset(String(args[0]));
+    if (type === "loadFont") {
+      if (!loaders.loadFont) throw new EngineError("unsupported", "This host bundles no fonts.");
+      const font = await loaders.loadFont(String(args[0]));
+      if (typeof font !== "string") throw new EngineError("unsupported", "Fonts cross the bridge as URLs.");
+      return font;
+    }
     throw new EngineError("invalid-request", `Unknown host command "${type}".`);
   };
   end.onEvent = (type, payload) => {
@@ -296,7 +314,14 @@ export function connectEngine(port: BridgePort, host: HostInfo): Engine & { disc
     },
     close: () => call("close"),
     goTo: (t: unknown) => call("goTo", t),
+    next: () => call("next"),
+    previous: () => call("previous"),
+    back: () => call("back"),
+    forward: () => call("forward"),
     getPosition: () => call("getPosition"),
+    progressModel: () => call("progressModel"),
+    search: (q: unknown, o: unknown) => call("search", q, o ?? {}),
+    cancelSearch: () => call("cancelSearch"),
     locate: (x: number, y: number) => call("locate", x, y),
     rangeInfo: (r: unknown) => call("rangeInfo", r),
     decorate: (g: unknown, items: unknown) => call("decorate", g, items),
