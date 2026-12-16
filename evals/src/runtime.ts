@@ -244,7 +244,9 @@ export const scriptedAdapter: Adapter = {
       const last = passages.at(-1);
       if (!last) text = "The text so far does not say.";
       else {
-        const words = last[2]!.replace(/["“”]/g, "").split(/\s+/).slice(0, 8).join(" ");
+        // Words up to the passage's first quotation mark, so the quote stays verbatim.
+        const plain = last[2]!.replace(/^["“”]+/, "").split(/["“”]/)[0]!;
+        const words = plain.trim().split(/\s+/).slice(0, 8).join(" ");
         text = `The most recent passage begins: "${words}" [${last[1]}]. Beyond that, the text so far does not say.`;
       }
     }

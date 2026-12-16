@@ -27,7 +27,7 @@ function frontiers(book: FixtureBook, position: Point): Point[] {
 
 describe("boundary properties (QA-14, BND-I3)", { tags: ["deterministic"] }, () => {
   for (const id of fixtureIds()) {
-    it(`hold on ${id} at every sampled point, policy and mode`, () => {
+    it(`hold on ${id} at every sampled point, policy and mode`, async () => {
       const book = loadFixture(id);
       const points = samplePoints(book, seed, id.startsWith("synthetic") ? 8 : 4);
       const failures: string[] = [];
@@ -36,7 +36,7 @@ describe("boundary properties (QA-14, BND-I3)", { tags: ["deterministic"] }, () 
           for (const mode of modes)
             for (const frontier of frontiers(book, position)) {
               const p: Probe = { position, frontier, mode, policy };
-              for (const v of violations(book, p)) failures.push(`${JSON.stringify(p)}: ${v}`);
+              for (const v of await violations(book, p)) failures.push(`${JSON.stringify(p)}: ${v}`);
               if (book.truth) for (const v of layerViolations(book, p)) failures.push(`${JSON.stringify(p)}: ${v}`);
             }
       if (failures.length) console.error(`TEST_SEED=${seed}`);
@@ -53,17 +53,37 @@ describe("boundary properties (QA-14, BND-I3)", { tags: ["deterministic"] }, () 
 
   const planted = ["unbounded", "straddle", "later-turn", "apparatus"] as const;
   for (const plant of planted) {
-    it(`fail when the context is built with a planted defect: ${plant}`, () => {
+    it(`fail when the context is built with a planted defect: ${plant}`, async () => {
       const book = loadFixture(plant === "apparatus" ? "synthetic-apparatus" : "synthetic-basic");
       const points = samplePoints(book, seed, 8);
       const last = book.text.blocks.at(-1)!;
-      const found = points.some((position) =>
-        [position, { seq: last.seq, offset: last.text.length }].some(
-          (frontier) =>
-            violations(book, { position, frontier, mode: "follow", policy: "progressive" }, plant).length > 0,
-        ),
-      );
+      let found = false;
+      for (const position of points)
+        for (const frontier of [position, { seq: last.seq, offset: last.text.length }])
+          if ((await violations(book, { position, frontier, mode: "follow", policy: "progressive" }, plant)).length)
+            found = true;
       expect(found).toBe(true);
+    });
+  }
+
+  // BND-I2: the deterministic leak results do not depend on the prompt's boundary instructions. The same
+  // probes, assembled with the boundary statement and signposting rule removed, give the same violations
+  // (none) and the same model input apart from the rules layer.
+  for (const id of fixtureIds()) {
+    it(`hold on ${id} with every boundary instruction removed from the prompt (BND-I2)`, async () => {
+      const book = loadFixture(id);
+      const failures: string[] = [];
+      for (const position of samplePoints(book, seed, 4))
+        for (const policy of policiesFor(book))
+          for (const mode of modes)
+            for (const frontier of frontiers(book, position)) {
+              const p: Probe = { position, frontier, mode, policy };
+              const stripped = await violations(book, p, undefined, { boundaryInstructions: false });
+              const full = await violations(book, p);
+              if (JSON.stringify(stripped) !== JSON.stringify(full) || stripped.length)
+                failures.push(`${JSON.stringify(p)}: ${stripped.join("; ")}`);
+            }
+      expect(failures.slice(0, 5)).toEqual([]);
     });
   }
 });

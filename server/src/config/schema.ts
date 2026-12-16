@@ -220,6 +220,22 @@ export const configSchema = [
       'About one screen of text, in characters: a reading span that starts within this distance past the frontier still advances it, and a jump further than this past it asks "Mark as read up to here?" (SO2).',
   },
   {
+    key: "context.traceRetentionDays",
+    type: "integer",
+    default: 7,
+    min: 1,
+    max: 90,
+    description:
+      "Context traces (what a voice was given for an answer) are kept this many days, then deleted (BND-44).",
+  },
+  {
+    key: "context.traceFullText",
+    type: "boolean",
+    default: false,
+    description:
+      "Development only: keep the full text of every context trace (book text and the reader's words), not only for readers who turn tracing on. Leave off on a household instance (BND-44, P2).",
+  },
+  {
     key: "activity.retentionDays",
     type: "integer",
     default: 365,

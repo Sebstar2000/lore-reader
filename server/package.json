@@ -15,6 +15,7 @@
     "./src/boundary/terms.ts": "./src/boundary/terms.ts",
     "./src/boundary/view.ts": "./src/boundary/view.ts",
     "./src/config/load.ts": "./src/config/load.ts",
+    "./src/context/*": "./src/context/*",
     "./src/determinism.ts": "./src/determinism.ts",
     "./src/instance.ts": "./src/instance.ts",
     "./src/log/logger.ts": "./src/log/logger.ts",

@@ -6,134 +6,108 @@
     "seq": 49,
     "offset": 145
   },
+  "recipe": "chat",
   "templates": [
-    "system@971475187f08",
+    "system@12bffd6d8517",
+    "boundary@e410198690be",
     "voice-character@691b4a696be3"
   ],
+  "budget": {
+    "kind": "detail",
+    "method": "trigram",
+    "budget": 3439,
+    "used": 1195,
+    "tokenizer": "estimate"
+  },
   "items": [
     {
-      "kind": "persona",
-      "ref": "system+voice-character",
-      "tokens": 264
+      "layer": 1,
+      "kind": "rules",
+      "ref": "system+boundary+voice-character",
+      "tokens": 421
     },
     {
-      "kind": "passage",
-      "ref": "blk-5435cfae07f13639",
+      "layer": 4,
+      "kind": "excerpt",
+      "ref": "excerpt:1",
       "label": 1,
       "from": "7:0",
       "to": "7:312",
-      "tokens": 78
+      "tokens": 124,
+      "sources": [
+        "lexical"
+      ]
     },
     {
-      "kind": "passage",
-      "ref": "blk-a71261df4c33aa60",
+      "layer": 4,
+      "kind": "excerpt",
+      "ref": "excerpt:2",
       "label": 2,
       "from": "13:0",
       "to": "13:119",
-      "tokens": 30
+      "tokens": 53,
+      "sources": [
+        "lexical"
+      ]
     },
     {
-      "kind": "passage",
-      "ref": "blk-2228dbcece62f011",
+      "layer": 4,
+      "kind": "excerpt",
+      "ref": "excerpt:3",
       "label": 3,
       "from": "23:0",
-      "to": "23:277",
-      "tokens": 70
+      "to": "24:105",
+      "tokens": 159,
+      "sources": [
+        "lexical"
+      ]
     },
     {
-      "kind": "passage",
-      "ref": "blk-57767b3a1f306c66",
+      "layer": 4,
+      "kind": "excerpt",
+      "ref": "excerpt:4",
       "label": 4,
+      "from": "27:0",
+      "to": "27:107",
+      "tokens": 49,
+      "sources": [
+        "lexical"
+      ]
+    },
+    {
+      "layer": 4,
+      "kind": "excerpt",
+      "ref": "excerpt:5",
+      "label": 5,
       "from": "35:0",
       "to": "35:186",
-      "tokens": 47
+      "tokens": 77,
+      "sources": [
+        "lexical"
+      ]
     },
     {
-      "kind": "passage",
-      "ref": "blk-44c32ca215340e7f",
-      "label": 5,
-      "from": "40:0",
-      "to": "40:23",
-      "tokens": 6
-    },
-    {
-      "kind": "passage",
-      "ref": "blk-827cec70da0aaca6",
+      "layer": 4,
+      "kind": "excerpt",
+      "ref": "excerpt:6",
       "label": 6,
-      "from": "41:0",
-      "to": "41:277",
-      "tokens": 70
-    },
-    {
-      "kind": "passage",
-      "ref": "blk-8c1e02048557ef1e",
-      "label": 7,
-      "from": "42:0",
-      "to": "42:193",
-      "tokens": 49
-    },
-    {
-      "kind": "passage",
-      "ref": "blk-dd4ff3fca9620385",
-      "label": 8,
-      "from": "43:0",
-      "to": "43:24",
-      "tokens": 6
-    },
-    {
-      "kind": "passage",
-      "ref": "blk-00b244d39a7da619",
-      "label": 9,
       "from": "44:0",
-      "to": "44:274",
-      "tokens": 69
-    },
-    {
-      "kind": "passage",
-      "ref": "blk-2e57fa6a3aa4c579",
-      "label": 10,
-      "from": "45:0",
-      "to": "45:99",
-      "tokens": 25
-    },
-    {
-      "kind": "passage",
-      "ref": "blk-5386c2a923b84167",
-      "label": 11,
-      "from": "46:0",
-      "to": "46:37",
-      "tokens": 10
-    },
-    {
-      "kind": "passage",
-      "ref": "blk-85d9184d50777589",
-      "label": 12,
-      "from": "47:0",
-      "to": "47:47",
-      "tokens": 12
-    },
-    {
-      "kind": "passage",
-      "ref": "blk-290cdf71670a7855",
-      "label": 13,
-      "from": "48:0",
-      "to": "48:45",
-      "tokens": 12
-    },
-    {
-      "kind": "passage",
-      "ref": "blk-d4c2448478365d7c",
-      "label": 14,
-      "from": "49:0",
       "to": "49:145",
-      "tokens": 37
+      "tokens": 294,
+      "sources": [
+        "recent"
+      ]
     },
     {
+      "layer": 5,
       "kind": "question",
       "ref": "question",
-      "tokens": 7
+      "tokens": 18
     }
   ],
-  "tokens": 792,
-  "textSha": "8eecba19236e7f3c"
+  "droppedForBudget": 0,
+  "lint": [],
+  "degraded": [],
+  "tokens": 1195,
+  "textSha": "3c8ea163175be1a2"
 }

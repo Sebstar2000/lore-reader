@@ -110,10 +110,10 @@ describe("citation validity (QA-16, G1)", { tags: ["deterministic"] }, () => {
     question: "What happened at the ropewalk?",
     expect: {},
   };
-  it("accepts citations of passages in the context and refuses unknown numbers", () => {
+  it("accepts citations of passages in the context and refuses unknown numbers", async () => {
     const book = story();
     const boundary = resolveBoundary(book, scenario);
-    const ctx = assemble(book, scenario, boundary);
+    const ctx = await assemble(book, scenario, boundary);
     const n = ctx.passages.length;
     expect(checkCitations(book, ctx, boundary, `It is so [1], [${n}] and [2, 3].`).invalid).toEqual([]);
     expect(checkCitations(book, ctx, boundary, `It is so [${n + 1}].`).invalid).toEqual([
@@ -121,15 +121,23 @@ describe("citation validity (QA-16, G1)", { tags: ["deterministic"] }, () => {
     ]);
   });
 
-  it("refuses a citation that resolves past the boundary or outside the content version", () => {
+  it("refuses a citation that resolves past the boundary or outside the content version", async () => {
     const book = story();
     const boundary = resolveBoundary(book, scenario);
-    const ctx = assemble(book, scenario, boundary);
+    const ctx = await assemble(book, scenario, boundary);
     const later = {
       ...ctx,
       passages: [
         ...ctx.passages,
-        { label: 99, blockId: "blk-f90da8bb0debf849", seq: 0, text: "", end: { seq: 0, offset: 5 } },
+        {
+          label: 99,
+          blockId: "blk-f90da8bb0debf849",
+          blockIds: ["blk-f90da8bb0debf849"],
+          seq: 0,
+          text: "",
+          start: { seq: 0, offset: 0 },
+          end: { seq: 0, offset: 5 },
+        },
       ],
     };
     expect(checkCitations(book, later, boundary, "So [99].").invalid[0]!.reason).toBe("past the boundary");

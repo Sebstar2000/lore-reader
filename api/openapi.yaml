@@ -36,6 +36,7 @@ tags:
   - name: importers
   - name: ai
   - name: boundary
+  - name: context
 paths:
   /healthz:
     get:
@@ -997,6 +998,61 @@ paths:
                 properties:
                   bookId: { type: string }
                   terms: { type: array, items: { type: string } }
+        default: { $ref: "#/components/responses/Problem" }
+  /api/v1/admin/context/dry-run:
+    post:
+      operationId: dryRunContext
+      tags: [admin, context]
+      x-lore-access: admin
+      summary: Run the context assembly engine offline for a book, place, mode, voice and question (BND-43)
+      description: >-
+        Runs the real engine without calling the chat model and returns the per-layer breakdown, the full
+        model input and the trace. With `position` (and optionally `frontier`) the boundary is computed for
+        that place instead of the caller's stored reading state; it is never used to answer a reader. Only
+        books the admin can open.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [bookId, question]
+              properties:
+                bookId: { type: string }
+                question: { type: string, minLength: 1, maxLength: 4000 }
+                mode: { type: string, enum: [follow, furthest, whole, up-to-here] }
+                recipe: { type: string, enum: [chat, passage] }
+                voice: { type: string, description: "A voice descriptor id; default the book voice." }
+                stance: { type: string }
+                rules:
+                  {
+                    type: string,
+                    maxLength: 20000,
+                    description: "Persona instructions to use instead of the composed ones.",
+                  }
+                position: { $ref: "#/components/schemas/Point" }
+                frontier: { $ref: "#/components/schemas/Point" }
+                selection:
+                  type: object
+                  required: [start, end]
+                  properties:
+                    start: { $ref: "#/components/schemas/Point" }
+                    end: { $ref: "#/components/schemas/Point" }
+      responses:
+        "200":
+          description: The assembly, as the engine built it.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [breakdown, input, parts, citationMap, trace, snapshot]
+                properties:
+                  breakdown: { type: string }
+                  input: { type: string }
+                  parts: { type: array, items: { type: object } }
+                  citationMap: { type: array, items: { type: object } }
+                  trace: { $ref: "#/components/schemas/ContextTrace" }
+                  snapshot: { type: object }
         default: { $ref: "#/components/responses/Problem" }
   /api/v1/admin/library-settings:
     get:
@@ -2224,6 +2280,36 @@ paths:
               schema:
                 { type: object, required: [type, total, first], properties: { type: { const: AnnotationCollection } } }
         default: { $ref: "#/components/responses/Problem" }
+  /api/v1/context-traces/{traceId}:
+    get:
+      operationId: getContextTrace
+      tags: [context]
+      x-lore-access: user
+      summary: A kept context trace (BND-44)
+      description: >-
+        The owner sees the trace and, when tracing was on, the full model input. An admin sees another
+        user's trace as metadata only (ids, stamps, tokens; P2). Anyone else, and an expired trace, answer
+        `route.not-found`.
+      parameters:
+        - { name: traceId, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: The trace.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id, ownerUserId, turnId, createdAt, expiresAt, trace, input, fullTextKept]
+                properties:
+                  id: { type: string }
+                  ownerUserId: { type: string }
+                  turnId: { type: [string, "null"] }
+                  createdAt: { type: string }
+                  expiresAt: { type: string }
+                  trace: { $ref: "#/components/schemas/ContextTrace" }
+                  input: { type: [array, "null"], items: { type: object } }
+                  fullTextKept: { type: boolean }
+        default: { $ref: "#/components/responses/Problem" }
   /api/v1/books/{bookId}/boundary:
     get:
       operationId: getBoundary
@@ -2586,6 +2672,64 @@ components:
         application/problem+json:
           schema: { $ref: "#/components/schemas/Problem" }
   schemas:
+    Point:
+      type: object
+      description: A place in one content version's canonical text (block sequence and character offset).
+      required: [seq, offset]
+      properties:
+        seq: { type: integer, minimum: -1 }
+        offset: { type: integer, minimum: 0 }
+    ContextTrace:
+      type: object
+      description: >-
+        What a model was given, layer by layer, with sources (BND-42). It holds ids, stamps, citations,
+        scores, token counts and flags, never book text or the reader's words.
+      required:
+        [
+          version,
+          recipe,
+          boundary,
+          voice,
+          templates,
+          horizon,
+          budget,
+          layers,
+          droppedForBudget,
+          lint,
+          screening,
+          degraded,
+          inputHash,
+          ms,
+        ]
+      properties:
+        version: { type: integer }
+        recipe: { type: string }
+        boundary: { type: object }
+        voice:
+          type: object
+          required: [id, identity, stance]
+          properties:
+            id: { type: string }
+            identity: { type: string }
+            stance: { type: string }
+        templates: { type: array, items: { type: string } }
+        horizon: { type: [object, "null"] }
+        budget: { type: object }
+        layers:
+          type: array
+          items:
+            type: object
+            required: [layer, name, items]
+            properties:
+              layer: { type: integer, minimum: 1, maximum: 5 }
+              name: { type: string }
+              items: { type: array, items: { type: object } }
+        droppedForBudget: { type: array, items: { type: object } }
+        lint: { type: array, items: { type: object } }
+        screening: { type: array, items: { type: object } }
+        degraded: { type: array, items: { type: string } }
+        inputHash: { type: string }
+        ms: { type: number }
     Problem:
       type: object
       required: [type, title, status, code]

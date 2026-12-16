@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Cross-milestone journey: the seams between the library (M05), the searchable tier (M10), the Gutenberg
-// importer (M20), reading state (M08), annotations (M09) and the boundary (M12), exercised through the API
-// on one instance.
+// importer (M20), reading state (M08), annotations (M09), the boundary (M12) and context assembly (M13),
+// exercised through the API on one instance.
 // Each milestone tests its own area; this file checks that they act on each other as one system.
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { App } from "./app.ts";
@@ -10,6 +10,8 @@ import { cookieFor, seedUser, startTestApp, testEnv, type TestEnv } from "./test
 import { fakeSource, importerEnv } from "./testing/importers.ts";
 import { api, type Client, importBook, type Json, upload } from "./testing/library.ts";
 import { buildEpub } from "./testing/zip.ts";
+import type { Assembly } from "./context/assemble.ts";
+import { recipes } from "./context/recipes.ts";
 
 const WORDS = "amber basalt cinder drift ember flint garnet harrow ivory jasper kestrel lantern meadow nettle".split(
   " ",
@@ -88,6 +90,15 @@ async function settle(): Promise<void> {
 const blocks = (bookId: string, v: string): { id: string; text: string }[] => app.text.versionText(bookId, v).blocks;
 const tier = async (c: Client, bookId: string): Promise<string> =>
   (await api(c, "GET", `/api/v1/books/${bookId}`)).json.capability.tier;
+/** Assemble a book-voice context for the member at their stored reading state (M13). */
+const assembleFor = async (bookId: string, question: string): Promise<Assembly> =>
+  app.engine.assemble({
+    voice: { id: `book:${bookId}`, identity: "book", stance: "default", persona: { snapshots: [], facts: [] } },
+    rules: { text: "Answer from the numbered passages.", templates: [] },
+    boundary: app.boundary.resolve(memberId, { bookIds: [bookId] }, "follow"),
+    question,
+    recipe: recipes.chat,
+  });
 const listed = async (c: Client, q: string): Promise<string[]> =>
   ((await api(c, "GET", `/api/v1/books?${q}`)).json.items as Json[]).map((b) => b.id);
 
@@ -175,6 +186,58 @@ describe("cross-milestone journey", { tags: ["integration"] }, () => {
     expect((await api(admin, "GET", `/api/v1/books/${book}/boundary`)).json.books[0].label).toBe("Not started yet");
   });
 
+  it("M13 x M12 x M10: the context engine grounds on vector and lexical hits inside the boundary, and keeps traces", async () => {
+    const a = await assembleFor(book, "What happened at the kestrel stone?");
+    const point = app.boundary.resolve(memberId, { bookIds: [book] }, "follow").books[0]!.point!;
+    const input = a.parts.map((p) => p.text).join("\n");
+    expect(input).not.toContain("Halvorine");
+    expect(a.excerpts.length).toBeGreaterThan(0);
+    for (const c of a.citationMap) {
+      expect(c.contentVersion).toBe(v1);
+      expect(c.end.seq).toBeLessThanOrEqual(point.seq);
+    }
+    const sources = a.trace.layers[3]!.items.flatMap((i) => i.sources ?? []);
+    expect(sources).toContain("vector");
+    expect(sources).toContain("lexical");
+    expect(a.trace.degraded).toEqual([]);
+    // A kept trace: metadata for the owner and the admin; full text only once the owner turns tracing on.
+    const id = app.traces.save(memberId, a);
+    const own = await api(member, "GET", `/api/v1/context-traces/${id}`);
+    expect(own.status).toBe(200);
+    expect(own.json).toMatchObject({ input: null, fullTextKept: false, trace: { inputHash: a.trace.inputHash } });
+    expect(JSON.stringify(own.json.trace)).not.toContain("kestrel");
+    const pref = await api(member, "POST", "/api/v1/sync/push", {
+      expectedOwner: memberId,
+      mutations: [
+        {
+          mutationId: uid("m"),
+          type: "preferences",
+          id: uid("p"),
+          op: "create",
+          set: { scope: "user", bookId: null, contextTracing: true },
+        },
+      ],
+    });
+    expect(pref.json.results[0].status, JSON.stringify(pref.json)).toBe("applied");
+    const kept = app.traces.save(memberId, a);
+    expect((await api(member, "GET", `/api/v1/context-traces/${kept}`)).json.input).toHaveLength(a.parts.length);
+    const asAdmin = await api(admin, "GET", `/api/v1/context-traces/${kept}`);
+    expect(asAdmin.status).toBe(200);
+    expect(asAdmin.json).toMatchObject({ input: null, fullTextKept: true });
+    // The admin dry run runs the same engine at a chosen place, without a chat model.
+    const first = blocks(pgBook, app.passages.capability(pgBook).contentVersion!)[3]!;
+    const dry = await api(admin, "POST", "/api/v1/admin/context/dry-run", {
+      bookId: pgBook,
+      question: "What happens first?",
+      position: { seq: 3, offset: Math.min(10, first.text.length) },
+    });
+    expect(dry.status, JSON.stringify(dry.json)).toBe(200);
+    expect(dry.json.breakdown).toContain("layer 4 grounding");
+    expect((await api(member, "POST", "/api/v1/admin/context/dry-run", { bookId: pgBook, question: "x" })).status).toBe(
+      403,
+    );
+  });
+
   it("M09 on the same book: a note is anchored, listed and exported", async () => {
     const p = blocks(book, v1).find((x) => x.text.startsWith("Part 2 line 2"))!;
     const i = p.text.indexOf("line 2 opens");
@@ -239,6 +302,12 @@ describe("cross-milestone journey", { tags: ["integration"] }, () => {
     expect(
       app.bounded.futureTerms(app.boundary.resolve(memberId, { bookIds: [book] }, "follow")).terms.map((x) => x.term),
     ).toContain("Halvorine");
+    // M13: the engine grounds on the new version only, and still inside the remapped boundary.
+    const a = await assembleFor(book, "What happened at the kestrel stone?");
+    expect(a.trace.boundary.books[0]!.contentVersion).toBe(v2);
+    for (const c of a.citationMap) expect(c.contentVersion).toBe(v2);
+    expect(a.parts.map((p) => p.text).join("\n")).not.toContain("Halvorine");
+    expect(a.trace.layers[3]!.items.flatMap((i) => i.sources ?? [])).toContain("vector");
   });
 
   it("deleting the book keeps notes listed and leaves no searchable text behind (M05 x M09 x M10)", async () => {
@@ -258,5 +327,12 @@ describe("cross-milestone journey", { tags: ["integration"] }, () => {
       n: number;
     };
     expect(terms.n).toBe(0);
+    // M13: no context for a deleted book, and its traces (which may hold its text) are gone.
+    await expect(assembleFor(book, "anything")).rejects.toThrow();
+    const traces = app.instance.db
+      .prepare(`SELECT COUNT(*) AS n FROM context_trace_books WHERE book_id = ?`)
+      .get(book) as { n: number };
+    expect(traces.n).toBe(0);
+    expect(app.instance.db.prepare(`SELECT COUNT(*) AS n FROM context_traces`).get()).toMatchObject({ n: 0 });
   });
 });

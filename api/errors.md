@@ -312,6 +312,22 @@ Status rules: 401 when there is no valid session; 403 for a known resource the c
 
 `boundary.scope-empty` (409): no book in the requested scope can be used: each was dropped (not accessible) or its boundary failed. `excluded` names the failed books and their reasons.
 
+## context-selection-outside-boundary
+
+`context.selection-outside-boundary` (409): the selected passage ends past how far the reader has read (BND-34, CONV-18). Clients offer "Mark as read up to here?" or an earlier passage.
+
+## context-voice-unavailable
+
+`context.voice-unavailable` (409): the voice is not available at the reader's boundary (B9), for example a character not met yet.
+
+## context-capability-missing
+
+`context.capability-missing` (409): the voice needs book data that has not been prepared yet (for example a character's dossier).
+
+## context-budget-refused
+
+`context.budget-refused` (409): the question and selection alone do not fit the turn's token budget (BND-37, RL3). Nothing was sent.
+
 ## ai-data-ack-required
 
 `ai.data-ack-required` (409): the catalogue's data notes say this provider may use the inputs it is sent (`opt-out`, `yes` or `unknown`), and nobody has acknowledged that for this provider yet (AI-36). `data` holds the notes. Send the request again with `acknowledgeDataPolicy: true` to bind it.

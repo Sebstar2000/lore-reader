@@ -168,7 +168,7 @@ export async function startTuner(o: TunerOptions): Promise<Tuner> {
     }),
     "POST /api/dry": async (req) => {
       const s = scenarioFrom((await body(req))["scenario"]);
-      const p = prepare(s, o.tree, o.corpus);
+      const p = await prepare(s, o.tree, o.corpus);
       return {
         boundary: p.boundary.point ?? "whole",
         persona: p.ctx.persona,

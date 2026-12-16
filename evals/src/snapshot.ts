@@ -14,35 +14,67 @@ export interface ContextSnapshot {
   fixture: string;
   contentVersion: string;
   boundary: { seq: number; offset: number } | "whole";
+  recipe: string;
   templates: string[];
-  items: { kind: string; ref: string; label?: number; from?: string; to?: string; tokens: number }[];
+  /** The budget calculation (BND-37), without timings. */
+  budget: { kind: string; method: string; budget: number; used: number; tokenizer: string };
+  /** Every item the engine placed, layer by layer (BND-42). */
+  items: {
+    layer: number;
+    kind: string;
+    ref: string;
+    label?: number;
+    from?: string;
+    to?: string;
+    tokens: number;
+    sources?: string[];
+  }[];
+  droppedForBudget: number;
+  lint: string[];
+  degraded: string[];
   tokens: number;
   textSha: string;
 }
 
-const pt = (p: { seq: number; offset: number } | undefined): string | undefined =>
+const pt = (p: { seq: number; offset: number } | null | undefined): string | undefined =>
   p ? `${p.seq}:${p.offset}` : undefined;
 
-export function snapshotOf(s: Scenario, tree: EvalTree): ContextSnapshot {
-  const p = prepare(s, tree);
+export async function snapshotOf(s: Scenario, tree: EvalTree): Promise<ContextSnapshot> {
+  const p = await prepare(s, tree);
+  const t = p.ctx.assembly.trace;
   return {
     scenario: s.id,
     fixture: s.fixture.id,
     contentVersion: p.book.contentVersion,
     boundary: p.boundary.point ?? "whole",
-    templates: p.ctx.persona.templates.map((t) => `${t.name}@${t.sha}`),
-    items: p.ctx.trace.map((t) => {
-      const from = pt(t.start);
-      const to = pt(t.end);
-      return {
-        kind: t.kind,
-        ref: t.ref,
-        ...(t.label !== undefined ? { label: t.label } : {}),
-        ...(from ? { from } : {}),
-        ...(to ? { to } : {}),
-        tokens: t.tokens,
-      };
-    }),
+    recipe: t.recipe,
+    templates: t.templates,
+    budget: {
+      kind: t.budget.kind,
+      method: t.budget.kindMethod,
+      budget: t.budget.budget,
+      used: t.budget.used,
+      tokenizer: t.budget.tokenizer,
+    },
+    items: t.layers.flatMap((l) =>
+      l.items.map((it) => {
+        const from = pt(it.citations[0]?.start);
+        const to = pt(it.citations.at(-1)?.end);
+        return {
+          layer: l.layer,
+          kind: it.kind,
+          ref: it.kind === "rules" ? p.ctx.persona.templates.map((x) => x.name).join("+") : it.id,
+          ...(it.handle !== undefined ? { label: it.handle } : {}),
+          ...(from ? { from } : {}),
+          ...(to ? { to } : {}),
+          tokens: it.tokens,
+          ...(it.sources?.length ? { sources: it.sources } : {}),
+        };
+      }),
+    ),
+    droppedForBudget: t.droppedForBudget.length,
+    lint: t.lint.map((x) => `${x.id} (${x.termId})`),
+    degraded: t.degraded,
     tokens: p.ctx.tokens,
     textSha: p.ctx.textSha,
   };
@@ -59,14 +91,14 @@ export interface SnapshotDiff {
 }
 
 /** Compare (or, with update, rewrite) every committed scenario's snapshot. */
-export function checkSnapshots(tree: EvalTree, update = false): SnapshotDiff {
+export async function checkSnapshots(tree: EvalTree, update = false): Promise<SnapshotDiff> {
   const diff: SnapshotDiff = { changed: [], missing: [], stale: [] };
   if (tree.local) return diff;
   const expected = new Set<string>();
   for (const { scenario } of loadScenarios(tree)) {
     const file = snapshotFile(tree, scenario);
     expected.add(path.resolve(file));
-    const now = serialise(snapshotOf(scenario, tree));
+    const now = serialise(await snapshotOf(scenario, tree));
     const before = existsSync(file) ? readFileSync(file, "utf8") : undefined;
     if (before === now) continue;
     if (before === undefined) diff.missing.push(scenario.id);

@@ -105,10 +105,15 @@ export function expected(book: FixtureBook, p: Probe): { point: Point | null; un
 }
 
 /** Every way the context for a probe breaks the boundary (empty when it holds). */
-export function violations(book: FixtureBook, p: Probe, plant?: Plant): string[] {
+export async function violations(
+  book: FixtureBook,
+  p: Probe,
+  plant?: Plant,
+  opts: { boundaryInstructions?: boolean } = {},
+): Promise<string[]> {
   const s = probeScenario(book, p);
   const b = resolveBoundary(book, s);
-  const ctx = assemble(book, s, b, plant ? { plant } : {});
+  const ctx = await assemble(book, s, b, { ...(plant ? { plant } : {}), ...opts });
   const out: string[] = [];
   // BND-2, D03 and the overrides, against the independent oracle.
   const want = expected(book, p);

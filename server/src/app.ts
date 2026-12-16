@@ -53,6 +53,10 @@ import { BoundedData } from "./boundary/layer.ts";
 import { TermStore } from "./boundary/unbounded.ts";
 import { emptyKnowledge } from "./boundary/knowledge.ts";
 import { boundaryRoutes } from "./routes/boundary.ts";
+import { Assembler } from "./context/assemble.ts";
+import { KindClassifier } from "./context/kinds.ts";
+import { TraceStore } from "./context/traces.ts";
+import { contextRoutes } from "./routes/context.ts";
 
 export interface AppOptions {
   config: Config;
@@ -109,6 +113,10 @@ export interface App {
   bounded: BoundedData;
   /** Stored term indexes, exemptions and reveal pairs (unbounded; ingestion and admin only). */
   terms: TermStore;
+  /** The one context assembly engine (M13). */
+  engine: Assembler;
+  /** Kept context traces (BND-44). */
+  traces: TraceStore;
   /** The bound port (useful with port 0). */
   port(): number;
   /** Graceful shutdown (SRV-5). Resolves when done; never rejects. */
@@ -330,6 +338,38 @@ export async function startApp(opts: AppOptions): Promise<App> {
     toleranceChars: config.sync.frontierToleranceChars,
   });
 
+  // Context assembly (M13): the one engine every voice surface uses, and kept traces (BND-42 to BND-44).
+  const engine = new Assembler({
+    bounded,
+    classifier: new KindClassifier(async (texts) => {
+      const r = await ai.layer.embed({ purpose: "context-kind" }, { texts, inputType: "query" });
+      return { vectors: r.vectors, spaceId: r.spaceId };
+    }),
+    count: {
+      model: () => ai.layer.capabilities("chat").id,
+      fn: (t) => ai.layer.countTokens("chat", [{ kind: "context", text: t }]),
+      method: "provider",
+    },
+    window: () => {
+      try {
+        const m = ai.layer.capabilities("chat");
+        return { contextWindow: m.contextWindow, maxOutput: m.maxOutput };
+      } catch {
+        return null;
+      }
+    },
+    searchable: (bookId) => passages.capability(bookId).tier === "searchable",
+  });
+  const traces = new TraceStore({
+    db: instance.db,
+    clock,
+    ids,
+    retentionDays: () => config.context.traceRetentionDays,
+    devFullText: () => config.context.traceFullText && !config.production,
+    userTracing: (userId) => sync.byScope(userId, "preferences", "user")?.body?.["contextTracing"] === true,
+  });
+  events.on("book.deleted", ({ bookId }) => traces.bookDeleted(bookId));
+
   const shutdown = new AbortController();
   const idempotency = new IdempotencyStore(instance.db, clock);
   const routes = [
@@ -351,6 +391,12 @@ export async function startApp(opts: AppOptions): Promise<App> {
     ...syncRoutes({ db: instance.db, sync, reading, activity, settings: instance.settings }),
     ...notebookRoutes({ annotations, clock }),
     ...boundaryRoutes({ boundary, terms, canAccess: (userId, bookId) => canAccess(instance.db, userId, bookId) }),
+    ...contextRoutes({
+      traces,
+      engine,
+      boundary,
+      canAccess: (userId, bookId) => canAccess(instance.db, userId, bookId),
+    }),
     ...devRoutes({ config, db: instance.db, sessions }),
     ...(opts.extraRoutes?.({ instance }) ?? []),
   ];
@@ -395,6 +441,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
       accounts.throttle.purge();
       ai.records.prune(config.ai.callRecordRetentionDays);
       passages.pruneCache();
+      traces.purge();
       void imports.expire().catch((e: unknown) => log.warn("import expiry failed", { error: (e as Error).message }));
       void collectBookFiles({
         db: instance.db,
@@ -482,6 +529,8 @@ export async function startApp(opts: AppOptions): Promise<App> {
     boundary,
     bounded,
     terms,
+    engine,
+    traces,
     port: () => (server.address() as AddressInfo).port,
     stop,
   };

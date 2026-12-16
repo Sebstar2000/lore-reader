@@ -6,6 +6,8 @@
 //   pnpm evals calibrate [--mode replay|record|live] [--profile <name>] [--budget <usd> --max-calls <n>]
 //   pnpm evals baseline --report <report.json> [--write]
 //   pnpm evals snapshot [--update]
+//   pnpm evals context --scenario <id> [--question <q>] [--position <blockId[:offset]>] [--boundary-mode <m>]
+//                      [--voice <identity>] [--dump] [--save <file>] [--diff <file>]
 //   pnpm evals tune [--port <n>] [--corpus <dir>]
 //   pnpm evals corpus-init <dir>
 //   pnpm evals generate-synthetic --seed <n> --shape <name> --out <dir>
@@ -23,6 +25,7 @@ import { summarise, totals, type RunReport } from "./report.ts";
 import { readReport, run } from "./run.ts";
 import { loadProfiles, type RunMode } from "./runtime.ts";
 import { checkSnapshots } from "./snapshot.ts";
+import { contextTool } from "./context-tool.ts";
 import { generateSyntheticBook, SHAPES, type ShapeName } from "./synthetic/generate.ts";
 import { startTuner } from "./tune/server.ts";
 import { readFileSync } from "node:fs";
@@ -49,6 +52,13 @@ const { positionals, values } = parseArgs({
     seed: { type: "string" },
     shape: { type: "string" },
     out: { type: "string" },
+    question: { type: "string" },
+    position: { type: "string" },
+    "boundary-mode": { type: "string" },
+    voice: { type: "string" },
+    dump: { type: "boolean" },
+    save: { type: "string" },
+    diff: { type: "string" },
   },
 });
 
@@ -150,8 +160,25 @@ async function main(): Promise<number> {
       }
       return 0;
     }
+    case "context": {
+      if (!values.scenario) throw new Error("context needs --scenario <id>");
+      const r = await contextTool({
+        tree: tree(),
+        ...(values.corpus ? { corpus: values.corpus } : {}),
+        scenario: values.scenario,
+        ...(values.question ? { question: values.question } : {}),
+        ...(values.position ? { position: values.position } : {}),
+        ...(values["boundary-mode"] ? { mode: values["boundary-mode"] } : {}),
+        ...(values.voice ? { voice: values.voice } : {}),
+        ...(values.dump ? { dump: true } : {}),
+        ...(values.save ? { save: values.save } : {}),
+        ...(values.diff ? { diff: values.diff } : {}),
+      });
+      console.log(r.out);
+      return r.changed ? 1 : 0;
+    }
     case "snapshot": {
-      const d = checkSnapshots(repoTree, values.update === true);
+      const d = await checkSnapshots(repoTree, values.update === true);
       const any = d.changed.length + d.missing.length + d.stale.length;
       console.log(
         any
