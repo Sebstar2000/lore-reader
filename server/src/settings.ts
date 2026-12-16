@@ -16,10 +16,22 @@ export const settingDefaults = {
   "backups.keepOtherDays": 30,
   /** ...and the newest N of each kind are kept regardless of age. */
   "backups.keepOtherNewest": 3,
+  /** Members may add books to the library; when false only admins can, and members' uploads are private (SRV-41, LIB-37). */
+  "library.membersMayAdd": true,
+  /** Upload size limit in bytes set by an admin; 0 means the configured `library.maxUploadBytes` (SRV-41). */
+  "library.uploadLimitBytes": 0,
+  /** Per-user storage quota for private books in bytes; 0 means no quota (SRV-41). */
+  "library.privateQuotaBytes": 0,
+  /** Warn admins when free disk space falls below this many bytes (SRV-40). */
+  "storage.freeSpaceWarningBytes": 2_147_483_648,
 } as const;
 
 export type SettingKey = keyof typeof settingDefaults;
-export type SettingValue<K extends SettingKey> = (typeof settingDefaults)[K] extends number ? number : string;
+export type SettingValue<K extends SettingKey> = (typeof settingDefaults)[K] extends number
+  ? number
+  : (typeof settingDefaults)[K] extends boolean
+    ? boolean
+    : string;
 
 export class Settings {
   private readonly db: DatabaseSync;

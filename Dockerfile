@@ -55,6 +55,9 @@ COPY web/package.json web/LICENSE ./web/
 # The server imports the shared canonical-text types and helpers from the API package (MPL-2.0).
 COPY api/package.json api/LICENSE ./api/
 COPY api/src ./api/src
+# The bundled public-domain sample book offered at setup (WEB-9, SRV-16); library/samples.ts lists it.
+COPY fixtures/manifest.json fixtures/LICENSE ./fixtures/
+COPY fixtures/books/stevenson-jekyll-hyde ./fixtures/books/stevenson-jekyll-hyde
 USER node
 VOLUME ["/data"]
 EXPOSE 3000

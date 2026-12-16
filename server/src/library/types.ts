@@ -73,9 +73,22 @@ export interface RawAsset {
   sourceRef: string;
 }
 
+export type ContributorRole = "author" | "translator" | "editor" | "illustrator";
+
 export interface RawMetadata {
   title?: string;
+  subtitle?: string;
   language?: string;
+  /** Contributors with roles, in source order (LIB-28). */
+  contributors?: { name: string; role: ContributorRole; sortName?: string }[];
+  /** Sanitised to plain text. */
+  description?: string;
+  publisher?: string;
+  /** Original publication date and edition date, kept apart (LIB-29). */
+  originalPublished?: string;
+  editionDate?: string;
+  subjects?: string[];
+  series?: { name: string; index?: number };
   /** Standard identifiers as found (LIB-28a). */
   identifiers: { scheme: string; value: string }[];
   /** The strongest identifier, used in the source identity (LD1). */
@@ -99,15 +112,48 @@ export interface RawBook {
   assets: RawAsset[];
   warnings: Warning[];
   txt?: TxtReport;
+  /** The source's declared cover, stored by the converter in standard sizes under covers/ (LIB-32). */
+  cover?: RawCover;
 }
 
-/** Preflight choices for the canonical text (LIB-23). Metadata, profile and collections arrive at M05. */
+export type CoverSize = "small" | "medium" | "large";
+
+export interface RawCover {
+  /** Content hash of the source image; the cover id. */
+  id: string;
+  sourceRef: string;
+  sizes: { size: CoverSize; mediaType: string; width: number; height: number; bytes: number }[];
+}
+
+/**
+ * Preflight choices (LIB-23). `title`, `sections` and `splits` shape the canonical text and are kept with
+ * the content version; `book` (metadata, cover, rights, profile) is about the book record only and never
+ * makes a content version (LIB-33). Collection memberships arrive with collections (M23).
+ */
 export interface PreflightChoices {
   title?: string;
   /** Per section key: a role override and whether it is excluded. */
   sections: Record<string, { role?: SectionRole; exclude?: boolean; mergeWithPrevious?: boolean }>;
   /** Heading block keys at which a section is split. */
   splits: string[];
+  book?: BookChoices;
+}
+
+export interface RightsChoice {
+  label: "user-supplied" | "public-domain";
+  source?: string;
+  sourceId?: string;
+  note?: string;
+}
+
+export interface BookChoices {
+  /** Edited metadata fields (validated by library/metadata.ts). */
+  metadata?: Record<string, unknown>;
+  /** Use the source's cover or the generated one. */
+  cover?: "source" | "generated";
+  rights?: RightsChoice;
+  /** The reader's profile choice: a profile id or none, and a policy (data model §3). */
+  profile?: { profileId: string | null; policy?: "progressive" | "per-unit" | "open" };
 }
 
 export const emptyChoices = (): PreflightChoices => ({ sections: {}, splits: [] });

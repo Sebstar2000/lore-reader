@@ -34,9 +34,37 @@ import type { ConvertJob, ConvertResult } from "./convert-worker.ts";
 import { checkDrm, ConversionError, looksLikeEpub, openEpub } from "./epub.ts";
 import { type Anchor, type AnchorStatus, buildRemapTable, remapAnchors, type RemapTable } from "./remap.ts";
 import { wordCount } from "./roles.ts";
+import type { Settings } from "../settings.ts";
+import { privateBytes } from "./storage.ts";
 import type { CanonicalText } from "./text.ts";
 import { looksLikeText } from "./txt.ts";
-import { emptyChoices, type PreflightChoices, type RawBook, type SourceFormat } from "./types.ts";
+import {
+  applyEdit,
+  type BookMetadata,
+  parseMetadataEdit,
+  type Provenance,
+  readMetadata,
+  sourceMetadata,
+  writeMetadata,
+} from "./metadata.ts";
+import {
+  type BoundaryPolicy,
+  detectStructure,
+  getProfile,
+  listProfiles,
+  type ProfileProposal,
+  proposeProfile,
+  resolveProfile,
+  type StructureResult,
+} from "./profiles.ts";
+import {
+  type BookChoices,
+  emptyChoices,
+  type PreflightChoices,
+  type RawBook,
+  type RightsChoice,
+  type SourceFormat,
+} from "./types.ts";
 import { isZip } from "./zip.ts";
 
 export type ImportStatus =
@@ -45,12 +73,16 @@ export type ImportStatus =
 export interface ImportOptions {
   visibility: "library" | "private";
   allowDuplicate: boolean;
+  /** Set by the server for its own imports (bundled samples, importers at M20): the rights label. */
+  preset?: { rights: RightsChoice };
 }
 
 /** Library events (LIB §2). Consumers arrive with later milestones. */
 export interface LibraryEventMap {
   "book.ready": [{ bookId: string; contentVersion: string }];
   "book.contentVersionChanged": [{ bookId: string; from: string; to: string }];
+  "book.profileChanged": [{ bookId: string; profileId: string | null }];
+  "book.deleted": [{ bookId: string }];
 }
 
 export class LibraryEvents extends EventEmitter<LibraryEventMap> {}
@@ -87,7 +119,20 @@ export interface PreflightReport {
     converter: { id: string; version: string };
     duplicates: string[];
   };
-  metadata: { title: string | null; language: string | null; identifiers: { scheme: string; value: string }[] };
+  /** Every metadata field with where it came from (LIB-31). */
+  metadata: BookMetadata & { provenance: Provenance };
+  cover: {
+    /** The source's declared cover, if it had a usable one. */
+    source: { id: string; width: number; height: number } | null;
+    /** On a re-import, the book's cover now; `keep` leaves it as it is. */
+    current: "source" | "upload" | "generated" | null;
+    chosen: "source" | "generated" | "keep";
+  };
+  rights: RightsChoice;
+  profile: ProfileProposal & {
+    chosen: { profileId: string | null; facets: string[]; policy: BoundaryPolicy };
+    available: { id: string; label: string; policy: BoundaryPolicy }[];
+  };
   sections: {
     key: string;
     ordinal: number;
@@ -107,7 +152,7 @@ export interface PreflightReport {
     /** Headings inside the section where it can be split. */
     splitPoints: { blockKey: string; text: string }[];
   }[];
-  structure: { units: number; note: string };
+  structure: { units: number; note: string; facets: StructureResult[] };
   txt: RawBook["txt"] | null;
   warnings: RawBook["warnings"];
   contentVersion: string;
@@ -152,6 +197,7 @@ export interface ImportServiceDeps {
   backups: BackupService;
   text: CanonicalText;
   events: LibraryEvents;
+  settings: Settings;
   /** Overrides the configured conversion timeout (tests). */
   conversionTimeoutMs?: number;
 }
@@ -214,7 +260,7 @@ export class ImportService {
     const dir = this.dir(id);
     await mkdir(dir, { recursive: true });
     const hash = createHash("sha256");
-    const limit = this.d.config.library.maxUploadBytes;
+    const limit = this.uploadLimit();
     let size = 0;
     const out = createWriteStream(path.join(dir, "source"));
     try {
@@ -237,6 +283,13 @@ export class ImportService {
     return { id, size, sha256: hash.digest("hex") };
   }
 
+  /** The upload size limit: the configured maximum, or an admin's lower limit (SRV-41). */
+  uploadLimit(): number {
+    const max = this.d.config.library.maxUploadBytes;
+    const set = this.d.settings.get("library.uploadLimitBytes");
+    return set > 0 ? Math.min(set, max) : max;
+  }
+
   /** startImport for a received upload. Refusals remove the staged file. */
   async start(opts: {
     staged: { id: string; size: number; sha256: string };
@@ -253,6 +306,7 @@ export class ImportService {
         throw refused(403, "import.forbidden", "Not allowed", "Supervised readers cannot add books yet.");
       }
       if (opts.targetBookId !== undefined) this.checkCanReimport(opts.targetBookId, opts.userId, opts.role);
+      else this.checkShelf(opts.options.visibility, opts.userId, opts.role, staged.size);
       const bytes = await readFile(path.join(this.dir(staged.id), "source"));
       const format = this.sniff(bytes, opts.fileName);
       if (!opts.options.allowDuplicate) {
@@ -283,6 +337,33 @@ export class ImportService {
     } catch (e) {
       await rm(this.dir(staged.id), { recursive: true, force: true });
       throw e;
+    }
+  }
+
+  /**
+   * The library settings a new book must meet (SRV-41): checked when the upload starts and again at
+   * confirm, since an import can wait in preflight while an admin changes the settings or other private
+   * books fill the quota. Admins are exempt from the library rule, as with moving a book.
+   */
+  private checkShelf(visibility: ImportOptions["visibility"], userId: string, role: string, bytes: number): void {
+    if (visibility === "library" && role !== "admin" && !this.d.settings.get("library.membersMayAdd")) {
+      throw refused(
+        403,
+        "import.library-admins-only",
+        "Only admins add books to the library here",
+        "Add it as a private book instead; an admin can move it to the library.",
+      );
+    }
+    if (visibility === "private") {
+      const quota = this.d.settings.get("library.privateQuotaBytes");
+      if (quota > 0 && privateBytes(this.d.db, this.d.config.paths.data, userId) + bytes > quota) {
+        throw refused(
+          413,
+          "import.quota-exceeded",
+          "Your private shelf is full",
+          "Adding this book would go over your storage quota for private books. Ask an admin, or remove a private book.",
+        );
+      }
     }
   }
 
@@ -598,8 +679,7 @@ export class ImportService {
         anchors: counts,
       };
     }
-    const options = JSON.parse(row.options) as ImportOptions;
-    void options;
+    const book = this.bookChoices(row, raw, choices);
     return {
       revision,
       source: {
@@ -610,10 +690,23 @@ export class ImportService {
         converter: raw.converter,
         duplicates: this.duplicates(row.source_hash, row.requested_by).filter((b) => b !== row.target_book_id),
       },
-      metadata: {
-        title: choices.title ?? raw.metadata.title ?? null,
-        language: raw.metadata.language ?? null,
-        identifiers: raw.metadata.identifiers,
+      metadata: { ...book.meta, provenance: book.provenance },
+      cover: {
+        source: raw.cover
+          ? {
+              id: raw.cover.id,
+              width: raw.cover.sizes.at(-1)!.width,
+              height: raw.cover.sizes.at(-1)!.height,
+            }
+          : null,
+        current: book.currentCover,
+        chosen: book.cover,
+      },
+      rights: book.rights,
+      profile: {
+        ...book.proposal,
+        chosen: book.profile,
+        available: listProfiles().map((p) => ({ id: p.id, label: p.label, policy: p.policy })),
       },
       // The sections as split by the choices, so a split-off section can be given a role or excluded.
       sections: splitSections(raw, new Set(choices.splits)).flatMap((s, ordinal) => {
@@ -644,7 +737,8 @@ export class ImportService {
       }),
       structure: {
         units: built.units.length,
-        note: "Structure detection (units, verse, script) arrives with profile detection.",
+        note: "Structures beyond plain prose (essays and entries, verse, scripts) register with their genres.",
+        facets: book.structure,
       },
       txt: raw.txt ?? null,
       warnings: raw.warnings,
@@ -654,7 +748,95 @@ export class ImportService {
     };
   }
 
-  async updatePreflight(id: string, userId: string, revision: number, edits: unknown): Promise<ImportRecordView> {
+  /** What the book record will be: metadata, cover, rights and profile, from the source and the choices. */
+  private bookChoices(
+    row: ImportRow,
+    raw: RawBook,
+    choices: PreflightChoices,
+  ): {
+    meta: BookMetadata;
+    provenance: Provenance;
+    cover: "source" | "generated" | "keep";
+    currentCover: "source" | "upload" | "generated" | null;
+    rights: RightsChoice;
+    structure: StructureResult[];
+    proposal: ProfileProposal;
+    profile: { profileId: string | null; facets: string[]; policy: BoundaryPolicy };
+  } {
+    const options = JSON.parse(row.options) as ImportOptions;
+    const at = row.updated_at;
+    const b = choices.book ?? {};
+    const structure = detectStructure(raw);
+    const proposal = proposeProfile(raw, structure);
+    if (row.target_book_id) {
+      // A re-import replaces the text only; the book keeps its metadata, cover, rights and profile unless
+      // the preflight edits them.
+      const { db } = this.d;
+      let md = readMetadata(db, row.target_book_id);
+      if (b.metadata) md = applyEdit(md, parseMetadataEdit(b.metadata), row.requested_by, at);
+      if (choices.title !== undefined) md = applyEdit(md, { title: choices.title }, row.requested_by, at);
+      const cur = db
+        .prepare(
+          `SELECT cover_kind, rights_label, rights_source, rights_source_id, rights_note FROM books WHERE id = ?`,
+        )
+        .get(row.target_book_id) as {
+        cover_kind: string;
+        rights_label: RightsChoice["label"];
+        rights_source: string | null;
+        rights_source_id: string | null;
+        rights_note: string | null;
+      };
+      const prof = db
+        .prepare(`SELECT profile_id, facets, policy FROM book_profiles WHERE book_id = ?`)
+        .get(row.target_book_id) as { profile_id: string | null; facets: string; policy: BoundaryPolicy } | undefined;
+      const rights: RightsChoice = { label: cur.rights_label };
+      if (cur.rights_source) rights.source = cur.rights_source;
+      if (cur.rights_source_id) rights.sourceId = cur.rights_source_id;
+      if (cur.rights_note) rights.note = cur.rights_note;
+      return {
+        ...md,
+        // The cover stays as it is (an upload included) unless the preflight picks one.
+        cover: b.cover ?? "keep",
+        currentCover: cur.cover_kind as "source" | "upload" | "generated",
+        rights: b.rights ?? rights,
+        structure,
+        proposal,
+        profile: b.profile
+          ? resolveProfile(b.profile.profileId, b.profile.policy)
+          : prof
+            ? { profileId: prof.profile_id, facets: JSON.parse(prof.facets) as string[], policy: prof.policy }
+            : { profileId: proposal.profileId, facets: proposal.facets, policy: proposal.policy },
+      };
+    }
+    let md = sourceMetadata(raw.metadata, row.file_name.replace(/\.[a-z0-9]+$/i, ""));
+    if (options.preset) {
+      for (const f of Object.keys(md.provenance) as (keyof Provenance)[]) {
+        if (md.provenance[f]?.kind === "source") md.provenance[f] = { kind: "importer" };
+      }
+    }
+    if (b.metadata) md = applyEdit(md, parseMetadataEdit(b.metadata), row.requested_by, at);
+    if (choices.title !== undefined) md = applyEdit(md, { title: choices.title }, row.requested_by, at);
+    const profile = b.profile
+      ? resolveProfile(b.profile.profileId, b.profile.policy)
+      : { profileId: proposal.profileId, facets: proposal.facets, policy: proposal.policy };
+    return {
+      ...md,
+      cover: b.cover ?? (raw.cover ? "source" : "generated"),
+      currentCover: null,
+      rights: b.rights ?? options.preset?.rights ?? { label: "user-supplied" },
+      structure,
+      proposal,
+      profile,
+    };
+  }
+
+  async updatePreflight(
+    id: string,
+    userId: string,
+    role: "admin" | "member" | "supervised",
+    revision: number,
+    edits: unknown,
+  ): Promise<ImportRecordView> {
     const row = this.ownRow(id, userId);
     if (row.status !== "awaiting-confirmation")
       throw refused(
@@ -665,8 +847,18 @@ export class ImportService {
       );
     if (revision !== row.report_revision)
       throw refused(409, "import.stale-revision", "The report has changed", "Reload the report and try again.");
-    const choices = mergeChoices(JSON.parse(row.choices) as PreflightChoices, edits);
+    const choices = mergeChoices(JSON.parse(row.choices) as PreflightChoices, edits, role);
     const raw = await this.raw(id);
+    if (choices.book?.cover === "source" && !raw.cover)
+      throw problems.validation([{ path: "edits.cover", code: "invalid-edit" }], "The book has no cover of its own.");
+    if (
+      choices.book?.profile?.policy === "per-unit" &&
+      !detectStructure(raw).some((s) => s.facet === "units" && s.applied)
+    )
+      throw problems.validation(
+        [{ path: "edits.profile.policy", code: "invalid-edit" }],
+        "The per-unit policy needs essays, poems or entries detected as units.",
+      );
     try {
       this.build(row, raw, choices);
     } catch (e) {
@@ -710,14 +902,23 @@ export class ImportService {
       );
     if (revision !== row.report_revision)
       throw refused(409, "import.stale-revision", "The report has changed", "Reload the report and try again.");
+    const options = JSON.parse(row.options) as ImportOptions;
+    if (!row.target_book_id) {
+      // Confirms run one at a time, so the quota here counts every book confirmed before this one.
+      const role = (this.d.db.prepare(`SELECT role FROM users WHERE id = ?`).get(userId) as { role: string }).role;
+      this.checkShelf(options.visibility, userId, role, row.size);
+    }
     const raw = await this.raw(id);
     const choices = JSON.parse(row.choices) as PreflightChoices;
-    const options = JSON.parse(row.options) as ImportOptions;
     const { built, prev } = this.build(row, raw, choices);
+    const book = this.bookChoices(row, raw, choices);
     const { db, clock } = this.d;
     const now = clock.now().toISOString();
     const bookId = row.target_book_id ?? uuid7(this.d.ids, clock.now());
     const cv = built.contentVersion;
+    // The cover is written for a new book, or when the preflight chose one for a re-import.
+    const writeCover = book.cover !== "keep";
+    const sourceCover = writeCover && book.cover === "source" ? raw.cover : undefined;
 
     if (prev) {
       // Re-import: a consistent backup first (RL6).
@@ -729,6 +930,7 @@ export class ImportService {
     const data = this.d.config.paths.data;
     const ext = row.format === "epub" ? "epub" : "txt";
     const sourceRel = path.posix.join("books", bookId, cv, `source.${ext}`);
+    let profileChanged = false;
     const versionExists =
       db.prepare(`SELECT 1 FROM content_versions WHERE book_id = ? AND id = ?`).get(bookId, cv) !== undefined;
     try {
@@ -748,6 +950,14 @@ export class ImportService {
         const tmp = path.join(data, rel + ".partial");
         await writeFile(tmp, await readFile(path.join(this.dir(id), "assets", a.id)));
         await rename(tmp, path.join(data, rel));
+        written.push(rel);
+      }
+      for (const c of sourceCover?.sizes ?? []) {
+        const rel = coverFile(bookId, sourceCover!.id, c.size);
+        if (existsSync(path.join(data, rel))) continue;
+        await mkdir(path.join(data, "books", bookId, "covers"), { recursive: true });
+        await copyFile(path.join(this.dir(id), "covers", `${c.size}.jpg`), path.join(data, rel + ".partial"));
+        await rename(path.join(data, rel + ".partial"), path.join(data, rel));
         written.push(rel);
       }
 
@@ -776,6 +986,53 @@ export class ImportService {
             userId,
             now,
           );
+        }
+        // Metadata, rights, profile and cover: the book record, never the content version (LIB-33).
+        writeMetadata(db, this.d, bookId, { ...book.meta, title: book.meta.title.slice(0, 500) }, book.provenance);
+        db.prepare(
+          `UPDATE books SET rights_label = ?, rights_source = ?, rights_source_id = ?, rights_note = ? WHERE id = ?`,
+        ).run(
+          book.rights.label,
+          book.rights.source ?? null,
+          book.rights.sourceId ?? null,
+          book.rights.note ?? null,
+          bookId,
+        );
+        const priorProfile = db.prepare(`SELECT profile_id FROM book_profiles WHERE book_id = ?`).get(bookId) as
+          { profile_id: string | null } | undefined;
+        // A re-import keeps the confirmed profile unless the preflight changed it.
+        if (!priorProfile || choices.book?.profile) {
+          writeProfile(db, bookId, {
+            ...book.profile,
+            confidence: book.proposal.confidence,
+            signals: book.proposal.signals,
+            // Confirming the report confirms the profile in it (WEB-15); server-made imports leave it unconfirmed.
+            confirmedBy: options.preset ? null : userId,
+            at: now,
+          });
+        }
+        if (priorProfile && priorProfile.profile_id !== book.profile.profileId) profileChanged = true;
+        if (writeCover) {
+          if (sourceCover) {
+            for (const c of sourceCover.sizes) {
+              db.prepare(
+                `INSERT OR IGNORE INTO book_covers (book_id, cover_id, kind, size, media_type, width, height, bytes, file)
+                 VALUES (?, ?, 'source', ?, ?, ?, ?, ?, ?)`,
+              ).run(
+                bookId,
+                sourceCover.id,
+                c.size,
+                c.mediaType,
+                c.width,
+                c.height,
+                c.bytes,
+                coverFile(bookId, sourceCover.id, c.size),
+              );
+            }
+            db.prepare(`UPDATE books SET cover_kind = 'source', cover_id = ? WHERE id = ?`).run(sourceCover.id, bookId);
+          } else {
+            db.prepare(`UPDATE books SET cover_kind = 'generated', cover_id = NULL WHERE id = ?`).run(bookId);
+          }
         }
         if (!versionExists) this.insertVersion(bookId, built, raw, row, choices, sourceRel, prev?.version ?? null, now);
         for (const a of built.assets) {
@@ -837,7 +1094,8 @@ export class ImportService {
       for (const rel of written) {
         const used =
           db.prepare(`SELECT 1 FROM content_versions WHERE source_file = ?`).get(rel) !== undefined ||
-          db.prepare(`SELECT 1 FROM assets WHERE file = ?`).get(rel) !== undefined;
+          db.prepare(`SELECT 1 FROM assets WHERE file = ?`).get(rel) !== undefined ||
+          db.prepare(`SELECT 1 FROM book_covers WHERE file = ?`).get(rel) !== undefined;
         if (!used) await rm(path.join(data, rel), { force: true });
       }
       throw e;
@@ -850,6 +1108,7 @@ export class ImportService {
     } else {
       this.d.events.emit("book.ready", { bookId, contentVersion: cv });
     }
+    if (profileChanged) this.d.events.emit("book.profileChanged", { bookId, profileId: book.profile.profileId });
     this.d.log.info("import confirmed", { importId: id, bookId, contentVersion: cv, reimport: !!prev });
     return this.view(this.row(id)!);
   }
@@ -881,7 +1140,7 @@ export class ImportService {
       row.source_hash,
       this.sourceIdentity(raw, row.source_hash),
       sourceRel,
-      JSON.stringify(choices),
+      JSON.stringify(textChoices(choices)),
       JSON.stringify(built.stats),
       previous ? "retained" : "current",
       now,
@@ -1058,12 +1317,35 @@ export class ImportService {
 }
 
 /** Merge preflight edits into choices. Unknown shapes are a validation error. */
-export function mergeChoices(base: PreflightChoices, edits: unknown): PreflightChoices {
+export function mergeChoices(
+  base: PreflightChoices,
+  edits: unknown,
+  role: "admin" | "member" | "supervised" = "member",
+): PreflightChoices {
   const bad = (p: string): ProblemError => problems.validation([{ path: p, code: "invalid" }]);
   if (!edits || typeof edits !== "object" || Array.isArray(edits)) throw bad("edits");
   const e = edits as Record<string, unknown>;
   const out: PreflightChoices = { ...base, sections: { ...base.sections }, splits: [...base.splits] };
-  for (const k of Object.keys(e)) if (!["title", "sections", "splits"].includes(k)) throw bad(`edits.${k}`);
+  for (const k of Object.keys(e))
+    if (!["title", "sections", "splits", "metadata", "cover", "rights", "profile"].includes(k)) throw bad(`edits.${k}`);
+  const book: BookChoices = { ...(base.book ?? {}) };
+  if (e["metadata"] !== undefined) {
+    const edit = parseMetadataEdit(e["metadata"], "edits.metadata");
+    // The title has one home in the choices, because it is also the canonical text's fallback title.
+    if (edit.title !== undefined) out.title = edit.title;
+    delete edit.title;
+    book.metadata = { ...(book.metadata ?? {}), ...edit };
+  }
+  if (e["cover"] !== undefined) {
+    // `keep` drops an earlier choice, so a re-import leaves the book's cover as it is.
+    if (e["cover"] === "keep") delete book.cover;
+    else if (e["cover"] === "source" || e["cover"] === "generated") book.cover = e["cover"];
+    else throw bad("edits.cover");
+  }
+  if (e["rights"] !== undefined) book.rights = parseRights(e["rights"], role, "edits.rights");
+  if (e["profile"] !== undefined) book.profile = parseProfileChoice(e["profile"], "edits.profile");
+  if (Object.keys(book).length) out.book = book;
+  else delete out.book;
   if (e["title"] !== undefined) {
     if (typeof e["title"] !== "string" || !e["title"].trim() || e["title"].length > 500) throw bad("edits.title");
     out.title = e["title"].trim();
@@ -1089,6 +1371,87 @@ export function mergeChoices(base: PreflightChoices, edits: unknown): PreflightC
     }
   }
   return out;
+}
+
+/** The choices that shape canonical text, kept with the content version; book-record choices are not. */
+export function textChoices(c: PreflightChoices): PreflightChoices {
+  const { book: _book, ...text } = c;
+  void _book;
+  return text;
+}
+
+export function coverFile(bookId: string, coverId: string, size: string): string {
+  return path.posix.join("books", bookId, "covers", `${coverId}-${size}.jpg`);
+}
+
+/** Write a book's profile (data model §3): the resolved facet set, policy and detection result. */
+export function writeProfile(
+  db: DatabaseSync,
+  bookId: string,
+  p: {
+    profileId: string | null;
+    facets: string[];
+    policy: BoundaryPolicy;
+    confidence: number;
+    signals: unknown;
+    confirmedBy: string | null;
+    at: string;
+  },
+): void {
+  db.prepare(
+    `INSERT INTO book_profiles (book_id, profile_id, facets, policy, confidence, signals, confirmed_by, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT (book_id) DO UPDATE SET profile_id = excluded.profile_id, facets = excluded.facets,
+       policy = excluded.policy, confidence = excluded.confidence, signals = excluded.signals,
+       confirmed_by = excluded.confirmed_by, updated_at = excluded.updated_at`,
+  ).run(
+    bookId,
+    p.profileId,
+    JSON.stringify(p.facets),
+    p.policy,
+    p.confidence,
+    JSON.stringify(p.signals),
+    p.confirmedBy,
+    p.at,
+  );
+}
+
+/** A rights label from a request: `public-domain` is set only by an admin or an importer (LIB-34). */
+export function parseRights(input: unknown, role: string, at: string): RightsChoice {
+  const bad = (p: string): ProblemError => problems.validation([{ path: `${at}${p}`, code: "invalid" }]);
+  if (!input || typeof input !== "object" || Array.isArray(input)) throw bad("");
+  const o = input as Record<string, unknown>;
+  for (const k of Object.keys(o)) if (!["label", "source", "sourceId", "note"].includes(k)) throw bad(`.${k}`);
+  if (o["label"] !== "user-supplied" && o["label"] !== "public-domain") throw bad(".label");
+  if (o["label"] === "public-domain" && role !== "admin")
+    throw new ProblemError(
+      403,
+      "book.rights-not-allowed",
+      "Not allowed",
+      "Only an admin can label a book public domain.",
+    );
+  const r: RightsChoice = { label: o["label"] };
+  for (const f of ["source", "sourceId", "note"] as const) {
+    const v = o[f];
+    if (v === undefined || v === null || v === "") continue;
+    if (typeof v !== "string" || v.length > 500) throw bad(`.${f}`);
+    r[f] = v.trim();
+  }
+  return r;
+}
+
+/** A profile choice from a request: a registered profile or none, and optionally a policy. */
+export function parseProfileChoice(input: unknown, at: string): NonNullable<BookChoices["profile"]> {
+  const bad = (p: string): ProblemError => problems.validation([{ path: `${at}${p}`, code: "invalid" }]);
+  if (!input || typeof input !== "object" || Array.isArray(input)) throw bad("");
+  const o = input as Record<string, unknown>;
+  for (const k of Object.keys(o)) if (!["profileId", "policy"].includes(k)) throw bad(`.${k}`);
+  const id = o["profileId"];
+  if (id !== null && (typeof id !== "string" || !getProfile(id))) throw bad(".profileId");
+  const policy = o["policy"];
+  if (policy !== undefined && policy !== "progressive" && policy !== "per-unit" && policy !== "open")
+    throw bad(".policy");
+  return policy === undefined ? { profileId: id } : { profileId: id, policy };
 }
 
 async function fileSha256(p: string): Promise<string> {

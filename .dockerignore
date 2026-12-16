@@ -26,3 +26,7 @@ api/src/**/*.test.ts
 !web/static/
 web/src/**/*.test.ts
 web/src/lib/test-utils.ts
+# The bundled sample book (WEB-9, SRV-16).
+!fixtures/manifest.json
+!fixtures/LICENSE
+!fixtures/books/stevenson-jekyll-hyde/

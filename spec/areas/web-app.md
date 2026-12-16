@@ -285,7 +285,7 @@ Which [roadmap](../roadmap.md) milestone builds each requirement (owner decision
 | Milestone | Requirements |
 |---|---|
 | M03 Web shell (framework chosen) | WEB-1 to WEB-11, WEB-56, WEB-57 (WEB-9's optional steps and WEB-10's other sign-in methods join with what they configure, as SRV-16 says: sample book M05, provider bindings M10, importers M20, passkeys M28, OIDC after Release 1; until then setup, sign-in and invites use a password) |
-| M05 Metadata, profile detection and the library | WEB-12 to WEB-17 |
+| M05 Metadata, profile detection and the library | WEB-12, WEB-13, WEB-15 (WEB-14 finishes with M08 and M23, WEB-16 with M10, WEB-17 with M20), and the invite part of WEB-43: an "Invite a reader" page to create, copy and revoke invite links (owner decision 2026-12-13, brought forward from M28) |
 | M07 Web reader | WEB-18 to WEB-25 |
 | M14 Conversation and the book voice (first bounded answer) | WEB-26 to WEB-35 |
 | M18 Character voices, "who is this?" and "Where was I?" | WEB-58 |
@@ -294,4 +294,15 @@ Which [roadmap](../roadmap.md) milestone builds each requirement (owner decision
 | M24 Notebook and idea cards | WEB-36 to WEB-38 |
 | M25 Reader excellence on the web | WEB-51 to WEB-55 |
 | M26 Device read-aloud on the web | WEB-39 |
-| M28 Admin completeness, passkeys and data rights | WEB-40 to WEB-47, WEB-49, WEB-50 |
+| M28 Admin completeness, passkeys and data rights | WEB-40 to WEB-47 (the rest of WEB-43: list users, change role, disable, reset sign-in methods), WEB-49, WEB-50 |
+
+### Built at M05 (2026-12-13)
+
+- **WEB-9**: setup offers the bundled sample book (a checkbox, on by default). It is added after the admin account exists; if adding it fails, setup still succeeds and the admin can add it from the library settings page.
+- **WEB-12**: the grid or list choice is remembered per user in a cookie named with the user id, so two people on one browser keep their own choice; it does not follow the account to another browser. Filters built: shelf (library, private, shared), profile (or none), language, contributor, and search; sort by title, author, series or date added. The collection, reading status and capability filters, and sorting by last read, arrive with collections (M23), reading state (M08) and the searchable and full tiers (M10, M15).
+- **WEB-13**: book cards show cover, title, contributors, a private marker and the public-domain label with its source. Progress arrives with reading state (M08). The book page shows profile, policy and capability (`readable`); narration, conversations and notebook join with their milestones.
+- **WEB-14**: collections (M23) and the "continue reading" row (M08) arrive with those milestones.
+- **WEB-15**: with scripts, each file uploads straight to the API with progress; without scripts, a form posts the file through the page, so it is held to the page request body limit (`server.maxBodyBytes`, 1 MiB by default) and the page says so. The preflight cover choice has no preview, because the unconfirmed cover is not served.
+- **WEB-16**: no AI processing is offered until the provider layer (M10), so there is no estimate to show yet.
+- **WEB-17**: arrives with the Project Gutenberg importer (M20).
+- **WEB-43 (part)**: the "Invite a reader" page creates links for members or admins with 1 to 30 days' expiry, shows the link once with a Copy button, lists invites and revokes them. Supervised invites wait for supervised accounts (M27).
