@@ -76,6 +76,7 @@ const knowledge: KnowledgeSource = {
     snap("s-early", P(2, 33)),
     snap("s-late", P(5, 30)),
     snap("s-unit", P(6, 5), { scopeKind: "unit", unitId: "s1" }),
+    snap("s-cited-late", P(2, 33), { subjectId: "m", citations: [{ start: P(5, 0), end: P(5, 30) }] }),
   ],
 };
 const reveals: RevealPair[] = [
@@ -182,6 +183,10 @@ describe("bounded knowledge (BND-12 to BND-16)", { tags: ["unit", "deterministic
     expect(units.books[0]!.unitIds).toEqual(["s1"]);
     // Book-scoped by the point, plus the reached unit's own snapshot.
     expect(d.snapshot(units, "dossier", "k").map((x) => x.item.id)).toEqual(["s-early", "s-unit"]);
+  });
+  it("drops a snapshot whose citations all fall outside the boundary, text included (BND-13)", () => {
+    expect(d.snapshot(at(P(3, 0)), "dossier", "m")).toEqual([]);
+    expect(d.snapshot(at(null, "whole"), "dossier", "m").map((x) => x.item.id)).toEqual(["s-cited-late"]);
   });
   it("flags items past the reader point as forward on an open book (BND-5)", () => {
     const b = at(P(3, 0), "follow", { policy: "open" });

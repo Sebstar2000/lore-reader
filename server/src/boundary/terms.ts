@@ -8,7 +8,8 @@
 // the book (it appears in lower case) only matches where it is capitalised mid-sentence.
 //
 // At the `readable` tier the index holds proper names found deterministically: words capitalised
-// mid-sentence that never appear in lower case in the book's counting text. Ingestion (M15) adds the
+// mid-sentence at least twice. One that also appears in lower case (Rose, Will) is marked common, so it
+// only matches capitalised mid-sentence (BND-26). Ingestion (M15) adds the
 // registry's names and aliases and the terms facets declare through `TermContribution`; the "rare" kind
 // (low frequency against a per-language reference list, ING-35) arrives with that reference list.
 // Apparatus never counts (B6, BND-26); a structure facet may declare reference apparatus later.
@@ -63,12 +64,12 @@ export interface Token {
   end: number;
   /** The first letter is upper case. */
   upper: boolean;
-  /** Starts a sentence (or a block, or follows an opening quote). */
+  /** Starts a sentence (or a block or line, or follows an opening quote). */
   initial: boolean;
 }
 
 const wordRe = /[\p{L}\p{N}]+(?:['’][\p{L}\p{N}]+)*['’]?/gu;
-const initialMarks = new Set([".", "!", "?", ":", ";", '"', "“", "”", "‘", "(", "[", "—", "–"]);
+const initialMarks = new Set([".", "!", "?", ":", ";", '"', "'", "“", "”", "‘", "(", "[", "]", "—", "–"]);
 const asciiWord = /^[a-z]+$/;
 
 export function tokenize(text: string): Token[] {
@@ -76,9 +77,20 @@ export function tokenize(text: string): Token[] {
   for (const m of text.matchAll(wordRe)) {
     const start = m.index;
     // The nearest non-space character before the word decides whether it starts a sentence.
+    // A line break counts too: verse capitalises every line, which says nothing about names.
     let k = start - 1;
-    while (k >= 0 && start - k <= 4 && (text[k] === " " || text[k] === "\n" || text[k] === "\t")) k--;
-    const prev = k >= 0 && start - k <= 4 ? text[k]! : "";
+    let lineStart = false;
+    while (k >= 0 && start - k <= 4 && (text[k] === " " || text[k] === "\n" || text[k] === "\t")) {
+      if (text[k] === "\n") lineStart = true;
+      k--;
+    }
+    let prev = k >= 0 && start - k <= 4 ? text[k]! : "";
+    // A note reference after a full stop ("death.63 The") still leaves the word starting a sentence.
+    if (/\d/.test(prev)) {
+      let j = k;
+      while (j >= 0 && k - j < 4 && /\d/.test(text[j]!)) j--;
+      if (j >= 0 && initialMarks.has(text[j]!)) prev = text[j]!;
+    }
     const first = m[0][0]!;
     const lower = m[0].toLowerCase();
     out.push({
@@ -87,7 +99,7 @@ export function tokenize(text: string): Token[] {
       start,
       end: start + m[0].length,
       upper: first !== first.toLowerCase(),
-      initial: prev === "" || initialMarks.has(prev),
+      initial: prev === "" || lineStart || initialMarks.has(prev),
     });
   }
   return out;
@@ -246,13 +258,17 @@ const conventional = new Set(
     "read write see look note let come go take give make know think say tell ask hear one two three first last " +
     "now then here there yes no oh ah alas well what who why how when where which this that these those all " +
     "every each some any many much more most such only also even still yet again ever never always good great " +
-    "old new man men woman women world nature life death love time day night truth reason virtue fortune"
+    "old new man men woman women world nature life death love time day night truth reason virtue fortune " +
+    // Function words: verse flattened into prose capitalises them mid-sentence, and none is a name.
+    "the a an and but or nor for so if as at by from in into of off on onto out over to up upon with within " +
+    "without about after before between through under not nay yea lo o is are was were be been am do does did " +
+    "has have had shall should would can could might must he she it we they you ye thou thee thy thine him her " +
+    "his its our their them me my mine us your"
   ).split(" "),
 );
 
 /** Proper names found deterministically in counting text (ING-35, readable tier). */
 export function deterministicNames(view: TextView): TermContribution[] {
-  const lower = new Set<string>();
   const capital = new Map<string, string>();
   const seen = new Map<string, number>();
   for (const b of view.blocks) {
@@ -260,19 +276,17 @@ export function deterministicNames(view: TextView): TermContribution[] {
     const tokens = tokenize(b.text);
     for (let i = 0; i < tokens.length; i++) {
       const t = tokens[i]!;
-      if (!t.upper) {
-        lower.add(t.norm);
-        continue;
-      }
+      if (!t.upper) continue;
       if (t.initial || t.norm.length < 3 || !/\p{L}/u.test(t.norm) || conventional.has(t.norm)) continue;
       if (!capital.has(t.norm)) capital.set(t.norm, b.text.slice(t.start, t.end).replace(/['’]s?$/u, ""));
       seen.set(t.norm, (seen.get(t.norm) ?? 0) + 1);
     }
   }
-  // A name recurs: one capitalised word mid-sentence is as often a quoted title or an emphasis.
+  // A name recurs: one capitalised word mid-sentence is as often a quoted title or an emphasis. A name
+  // that is also an ordinary word stays in; buildTermIndex marks it common (BND-26).
   const out: TermContribution[] = [];
   for (const [norm, form] of capital)
-    if (!lower.has(norm) && (seen.get(norm) ?? 0) >= 2) out.push({ term: form, kind: "name", source: "text" });
+    if ((seen.get(norm) ?? 0) >= 2) out.push({ term: form, kind: "name", source: "text" });
   return out;
 }
 

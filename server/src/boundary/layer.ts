@@ -331,7 +331,7 @@ export class BoundedData {
     for (const e of this.books(b)) {
       if (e.kind === "none") continue;
       const v = this.viewOf(e);
-      const best = new Map<string, SnapshotItem>();
+      const best = new Map<string, { item: SnapshotItem; citations: Citation[] }>();
       for (const s of this.d.knowledge.snapshots(e.bookId, e.contentVersion)) {
         if (s.kind !== kind || s.subjectId !== subjectId) continue;
         const ok =
@@ -339,12 +339,14 @@ export class BoundedData {
             ? e.kind === "whole" || (e.kind === "units" && !!s.unitId && e.unitIds.includes(s.unitId))
             : e.kind === "whole" || (this.placeIn(e, v, s.asOf) && this.noUnreachedUnitBefore(e, v, s.asOf));
         if (!ok) continue;
+        // A snapshot whose citations all fall outside the boundary is dropped, text included (BND-13).
+        const citations = s.citations.length ? this.citations(e, v, s.citations, false) : [];
+        if (!citations) continue;
         const slot = s.scopeKind === "unit" ? `unit:${s.unitId ?? ""}` : "book";
         const cur = best.get(slot);
-        if (!cur || comparePoints(s.asOf, cur.asOf) > 0) best.set(slot, s);
+        if (!cur || comparePoints(s.asOf, cur.item.asOf) > 0) best.set(slot, { item: s, citations });
       }
-      for (const s of [...best.values()].sort((x, y) => comparePoints(x.asOf, y.asOf))) {
-        const citations = s.citations.length ? (this.citations(e, v, s.citations, false) ?? []) : [];
+      for (const { item: s, citations } of [...best.values()].sort((x, y) => comparePoints(x.item.asOf, y.item.asOf))) {
         out.push({
           bookId: e.bookId,
           contentVersion: e.contentVersion,

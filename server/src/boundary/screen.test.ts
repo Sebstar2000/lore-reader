@@ -1,7 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // The term index and output screening (BND-24 to BND-29a, B11, BND-I5). All terms are invented.
 import { describe, expect, it } from "vitest";
-import { buildTermIndex, deterministicNames, knownWithin, Matcher, matchTerm, type MatchTerm } from "./terms.ts";
+import {
+  buildTermIndex,
+  deterministicNames,
+  knownWithin,
+  Matcher,
+  matchTerm,
+  tokenize,
+  type MatchTerm,
+} from "./terms.ts";
 import { screenAnswer, StreamScreen, withholdMessage, type RevealCheck, type ScreenEvent } from "./screen.ts";
 import { tinyView } from "./testing.ts";
 
@@ -13,7 +21,7 @@ const book = tinyView([
       "The rain fell on the town and nobody spoke.",
       "At the gate stood Kelmora, who had walked from the hills with Kelmora's dog.",
       "They talked of rose gardens and the market.",
-      "The keeper, called Rose by everyone, closed the gate.",
+      "The keeper, called Rose by everyone, closed the gate, and only Rose held the key.",
     ],
   },
   {
@@ -38,13 +46,13 @@ const terms = buildTermIndex(book, [
 const byTerm = (t: string) => terms.find((x) => x.term === t)!;
 
 describe("term index (BND-25, BND-26, ING-35)", { tags: ["unit", "deterministic"] }, () => {
-  it("finds names capitalised mid-sentence that never appear in lower case", () => {
+  it("finds names capitalised mid-sentence at least twice", () => {
     const names = deterministicNames(book)
       .map((t) => t.term)
       .sort();
     expect(names).toEqual(expect.arrayContaining(["Kelmora", "Dravik", "Ostrelle", "Quillamor", "Velthane", "Ardo"]));
-    // "Rose" also appears in lower case, so the builder does not propose it; sentence starts never count.
-    expect(names).not.toContain("Rose");
+    // "Rose" is also an ordinary word here; it is still proposed and marked common (BND-26).
+    expect(names).toContain("Rose");
     expect(names).not.toContain("Later");
   });
   it("records the end of the first occurrence in counting text, never in apparatus (B6)", () => {
@@ -52,6 +60,14 @@ describe("term index (BND-25, BND-26, ING-35)", { tags: ["unit", "deterministic"
     expect(byTerm("Velthane Ardo").first).toMatchObject({ seq: 5 });
     // Only in front matter: it never occurs in counting text, so it is future until whole.
     expect(byTerm("Zorvalith").first).toBeNull();
+  });
+  it("counts line starts, note references, quotes and paragraph numbers as sentence starts", () => {
+    const initial = (text: string, word: string) => tokenize(text).find((t) => t.norm === word)!.initial;
+    expect(initial("yearning eyes,\nTurn earthward", "turn")).toBe(true);
+    expect(initial("from death.63 The breeze", "the")).toBe(true);
+    expect(initial("she said 'Turn again", "turn")).toBe(true);
+    expect(initial("[11] Will you not", "will")).toBe(true);
+    expect(initial("a certain Will; the", "will")).toBe(false);
   });
   it("treats a common-word term as found only capitalised mid-sentence", () => {
     const rose = byTerm("Rose");
