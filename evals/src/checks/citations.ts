@@ -33,7 +33,7 @@ export function checkCitations(
     if (!p) invalid.push({ label, reason: "no such passage in the context" });
     else if (!block) invalid.push({ label, reason: "not in the current content version" });
     // The point comes from the book, not from the context's own record of it.
-    else if (!within(boundary, { seq: block.seq, offset: Math.min(p.text.length, block.text.length) }))
+    else if (!within(boundary, { seq: block.seq, offset: Math.min(p.end.offset, block.text.length) }))
       invalid.push({ label, reason: "past the boundary" });
   }
   return { cited, invalid };

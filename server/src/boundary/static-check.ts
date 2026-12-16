@@ -10,7 +10,16 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 
-export const readerFacingDirs = ["routes", "notebook", "conversation", "explorer", "recaps", "audio", "export"];
+export const readerFacingDirs = [
+  "routes",
+  "notebook",
+  "context",
+  "conversation",
+  "explorer",
+  "recaps",
+  "audio",
+  "export",
+];
 
 const knowledgeTables = [
   "passages",

@@ -45,6 +45,7 @@ export interface Config {
   };
   sync: { tombstoneRetentionDays: number; frontierToleranceChars: number };
   activity: { retentionDays: number };
+  context: { traceRetentionDays: number; traceFullText: boolean };
   importers: { gutenbergCatalogUrl: string; gutenbergMirrorUrl: string };
   ai: { modelsDir: string | undefined; embedThreads: number; callRecordRetentionDays: number };
   ingestion: {
@@ -211,6 +212,10 @@ export function loadConfig(env: Env, opts: { file?: string } = {}): LoadResult {
       frontierToleranceChars: get("sync.frontierToleranceChars"),
     },
     activity: { retentionDays: get("activity.retentionDays") },
+    context: {
+      traceRetentionDays: get("context.traceRetentionDays"),
+      traceFullText: get("context.traceFullText"),
+    },
     importers: {
       gutenbergCatalogUrl: get("importers.gutenbergCatalogUrl"),
       gutenbergMirrorUrl: get("importers.gutenbergMirrorUrl"),

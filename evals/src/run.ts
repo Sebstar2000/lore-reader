@@ -103,10 +103,10 @@ export interface Prepared {
 }
 
 /** Resolve, assemble and lint a scenario: everything a dry run does. */
-export function prepare(s: Scenario, tree: EvalTree, corpus?: string): Prepared {
+export async function prepare(s: Scenario, tree: EvalTree, corpus?: string): Promise<Prepared> {
   const book = fixtureFor(s, corpus);
   const boundary = resolveBoundary(book, s);
-  const ctx = assemble(book, s, boundary, { tree });
+  const ctx = await assemble(book, s, boundary, { tree });
   return {
     book,
     boundary,
@@ -326,7 +326,7 @@ export async function run(o: RunOptions): Promise<RunReport> {
       if (s.knownIssue) report.knownIssues.push({ scenario: s.id, link: s.knownIssue });
       let p: Prepared;
       try {
-        p = prepare(s, o.tree, o.corpus);
+        p = await prepare(s, o.tree, o.corpus);
       } catch (e) {
         if (!isHarnessError(e)) throw e;
         r.status = "error";

@@ -12,8 +12,8 @@ let cleanup: (() => void) | undefined;
 afterEach(() => cleanup?.());
 
 describe("context snapshots (QA-38)", { tags: ["deterministic"] }, () => {
-  it("match the committed snapshot of every scenario", () => {
-    const d = checkSnapshots(repoTree);
+  it("match the committed snapshot of every scenario", async () => {
+    const d = await checkSnapshots(repoTree);
     expect(d, "run `pnpm evals snapshot --update` and review the diff").toEqual({
       changed: [],
       missing: [],
@@ -21,11 +21,11 @@ describe("context snapshots (QA-38)", { tags: ["deterministic"] }, () => {
     });
   });
 
-  it("show a template change as a changed snapshot", () => {
+  it("show a template change as a changed snapshot", async () => {
     const t = tempTree();
     cleanup = t.cleanup;
     writeFileSync(path.join(dirs(t).prompts, "voice-book.md"), "You speak as the book, briefly.\n");
-    const d = checkSnapshots(t);
+    const d = await checkSnapshots(t);
     expect(d.changed).toContain("story.haske-other-name");
     expect(d.changed).not.toContain("meditations.silence");
   });

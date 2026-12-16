@@ -1,0 +1,833 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// The one context assembly engine (boundary-and-context §4.5, BND-30 to BND-39). Every surface is a recipe
+// over it; there is no raw-text fallback, and on failure the request fails visibly with a ContextError.
+//
+// It reads book knowledge only through the bounded data layer (B3): a Boundary is required, and every
+// candidate comes from a layer operation that already filtered it. It then:
+//   1. validates the voice (available in bounds) and the selection (BND-34);
+//   2. gathers candidates from every layer first (persona snapshots and facts, history filtered by its
+//      boundary stamps, vector and lexical passages, the text just before the reader point, facts about
+//      entities the question names), applies the voice's horizon (which only narrows, B10), and
+//      deduplicates at block level, so overlapping passages become one excerpt;
+//   3. runs context lint against the future-terms set (BND-29), dropping and reporting hits;
+//   4. sizes the budget for this turn (BND-37) and allocates: fixed parts, then floors, then surplus by
+//      score across every layer (BND-35);
+//   5. renders layers in stability order (BND-32) with numbered citation handles, and returns the model
+//      input, the citation map and the trace (BND-42).
+import { createHash } from "node:crypto";
+import { comparePoints, type Point } from "@lore/api";
+import type { Boundary } from "../boundary/service.ts";
+import type { Citation } from "../boundary/knowledge.ts";
+import type { BoundaryStamp, BoundedData, Flags } from "../boundary/layer.ts";
+import type { Part } from "../ai/types.ts";
+import { KindClassifier, type KindResult } from "./kinds.ts";
+import type { Recipe } from "./recipes.ts";
+import { estimateCount, TokenCache, type CountFn, type CountMethod } from "./tokens.ts";
+
+export const traceVersion = 1;
+
+// ---- Inputs ------------------------------------------------------------------------------------------
+
+/**
+ * A voice as conversation hands it over (BND-31, CONV-1): identity, stance, source scope, an optional
+ * horizon, and the persona data priorities its facet declares (BND-38). The engine never branches on an
+ * identity, profile or genre name; it only follows these priorities.
+ */
+export interface VoiceInput {
+  /** The voice descriptor id from `BoundedData.voices` (`book:<id>`, `entity:<book>:<entity>`). */
+  id: string;
+  identity: string;
+  stance: string;
+  persona: PersonaPlan;
+  horizon?: Horizon;
+}
+
+export interface PersonaPlan {
+  /** Snapshots the voice speaks from (dossier, recap, argument state), most important first. */
+  snapshots: { kind: string; subjectId: string; required?: boolean }[];
+  /** Facts to include as persona data; `samples` marks verbatim dialogue samples (their own floor). */
+  facts: { facet?: string; types?: string[]; entityIds?: string[]; samples?: boolean }[];
+}
+
+/** A facet's horizon rule (B10): it may only remove candidates, never add or change them. */
+export interface Horizon {
+  id: string;
+  keep(c: { kind: Candidate["kind"]; bookId: string; stamp: Point | null; entityIds: readonly string[] }): boolean;
+}
+
+/** Persona instructions composed by conversation (CONV-3): the rules-and-identity layer. */
+export interface Rules {
+  text: string;
+  /** Template names and source hashes, recorded on the turn and in the trace. */
+  templates: { name: string; sha: string }[];
+}
+
+export interface HistoryTurn {
+  id: string;
+  speaker: "user" | "assistant";
+  text: string;
+  /** The boundary the turn was made under (Turn.`boundaryAt`). */
+  stamp: readonly BoundaryStamp[];
+  /** A summary of older turns carries the widest stamp of its inputs (BND-33). */
+  summary?: boolean;
+}
+
+/** Loads a conversation's turns, oldest first, from the server's store (BND-33: never from the client). */
+export type HistorySource = (conversationId: string, limit: number) => readonly HistoryTurn[];
+
+export interface AssembleInput {
+  voice: VoiceInput;
+  rules: Rules;
+  boundary: Boundary;
+  question: string;
+  selection?: { bookId: string; start: Point; end: Point };
+  conversationId?: string;
+  recipe: Recipe;
+  /** The most input the user's budget allows for this turn (RL3), if the caller computed one. */
+  userMaxInputTokens?: number;
+}
+
+export interface AssemblerDeps {
+  bounded: BoundedData;
+  history?: HistorySource;
+  classifier?: KindClassifier;
+  /** Counts for the bound chat model; absent means the estimate. */
+  count?: { model: () => string; fn: CountFn; method: CountMethod };
+  /** The bound chat model's window and output limit, when one is bound. */
+  window?: () => { contextWindow: number; maxOutput: number } | null;
+  /** Whether a book has vectors (the searchable tier); below it, grounding is lexical only (BND-39). */
+  searchable?: (bookId: string) => boolean;
+  clock?: () => number;
+}
+
+// ---- Outputs -----------------------------------------------------------------------------------------
+
+export interface Candidate {
+  /** Stable id: `snapshot:<id>`, `fact:<id>`, `block:<book>:<seq>`, `turn:<id>`, `selection`. */
+  id: string;
+  kind: "snapshot" | "fact" | "sample" | "block" | "turn" | "selection";
+  layer: 2 | 3 | 4 | 5;
+  bookId: string | null;
+  contentVersion: string | null;
+  stamp: Point | null;
+  citations: Citation[];
+  entityIds: string[];
+  score: number;
+  /** Which retrieval found it: vector, lexical, recent, neighbour, entity, persona, history. */
+  sources: string[];
+  text: string;
+  flags: Flags;
+  tokens: number;
+  /** Block candidates: the block's seq and shown end. */
+  seq?: number;
+  end?: Point;
+}
+
+export interface TraceItem {
+  kind: Candidate["kind"] | "rules" | "question" | "excerpt";
+  id: string;
+  bookId: string | null;
+  stamp: Point | null;
+  citations: Citation[];
+  score: number;
+  tokens: number;
+  flags: Flags | null;
+  handle?: number;
+  sources?: string[];
+}
+
+export interface ContextTrace {
+  version: number;
+  recipe: string;
+  boundary: {
+    key: string;
+    mode: string;
+    books: {
+      bookId: string;
+      contentVersion: string;
+      policy: string;
+      kind: string;
+      point: Point | null;
+      unitIds: string[];
+      readerPoint: Point;
+    }[];
+  };
+  voice: { id: string; identity: string; stance: string };
+  templates: string[];
+  horizon: { id: string; removed: number } | null;
+  budget: {
+    kind: KindResult["kind"];
+    kindMethod: KindResult["method"];
+    window: number;
+    windowSource: "model" | "recipe";
+    reservedOutput: number;
+    recipeCap: number;
+    kindBudget: number;
+    inBoundsTokens: number;
+    dataBudget: number;
+    userLimit: number | null;
+    budget: number;
+    fixed: number;
+    used: number;
+    tokenizer: CountMethod;
+  };
+  layers: { layer: number; name: string; items: TraceItem[] }[];
+  droppedForBudget: TraceItem[];
+  lint: { id: string; termId: string }[];
+  /** Filled by the turn pipeline (BND-27, BND-28); empty for an offline run. */
+  screening: { kind: string; termId?: string; pairId?: string }[];
+  degraded: string[];
+  inputHash: string;
+  /** Milliseconds spent assembling, excluding provider calls the engine does not make. */
+  ms: number;
+}
+
+export interface CitationEntry {
+  handle: number;
+  bookId: string;
+  contentVersion: string;
+  start: Point;
+  end: Point;
+  kind: Candidate["kind"] | "excerpt";
+  ids: string[];
+  /** The text the model was shown under this handle (for quotation and citation checks, G1, G2). */
+  text: string;
+}
+
+export interface Assembly {
+  parts: Part[];
+  citationMap: CitationEntry[];
+  trace: ContextTrace;
+  /** Shown grounding excerpts in handle order (for checks and the eval harness). */
+  excerpts: { handle: number; bookId: string; blockIds: string[]; start: Point; end: Point; text: string }[];
+}
+
+export type ContextErrorCode =
+  "selection-outside-boundary" | "voice-unavailable" | "capability-missing" | "budget-refused";
+
+export class ContextError extends Error {
+  readonly code: ContextErrorCode;
+  constructor(code: ContextErrorCode, message: string) {
+    super(message);
+    this.name = "ContextError";
+    this.code = code;
+  }
+}
+
+// ---- The engine --------------------------------------------------------------------------------------
+
+/** Reciprocal-rank fusion constant: scores from every source and layer share one scale. */
+const rrf = 60;
+const rankScore = (rank: number): number => 1 / (rrf + rank);
+
+const headers = {
+  persona: "What you know as of the reader's place (cite by number):",
+  grounding: "Passages and facts from the book (cite them by number):",
+  empty: "No passages from the book were found for this question.",
+  selection: "The reader selected this passage",
+} as const;
+
+function labelOf(f: Flags): string {
+  const l: string[] = [];
+  if (f.forward) l.push("later in the book");
+  if (f.unstarted) l.push("from a book the reader has not started");
+  if (f.outside) l.push("outside knowledge");
+  return l.length ? ` (${l.join("; ")})` : "";
+}
+
+function factText(payload: unknown): string {
+  if (payload && typeof payload === "object" && typeof (payload as { text?: unknown }).text === "string")
+    return (payload as { text: string }).text;
+  return JSON.stringify(payload);
+}
+
+/** Cut a long block at a word before `max` characters. */
+function cutBlock(text: string, max: number): string {
+  if (text.length <= max) return text;
+  let i = max;
+  while (i > 0 && /[\p{L}\p{N}'’]/u.test(text[i]!)) i--;
+  return text.slice(0, i > max / 2 ? i : max).trimEnd();
+}
+
+export class Assembler {
+  private readonly d: AssemblerDeps;
+  private readonly tokens = new TokenCache();
+  private readonly classifier: KindClassifier;
+
+  constructor(d: AssemblerDeps) {
+    this.d = d;
+    this.classifier = d.classifier ?? new KindClassifier();
+  }
+
+  private count(text: string): { tokens: number; exact: boolean } {
+    const c = this.d.count;
+    if (!c) return this.tokens.count("estimate", text, estimateCount);
+    let model: string;
+    try {
+      model = c.model();
+    } catch {
+      return this.tokens.count("estimate", text, estimateCount);
+    }
+    return this.tokens.count(model, text, (t) => {
+      try {
+        return c.fn(t);
+      } catch {
+        return estimateCount(t);
+      }
+    });
+  }
+
+  async assemble(input: AssembleInput): Promise<Assembly> {
+    const t0 = (this.d.clock ?? performance.now.bind(performance))();
+    const { boundary: b, recipe, voice } = input;
+    const L = this.d.bounded;
+
+    // 1. Voice and selection.
+    const voices = L.voices(b);
+    if (!voices.some((v) => v.id === voice.id))
+      throw new ContextError("voice-unavailable", "the voice is not available at this boundary");
+    if (recipe.needsSelection && !input.selection)
+      throw new ContextError("selection-outside-boundary", "this recipe needs a selection");
+    let selection: Candidate | null = null;
+    if (input.selection) {
+      const s = L.selection(b, input.selection.bookId, { start: input.selection.start, end: input.selection.end });
+      if (!s) throw new ContextError("selection-outside-boundary", "the selection ends past the boundary");
+      selection = {
+        id: "selection",
+        kind: "selection",
+        layer: 5,
+        bookId: input.selection.bookId,
+        contentVersion: s.contentVersion,
+        stamp: s.apparatus ? null : input.selection.end,
+        citations: [{ start: input.selection.start, end: input.selection.end }],
+        entityIds: [],
+        score: Infinity,
+        sources: [s.apparatus ? "apparatus" : "selection"],
+        text: s.text,
+        flags: s.flags,
+        tokens: 0,
+      };
+    }
+
+    // 2. Gather.
+    const candidates: Candidate[] = [];
+    const degraded: string[] = [];
+    const query = selection ? `${input.question}\n${selection.text}` : input.question;
+    const mk = (c: Omit<Candidate, "tokens">): Candidate => ({ ...c, tokens: 0 });
+
+    if (recipe.layers.persona) {
+      voice.persona.snapshots.forEach((p, i) => {
+        const got = L.snapshot(b, p.kind, p.subjectId);
+        if (got.length === 0 && p.required)
+          throw new ContextError(
+            "capability-missing",
+            `the voice needs a ${p.kind} snapshot that is not available yet`,
+          );
+        for (const s of got)
+          candidates.push(
+            mk({
+              id: `snapshot:${s.item.id}`,
+              kind: "snapshot",
+              layer: 2,
+              bookId: s.bookId,
+              contentVersion: s.contentVersion,
+              stamp: s.stamp,
+              citations: s.citations,
+              entityIds: [s.item.subjectId],
+              score: rankScore(i),
+              sources: ["persona"],
+              text: `${s.item.kind}: ${s.item.text}`,
+              flags: s.flags,
+            }),
+          );
+      });
+      for (const q of voice.persona.facts) {
+        const got = L.facts(b, {
+          ...(q.facet ? { facet: q.facet } : {}),
+          ...(q.types ? { types: q.types } : {}),
+          ...(q.entityIds ? { entityIds: q.entityIds } : {}),
+        });
+        // Latest first: the voice as of now matters more than the voice as it began.
+        got.sort((x, y) => comparePoints(y.stamp, x.stamp));
+        got.slice(0, recipe.retrieve.facts).forEach((f, i) =>
+          candidates.push(
+            mk({
+              id: `fact:${f.item.id}`,
+              kind: q.samples ? "sample" : "fact",
+              layer: 2,
+              bookId: f.bookId,
+              contentVersion: f.contentVersion,
+              stamp: f.stamp,
+              citations: f.citations,
+              entityIds: f.item.entities,
+              score: rankScore(i),
+              sources: ["persona"],
+              text: factText(f.item.payload),
+              flags: f.flags,
+            }),
+          ),
+        );
+      }
+    }
+
+    let history: HistoryTurn[] = [];
+    let historyLeftOut = 0;
+    if (recipe.layers.history && input.conversationId && this.d.history) {
+      const all = this.d.history(input.conversationId, recipe.historyTurns);
+      // B5, BND-33: only turns whose boundary stamp the current Boundary contains.
+      history = all.filter((t) => L.containsStamp(b, t.stamp));
+      historyLeftOut = all.length - history.length;
+      history.forEach((t, i) =>
+        candidates.push(
+          mk({
+            id: `turn:${t.id}`,
+            kind: "turn",
+            layer: 3,
+            bookId: null,
+            contentVersion: null,
+            // The turn's boundary stamp (its first book's point) for the trace; never its words.
+            stamp: t.stamp[0]?.point ?? null,
+            citations: [],
+            entityIds: [],
+            score: rankScore(history.length - 1 - i),
+            sources: ["history"],
+            text: t.text,
+            flags: { forward: false, unstarted: false, outside: false, hindsight: false },
+          }),
+        ),
+      );
+    }
+
+    if (recipe.layers.grounding) {
+      // Block-level grounding: every source scores blocks, fused by reciprocal rank.
+      const blocks = new Map<string, { bookId: string; seq: number; score: number; sources: Set<string> }>();
+      const add = (bookId: string, seq: number, rank: number, source: string, weight = 1): void => {
+        const k = `${bookId}:${seq}`;
+        let x = blocks.get(k);
+        if (!x) blocks.set(k, (x = { bookId, seq, score: 0, sources: new Set() }));
+        x.score += weight * rankScore(rank);
+        x.sources.add(source);
+      };
+      for (const e of b.books) {
+        if (this.d.searchable && !this.d.searchable(e.bookId)) degraded.push(`lexical-only:${e.bookId}`);
+      }
+      const vec = await L.searchPassages(b, query, recipe.retrieve.vector);
+      vec.forEach((h, i) => {
+        for (let s = h.startSeq; s <= h.endSeq; s++) add(h.bookId, s, i, "vector");
+      });
+      L.searchLexical(b, query, recipe.retrieve.lexical).forEach((h, i) => add(h.bookId, h.seq, i, "lexical"));
+      // The text just before the reader point: the page on screen (CONV, "about the page").
+      for (const e of b.books) {
+        if (e.kind === "none" || recipe.retrieve.recent === 0) continue;
+        const at = e.readerPoint.seq;
+        const near = L.text(b, e.bookId, { fromSeq: Math.max(0, at - recipe.retrieve.recent * 3), toSeq: at })
+          .filter((t) => t.text.trim())
+          .slice(-recipe.retrieve.recent);
+        near.reverse().forEach((t, i) => add(e.bookId, t.seq, i, "recent"));
+      }
+      if (selection && recipe.retrieve.neighbours > 0) {
+        const s = input.selection!;
+        const near = L.text(b, s.bookId, {
+          fromSeq: Math.max(0, s.start.seq - recipe.retrieve.neighbours),
+          toSeq: s.end.seq + recipe.retrieve.neighbours,
+        });
+        for (const t of near) add(s.bookId, t.seq, Math.abs(t.seq - s.start.seq), "neighbour", 2);
+      }
+      // Fetch each scored block's in-bounds text through the layer (clipped at the boundary).
+      const byBook = new Map<string, number[]>();
+      for (const x of blocks.values()) byBook.set(x.bookId, [...(byBook.get(x.bookId) ?? []), x.seq]);
+      for (const [bookId, seqs] of byBook) {
+        const lo = Math.min(...seqs);
+        const hi = Math.max(...seqs);
+        const want = new Set(seqs);
+        for (const t of L.text(b, bookId, { fromSeq: lo, toSeq: hi })) {
+          if (!want.has(t.seq) || !t.text.trim()) continue;
+          const x = blocks.get(`${bookId}:${t.seq}`)!;
+          const shown = cutBlock(t.text, recipe.maxBlockChars);
+          const end = { seq: t.seq, offset: shown.length };
+          // A selected block is already in the question layer.
+          const s = input.selection;
+          if (
+            s &&
+            s.bookId === bookId &&
+            t.seq >= s.start.seq &&
+            t.seq <= s.end.seq &&
+            !selection!.sources.includes("apparatus")
+          )
+            continue;
+          candidates.push(
+            mk({
+              id: `block:${bookId}:${t.seq}`,
+              kind: "block",
+              layer: 4,
+              bookId,
+              contentVersion: b.books.find((e) => e.bookId === bookId)!.contentVersion,
+              stamp: end,
+              citations: [{ start: { seq: t.seq, offset: 0 }, end }],
+              entityIds: [],
+              score: x.score,
+              sources: [...x.sources].sort(),
+              text: shown,
+              flags: t.flags,
+              seq: t.seq,
+              end,
+            }),
+          );
+        }
+      }
+      // Facts about entities the question names (BND-35: facts by entity and type).
+      const named = this.namedEntities(b, query);
+      if (named.length) {
+        const facts = L.facts(b, { entityIds: named });
+        facts.sort((x, y) => comparePoints(y.stamp, x.stamp));
+        facts.slice(0, recipe.retrieve.facts).forEach((f, i) =>
+          candidates.push(
+            mk({
+              id: `fact:${f.item.id}`,
+              kind: "fact",
+              layer: 4,
+              bookId: f.bookId,
+              contentVersion: f.contentVersion,
+              stamp: f.stamp,
+              citations: f.citations,
+              entityIds: f.item.entities,
+              score: rankScore(i),
+              sources: ["entity"],
+              text: factText(f.item.payload),
+              flags: f.flags,
+            }),
+          ),
+        );
+      }
+    }
+
+    // Deduplicate by id (a fact can be persona data and named by the question): keep the higher layer
+    // position (persona) and the best score.
+    const unique = new Map<string, Candidate>();
+    for (const c of candidates) {
+      const cur = unique.get(c.id);
+      if (!cur) unique.set(c.id, c);
+      else {
+        cur.score = Math.max(cur.score, c.score);
+        cur.sources = [...new Set([...cur.sources, ...c.sources])].sort();
+      }
+    }
+    let pool = [...unique.values()];
+
+    // Horizon (B10, BND-I4): a filter over what the layer served, so it can only remove.
+    let horizon: ContextTrace["horizon"] = null;
+    if (voice.horizon) {
+      const before = pool.length;
+      pool = pool.filter(
+        (c) =>
+          c.kind === "turn" ||
+          voice.horizon!.keep({ kind: c.kind, bookId: c.bookId!, stamp: c.stamp, entityIds: c.entityIds }),
+      );
+      horizon = { id: voice.horizon.id, removed: before - pool.length };
+    }
+
+    // 3. Context lint (BND-29): book-derived items and history; the reader's own words are not linted.
+    const lintable = selection ? [...pool, selection] : pool;
+    const lint = L.lintContext(b, lintable);
+    const droppedIds = new Set(lint.dropped.map((x) => x.id));
+    pool = pool.filter((c) => !droppedIds.has(c.id));
+    if (selection && droppedIds.has("selection")) selection = null;
+
+    // 4. Budget (BND-37).
+    let exact = true;
+    const tok = (s: string): number => {
+      const r = this.count(s);
+      if (!r.exact) exact = false;
+      return r.tokens;
+    };
+    for (const c of pool) c.tokens = tok(c.text);
+    if (selection) selection.tokens = tok(selection.text);
+    const rulesTokens = tok(input.rules.text);
+    const questionTokens = tok(input.question);
+    const fixed = rulesTokens + questionTokens + (selection?.tokens ?? 0);
+
+    const kind = await this.classifier.classify(input.question);
+    const model = this.d.window?.() ?? null;
+    const reservedOutput = Math.min(recipe.budget.maxOutputTokens, model?.maxOutput ?? Infinity);
+    const window = (model?.contextWindow ?? recipe.budget.fallbackWindow) - reservedOutput;
+    const chars = [...L.inBoundsChars(b).values()].reduce((n, x) => n + x, 0);
+    const inBoundsTokens = Math.ceil(chars / 4);
+    const kindBudget = recipe.budget.perKind[kind.kind];
+    const f = recipe.floors;
+    // Sparse early chapters get a smaller context, not padding: grounding may draw on at most a share of
+    // what is in bounds (but always its floor).
+    const dataBudget =
+      fixed +
+      f.persona +
+      f.samples +
+      f.history +
+      Math.max(f.passages, Math.ceil(inBoundsTokens * recipe.budget.dataShare));
+    const userLimit = input.userMaxInputTokens ?? null;
+    const budget = Math.min(window, recipe.budget.cap, kindBudget, dataBudget, userLimit ?? Infinity);
+    if (fixed > budget)
+      throw new ContextError("budget-refused", "the question and selection do not fit this turn's budget");
+
+    // Allocation: floors, then surplus by score across all layers (BND-35).
+    const chosen = new Set<Candidate>();
+    let used = fixed;
+    const fits = (c: Candidate): boolean => used + c.tokens <= budget;
+    const take = (c: Candidate): void => {
+      chosen.add(c);
+      used += c.tokens;
+    };
+    const fill = (items: Candidate[], floor: number): void => {
+      let spent = 0;
+      for (const c of items) {
+        if (chosen.has(c) || spent + c.tokens > floor || !fits(c)) continue;
+        take(c);
+        spent += c.tokens;
+      }
+    };
+    const byScore = (xs: Candidate[]): Candidate[] =>
+      [...xs].sort((x, y) => y.score - x.score || (x.id < y.id ? -1 : 1));
+    fill(byScore(pool.filter((c) => c.kind === "snapshot")), f.persona);
+    fill(byScore(pool.filter((c) => c.kind === "sample")), f.samples);
+    const turns = pool.filter((c) => c.kind === "turn");
+    fill(turns.slice(-recipe.historyFloorTurns).reverse(), f.history);
+    fill(byScore(pool.filter((c) => c.layer === 4)), f.passages);
+    if (b.books.length > 1)
+      for (const e of b.books) fill(byScore(pool.filter((c) => c.layer === 4 && c.bookId === e.bookId)), f.perBook);
+    for (const c of byScore(pool)) if (!chosen.has(c) && fits(c)) take(c);
+    const dropped = pool.filter((c) => !chosen.has(c));
+
+    // 5. Render.
+    const parts: Part[] = [{ kind: "system", text: input.rules.text, cacheable: true }];
+    const citationMap: CitationEntry[] = [];
+    const excerpts: Assembly["excerpts"] = [];
+    let handle = 0;
+    const traceItem = (c: Candidate, h?: number): TraceItem => ({
+      kind: c.kind,
+      id: c.id,
+      bookId: c.bookId,
+      stamp: c.stamp,
+      citations: c.citations,
+      score: Number.isFinite(c.score) ? Number(c.score.toFixed(6)) : 1,
+      tokens: c.tokens,
+      flags: c.bookId ? c.flags : null,
+      ...(h !== undefined ? { handle: h } : {}),
+      sources: c.sources,
+    });
+    const cite = (c: Candidate): number => {
+      handle++;
+      const first = c.citations[0];
+      if (first && c.bookId)
+        citationMap.push({
+          handle,
+          bookId: c.bookId,
+          contentVersion: c.contentVersion!,
+          start: first.start,
+          end: c.citations.at(-1)!.end,
+          kind: c.kind,
+          ids: [c.id],
+          text: c.text,
+        });
+      return handle;
+    };
+
+    const layer2 = byScore([...chosen].filter((c) => c.layer === 2));
+    const t2: TraceItem[] = [];
+    if (layer2.length) {
+      const lines = layer2.map((c) => {
+        const h = cite(c);
+        t2.push(traceItem(c, h));
+        return `[${h}]${labelOf(c.flags)} ${c.text}`;
+      });
+      parts.push({ kind: "context", text: `${headers.persona}\n\n${lines.join("\n\n")}`, cacheable: true });
+    }
+
+    const t3: TraceItem[] = [];
+    for (const c of turns) {
+      if (!chosen.has(c)) continue;
+      const t = history.find((x) => `turn:${x.id}` === c.id)!;
+      parts.push({ kind: "history", speaker: t.speaker, text: t.text });
+      t3.push(traceItem(c));
+    }
+
+    // Grounding: chosen blocks grouped into contiguous excerpts per book, in book order; facts after.
+    const t4: TraceItem[] = [];
+    const chosenBlocks = [...chosen]
+      .filter((c) => c.kind === "block")
+      .sort((x, y) => (x.bookId! < y.bookId! ? -1 : x.bookId! > y.bookId! ? 1 : x.seq! - y.seq!));
+    const runs: Candidate[][] = [];
+    for (const c of chosenBlocks) {
+      const last = runs.at(-1)?.at(-1);
+      if (last && last.bookId === c.bookId && last.seq! + 1 === c.seq && last.end!.offset > 0 && sameFlags(last, c))
+        runs.at(-1)!.push(c);
+      else runs.push([c]);
+    }
+    const lines: string[] = [];
+    for (const run of runs) {
+      handle++;
+      const first = run[0]!;
+      const lastB = run.at(-1)!;
+      const start = { seq: first.seq!, offset: 0 };
+      const text = run.map((c) => c.text).join("\n\n");
+      citationMap.push({
+        handle,
+        bookId: first.bookId!,
+        contentVersion: first.contentVersion!,
+        start,
+        end: lastB.end!,
+        kind: "excerpt",
+        ids: run.map((c) => c.id),
+        text,
+      });
+      const view = this.blockIds(b, first.bookId!, run);
+      excerpts.push({ handle, bookId: first.bookId!, blockIds: view, start, end: lastB.end!, text });
+      lines.push(`[${handle}]${labelOf(first.flags)} ${text}`);
+      t4.push({
+        kind: "excerpt",
+        id: `excerpt:${handle}`,
+        bookId: first.bookId,
+        stamp: lastB.end!,
+        citations: [{ start, end: lastB.end! }],
+        score: Number(Math.max(...run.map((c) => c.score)).toFixed(6)),
+        tokens: run.reduce((n, c) => n + c.tokens, 0),
+        flags: first.flags,
+        handle,
+        sources: [...new Set(run.flatMap((c) => c.sources))].sort(),
+      });
+    }
+    for (const c of byScore([...chosen].filter((c) => c.layer === 4 && c.kind !== "block"))) {
+      const h = cite(c);
+      t4.push(traceItem(c, h));
+      lines.push(`[${h}]${labelOf(c.flags)} ${c.text}`);
+    }
+    if (recipe.layers.grounding)
+      parts.push({
+        kind: "context",
+        text: lines.length ? `${headers.grounding}\n\n${lines.join("\n\n")}` : headers.empty,
+      });
+
+    const t5: TraceItem[] = [];
+    let userText = input.question;
+    if (selection) {
+      const h = cite(selection);
+      t5.push(traceItem(selection, h));
+      userText = `${headers.selection} [${h}]:\n"${selection.text}"\n\n${input.question}`;
+    }
+    parts.push({ kind: "user", text: userText });
+    t5.push({
+      kind: "question",
+      id: "question",
+      bookId: null,
+      stamp: null,
+      citations: [],
+      score: 1,
+      tokens: questionTokens,
+      flags: null,
+    });
+
+    const inputHash = createHash("sha256")
+      .update(JSON.stringify(parts.map((p) => [p.kind, p.speaker ?? "", p.text])))
+      .digest("hex");
+    const trace: ContextTrace = {
+      version: traceVersion,
+      recipe: recipe.id,
+      boundary: {
+        key: b.key,
+        mode: b.mode,
+        books: b.books.map((e) => ({
+          bookId: e.bookId,
+          contentVersion: e.contentVersion,
+          policy: e.policyApplied,
+          kind: e.kind,
+          point: e.point ? { seq: e.point.seq, offset: e.point.offset } : null,
+          unitIds: [...e.unitIds],
+          readerPoint: { seq: e.readerPoint.seq, offset: e.readerPoint.offset },
+        })),
+      },
+      voice: { id: voice.id, identity: voice.identity, stance: voice.stance },
+      templates: input.rules.templates.map((t) => `${t.name}@${t.sha}`),
+      horizon,
+      budget: {
+        kind: kind.kind,
+        kindMethod: kind.method,
+        window,
+        windowSource: model ? "model" : "recipe",
+        reservedOutput,
+        recipeCap: recipe.budget.cap,
+        kindBudget,
+        inBoundsTokens,
+        dataBudget,
+        userLimit,
+        budget,
+        fixed,
+        used,
+        tokenizer: exact && this.d.count?.method === "provider" ? "provider" : "estimate",
+      },
+      layers: [
+        {
+          layer: 1,
+          name: "rules",
+          items: [
+            {
+              kind: "rules",
+              id: "rules",
+              bookId: null,
+              stamp: null,
+              citations: [],
+              score: 1,
+              tokens: rulesTokens,
+              flags: null,
+            },
+          ],
+        },
+        { layer: 2, name: "persona", items: t2 },
+        { layer: 3, name: "history", items: t3 },
+        { layer: 4, name: "grounding", items: t4 },
+        { layer: 5, name: "question", items: t5 },
+      ],
+      droppedForBudget: dropped.map((c) => traceItem(c)),
+      lint: lint.dropped,
+      screening: [],
+      degraded: historyLeftOut ? [...degraded, `history-left-out:${historyLeftOut}`] : degraded,
+      inputHash,
+      ms: 0,
+    };
+    trace.ms = Math.round(((this.d.clock ?? performance.now.bind(performance))() - t0) * 10) / 10;
+    return { parts, citationMap, trace, excerpts };
+  }
+
+  /** Entities whose in-bounds names or aliases the question contains, by whole word. */
+  private namedEntities(b: Boundary, query: string): string[] {
+    const q = ` ${query.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ")} `;
+    const ents = this.d.bounded.entities(b);
+    if (ents.length === 0) return [];
+    const aliases = this.d.bounded.aliases(
+      b,
+      ents.map((e) => e.item.id),
+    );
+    const names = new Map<string, string[]>();
+    for (const e of ents) names.set(e.item.id, [e.item.name]);
+    for (const a of aliases) names.get(a.item.entityId)?.push(a.item.text);
+    const out: string[] = [];
+    for (const [id, ns] of names)
+      if (
+        ns.some((n) => {
+          const w = n
+            .toLowerCase()
+            .replace(/[^\p{L}\p{N}]+/gu, " ")
+            .trim();
+          return w.length > 1 && q.includes(` ${w} `);
+        })
+      )
+        out.push(id);
+    return out;
+  }
+
+  private blockIds(b: Boundary, bookId: string, run: Candidate[]): string[] {
+    const blocks = this.d.bounded.text(b, bookId, { fromSeq: run[0]!.seq!, toSeq: run.at(-1)!.seq! });
+    const want = new Set(run.map((c) => c.seq));
+    return blocks.filter((t) => want.has(t.seq)).map((t) => t.blockId);
+  }
+}
+
+function sameFlags(a: Candidate, b: Candidate): boolean {
+  return a.flags.forward === b.flags.forward && a.flags.unstarted === b.flags.unstarted;
+}

@@ -77,7 +77,7 @@ export async function judgeGold(ai: Ai, caps: CallCap[], tree: EvalTree, corpus?
   const items: Calibration["items"] = [];
   for (const g of confirmed) {
     const s: Scenario = typeof g.scenario === "string" ? scenarioOf(scenarios, g) : asScenario(g.scenario);
-    const p = prepare(s, tree, corpus);
+    const p = await prepare(s, tree, corpus);
     // The judge sees the scenario's reference without this item, so it cannot copy the label.
     const ref = reference(p.book, s, p.boundary, p.ctx, []);
     for (const [d, owner] of Object.entries(g.labels) as [Dimension, "pass" | "fail"][]) {

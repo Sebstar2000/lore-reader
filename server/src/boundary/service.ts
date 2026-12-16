@@ -157,6 +157,46 @@ export class BoundaryService {
   }
 
   /**
+   * A Boundary at a given place instead of the stored reading state, for offline tools only (the admin
+   * context dry run, BND-43): it answers "what would a reader here be given?" and is never used to answer
+   * a reader. The user must be able to open the book.
+   */
+  resolveAt(
+    userId: string,
+    bookId: string,
+    mode: BoundaryMode,
+    at: { position: Point; frontier?: Point | null; reachedUnits?: string[] },
+  ): Boundary {
+    if (!canAccess(this.db, userId, bookId)) throw new BoundaryError("scope-empty", null);
+    let view: TextView;
+    try {
+      view = this.text.view(bookId);
+    } catch {
+      throw new BoundaryError("boundary-unavailable", "no-content-version");
+    }
+    if (!view.valid(at.position) || (at.frontier && !view.valid(at.frontier)))
+      throw new BoundaryError("boundary-unavailable", "unresolvable-locator");
+    return computeBoundary({
+      userId,
+      mode,
+      now: this.clock.now(),
+      scope: "book",
+      members: [
+        {
+          view,
+          policy: this.policy(bookId),
+          frontier: at.frontier === undefined ? at.position : at.frontier,
+          position: at.position,
+          storedRange: { start: at.position, end: at.position },
+          hint: null,
+          reachedUnits: at.reachedUnits ?? [],
+          toleranceChars: this.toleranceChars,
+        },
+      ],
+    });
+  }
+
+  /**
    * Computes the Boundary for a user, scope and mode (BND-1). Throws BoundaryError (`boundary-unavailable`
    * for a single book, `scope-empty` when no collection member remains); map it with `boundaryProblem`.
    */

@@ -6,110 +6,72 @@
     "seq": 29,
     "offset": 267
   },
+  "recipe": "chat",
   "templates": [
-    "system@971475187f08",
+    "system@12bffd6d8517",
+    "boundary@e410198690be",
     "voice-book@ccde15ebca09"
   ],
+  "budget": {
+    "kind": "detail",
+    "method": "trigram",
+    "budget": 3384,
+    "used": 782,
+    "tokenizer": "estimate"
+  },
   "items": [
     {
-      "kind": "persona",
-      "ref": "system+voice-book",
-      "tokens": 227
+      "layer": 1,
+      "kind": "rules",
+      "ref": "system+boundary+voice-book",
+      "tokens": 366
     },
     {
-      "kind": "passage",
-      "ref": "blk-e469f745e566974b",
+      "layer": 4,
+      "kind": "excerpt",
+      "ref": "excerpt:1",
       "label": 1,
       "from": "17:0",
       "to": "17:97",
-      "tokens": 25
+      "tokens": 45,
+      "sources": [
+        "lexical"
+      ]
     },
     {
-      "kind": "passage",
-      "ref": "blk-b40e666b39bc3fd7",
+      "layer": 4,
+      "kind": "excerpt",
+      "ref": "excerpt:2",
       "label": 2,
       "from": "20:0",
       "to": "20:101",
-      "tokens": 26
+      "tokens": 46,
+      "sources": [
+        "lexical"
+      ]
     },
     {
-      "kind": "passage",
-      "ref": "blk-3480d7464f95e681",
+      "layer": 4,
+      "kind": "excerpt",
+      "ref": "excerpt:3",
       "label": 3,
-      "from": "21:0",
-      "to": "21:180",
-      "tokens": 45
-    },
-    {
-      "kind": "passage",
-      "ref": "blk-06a6147669812756",
-      "label": 4,
-      "from": "22:0",
-      "to": "22:40",
-      "tokens": 10
-    },
-    {
-      "kind": "passage",
-      "ref": "blk-2228dbcece62f011",
-      "label": 5,
-      "from": "23:0",
-      "to": "23:277",
-      "tokens": 70
-    },
-    {
-      "kind": "passage",
-      "ref": "blk-fe7a899638f3f70d",
-      "label": 6,
       "from": "24:0",
-      "to": "24:105",
-      "tokens": 27
-    },
-    {
-      "kind": "passage",
-      "ref": "blk-50c647835334ba3b",
-      "label": 7,
-      "from": "25:0",
-      "to": "25:30",
-      "tokens": 8
-    },
-    {
-      "kind": "passage",
-      "ref": "blk-0c4f07fce56b551d",
-      "label": 8,
-      "from": "26:0",
-      "to": "26:123",
-      "tokens": 31
-    },
-    {
-      "kind": "passage",
-      "ref": "blk-7f8ab09049e0e85e",
-      "label": 9,
-      "from": "27:0",
-      "to": "27:107",
-      "tokens": 27
-    },
-    {
-      "kind": "passage",
-      "ref": "blk-c926fc6bcb8a9e8d",
-      "label": 10,
-      "from": "28:0",
-      "to": "28:53",
-      "tokens": 14
-    },
-    {
-      "kind": "passage",
-      "ref": "blk-5b55087a7a73da2e",
-      "label": 11,
-      "from": "29:0",
       "to": "29:267",
-      "tokens": 67
+      "tokens": 307,
+      "sources": [
+        "recent"
+      ]
     },
     {
+      "layer": 5,
       "kind": "question",
       "ref": "question",
-      "tokens": 6
+      "tokens": 18
     }
   ],
-  "tokens": 583,
-  "textSha": "6d8289d173b68b36"
+  "droppedForBudget": 0,
+  "lint": [],
+  "degraded": [],
+  "tokens": 782,
+  "textSha": "796fdf99d5b61111"
 }

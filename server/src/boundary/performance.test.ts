@@ -10,6 +10,8 @@ import type { EntityItem, FactItem, KnowledgeSource } from "./knowledge.ts";
 import { BoundedData } from "./layer.ts";
 import { buildTermIndex } from "./terms.ts";
 import { tinyView } from "./testing.ts";
+import { Assembler } from "../context/assemble.ts";
+import { recipes } from "../context/recipes.ts";
 
 const syllables = ["ka", "lo", "ve", "ri", "son", "dal", "mer", "tu", "ga", "fen", "or", "wis"];
 function word(n: number): string {
@@ -48,6 +50,20 @@ function p95(f: () => void, runs = 25): number {
   for (let i = 0; i < runs; i++) {
     const s = performance.now();
     f();
+    t.push(performance.now() - s);
+  }
+  t.sort((a, b) => a - b);
+  const v = t[Math.floor(runs * 0.95)]!;
+  if (process.env["BND_PERF"]) process.stderr.write(`p95 ${v.toFixed(2)} ms\n`);
+  return v;
+}
+
+async function p95async(f: () => Promise<unknown>, runs = 25): Promise<number> {
+  const t: number[] = [];
+  for (let i = 0; i < 3; i++) await f();
+  for (let i = 0; i < runs; i++) {
+    const s = performance.now();
+    await f();
     t.push(performance.now() - s);
   }
   t.sort((a, b) => a - b);
@@ -148,5 +164,20 @@ describe("performance targets (BND-45)", { tags: ["unit"] }, () => {
       s.end();
     });
     expect(t).toBeLessThan(target(5));
+  });
+
+  it("assembles a context for one book within 300 ms at p95, excluding provider calls (M13)", async () => {
+    const engine = new Assembler({ bounded: d });
+    let q = 0;
+    const t = await p95async(() =>
+      engine.assemble({
+        voice: { id: "book:big", identity: "book", stance: "default", persona: { snapshots: [], facts: [] } },
+        rules: { text: "Answer from the passages.", templates: [] },
+        boundary: boundary(),
+        question: `What happened with ${names[q++ % 50]} and ${word(q)}?`,
+        recipe: recipes.chat,
+      }),
+    );
+    expect(t).toBeLessThan(target(300));
   });
 });

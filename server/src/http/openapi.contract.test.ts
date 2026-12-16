@@ -12,6 +12,7 @@ import { cookieFor, seedUser, startTestApp, testEnv, testPassword, type TestEnv 
 import { libraryShelfId } from "../accounts/users.ts";
 import { buildEpub } from "../testing/zip.ts";
 import { importBook, type Json } from "../testing/library.ts";
+import { recipes } from "../context/recipes.ts";
 import { PNG } from "pngjs";
 import { fakeSource, importerEnv } from "../testing/importers.ts";
 
@@ -719,6 +720,70 @@ describe("OpenAPI contract (SRV-59)", { tags: ["integration"] }, () => {
     await call("GET", "/api/v1/admin/ai/calls/export", "/api/v1/admin/ai/calls/export", "admin");
     await call("GET", "/api/v1/admin/ai/passages", "/api/v1/admin/ai/passages", "admin");
     await call("POST", "/api/v1/admin/ai/passages/approve", "/api/v1/admin/ai/passages/approve", "admin", {});
+  });
+
+  it("context trace and dry-run responses validate against the described schemas (M13)", async () => {
+    const ajv = ajvFor();
+    const base = `http://127.0.0.1:${app.port()}`;
+    const call = async (who: string, method: string, p: string, specPath: string, body?: unknown): Promise<Json> => {
+      const res = await fetch(base + p, {
+        method,
+        headers: {
+          origin: "http://localhost:3000",
+          ...as[who]!(),
+          ...(body !== undefined ? { "content-type": "application/json" } : {}),
+        },
+        ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+      });
+      const copy = res.clone();
+      await expectValid(ajv, method, p, specPath, res);
+      return {
+        status: res.status,
+        ...((copy.headers.get("content-type") ?? "").includes("json") ? await copy.json() : {}),
+      };
+    };
+    const rec = await importBook(
+      { app, headers: as["member"]!() },
+      buildEpub({
+        identifier: "urn:uuid:00000000-0000-4000-8000-0000000000d3",
+        chapters: [
+          {
+            id: "c1",
+            title: "One",
+            body: "<p>The ship came in at dawn and the harbour woke.</p><p>Gulls cried over the quay.</p>",
+          },
+        ],
+      }),
+      "context.epub",
+      { visibility: "library" },
+    );
+    const id = rec.result!.bookId;
+    const dp = "/api/v1/admin/context/dry-run";
+    const dry = await call("admin", "POST", dp, dp, {
+      bookId: id,
+      question: "Where did the ship come in?",
+      position: { seq: 1, offset: 5 },
+    });
+    expect(dry.status).toBe(200);
+    await call("admin", "POST", dp, dp, { bookId: id, question: "" });
+    await call("admin", "POST", dp, dp, {
+      bookId: id,
+      question: "What is this?",
+      position: { seq: 0, offset: 3 },
+      selection: { start: { seq: 1, offset: 0 }, end: { seq: 1, offset: 8 } },
+    });
+    const assembly = await app.engine.assemble({
+      voice: { id: `book:${id}`, identity: "book", stance: "default", persona: { snapshots: [], facts: [] } },
+      rules: { text: "Rules.", templates: [] },
+      boundary: app.boundary.resolve(memberId, { bookIds: [id] }, "whole"),
+      question: "What happens?",
+      recipe: recipes.chat,
+    });
+    const traceId = app.traces.save(memberId, assembly);
+    const tp = "/api/v1/context-traces/{traceId}";
+    await call("member", "GET", `/api/v1/context-traces/${traceId}`, tp);
+    await call("admin", "GET", `/api/v1/context-traces/${traceId}`, tp);
+    expect((await call("member", "GET", "/api/v1/context-traces/nope", tp)).status).toBe(404);
   });
 
   it("uses camelCase for every described property (SRV-65)", () => {

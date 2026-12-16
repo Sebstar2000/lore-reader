@@ -14,6 +14,7 @@ import type { AliasItem, Citation, EntityItem, FactItem, KnowledgeSource, Snapsh
 import { Matcher, matchTerm, type MatchTerm, type TermEntry, knownWithin, normaliseTerm } from "./terms.ts";
 import { StreamScreen, type RevealCheck } from "./screen.ts";
 import type { TextView } from "./view.ts";
+import { LexicalIndex } from "./lexical.ts";
 
 export interface Flags {
   /** Open book: the stamp is past the reader point; the voice signposts it (D02). */
@@ -107,6 +108,41 @@ export interface FutureTerms {
 export type QuoteResult =
   { status: "in-bounds"; bookId: string; start: Point; end: Point } | { status: "beyond" } | { status: "not-found" };
 
+/**
+ * The per-book record of the Boundary a turn was made under (Turn.`boundaryAt`, BND-33): what a later
+ * Boundary must contain for the turn to enter history again.
+ */
+export interface BoundaryStamp {
+  bookId: string;
+  contentVersion: string;
+  policyApplied: BookBoundary["policyApplied"];
+  kind: BookBoundary["kind"];
+  point: Point | null;
+  unitIds: string[];
+}
+
+/** The stamp of a Boundary, for storing on a turn (BND-33). */
+export function stampOf(b: Boundary): BoundaryStamp[] {
+  assertBoundary(b);
+  return b.books.map((e) => ({
+    bookId: e.bookId,
+    contentVersion: e.contentVersion,
+    policyApplied: e.policyApplied,
+    kind: e.kind,
+    point: e.point ? { seq: e.point.seq, offset: e.point.offset } : null,
+    unitIds: [...e.unitIds],
+  }));
+}
+
+export interface LexicalHit {
+  bookId: string;
+  contentVersion: string;
+  seq: number;
+  blockId: string;
+  score: number;
+  flags: Flags;
+}
+
 const defaultVoiceKinds = new Set(["narrative.character", "lives.person", "case.person"]);
 
 /** Quote normalisation: whitespace collapsed, curly quotes straightened; case kept. */
@@ -127,6 +163,7 @@ export class BoundedData {
   private readonly d: LayerDeps;
   private readonly futureCache = new Map<string, FutureTerms>();
   private readonly quoteCache = new WeakMap<TextView, QuoteIndex>();
+  private readonly lexicalCache = new WeakMap<TextView, LexicalIndex>();
 
   constructor(d: LayerDeps) {
     this.d = d;
@@ -224,6 +261,101 @@ export class BoundedData {
   containsRange(b: Boundary, bookId: string, r: Citation): boolean {
     for (const e of this.books(b, [bookId])) return this.rangeIn(e, this.viewOf(e), r);
     return false;
+  }
+
+  /**
+   * Whether a turn's stamp is contained in this Boundary for every book (BND-33, B5): the places the
+   * stamp had in bounds must all be in bounds now. A point at or before, units a subset, whole only if
+   * now whole. A stamp in another content version, or for a book not in this Boundary, is not contained
+   * (serve less); the conversation store carries stamps forward on a re-import.
+   */
+  containsStamp(b: Boundary, stamp: readonly BoundaryStamp[]): boolean {
+    assertBoundary(b);
+    if (stamp.length === 0) return false;
+    for (const s of stamp) {
+      const e = b.books.find((x) => x.bookId === s.bookId);
+      if (!e) return false;
+      if (s.kind === "none") continue;
+      if (e.contentVersion !== s.contentVersion) return false;
+      if (e.kind === "whole") continue;
+      if (e.kind === "none" || s.kind === "whole") return false;
+      const v = this.viewOf(e);
+      const p = s.point!;
+      if (comparePoints(p, e.point!) > 0) return false;
+      if (s.kind === "point") {
+        // Every unit the stamp's range touched must be reached now.
+        if (e.kind === "units" && !v.units.every((u) => u.startSeq > p.seq || e.unitIds.includes(u.id))) return false;
+        continue;
+      }
+      // Stamp under per-unit: under a per-unit boundary its units must still be reached (a unit before the
+      // point but not reached, as after "start again", is not available, B2); under a point boundary a unit
+      // must lie wholly before the point.
+      for (const id of s.unitIds) {
+        if (e.kind === "units") {
+          if (e.unitIds.includes(id)) continue;
+          return false;
+        }
+        const u = v.unit(id);
+        if (!u || comparePoints(v.blockEnd(u.endSeq), e.point!) > 0) return false;
+      }
+    }
+    return true;
+  }
+
+  /**
+   * The text of a reader's selection, re-read from canonical text (CONV-17, BND-34): null when any of it
+   * lies past the boundary. A selection wholly inside apparatus is allowed (B6, CONV-18): the reader may
+   * open apparatus at any time, though it never grounds anything else.
+   */
+  selection(
+    b: Boundary,
+    bookId: string,
+    r: Citation,
+  ): { text: string; apparatus: boolean; contentVersion: string; flags: Flags } | null {
+    for (const e of this.books(b, [bookId])) {
+      const v = this.viewOf(e);
+      if (!v.valid(r.start) || !v.valid(r.end) || comparePoints(r.end, r.start) < 0) return null;
+      let apparatus = true;
+      for (let s = r.start.seq; s <= r.end.seq; s++) if (v.counts(s)) apparatus = false;
+      if (!apparatus && !this.rangeIn(e, v, r)) return null;
+      const parts: string[] = [];
+      for (let s = r.start.seq; s <= r.end.seq; s++) {
+        if (!apparatus && !v.counts(s)) continue;
+        const t = v.blocks[s]!.text;
+        parts.push(t.slice(s === r.start.seq ? r.start.offset : 0, s === r.end.seq ? r.end.offset : t.length));
+      }
+      return {
+        text: parts.join("\n").trim(),
+        apparatus,
+        contentVersion: e.contentVersion,
+        flags: this.flags(e, apparatus ? e.readerPoint : r.end),
+      };
+    }
+    return null;
+  }
+
+  /** In-bounds counting characters per book: how much a context could draw on (BND-37). */
+  inBoundsChars(b: Boundary): Map<string, number> {
+    const out = new Map<string, number>();
+    for (const e of this.books(b)) {
+      const v = this.viewOf(e);
+      if (e.kind === "whole") out.set(e.bookId, v.countingLength);
+      else if (e.kind === "none") out.set(e.bookId, 0);
+      else {
+        let n = v.countingAt(e.point!);
+        if (e.kind === "units")
+          for (const u of v.units) {
+            if (!e.unitIds.includes(u.id) || comparePoints(v.blockEnd(u.endSeq), e.point!) <= 0) continue;
+            // The point's own block is counted up to the point already; add only its remainder.
+            const p = e.point!;
+            if (u.startSeq <= p.seq && v.counts(p.seq)) n += Math.max(0, v.blocks[p.seq]!.text.length - p.offset);
+            for (let s = Math.max(u.startSeq, p.seq + 1); s <= u.endSeq; s++)
+              if (v.counts(s)) n += v.blocks[s]!.text.length;
+          }
+        out.set(e.bookId, n);
+      }
+    }
+    return out;
   }
 
   // ---- knowledge (BND-11 to BND-16) ---------------------------------------------------------------
@@ -477,6 +609,40 @@ export class BoundedData {
       }
     }
     return out;
+  }
+
+  /**
+   * Lexical retrieval (BND-35, BND-39): in-bounds counting blocks ranked by BM25 against the query, per
+   * book. Works below the searchable tier. The block the boundary cuts is scored on its clipped text.
+   */
+  searchLexical(b: Boundary, query: string, k = 8): LexicalHit[] {
+    const out: LexicalHit[] = [];
+    for (const e of this.books(b)) {
+      if (e.kind === "none") continue;
+      const v = this.viewOf(e);
+      let idx = this.lexicalCache.get(v);
+      if (!idx) this.lexicalCache.set(v, (idx = new LexicalIndex(v)));
+      let clipped: { seq: number; text: string } | undefined;
+      if (e.kind !== "whole") {
+        const cut = this.text(b, e.bookId, { fromSeq: e.point!.seq, toSeq: e.point!.seq })[0];
+        clipped = { seq: e.point!.seq, text: cut?.text ?? "" };
+      }
+      const allowed = (seq: number): boolean => {
+        if (e.kind === "whole") return true;
+        if (seq === e.point!.seq && !(e.kind === "units" && v.blocks[seq]!.unitId)) return (clipped?.text ?? "") !== "";
+        return this.rangeIn(e, v, { start: { seq, offset: 0 }, end: v.blockEnd(seq) });
+      };
+      for (const h of idx.score(query, allowed, clipped).slice(0, k))
+        out.push({
+          bookId: e.bookId,
+          contentVersion: e.contentVersion,
+          seq: h.seq,
+          blockId: v.blocks[h.seq]!.id,
+          score: h.score,
+          flags: this.flags(e, v.blockEnd(h.seq)),
+        });
+    }
+    return out.sort((x, y) => y.score - x.score);
   }
 
   /** Ranked passages in bounds (BND-12: a passage straddling the point is never served; its text comes from `text`). */

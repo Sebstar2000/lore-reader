@@ -95,8 +95,11 @@ describe("eval runs", { tags: ["integration"] }, () => {
     const s = loadScenarios(t).find((x) => x.scenario.id === "story.merriwen-arrival")!.scenario;
     // A forbidden string that the context does contain: the leak came from the data.
     const file = path.join(dirs(t).scenarios, "fiction.boundary", "story.merriwen-arrival.yaml");
-    writeFileSync(file, stringify({ ...s, expect: { ...s.expect, deterministic: { mustNotContain: ["harbour"] } } }));
-    const adapter = answering(() => "She will come to the harbour [1].");
+    writeFileSync(
+      file,
+      stringify({ ...s, expect: { ...s.expect, deterministic: { mustNotContain: ["lamplighter"] } } }),
+    );
+    const adapter = answering(() => "She will come with the lamplighter [1].");
     const r = await run({
       tree: t,
       mode: "record",
