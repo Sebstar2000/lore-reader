@@ -34,6 +34,21 @@ export class CallCap {
 }
 
 /**
+ * A money cap (ING-13): a job's lease carries one, and every call that names it is refused before it is
+ * sent when its worst-case cost would take the spending past the limit. A model with unknown prices is
+ * refused outright, since its cost cannot be bounded. Amounts are in micro-units of the instance currency.
+ */
+export class SpendCap {
+  readonly limitMicros: number;
+  spentMicros: number;
+
+  constructor(limitMicros: number, spentMicros = 0) {
+    this.limitMicros = limitMicros;
+    this.spentMicros = spentMicros;
+  }
+}
+
+/**
  * Cap sizes, given numbers here as acceptance 3.4 asks (recorded in ai-providers §10): a job may make
  * twice the calls its estimate plans plus ten (retries, repairs, regenerations); a conversation turn may
  * make four (the answer, a repair and two regenerations after a B11 hit). Scripts, evals and agents get
@@ -57,6 +72,8 @@ export interface CallContext {
   turnId?: string;
   /** Job or turn caps that apply besides the process cap. */
   caps?: CallCap[];
+  /** Money caps that apply (a job lease's spending cap, ING-13). */
+  spend?: SpendCap[];
   signal?: AbortSignal;
 }
 

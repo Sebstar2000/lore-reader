@@ -1,0 +1,1071 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// The extraction job kind (ingestion §6.3, ING-16 to ING-34, ING-41 to ING-44): one execution of a
+// facet's passes over one content version is an extraction run.
+//
+// Steps, in the order the framework schedules them (ING-28, ING-D2):
+// - `reg`  the registry pass, progressive: one step per section (or window), strictly in order;
+// - `loc`  each local pass, per section (or window), once the registry has passed that section;
+// - `prog` each progressive pass, in reading order, at section ends or every N blocks (D14);
+// - `ver`  support verification of the facts a step produced, for types the facet marks (ING-25);
+// - `qd`   deterministic quotation detection (no model, so it runs with no extract binding, ING-11);
+// - `spk`  speaker assignment for those quotations, then verified (ING-33).
+//
+// Inputs are assembled here, never by facet code (ING-I2): text with block handles, and the registry,
+// earlier snapshots and dependency facts read through the bounded data layer at the step's input
+// horizon over the run being built (ING-17, ING-24, ING-I1). Oversized sections are split into ordered,
+// overlapping windows sized from the bound model's context length (ING-22).
+//
+// Materialisation is a delete-then-insert from cached step results, per (run, section) for facts and
+// quotations, per (run, step) for snapshots, and the whole registry replayed in order; repeating it
+// gives identical rows and needs no model call (ING-41, ING-I6).
+import type { DatabaseSync } from "node:sqlite";
+import { comparePoints, type Block, type Locator, type Point } from "@lore/api";
+import type { ProviderLayer } from "../ai/layer.ts";
+import type { Role } from "../ai/types.ts";
+import { computeBoundary, type Boundary } from "../boundary/core.ts";
+import { BoundedData } from "../boundary/layer.ts";
+import type { TermContribution, TermEntry } from "../boundary/terms.ts";
+import { normaliseTerm } from "../boundary/terms.ts";
+import { notStarted, type TextView } from "../boundary/view.ts";
+import type { Clock } from "../determinism.ts";
+import type { Logger } from "../log/logger.ts";
+import { buildRegistry, type RegistryDecision, type RegistryOp } from "./entities.ts";
+import { estimateRun, type PassCost } from "./estimate.ts";
+import {
+  hashOf,
+  inTransaction,
+  JobError,
+  type Accepted,
+  type JobView,
+  type KindHandler,
+  type Plan,
+  type StepInput,
+  type StepPlan,
+} from "./jobs.ts";
+import type { KnowledgeStore, RunRow } from "./knowledge.ts";
+import { detectQuotes, type DetectedQuote } from "./quotes.ts";
+import { quotationType, type FacetModule, type FacetRegistry, type PassDecl } from "./registry.ts";
+import type { ExecContext, ExecResult, Executor } from "./runner.ts";
+import {
+  Lint,
+  outputSchema,
+  requestParts,
+  validatePass,
+  validateRegistry,
+  validateSpeakers,
+  validateVerify,
+  type Bundle,
+  type PassBundle,
+  type PassResult,
+  type PrevSnapshot,
+  type RegistryBundle,
+  type RegistryEntry,
+  type SpeakersBundle,
+  type StoredQuote,
+  type VerifyBundle,
+} from "./steps.ts";
+import { toStepBlocks, windows } from "./text.ts";
+
+export const EXTRACT = "extract";
+
+interface StepInfo {
+  key: string;
+  kind: "reg" | "loc" | "prog" | "ver" | "qd" | "spk";
+  pass?: PassDecl;
+  sectionId: string;
+  blocks: Block[];
+  /** Latest point the input may cover. */
+  horizon: Point;
+  /** Registry steps: the registry as of the window's start. Progressive steps: the previous asOf. */
+  before: Point;
+  parent?: string;
+  deps: string[];
+  model: boolean;
+  words: number;
+}
+
+interface Layout {
+  steps: StepInfo[];
+  byKey: Map<string, StepInfo>;
+  sections: { id: string; lastSeq: number }[];
+}
+
+export interface JobOptions {
+  facetVersion: string;
+  extractionVersion: number;
+  model: string | null;
+  verifyRole: "extract" | "judge";
+  maxChars: number;
+  /** Planned without a model binding: only deterministic steps (ING-11). */
+  deterministicOnly: boolean;
+  [k: string]: unknown;
+}
+
+const words = (bs: readonly Block[]): number => bs.reduce((n, b) => n + (b.text.match(/\S+/g)?.length ?? 0), 0);
+const blockEnd = (b: Block): Point => ({ seq: b.seq, offset: b.text.length });
+const before = (v: TextView, b: Block): Point => (b.seq === 0 ? notStarted : v.blockEnd(b.seq - 1));
+
+export interface ExtractionDeps {
+  db: DatabaseSync;
+  clock: Clock;
+  log: Logger;
+  view: (bookId: string, version: string) => TextView;
+  layer: ProviderLayer;
+  facets: FacetRegistry;
+  knowledge: KnowledgeStore;
+  terms: (view: TextView) => readonly TermEntry[];
+  exemptions: (bookId: string) => ReadonlySet<string>;
+  contribute: (view: TextView, terms: readonly TermContribution[]) => void;
+  prefixDone: (prefixKey: string) => boolean;
+  /** Called when a run's readyThrough moves or it completes, for the facet status. */
+  progress: (job: JobView, readyThrough: number | null) => void;
+}
+
+export class ExtractionKind implements KindHandler {
+  readonly kind = EXTRACT;
+  private readonly d: ExtractionDeps;
+  private readonly layouts = new Map<string, Layout>();
+
+  constructor(d: ExtractionDeps) {
+    this.d = d;
+  }
+
+  private module(facet: string): FacetModule {
+    const m = this.d.facets.get(facet);
+    if (!m) throw new JobError("no_binding", `facet ${facet} is not available`);
+    return m;
+  }
+
+  private lang(bookId: string): string {
+    const r = this.d.db.prepare(`SELECT language FROM books WHERE id = ?`).get(bookId) as
+      { language: string | null } | undefined;
+    return (r?.language ?? "en").split("-")[0]!.toLowerCase();
+  }
+
+  // ---- Layout -------------------------------------------------------------------------------------
+
+  private layout(bookId: string, facet: string, version: string, o: JobOptions): Layout {
+    const key = `${bookId}\u0000${facet}\u0000${version}\u0000${o.maxChars}\u0000${o.deterministicOnly}`;
+    const hit = this.layouts.get(key);
+    if (hit) return hit;
+    const m = this.module(facet);
+    const v = this.d.view(bookId, version);
+    const steps: StepInfo[] = [];
+    // Knowledge passes read counting sections unless the facet opts in to apparatus (ING-23, B6).
+    const sections = v.sections
+      .filter((s) => s.counts || m.apparatus)
+      .map((s) => ({ s, blocks: v.blocks.filter((b) => b.sectionId === s.id && b.text.trim().length > 0) }))
+      .filter((x) => x.blocks.length > 0);
+    const model = !o.deterministicOnly;
+    const regLast = new Map<string, string>();
+    let prevReg: string | null = null;
+    if (m.registry && model)
+      for (const { s, blocks } of sections) {
+        windows(blocks, o.maxChars).forEach((w, i) => {
+          const key = `reg:${s.id}:${i}`;
+          steps.push({
+            key,
+            kind: "reg",
+            sectionId: s.id,
+            blocks: w,
+            horizon: blockEnd(w[w.length - 1]!),
+            before: before(v, w[0]!),
+            deps: prevReg ? [prevReg] : [],
+            model: true,
+            words: words(w),
+          });
+          prevReg = key;
+          regLast.set(s.id, key);
+        });
+      }
+    const verifies = (p: PassDecl): boolean =>
+      (p.facts ?? []).some((t) => m.factTypes.find((x) => x.type === t)?.verify === true);
+    const addVer = (parent: StepInfo, pass: PassDecl): void => {
+      if (!verifies(pass)) return;
+      steps.push({ ...parent, key: `ver:${parent.key}`, kind: "ver", parent: parent.key, deps: [parent.key] });
+    };
+    if (model)
+      for (const p of m.passes) {
+        if (p.kind === "local") {
+          for (const { s, blocks } of sections)
+            windows(blocks, o.maxChars).forEach((w, i) => {
+              const info: StepInfo = {
+                key: `loc:${p.id}:${s.id}:${i}`,
+                kind: "loc",
+                pass: p,
+                sectionId: s.id,
+                blocks: w,
+                horizon: blockEnd(blocks[blocks.length - 1]!),
+                before: notStarted,
+                deps: regLast.has(s.id) ? [regLast.get(s.id)!] : [],
+                model: true,
+                words: words(w),
+              };
+              steps.push(info);
+              addVer(info, p);
+            });
+        } else {
+          let prev: StepInfo | null = null;
+          let i = 0;
+          for (const { s, blocks } of sections) {
+            const chunks: Block[][] = [];
+            if (p.granularity?.everyBlocks)
+              for (let k = 0; k < blocks.length; k += p.granularity.everyBlocks)
+                chunks.push(...windows(blocks.slice(k, k + p.granularity.everyBlocks), o.maxChars, 0));
+            else chunks.push(...windows(blocks, o.maxChars, 0));
+            for (const w of chunks) {
+              const info: StepInfo = {
+                key: `prog:${p.id}:${i++}`,
+                kind: "prog",
+                pass: p,
+                sectionId: s.id,
+                blocks: w,
+                horizon: blockEnd(w[w.length - 1]!),
+                before: prev ? prev.horizon : notStarted,
+                deps: [...(prev ? [prev.key] : []), ...(regLast.has(s.id) ? [regLast.get(s.id)!] : [])],
+                model: true,
+                words: words(w),
+              };
+              steps.push(info);
+              addVer(info, p);
+              prev = info;
+            }
+          }
+        }
+      }
+    if (m.quotations)
+      for (const { s, blocks } of sections) {
+        const end = blockEnd(blocks[blocks.length - 1]!);
+        steps.push({
+          key: `qd:${s.id}`,
+          kind: "qd",
+          sectionId: s.id,
+          blocks,
+          horizon: end,
+          before: notStarted,
+          deps: [],
+          model: false,
+          words: 0,
+        });
+        if (model)
+          steps.push({
+            key: `spk:${s.id}`,
+            kind: "spk",
+            sectionId: s.id,
+            blocks,
+            horizon: end,
+            before: notStarted,
+            deps: [`qd:${s.id}`, ...(regLast.has(s.id) ? [regLast.get(s.id)!] : [])],
+            model: true,
+            words: words(blocks),
+          });
+      }
+    const layout: Layout = {
+      steps,
+      byKey: new Map(steps.map((s) => [s.key, s])),
+      sections: sections.map(({ s, blocks }) => ({ id: s.id, lastSeq: blocks[blocks.length - 1]!.seq })),
+    };
+    if (this.layouts.size > 16) this.layouts.delete(this.layouts.keys().next().value!);
+    this.layouts.set(key, layout);
+    return layout;
+  }
+
+  private layoutOf(job: JobView): Layout {
+    return this.layout(job.bookId, job.facet, job.contentVersion, job.options as JobOptions);
+  }
+
+  /** Counting block ids from the start of the book to `p`: what a step's inputs can depend on. */
+  private prefixIds(v: TextView, p: Point): string {
+    return hashOf(v.blocks.filter((b) => b.seq <= p.seq && v.counts(b.seq)).map((b) => b.id));
+  }
+
+  // ---- Plan ---------------------------------------------------------------------------------------
+
+  plan(req: { bookId: string; facet: string; contentVersion: string; options: Record<string, unknown> }): Plan {
+    const m = this.module(req.facet);
+    const extract = this.d.layer.available("extract");
+    const deterministicOnly = !extract.ok;
+    if (deterministicOnly && !m.quotations) throw new JobError("no_binding", "no extraction provider");
+    const ctx = extract.ok ? this.d.layer.capabilities("extract").contextWindow : 0;
+    const o: JobOptions = {
+      facetVersion: m.version,
+      extractionVersion: m.extractionVersion,
+      model: extract.ok ? this.d.layer.capabilities("extract").id : null,
+      verifyRole: this.d.layer.available("judge").ok ? "judge" : "extract",
+      // About two fifths of the context for the text, at roughly four characters a token (ING-22).
+      maxChars: Math.max(1_000, Math.floor(ctx * 1.6)),
+      deterministicOnly,
+    };
+    Object.assign(req.options, o);
+    const v = this.d.view(req.bookId, req.contentVersion);
+    const layout = this.layout(req.bookId, req.facet, req.contentVersion, o);
+    // Sequential steps (registry, progressive) are cached only while everything before them is; local
+    // steps also need the registry up to their section cached.
+    const steps: StepPlan[] = [];
+    const cached = new Set<string>();
+    const passCost = new Map<string, PassCost>();
+    const cost = (s: StepInfo): PassCost => {
+      const name =
+        s.kind === "reg"
+          ? "registry"
+          : s.kind === "spk"
+            ? "speakers"
+            : s.kind === "ver"
+              ? `verify:${s.pass!.id}`
+              : s.pass!.id;
+      let c = passCost.get(name);
+      if (!c) {
+        const model =
+          s.kind === "reg"
+            ? m.registry!.cost
+            : s.kind === "spk"
+              ? m.quotations!.cost
+              : s.kind === "ver"
+                ? {
+                    callsPer100k: 0,
+                    inputTokensPer100k: s.pass!.cost.outputTokensPer100k * 3,
+                    outputTokensPer100k: s.pass!.cost.outputTokensPer100k / 4,
+                  }
+                : s.pass!.cost;
+        c = { pass: name, role: s.kind === "ver" ? o.verifyRole : "extract", steps: 0, words: 0, model };
+        passCost.set(name, c);
+      }
+      return c;
+    };
+    for (const s of layout.steps) {
+      const prefixKey = hashOf([
+        req.facet,
+        m.version,
+        m.extractionVersion,
+        s.key.replace(/:[^:]*$/, ""),
+        s.kind,
+        s.pass?.promptVersion ?? m.registry?.promptVersion ?? m.quotations?.promptVersion ?? "",
+        o.model,
+        o.verifyRole,
+        this.prefixIds(v, s.horizon),
+        s.blocks.map((b) => b.id),
+      ]);
+      steps.push({ key: s.key, deps: s.deps, model: s.model, prefixKey });
+      const depsCached = s.deps.every((d) => cached.has(d));
+      if (s.model && depsCached && this.d.prefixDone(prefixKey)) cached.add(s.key);
+      else if (!s.model && depsCached) cached.add(s.key);
+      else if (s.model) {
+        const c = cost(s);
+        c.steps++;
+        c.words += s.words;
+      }
+    }
+    const modelSteps = layout.steps.filter((s) => s.model).length;
+    const estimate = estimateRun(this.d.layer, [...passCost.values()], {
+      steps: steps.length,
+      modelSteps,
+      cachedSteps: layout.steps.filter((s) => s.model && cached.has(s.key)).length,
+      concurrency: 4,
+    });
+    const roles: Role[] = deterministicOnly
+      ? []
+      : o.verifyRole === "judge" && layout.steps.some((s) => s.kind === "ver")
+        ? ["extract", "judge"]
+        : ["extract"];
+    return { steps, estimate, roles };
+  }
+
+  started(job: JobView): string {
+    const o = job.options as JobOptions;
+    const id = `run_${job.id}`;
+    this.d.db
+      .prepare(
+        `INSERT INTO extraction_runs (id, book_id, facet, content_version, facet_version, extraction_version, bindings, state, active, job_id, started_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 'building', 0, ?, ?)`,
+      )
+      .run(
+        id,
+        job.bookId,
+        job.facet,
+        job.contentVersion,
+        o.facetVersion,
+        o.extractionVersion,
+        JSON.stringify(job.pinnedBindings),
+        job.id,
+        this.d.clock.now().toISOString(),
+      );
+    return id;
+  }
+
+  /** A facet that depends on another waits until that facet is ready for the same text (ING-21). */
+  ready(job: JobView): boolean {
+    for (const dep of this.module(job.facet).dependsOn ?? []) {
+      const r = this.d.knowledge.activeRun(job.bookId, dep);
+      if (!r || r.content_version !== job.contentVersion || r.state !== "complete") return false;
+    }
+    return true;
+  }
+
+  // ---- Inputs -------------------------------------------------------------------------------------
+
+  private run(job: JobView): RunRow {
+    const r = job.runId ? this.d.knowledge.run(job.runId) : undefined;
+    if (!r) throw new JobError("lease_lost", "the job has no extraction run");
+    return r;
+  }
+
+  /** A minted boundary at a point of the run's version: the internal boundary for input assembly (ING-24). */
+  private boundaryAt(v: TextView, p: Point): Boundary {
+    return computeBoundary({
+      userId: "ingestion",
+      mode: "follow",
+      now: this.d.clock.now(),
+      scope: "book",
+      members: [
+        {
+          view: v,
+          policy: "progressive",
+          frontier: p,
+          position: null,
+          storedRange: null,
+          hint: null,
+          reachedUnits: [],
+          toleranceChars: 0,
+        },
+      ],
+    });
+  }
+
+  private layerFor(run: RunRow, m: FacetModule): BoundedData {
+    return new BoundedData({
+      view: (b, ver) => this.d.view(b, ver),
+      knowledge: this.d.knowledge.runSource(run, m.dependsOn ?? []),
+      terms: () => [],
+      exemptions: () => new Set(),
+      reveals: () => [],
+    });
+  }
+
+  private registryAt(layer: BoundedData, b: Boundary, m: FacetModule): RegistryEntry[] {
+    const kinds = m.entityKinds.map((k) => k.kind);
+    const ents = layer.entities(b, { kinds });
+    const aliases = layer.aliases(
+      b,
+      ents.map((e) => e.item.id),
+    );
+    return ents
+      .map((e) => e.item)
+      .sort((a, c) => comparePoints(a.firstSeen, c.firstSeen) || a.id.localeCompare(c.id))
+      .map((e, i) => ({
+        h: `e${i + 1}`,
+        id: e.id,
+        kind: e.kind,
+        name: e.name,
+        aliases: aliases
+          .filter((a) => a.item.entityId === e.id)
+          .map((a) => a.item.text)
+          .sort(),
+        firstSeen: e.firstSeen,
+      }));
+  }
+
+  private bundle(job: JobView, s: StepInfo): Bundle {
+    const m = this.module(job.facet);
+    const o = job.options as JobOptions;
+    const run = this.run(job);
+    const v = this.d.view(job.bookId, job.contentVersion);
+    const layer = this.layerFor(run, m);
+    const base = {
+      v: 1 as const,
+      step: s.key,
+      bookId: job.bookId,
+      facet: m.id,
+      facetVersion: m.version,
+      model: o.model,
+      role: "extract" as const,
+      horizon: s.horizon,
+      lang: this.lang(job.bookId),
+    };
+    const blocks = toStepBlocks(s.blocks);
+    switch (s.kind) {
+      case "reg": {
+        const b: RegistryBundle = {
+          ...base,
+          kind: "registry",
+          promptVersion: m.registry!.promptVersion,
+          instructions: m.registry!.instructions,
+          blocks,
+          registry: this.registryAt(layer, this.boundaryAt(v, s.before), m),
+          entityKinds: m.entityKinds.map((k) => ({
+            kind: k.kind,
+            description: k.description,
+            ...(k.payloadSchema ? { payloadSchema: k.payloadSchema } : {}),
+          })),
+        };
+        return b;
+      }
+      case "loc":
+      case "prog": {
+        const p = s.pass!;
+        const at = this.boundaryAt(v, s.horizon);
+        const registry = this.registryAt(layer, at, m);
+        const snapshots: PrevSnapshot[] = [];
+        if (s.kind === "prog" && (p.snapshots ?? []).length) {
+          const prev = this.boundaryAt(v, s.before);
+          const subjects = ["book", ...registry.map((e) => e.id)];
+          for (const kind of p.snapshots ?? [])
+            for (const subj of subjects)
+              for (const x of layer.snapshot(prev, kind, subj))
+                snapshots.push({
+                  kind,
+                  subject: subj === "book" ? "book" : (registry.find((e) => e.id === subj)?.h ?? subj),
+                  asOf: x.item.asOf,
+                  text: x.item.text,
+                });
+        }
+        const facts = (m.dependsOn ?? []).length
+          ? layer
+              .facts(at)
+              .filter((f) => (m.dependsOn ?? []).includes(f.item.facet))
+              .map((f) => ({
+                facet: f.item.facet,
+                type: f.item.type,
+                payload: f.item.payload,
+                learnedAt: f.item.learnedAt,
+              }))
+          : [];
+        const b: PassBundle = {
+          ...base,
+          kind: s.kind === "loc" ? "local" : "progressive",
+          pass: p.id,
+          promptVersion: p.promptVersion,
+          instructions: p.instructions,
+          blocks,
+          registry,
+          snapshots,
+          facts,
+          factTypes: (p.facts ?? []).map((t) => {
+            const d = m.factTypes.find((x) => x.type === t)!;
+            return {
+              type: t,
+              description: d.description,
+              schema: d.schema,
+              storyTime: d.storyTime === true,
+              knownBy: d.knownBy === true,
+            };
+          }),
+          snapshotKinds: (p.snapshots ?? []).map((k) => ({
+            kind: k,
+            description: m.snapshotKinds?.find((x) => x.kind === k)?.description ?? k,
+          })),
+          maxOutputTokens: p.maxOutputTokens ?? 4000,
+        };
+        return b;
+      }
+      case "spk": {
+        const quotes = this.storedOf(job, `qd:${s.sectionId}`) as DetectedQuote[] | undefined;
+        const b: SpeakersBundle = {
+          ...base,
+          kind: "speakers",
+          promptVersion: m.quotations!.promptVersion,
+          blocks,
+          registry: this.registryAt(layer, this.boundaryAt(v, s.horizon), m).filter((e) =>
+            m.quotations!.speakerKinds.includes(e.kind),
+          ),
+          quotes: (quotes ?? []).map((q) => ({ q: q.q, text: q.text })),
+        };
+        return b;
+      }
+      case "ver": {
+        const parent = this.storedOf(job, s.parent!) as PassResult | undefined;
+        const b: VerifyBundle = {
+          ...base,
+          kind: "verify",
+          role: o.verifyRole,
+          promptVersion: `verify-1:${s.pass!.promptVersion}`,
+          candidates: (parent?.facts ?? [])
+            .filter((f) => f.verify)
+            .map((f, i) => {
+              // The verifier sees the cited text up to learnedAt and the section before it, never after (ING-25).
+              const cites = f.citations.filter((c) => {
+                const e = v.blocks.find((x) => x.id === c.end.blockId)!;
+                return comparePoints({ seq: e.seq, offset: c.end.offset }, f.learnedPoint) <= 0;
+              });
+              const first = cites
+                .map((c) => ({ c, seq: v.blocks.find((x) => x.id === c.start.blockId)!.seq }))
+                .sort((a, c) => a.seq - c.seq || a.c.start.offset - c.c.start.offset)[0]!;
+              const sec = s.blocks[0]!.sectionId;
+              const prior = v.blocks
+                .filter((x) => x.sectionId === sec && x.seq <= first.seq)
+                .map((x) => (x.seq === first.seq ? x.text.slice(0, first.c.start.offset) : x.text))
+                .join("\n");
+              return {
+                id: `f${i + 1}`,
+                type: f.type,
+                statement: JSON.stringify(f.payload),
+                cited: cites.map((c) => {
+                  const blk = v.blocks.find((x) => x.id === c.start.blockId)!;
+                  return blk.text.slice(c.start.offset, c.end.blockId === c.start.blockId ? c.end.offset : undefined);
+                }),
+                before: prior.slice(-4000),
+              };
+            }),
+        };
+        return b;
+      }
+      case "qd":
+        throw new Error("quotation detection has no bundle");
+    }
+  }
+
+  private storedOf(job: JobView, key: string): unknown {
+    const r = this.d.db
+      .prepare(
+        `SELECT r.result FROM job_steps s JOIN step_results r ON r.inputs_hash = s.inputs_hash
+         WHERE s.job_id = ? AND s.step_key = ? AND s.state = 'done'`,
+      )
+      .get(job.id, key) as { result: string } | undefined;
+    return r ? (JSON.parse(r.result) as unknown) : undefined;
+  }
+
+  private stored(job: JobView): Map<string, unknown> {
+    const rows = this.d.db
+      .prepare(
+        `SELECT s.step_key, r.result FROM job_steps s JOIN step_results r ON r.inputs_hash = s.inputs_hash
+         WHERE s.job_id = ? AND s.state = 'done' ORDER BY s.ordinal`,
+      )
+      .all(job.id) as { step_key: string; result: string }[];
+    return new Map(rows.map((r) => [r.step_key, JSON.parse(r.result) as unknown]));
+  }
+
+  input(job: JobView, key: string): StepInput {
+    const s = this.layoutOf(job).byKey.get(key);
+    if (!s) throw new JobError("not_found", `no step ${key}`);
+    if (s.kind === "qd") {
+      const blocks = toStepBlocks(s.blocks);
+      return { hash: hashOf(["qd-1", job.facet, this.lang(job.bookId), blocks]), compute: () => detectQuotes(blocks) };
+    }
+    const b = this.bundle(job, s);
+    return { hash: hashOf(b), bundle: b };
+  }
+
+  // ---- Accept -------------------------------------------------------------------------------------
+
+  private lint(job: JobView): Lint {
+    const v = this.d.view(job.bookId, job.contentVersion);
+    return new Lint(this.d.terms(v), this.d.exemptions(job.bookId));
+  }
+
+  private event(job: JobView, step: string, item: string, kind: string, rule: string, detail: string): void {
+    this.d.db
+      .prepare(
+        `INSERT INTO ingestion_events (book_id, job_id, run_id, step_key, item, kind, rule, detail, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(job.bookId, job.id, job.runId, step, item, kind, rule, detail, this.d.clock.now().toISOString());
+  }
+
+  accept(job: JobView, key: string, bundle: unknown, raw: unknown, final: boolean): Accepted {
+    const m = this.module(job.facet);
+    const b = bundle as Bundle;
+    const share = m.rejectShare ?? 0.5;
+    const finish = (o: {
+      status: string;
+      stored: unknown;
+      rejected: { item: string; rule: string; detail: string }[];
+      hint: string[];
+      message?: string;
+    }): Accepted => {
+      if (o.status === "regenerate") {
+        if (b.kind !== "speakers") for (const h of o.hint) this.event(job, key, "", "lint-hit", "terms", h);
+        return { status: "regenerate", hint: o.hint };
+      }
+      for (const r of o.rejected) this.event(job, key, r.item, "rejected", r.rule, r.detail);
+      if (o.status === "invalid") return { status: "invalid", message: o.message ?? "rejected" };
+      return { status: "accepted", stored: o.stored, summary: { rejected: o.rejected.length } };
+    };
+    switch (b.kind) {
+      case "registry":
+        return finish(validateRegistry(b, raw, { lint: this.lint(job), final, rejectShare: share }));
+      case "local":
+      case "progressive":
+        return finish(
+          validatePass(b, raw, {
+            lint: this.lint(job),
+            final,
+            rejectShare: share,
+            composite: new Set(m.factTypes.filter((t) => t.composite).map((t) => t.type)),
+            verify: new Set(m.factTypes.filter((t) => t.verify).map((t) => t.type)),
+          }),
+        );
+      case "speakers": {
+        const quotes = (this.storedOf(job, key.replace(/^spk:/, "qd:")) as DetectedQuote[] | undefined) ?? [];
+        return finish(validateSpeakers(b, quotes, raw, { final }));
+      }
+      case "verify": {
+        const verdicts = validateVerify(b, raw);
+        const parent = this.storedOf(job, this.layoutOf(job).byKey.get(key)!.parent!) as PassResult;
+        const ids = parent.facts.filter((f) => f.verify);
+        ids.forEach((f, i) => {
+          const ok = verdicts[`f${i + 1}`] === true;
+          this.event(
+            job,
+            key,
+            f.id,
+            ok ? "verified" : "unverified",
+            "support",
+            ok ? "supported" : "not supported by its citations",
+          );
+        });
+        const supported: Record<string, boolean> = {};
+        ids.forEach((f, i) => (supported[f.id] = verdicts[`f${i + 1}`] === true));
+        return {
+          status: "accepted",
+          stored: { supported },
+          summary: { unsupported: Object.values(supported).filter((x) => !x).length },
+        };
+      }
+    }
+  }
+
+  // ---- Materialise --------------------------------------------------------------------------------
+
+  apply(job: JobView, key: string): void {
+    const s = this.layoutOf(job).byKey.get(key);
+    if (!s) return;
+    const run = this.run(job);
+    inTransaction(this.d.db, () => {
+      if (s.kind === "reg") this.applyRegistry(job, run);
+      else this.applySection(job, run, s.sectionId);
+      this.updateReady(job, run);
+    });
+    this.d.knowledge.invalidate(job.bookId);
+  }
+
+  private decisions(bookId: string, facet: string): RegistryDecision[] {
+    return (
+      this.d.db
+        .prepare(
+          `SELECT id, kind, subject FROM registry_decisions WHERE book_id = ? AND facet = ? AND reverted_at IS NULL ORDER BY decided_at, id`,
+        )
+        .all(bookId, facet) as { id: string; kind: "merge" | "separate"; subject: string }[]
+    ).map((r) => ({ id: r.id, kind: r.kind, subject: JSON.parse(r.subject) as RegistryDecision["subject"] }));
+  }
+
+  private mergeMap(bookId: string, facet: string): (id: string) => string {
+    const m = new Map<string, string>();
+    for (const d of this.decisions(bookId, facet))
+      if (d.kind === "merge" && d.subject.from && d.subject.into) m.set(d.subject.from, d.subject.into);
+    return (id) => {
+      let x = id;
+      for (let i = 0; i < 10 && m.has(x); i++) x = m.get(x)!;
+      return x;
+    };
+  }
+
+  /** Replays every done registry step in order into the run's entities, aliases and same-as links. */
+  applyRegistry(job: JobView, run: RunRow): void {
+    const stored = this.stored(job);
+    const ops: RegistryOp[] = [];
+    const payloads: Record<string, unknown> = {};
+    for (const s of this.layoutOf(job).steps)
+      if (s.kind === "reg" && stored.has(s.key)) {
+        const r = stored.get(s.key) as { ops: RegistryOp[]; payloads: Record<string, unknown> };
+        ops.push(...r.ops);
+        for (const [k, p] of Object.entries(r.payloads)) if (!(k in payloads)) payloads[k] = p;
+      }
+    const lang = this.lang(job.bookId);
+    const built = buildRegistry(
+      { bookId: job.bookId, facet: job.facet, lang },
+      ops,
+      this.decisions(job.bookId, job.facet),
+    );
+    const db = this.d.db;
+    for (const t of ["entities", "aliases", "same_as_links", "registry_events"])
+      db.prepare(`DELETE FROM ${t} WHERE run_id = ?`).run(run.id);
+    const insE = db.prepare(
+      `INSERT INTO entities (run_id, id, kind, name, payload, first_block, first_offset, present_block, present_offset, unit_first, citations)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    );
+    for (const e of built.entities) {
+      const payload = payloads[`${e.kind}\u0000${normaliseTerm(e.name)}`];
+      insE.run(
+        run.id,
+        e.id,
+        e.kind,
+        e.name,
+        payload === undefined ? null : JSON.stringify(payload),
+        e.first.loc.blockId,
+        e.first.loc.offset,
+        e.present?.loc.blockId ?? null,
+        e.present?.loc.offset ?? null,
+        JSON.stringify(e.unitFirst),
+        JSON.stringify(e.citations),
+      );
+    }
+    const insA = db.prepare(
+      `INSERT OR IGNORE INTO aliases (run_id, entity_id, text, learned_block, learned_offset, unit_learned, citations) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    );
+    for (const a of built.aliases)
+      insA.run(
+        run.id,
+        a.entityId,
+        a.text,
+        a.learned.loc.blockId,
+        a.learned.loc.offset,
+        JSON.stringify(a.unitLearned),
+        JSON.stringify(a.citations),
+      );
+    const insS = db.prepare(
+      `INSERT OR IGNORE INTO same_as_links (run_id, entity_a, entity_b, learned_block, learned_offset, citations) VALUES (?, ?, ?, ?, ?, ?)`,
+    );
+    for (const l of built.sameAs)
+      insS.run(run.id, l.a, l.b, l.learned.blockId, l.learned.offset, JSON.stringify(l.citations));
+    const insV = db.prepare(
+      `INSERT INTO registry_events (run_id, seq, kind, entities, evidence, decided_by) VALUES (?, ?, ?, ?, ?, ?)`,
+    );
+    built.events.forEach((ev, i) =>
+      insV.run(run.id, i, ev.kind, JSON.stringify(ev.entities), JSON.stringify(ev.evidence), ev.decidedBy),
+    );
+    // Registry names and aliases join the term index for this version, so the lint and the future-terms
+    // set know them (ING-35); only new ones trigger a rebuild.
+    const v = this.d.view(job.bookId, job.contentVersion);
+    const have = new Set(
+      (
+        db
+          .prepare(`SELECT term FROM term_contributions WHERE book_id = ? AND content_version = ? AND source = ?`)
+          .all(job.bookId, job.contentVersion, job.facet) as { term: string }[]
+      ).map((r) => r.term),
+    );
+    const add: TermContribution[] = [];
+    for (const e of built.entities)
+      if (!have.has(e.name)) add.push({ term: e.name, kind: "name", source: job.facet, entityId: e.id });
+    for (const a of built.aliases)
+      if (!have.has(a.text)) add.push({ term: a.text, kind: "alias", source: job.facet, entityId: a.entityId });
+    if (add.length) this.d.contribute(v, add);
+  }
+
+  /** Rebuilds one section's facts and quotations, and the snapshots of its progressive steps (ING-41). */
+  applySection(job: JobView, run: RunRow, sectionId: string): void {
+    const m = this.module(job.facet);
+    const stored = this.stored(job);
+    const layout = this.layoutOf(job);
+    const root = this.mergeMap(job.bookId, job.facet);
+    const db = this.d.db;
+    db.prepare(`DELETE FROM facts WHERE run_id = ? AND section_id = ?`).run(run.id, sectionId);
+    const insF = db.prepare(
+      `INSERT OR IGNORE INTO facts (run_id, id, section_id, facet, type, payload, entities, learned_block, learned_offset, citations,
+         all_citations, scope, provenance, story_time, known_by, common, verified)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'bounded', 'text', ?, ?, 0, ?)`,
+    );
+    const insertFact = (f: {
+      id: string;
+      type: string;
+      payload: unknown;
+      entities: string[];
+      learned: Locator;
+      citations: unknown;
+      composite: boolean;
+      storyTime: string | null;
+      knownBy: unknown;
+      verified: boolean | null;
+    }): void => {
+      insF.run(
+        run.id,
+        f.id,
+        sectionId,
+        m.id,
+        f.type,
+        JSON.stringify(f.payload),
+        JSON.stringify([...new Set(f.entities.map(root))]),
+        f.learned.blockId,
+        f.learned.offset,
+        JSON.stringify(f.citations),
+        f.composite ? 1 : 0,
+        f.storyTime ? JSON.stringify({ edtf: f.storyTime }) : null,
+        f.knownBy ? JSON.stringify(f.knownBy) : null,
+        f.verified === null ? null : f.verified ? 1 : 0,
+      );
+    };
+    const insSnap = db.prepare(
+      `INSERT OR REPLACE INTO snapshots (run_id, id, step_key, kind, subject_id, as_of_block, as_of_offset, scope_kind, unit_id, text, citations)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 'book', NULL, ?, ?)`,
+    );
+    let haveSpeakers = false;
+    for (const s of layout.steps) {
+      if (s.sectionId !== sectionId) continue;
+      if (s.kind === "loc" || s.kind === "prog") {
+        const r = stored.get(s.key) as PassResult | undefined;
+        if (s.kind === "prog") db.prepare(`DELETE FROM snapshots WHERE run_id = ? AND step_key = ?`).run(run.id, s.key);
+        if (!r) continue;
+        const ver = layout.byKey.has(`ver:${s.key}`)
+          ? (stored.get(`ver:${s.key}`) as { supported: Record<string, boolean> } | undefined)
+          : undefined;
+        for (const f of r.facts) {
+          if (f.verify && !ver?.supported[f.id]) continue;
+          insertFact({ ...f, verified: f.verify ? true : null });
+        }
+        for (const sn of r.snapshots)
+          insSnap.run(
+            run.id,
+            sn.id,
+            s.key,
+            sn.kind,
+            sn.subjectId === "book" ? "book" : root(sn.subjectId),
+            sn.asOf.blockId,
+            sn.asOf.offset,
+            sn.text,
+            JSON.stringify(sn.citations),
+          );
+      } else if (s.kind === "spk") {
+        const r = stored.get(s.key) as { quotes: StoredQuote[] } | undefined;
+        if (!r) continue;
+        haveSpeakers = true;
+        for (const q of r.quotes) insertFact(quoteFact(m.id, q));
+      }
+    }
+    // With no extract binding, detected quotations are stored without speakers (ING-11, ING-33).
+    if (!haveSpeakers && (job.options as JobOptions).deterministicOnly) {
+      const qs = stored.get(`qd:${sectionId}`) as DetectedQuote[] | undefined;
+      for (const q of qs ?? []) {
+        const last = q.parts[q.parts.length - 1]!;
+        insertFact(
+          quoteFact(m.id, {
+            id: `qte_${hashOf([m.id, q.parts]).slice(0, 24)}`,
+            quote: q,
+            speaker: null,
+            learned: { blockId: last.blockId, offset: last.end },
+            learnedPoint: { seq: last.seq, offset: last.end },
+          }),
+        );
+      }
+    }
+  }
+
+  /** The end of the longest prefix of sections whose steps are all done (ING-42). */
+  private updateReady(job: JobView, run: RunRow): void {
+    const layout = this.layoutOf(job);
+    const done = new Set(
+      (
+        this.d.db.prepare(`SELECT step_key FROM job_steps WHERE job_id = ? AND state = 'done'`).all(job.id) as {
+          step_key: string;
+        }[]
+      ).map((r) => r.step_key),
+    );
+    let through: number | null = null;
+    for (const sec of layout.sections) {
+      const all = layout.steps.filter((s) => s.sectionId === sec.id).every((s) => done.has(s.key));
+      if (!all) break;
+      through = sec.lastSeq;
+    }
+    this.d.db.prepare(`UPDATE extraction_runs SET ready_through_seq = ? WHERE id = ?`).run(through, run.id);
+    this.d.progress(job, through);
+  }
+
+  /** Re-materialises a run from its cached results (an admin decision changed, ING-I6). */
+  rematerialise(job: JobView): void {
+    const run = this.run(job);
+    inTransaction(this.d.db, () => {
+      this.applyRegistry(job, run);
+      for (const s of this.layoutOf(job).sections) this.applySection(job, run, s.id);
+    });
+    this.d.knowledge.invalidate(job.bookId);
+  }
+
+  // ---- Finish -------------------------------------------------------------------------------------
+
+  /** The new run becomes the active one in one transaction; the old one is superseded (ING-42, ING-D3). */
+  complete(job: JobView): void {
+    const m = this.module(job.facet);
+    const run = this.run(job);
+    const now = this.d.clock.now().toISOString();
+    inTransaction(this.d.db, () => {
+      this.d.db
+        .prepare(
+          `UPDATE extraction_runs SET active = 0, state = 'superseded', superseded_at = ? WHERE book_id = ? AND facet = ? AND active = 1`,
+        )
+        .run(now, job.bookId, job.facet);
+      this.d.db
+        .prepare(`UPDATE extraction_runs SET active = 1, state = 'complete', completed_at = ? WHERE id = ?`)
+        .run(now, run.id);
+    });
+    // Terms the facet declares from its facts join the index (facet contract §4).
+    if (m.terms) {
+      const facts = this.d.db.prepare(`SELECT type, payload FROM facts WHERE run_id = ?`).all(run.id) as {
+        type: string;
+        payload: string;
+      }[];
+      const add = new Set<string>();
+      for (const f of facts) for (const t of m.terms({ type: f.type, payload: JSON.parse(f.payload) })) add.add(t);
+      if (add.size)
+        this.d.contribute(
+          this.d.view(job.bookId, job.contentVersion),
+          [...add].map((term) => ({ term, kind: "facet" as const, source: job.facet })),
+        );
+    }
+    this.d.knowledge.invalidate(job.bookId);
+  }
+
+  ended(job: JobView, state: "failed" | "cancelled"): void {
+    if (!job.runId) return;
+    // A run that never became active serves nothing more; its step results stay cached.
+    this.d.db.prepare(`UPDATE extraction_runs SET state = ? WHERE id = ? AND active = 0`).run(state, job.runId);
+    for (const t of ["entities", "aliases", "same_as_links", "facts", "snapshots", "registry_events"])
+      this.d.db
+        .prepare(`DELETE FROM ${t} WHERE run_id = ? AND run_id IN (SELECT id FROM extraction_runs WHERE active = 0)`)
+        .run(job.runId);
+    this.d.knowledge.invalidate(job.bookId);
+  }
+}
+
+function quoteFact(
+  facet: string,
+  q: StoredQuote,
+): {
+  id: string;
+  type: string;
+  payload: unknown;
+  entities: string[];
+  learned: Locator;
+  citations: unknown;
+  composite: boolean;
+  storyTime: null;
+  knownBy: null;
+  verified: null;
+} {
+  return {
+    id: q.id,
+    type: quotationType(facet),
+    payload: { text: q.quote.text, ...(q.quote.label ? { label: q.quote.label } : {}) },
+    entities: q.speaker ? [q.speaker] : [],
+    learned: q.learned,
+    citations: q.quote.parts.map((p) => ({
+      start: { blockId: p.blockId, offset: p.start },
+      end: { blockId: p.blockId, offset: p.end },
+    })),
+    composite: false,
+    storyTime: null,
+    knownBy: null,
+    verified: null,
+  };
+}
+
+/** The runner side of extraction: one structured call per bundle (two when asked again). */
+export const extractionExecutor: Executor = {
+  kind: EXTRACT,
+  async run(bundle: unknown, ctx: ExecContext): Promise<ExecResult> {
+    let b = bundle as Bundle;
+    if (b.kind === "speakers" && ctx.hint?.length) b = { ...b, again: ctx.hint };
+    const r = await ctx.layer.structured(
+      { ...ctx.call, role: b.role },
+      {
+        parts: requestParts(b, b.kind === "speakers" ? undefined : ctx.hint),
+        schema: outputSchema(b),
+        maxOutputTokens: b.kind === "local" || b.kind === "progressive" ? b.maxOutputTokens : 4000,
+      },
+    );
+    let raw: unknown = r.value;
+    if (b.kind === "speakers" && ctx.hint?.length && ctx.previous) {
+      // Merge: the second answer replaces the first only for the quotations asked again.
+      const prev = ((ctx.previous as { speakers?: { q: string }[] }).speakers ?? []).filter(
+        (x) => !ctx.hint!.includes(x.q),
+      );
+      raw = { speakers: [...prev, ...((r.value as { speakers?: unknown[] }).speakers ?? [])] };
+    }
+    return { raw, calls: 1, tokensIn: r.usage.inputTokens, tokensOut: r.usage.outputTokens };
+  },
+};

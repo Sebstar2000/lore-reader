@@ -53,7 +53,13 @@ export class FakeAdapter implements Adapter {
     if (this.embedError) throw this.embedError;
     return {
       vectors: req.texts.map((t) => fakeVector(t, this.dims)),
-      usage: { inputTokens: req.texts.join(" ").length, cachedTokens: 0, outputTokens: 0, exact: true },
+      // About four characters a token, as the layer's estimator counts, so a job's spending cap holds.
+      usage: {
+        inputTokens: Math.ceil(req.texts.join(" ").length / 4),
+        cachedTokens: 0,
+        outputTokens: 0,
+        exact: true,
+      },
       model: req.model,
     };
   }

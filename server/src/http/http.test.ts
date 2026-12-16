@@ -90,7 +90,9 @@ describe("HTTP server", { tags: ["integration"] }, () => {
       expect(m.status).toBe(403);
       expectProblem(await m.json(), 403, "access.forbidden");
       expect((await fetch(url(r.path), { headers: { "x-test-as": "worker" } })).status).toBe(403);
-      expect((await fetch(url(r.path), { headers: { "x-test-as": "admin" } })).status).toBe(200);
+      // A route with a path parameter is called with the literal placeholder, which names nothing.
+      const admin = (await fetch(url(r.path), { headers: { "x-test-as": "admin" } })).status;
+      expect(r.path.includes("{") ? [200, 404] : [200]).toContain(admin);
     }
   });
 

@@ -8,10 +8,11 @@
 // `active_space` and `active_version`, and changes in one transaction once a complete new set exists, so
 // old vectors serve until then and a search never mixes spaces (AI-12, AI-I4).
 //
-// Runs are in-process, one book at a time, and idempotent: a restart resumes from the vectors already
-// stored. A run starts on its own when its high estimate is at or below the auto-approve threshold of
-// zero money (ING-14, ING-D4), which the bundled model always is; otherwise it waits for an admin's
-// approval. The job table and leases arrive with the ingestion framework (M15).
+// Runs are jobs of kind `passages` on the ingestion framework's protocol (ING-1, M15): one step per batch
+// of passages not yet embedded, leased and resumed like every other job, so a restart continues from the
+// vectors already stored. A run starts on its own when its high estimate is at or below the auto-approve
+// threshold of zero money (ING-14, ING-D4), which the bundled model always is; otherwise it waits for an
+// admin's approval.
 //
 // While a re-embedding into a new space runs, searches keep using the old vectors only when the old space
 // is the bundled model's, because a query can always be embedded there in process. A book whose old
@@ -20,12 +21,26 @@
 // Search here is not a reader-facing read path: the bounded data layer (M12) wraps it and applies the
 // boundary to passages (B3). Nothing reader-facing calls it before then.
 import type { DatabaseSync } from "node:sqlite";
-import { transaction } from "../db/database.ts";
 import type { Clock } from "../determinism.ts";
 import type { Logger } from "../log/logger.ts";
 import type { CanonicalText } from "../library/text.ts";
-import { CallCap, capSizes, isAiError } from "../ai/types.ts";
+import { isAiError } from "../ai/types.ts";
 import type { EmbeddingSpace, Estimate, ProviderLayer } from "../ai/layer.ts";
+import { estimateRun } from "../ingestion/estimate.ts";
+import {
+  hashOf,
+  inTransaction,
+  isJobError,
+  JobError,
+  type Accepted,
+  type JobProtocol,
+  type JobView,
+  type KindHandler,
+  type Plan,
+  type StepInput,
+  type StepPlan,
+} from "../ingestion/jobs.ts";
+import type { ExecContext, ExecResult, Executor } from "../ingestion/runner.ts";
 import { buildPassages, type BuiltPassage } from "./passages.ts";
 
 export type Tier = "readable" | "searchable" | "full";
@@ -66,6 +81,9 @@ export type SearchResult =
 /** Embedding requests carry this many passages. */
 const batchSize = 16;
 
+/** The job kind. */
+const KIND = "passages";
+
 interface StatusRow {
   state: StatusState;
   reason: string | null;
@@ -85,34 +103,22 @@ export const reasons = {
   noModel: "embedding-model-unavailable",
 } as const;
 
-/**
- * Whether the book's run is approved: waiting to start (reason) or already started (approved_by, which
- * stays set until the swap), so a run interrupted by a restart resumes without a second approval.
- */
-function isApproved(r: StatusRow | undefined): boolean {
-  return r !== undefined && (r.reason === reasons.approved || r.approved_by !== null);
-}
-
-function toBlob(v: Float32Array): Uint8Array {
-  return new Uint8Array(v.buffer, v.byteOffset, v.byteLength).slice();
-}
-
 function fromBlob(b: Uint8Array): Float32Array {
   const copy = b.slice();
   return new Float32Array(copy.buffer, copy.byteOffset, copy.byteLength / 4);
 }
 
-export class PassageIndex {
+export class PassageIndex implements KindHandler {
+  readonly kind = KIND;
   private readonly db: DatabaseSync;
   private readonly clock: Clock;
   private readonly log: Logger;
   private readonly text: CanonicalText;
   private readonly layer: ProviderLayer;
   private readonly autoTier: Tier;
-  private readonly queue: string[] = [];
-  private running: Promise<void> | undefined;
+  private readonly jobs: JobProtocol;
+  private readonly runnerIdle: () => Promise<void>;
   private closed = false;
-  private readonly abort = new AbortController();
   /** Loaded vector sets, keyed by book, version and space. */
   private readonly cache = new Map<
     string,
@@ -126,6 +132,9 @@ export class PassageIndex {
     text: CanonicalText;
     layer: ProviderLayer;
     autoTier: Tier;
+    jobs: JobProtocol;
+    /** Resolves when the job runner is idle. */
+    idle: () => Promise<void>;
   }) {
     this.db = d.db;
     this.clock = d.clock;
@@ -133,6 +142,9 @@ export class PassageIndex {
     this.text = d.text;
     this.layer = d.layer;
     this.autoTier = d.autoTier;
+    this.jobs = d.jobs;
+    this.runnerIdle = d.idle;
+    d.jobs.register(this);
   }
 
   // ---- Status -------------------------------------------------------------------------------------
@@ -252,24 +264,21 @@ export class PassageIndex {
   /** A book's text is ready or changed: build and embed its passages. */
   bookReady(bookId: string): void {
     const s = this.row(bookId);
-    // An approval was for the old text's cost: new text needs a new one.
-    if (s && isApproved(s)) {
-      this.clearApproval(bookId);
-      if (s.reason === reasons.approved) this.write(bookId, { reason: null });
-    }
+    // A run planned or approved for the old text is for the old text's cost: new text needs a new one.
+    this.jobs.cancelBook(bookId, "the book's text changed", KIND);
     if (s && s.state !== "pending") this.write(bookId, { state: "stale", staleReasons: ["content-version-changed"] });
-    this.enqueue(bookId);
+    if (s?.reason === reasons.awaitingApproval) this.write(bookId, { reason: null });
+    this.schedule(bookId);
   }
 
   /**
    * The book was deleted (LIB-39): its passages and vectors go with its text, and a run in progress
-   * stops at its next batch. Cached embeddings are keyed by text hash, not book, and age out with
+   * stops at its next step. Cached embeddings are keyed by text hash, not book, and age out with
    * `pruneCache`.
    */
   bookDeleted(bookId: string): void {
-    const at = this.queue.indexOf(bookId);
-    if (at !== -1) this.queue.splice(at, 1);
-    transaction(this.db, () => {
+    this.jobs.cancelBook(bookId, "book deleted", KIND);
+    inTransaction(this.db, () => {
       this.db.prepare(`DELETE FROM passages WHERE book_id = ?`).run(bookId);
       this.db.prepare(`DELETE FROM facet_status WHERE book_id = ? AND facet = 'passages'`).run(bookId);
     });
@@ -278,17 +287,11 @@ export class PassageIndex {
 
   /**
    * The `embed` binding may have changed (AI-12): a book whose vectors are in another space is stale, and
-   * an approval given for another space no longer stands (its cost was for another model). Idempotent,
-   * so it is safe at every start and after any catalogue change.
+   * a run planned or approved for another space no longer stands (its cost was for another model).
+   * Idempotent, so it is safe at every start and after any catalogue change.
    */
   embedBindingChanged(): void {
-    const space = ((): string | null => {
-      try {
-        return this.layer.embedSpace().id;
-      } catch {
-        return null;
-      }
-    })();
+    const space = this.currentSpace();
     const rows = this.db
       .prepare(
         `SELECT * FROM facet_status WHERE facet = 'passages'
@@ -296,52 +299,54 @@ export class PassageIndex {
       )
       .all(space) as unknown as (StatusRow & { book_id: string })[];
     for (const r of rows) {
-      const approvalLapsed = isApproved(r) && r.space_id !== space;
-      if (approvalLapsed) this.clearApproval(r.book_id);
+      const open = this.jobs.open(r.book_id, KIND);
+      const lapsed = open !== undefined && open.options["spaceId"] !== space;
+      if (lapsed) this.jobs.cancel(open.id, "the embedding binding changed");
       if (r.active_space !== null) {
         this.write(r.book_id, {
           state: "stale",
           staleReasons: ["embed-binding-changed"],
-          ...(approvalLapsed ? { reason: null } : {}),
+          ...(lapsed ? { reason: null } : {}),
         });
-      } else if (approvalLapsed) {
+      } else if (lapsed) {
         this.write(r.book_id, { reason: null });
       }
-      this.enqueue(r.book_id);
+      this.schedule(r.book_id);
     }
-  }
-
-  private clearApproval(bookId: string): void {
-    this.db.prepare(`UPDATE facet_status SET approved_by = NULL WHERE book_id = ? AND facet = 'passages'`).run(bookId);
   }
 
   /** Runs waiting for an admin's approval, with their estimates (ING-14). */
   waiting(): { bookId: string; state: StatusState; estimate: Estimate | null }[] {
-    const rows = this.db
-      .prepare(`SELECT book_id, state FROM facet_status WHERE facet = 'passages' AND reason = ? ORDER BY book_id`)
-      .all(reasons.awaitingApproval) as { book_id: string; state: StatusState }[];
-    return rows.map((r) => ({ bookId: r.book_id, state: r.state, estimate: this.estimateFor(r.book_id) ?? null }));
+    return this.jobs
+      .list({ state: "estimated", kind: KIND })
+      .map((j) => ({
+        bookId: j.bookId,
+        state: this.status(j.bookId).state,
+        estimate: this.estimateFor(j.bookId) ?? null,
+      }))
+      .sort((a, b) => a.bookId.localeCompare(b.bookId));
   }
 
   /** An admin approves the waiting runs (ING-14); the runs are charged to them. Returns the books approved. */
   approve(bookIds: string[] | undefined, approvedBy: string): string[] {
-    const rows = this.db
-      .prepare(`SELECT book_id FROM facet_status WHERE facet = 'passages' AND reason = ?`)
-      .all(reasons.awaitingApproval) as { book_id: string }[];
-    const ids = rows.map((r) => r.book_id).filter((id) => !bookIds || bookIds.includes(id));
-    for (const id of ids) {
-      this.write(id, { reason: reasons.approved });
-      this.db
-        .prepare(`UPDATE facet_status SET approved_by = ? WHERE book_id = ? AND facet = 'passages'`)
-        .run(approvedBy, id);
-      this.enqueue(id);
+    const out: string[] = [];
+    for (const j of this.jobs.list({ state: "estimated", kind: KIND })) {
+      if (bookIds && !bookIds.includes(j.bookId)) continue;
+      try {
+        this.jobs.approve(j.id, approvedBy);
+        out.push(j.bookId);
+      } catch (e) {
+        if (!isJobError(e)) throw e;
+        this.log.warn("passage run not approved", { bookId: j.bookId, code: e.code });
+      }
     }
-    return ids;
+    return out.sort();
   }
 
   /**
-   * At start: queue every book whose passages are not ready for its current text, then check spaces in
-   * case the bundled model or the catalogue changed while the server was down.
+   * At start: plan every book whose passages are not ready for its current text, then check spaces in
+   * case the bundled model or the catalogue changed while the server was down. Jobs already planned,
+   * approved or interrupted stay in the job table and resume where they stopped (RL4).
    */
   resume(): void {
     const rows = this.db
@@ -352,170 +357,245 @@ export class PassageIndex {
          ORDER BY b.id`,
       )
       .all() as { id: string }[];
-    for (const r of rows) this.enqueue(r.id);
+    for (const r of rows) this.schedule(r.id);
     this.embedBindingChanged();
   }
 
+  /** Kept for callers that queue a book directly. */
   enqueue(bookId: string): void {
-    if (this.closed) return;
-    if (!this.queue.includes(bookId)) this.queue.push(bookId);
-    this.running ??= this.drain().finally(() => {
-      this.running = undefined;
-    });
+    this.schedule(bookId);
   }
 
-  /** Resolves when the queue is empty (tests, shutdown). */
+  /** Resolves when no job is running (tests, shutdown). */
   async idle(): Promise<void> {
-    while (this.running) await this.running;
+    await this.runnerIdle();
   }
 
   async close(): Promise<void> {
     this.closed = true;
-    this.queue.length = 0;
-    this.abort.abort();
-    await this.idle();
   }
 
-  private async drain(): Promise<void> {
-    while (this.queue.length > 0 && !this.closed) {
-      const bookId = this.queue.shift()!;
-      try {
-        await this.index(bookId);
-      } catch (e) {
-        if (this.closed) return;
-        const code = isAiError(e) ? e.code : "error";
-        this.log.warn("passage indexing failed", { bookId, code, error: (e as Error).message });
-        this.write(bookId, { state: "failed", reason: code });
-      }
+  /**
+   * Plans the book's passage job if it needs one: the tier cap and a missing model leave it pending with
+   * the reason; a free plan starts on its own (ING-14), a paid one waits for approval.
+   */
+  private schedule(bookId: string): void {
+    if (this.closed) return;
+    try {
+      this.scheduleNow(bookId);
+    } catch (e) {
+      const code = isAiError(e) ? e.code : isJobError(e) ? e.code : "error";
+      this.log.warn("passage planning failed", { bookId, code, error: (e as Error).message });
+      this.write(bookId, { state: "failed", reason: code });
     }
   }
 
-  // ---- The run ------------------------------------------------------------------------------------
-
-  private async index(bookId: string): Promise<void> {
-    const book = this.db
-      .prepare(`SELECT current_content_version AS v, owner_user_id AS owner, status FROM books WHERE id = ?`)
-      .get(bookId) as { v: string | null; owner: string | null; status: string } | undefined;
+  private scheduleNow(bookId: string): void {
+    const book = this.db.prepare(`SELECT current_content_version AS v, status FROM books WHERE id = ?`).get(bookId) as
+      { v: string | null; status: string } | undefined;
     if (!book?.v || book.status !== "ready") return;
     const version = book.v;
-    if (this.autoTier === "readable" && !isApproved(this.row(bookId))) {
-      this.write(bookId, { state: "pending", reason: reasons.autoTier, contentVersion: version });
-      return;
-    }
-    const available = this.layer.available("embed");
-    if (!available.ok) {
-      this.write(bookId, { state: "pending", reason: reasons.noModel, contentVersion: version });
-      this.log.info("passages wait for an embedding model", { bookId, reason: available.reason });
-      return;
-    }
-    const space = this.layer.embedSpace();
-    const cur = this.row(bookId);
-    if (cur?.state === "ready" && cur.active_version === version && cur.active_space === space.id) return;
-
-    // Cost check (ING-14): free runs start on their own; others wait for approval.
-    const estimate = this.estimateFor(bookId);
-    const free = estimate !== undefined && estimate.unknownPrices.length === 0 && estimate.high <= 0;
-    if (!free && !isApproved(cur)) {
+    const open = this.jobs.open(bookId, KIND);
+    const space = this.currentSpace();
+    if (open && open.contentVersion === version && open.options["spaceId"] === space) return;
+    if (open) this.jobs.cancel(open.id, "superseded");
+    if (this.autoTier === "readable") {
       this.write(bookId, {
-        state: cur?.state === "ready" ? "stale" : "pending",
-        reason: reasons.awaitingApproval,
+        state: this.row(bookId)?.state === "ready" ? "stale" : "pending",
+        reason: reasons.autoTier,
         contentVersion: version,
-        spaceId: space.id,
       });
       return;
     }
+    const available = this.layer.available("embed");
+    if (!available.ok || space === null) {
+      this.write(bookId, { state: "pending", reason: reasons.noModel, contentVersion: version });
+      this.log.info("passages wait for an embedding model", {
+        bookId,
+        reason: available.ok ? "no space" : available.reason,
+      });
+      return;
+    }
+    const cur = this.row(bookId);
+    if (cur?.state === "ready" && cur.active_version === version && cur.active_space === space) return;
+    const job = this.jobs.plan({ kind: KIND, bookId, contentVersion: version, options: { spaceId: space } });
+    if (job.state === "estimated") {
+      this.write(bookId, {
+        state: cur?.state === "ready" || cur?.state === "stale" ? "stale" : "pending",
+        reason: reasons.awaitingApproval,
+        contentVersion: version,
+        spaceId: space,
+      });
+    }
+  }
 
-    // An approved run is charged to the admin who approved it; a free one to the book's owner.
-    const payer = cur?.approved_by ?? book.owner;
-    const passages = this.passagesFor(bookId, version);
-    this.ensureSpace(space);
-    this.storePassages(bookId, version, passages);
-    this.write(bookId, {
-      state: "running",
-      reason: null,
-      contentVersion: version,
-      spaceId: space.id,
-      readyThrough: null,
-    });
+  // ---- The `passages` job kind (ING-1): one step per batch of passages not yet embedded ------------
 
+  plan(req: { bookId: string; contentVersion: string; options: Record<string, unknown> }): Plan {
+    const spaceId = String(req.options["spaceId"]);
+    const passages = this.passagesFor(req.bookId, req.contentVersion);
     const have = new Set(
       (
         this.db
           .prepare(`SELECT passage_id FROM passage_vectors WHERE book_id = ? AND content_version = ? AND space_id = ?`)
-          .all(bookId, version, space.id) as { passage_id: string }[]
+          .all(req.bookId, req.contentVersion, spaceId) as { passage_id: string }[]
       ).map((r) => r.passage_id),
     );
-    const cached = this.db.prepare(`SELECT vector FROM embedding_cache WHERE space_id = ? AND text_hash = ?`);
+    const cached = this.db.prepare(`SELECT 1 FROM embedding_cache WHERE space_id = ? AND text_hash = ?`);
+    const todo = passages.filter((p) => !have.has(p.id) && !cached.get(spaceId, p.textHash)).map((p) => p.id);
+    req.options["todo"] = todo;
+    const steps: StepPlan[] = [];
+    for (let i = 0; i * batchSize < todo.length; i++) steps.push({ key: `batch:${i}`, deps: [], model: true });
+    const byId = new Map(passages.map((p) => [p.id, p]));
+    const chars = todo.reduce((n, id) => n + byId.get(id)!.embedText.length, 0);
+    // Embedding prices are per input token. Three characters a token overcounts English, on purpose.
+    const words = Math.ceil(chars / 6);
+    const estimate = estimateRun(
+      this.layer,
+      [
+        {
+          pass: "embed",
+          role: "embed",
+          steps: steps.length,
+          words,
+          model: {
+            callsPer100k: 0,
+            inputTokensPer100k: Math.ceil((chars / 3) * (100_000 / Math.max(1, words))),
+            outputTokensPer100k: 0,
+          },
+        },
+      ],
+      { steps: steps.length, modelSteps: steps.length, cachedSteps: 0 },
+    );
+    return { steps, estimate, roles: ["embed"] };
+  }
+
+  /** At approval: passages are stored, cached embeddings filled in, and the status shows the run. */
+  started(job: JobView): string | null {
+    const spaceId = String(job.options["spaceId"]);
+    const space = this.layer.embedSpace();
+    if (space.id !== spaceId) throw new JobError("no_binding", "the embedding binding changed");
+    const passages = this.passagesFor(job.bookId, job.contentVersion);
+    this.ensureSpace(space);
+    this.storePassages(job.bookId, job.contentVersion, passages);
+    const hit = this.db.prepare(`SELECT vector FROM embedding_cache WHERE space_id = ? AND text_hash = ?`);
+    const ins = this.db.prepare(
+      `INSERT OR IGNORE INTO passage_vectors (book_id, content_version, space_id, passage_id, vector) VALUES (?, ?, ?, ?, ?)`,
+    );
+    for (const p of passages) {
+      const h = hit.get(spaceId, p.textHash) as { vector: Uint8Array } | undefined;
+      if (h) ins.run(job.bookId, job.contentVersion, spaceId, p.id, h.vector);
+    }
+    this.write(job.bookId, {
+      state: "running",
+      reason: null,
+      contentVersion: job.contentVersion,
+      spaceId,
+      readyThrough: this.firstMissing(job.bookId, job.contentVersion, spaceId, passages),
+    });
+    if (job.approvedBy)
+      this.db
+        .prepare(`UPDATE facet_status SET approved_by = ? WHERE book_id = ? AND facet = 'passages'`)
+        .run(job.approvedBy, job.bookId);
+    return null;
+  }
+
+  private firstMissing(bookId: string, version: string, spaceId: string, passages: BuiltPassage[]): number | null {
+    const have = new Set(
+      (
+        this.db
+          .prepare(`SELECT passage_id FROM passage_vectors WHERE book_id = ? AND content_version = ? AND space_id = ?`)
+          .all(bookId, version, spaceId) as { passage_id: string }[]
+      ).map((r) => r.passage_id),
+    );
+    const missing = passages.find((p) => !have.has(p.id));
+    return missing ? missing.startSeq - 1 : (passages[passages.length - 1]?.endSeq ?? null);
+  }
+
+  private batchOf(job: JobView, key: string): BuiltPassage[] {
+    const i = Number(key.slice("batch:".length));
+    const ids = (job.options["todo"] as string[]).slice(i * batchSize, (i + 1) * batchSize);
+    const byId = new Map(this.passagesFor(job.bookId, job.contentVersion).map((p) => [p.id, p]));
+    return ids.map((id) => byId.get(id)!);
+  }
+
+  input(job: JobView, key: string): StepInput {
+    const batch = this.batchOf(job, key);
+    const bundle = { spaceId: job.options["spaceId"], texts: batch.map((p) => p.embedText) };
+    // Vectors are cached by text hash in embedding_cache, not as step results.
+    return { hash: hashOf(bundle), bundle, cache: false };
+  }
+
+  accept(job: JobView, key: string, bundle: unknown, raw: unknown): Accepted {
+    const b = bundle as { texts: string[] };
+    const r = raw as { spaceId?: string; vectors?: string[] };
+    if (r.spaceId !== job.options["spaceId"])
+      return { status: "invalid", message: "vectors from another embedding space" };
+    if (!Array.isArray(r.vectors) || r.vectors.length !== b.texts.length)
+      return { status: "invalid", message: "wrong number of vectors" };
+    return { status: "accepted", stored: r };
+  }
+
+  apply(job: JobView, key: string, stored: unknown): void {
+    const r = stored as { spaceId: string; vectors: string[] };
+    const batch = this.batchOf(job, key);
     const insertVector = this.db.prepare(
       `INSERT OR REPLACE INTO passage_vectors (book_id, content_version, space_id, passage_id, vector) VALUES (?, ?, ?, ?, ?)`,
     );
     const insertCache = this.db.prepare(
       `INSERT OR IGNORE INTO embedding_cache (space_id, text_hash, vector) VALUES (?, ?, ?)`,
     );
-
-    // Cached embeddings first, then the rest in batches, in reading order so readyThrough grows.
-    const todo: BuiltPassage[] = [];
-    transaction(this.db, () => {
-      for (const p of passages) {
-        if (have.has(p.id)) continue;
-        const hit = cached.get(space.id, p.textHash) as { vector: Uint8Array } | undefined;
-        if (hit) insertVector.run(bookId, version, space.id, p.id, hit.vector);
-        else todo.push(p);
-      }
+    batch.forEach((p, i) => {
+      const blob = new Uint8Array(Buffer.from(r.vectors[i]!, "base64"));
+      insertVector.run(job.bookId, job.contentVersion, r.spaceId, p.id, blob);
+      insertCache.run(r.spaceId, p.textHash, blob);
     });
-    const firstMissing = (): number | null => {
-      const missing = todo[0];
-      return missing ? missing.startSeq - 1 : (passages[passages.length - 1]?.endSeq ?? null);
-    };
-    this.write(bookId, { readyThrough: firstMissing() });
-    // The run's hard call cap (AI-20), sized from its planned calls.
-    const cap = new CallCap("job", capSizes.job(Math.ceil(todo.length / batchSize)));
-    const stillCurrent = this.db.prepare(
-      `SELECT 1 FROM books WHERE id = ? AND status = 'ready' AND current_content_version = ?`,
-    );
-    while (todo.length > 0) {
-      if (this.closed) return;
-      // The book was deleted or its text changed while this run waited: that event queued what comes next.
-      if (!stillCurrent.get(bookId, version)) return;
-      const batch = todo.slice(0, batchSize);
-      const r = await this.layer.embed(
-        {
-          purpose: "passages",
-          bookId,
-          ...(payer ? { payerUserId: payer } : {}),
-          caps: [cap],
-          signal: this.abort.signal,
-        },
-        { texts: batch.map((p) => p.embedText), inputType: "document", spaceId: space.id },
-      );
-      if (!stillCurrent.get(bookId, version)) return;
-      transaction(this.db, () => {
-        batch.forEach((p, i) => {
-          const blob = toBlob(r.vectors[i]!);
-          insertVector.run(bookId, version, space.id, p.id, blob);
-          insertCache.run(space.id, p.textHash, blob);
-        });
-      });
-      todo.splice(0, batch.length);
-      this.write(bookId, { readyThrough: firstMissing() });
-    }
+    this.write(job.bookId, {
+      readyThrough: this.firstMissing(
+        job.bookId,
+        job.contentVersion,
+        r.spaceId,
+        this.passagesFor(job.bookId, job.contentVersion),
+      ),
+    });
+  }
 
-    // Swap atomically to the complete set, then drop what no search can use any more.
-    if (!stillCurrent.get(bookId, version)) return;
-    transaction(this.db, () => {
+  /** Swap atomically to the complete set, then drop what no search can use any more (AI-12). */
+  complete(job: JobView): void {
+    const version = job.contentVersion;
+    const spaceId = String(job.options["spaceId"]);
+    const passages = this.passagesFor(job.bookId, version);
+    if (this.firstMissing(job.bookId, version, spaceId, passages) !== (passages[passages.length - 1]?.endSeq ?? null))
+      throw new JobError("incomplete_steps", "some passages have no vector");
+    inTransaction(this.db, () => {
       this.db
         .prepare(
-          `UPDATE facet_status SET state = 'ready', reason = NULL, active_version = ?, active_space = ?, stale_reasons = '[]',
-             ready_through = ?, approved_by = NULL, updated_at = ? WHERE book_id = ? AND facet = 'passages'`,
+          `UPDATE facet_status SET state = 'ready', reason = NULL, content_version = ?, space_id = ?, active_version = ?, active_space = ?,
+             stale_reasons = '[]', ready_through = ?, approved_by = NULL, updated_at = ? WHERE book_id = ? AND facet = 'passages'`,
         )
-        .run(version, space.id, passages[passages.length - 1]?.endSeq ?? null, this.clock.now().toISOString(), bookId);
+        .run(
+          version,
+          spaceId,
+          version,
+          spaceId,
+          passages[passages.length - 1]?.endSeq ?? null,
+          this.clock.now().toISOString(),
+          job.bookId,
+        );
       this.db
         .prepare(`DELETE FROM passage_vectors WHERE book_id = ? AND NOT (content_version = ? AND space_id = ?)`)
-        .run(bookId, version, space.id);
-      this.db.prepare(`DELETE FROM passages WHERE book_id = ? AND content_version != ?`).run(bookId, version);
+        .run(job.bookId, version, spaceId);
+      this.db.prepare(`DELETE FROM passages WHERE book_id = ? AND content_version != ?`).run(job.bookId, version);
     });
-    for (const k of [...this.cache.keys()]) if (k.startsWith(`${bookId}\n`)) this.cache.delete(k);
-    this.log.info("book is searchable", { bookId, passages: passages.length, space: space.id });
+    for (const k of [...this.cache.keys()]) if (k.startsWith(`${job.bookId}\n`)) this.cache.delete(k);
+    this.log.info("book is searchable", { bookId: job.bookId, passages: passages.length, space: spaceId });
+  }
+
+  ended(job: JobView, state: "failed" | "cancelled"): void {
+    if (state === "failed") {
+      this.log.warn("passage indexing failed", { bookId: job.bookId, code: job.error?.code });
+      this.write(job.bookId, { state: "failed", reason: job.error?.code ?? "error" });
+    }
   }
 
   /** Drop cached embeddings that no stored vector uses any more (run with the hourly housekeeping). */
@@ -541,7 +621,7 @@ export class PassageIndex {
   }
 
   private storePassages(bookId: string, version: string, ps: BuiltPassage[]): void {
-    transaction(this.db, () => {
+    inTransaction(this.db, () => {
       const ins = this.db.prepare(
         `INSERT INTO passages (book_id, content_version, id, section_id, start_seq, end_seq, start_block_id, end_block_id, text_hash)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -632,3 +712,21 @@ export class PassageIndex {
     return set;
   }
 }
+
+/** The runner side of the `passages` kind: one embedding call per batch, vectors as base64 float32. */
+export const passagesExecutor: Executor = {
+  kind: KIND,
+  async run(bundle: unknown, ctx: ExecContext): Promise<ExecResult> {
+    const b = bundle as { spaceId: string; texts: string[] };
+    const r = await ctx.layer.embed(ctx.call, { texts: b.texts, inputType: "document", spaceId: b.spaceId });
+    return {
+      raw: {
+        spaceId: r.spaceId,
+        vectors: r.vectors.map((v) => Buffer.from(v.buffer, v.byteOffset, v.byteLength).toString("base64")),
+      },
+      calls: 1,
+      tokensIn: r.usage.inputTokens,
+      tokensOut: 0,
+    };
+  },
+};

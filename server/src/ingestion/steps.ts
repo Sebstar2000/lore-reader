@@ -1,0 +1,716 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Extraction steps: the input bundle the server assembles, the output schema and request a runner sends,
+// and the validation the server runs on the raw result before anything is stored (ING-16 to ING-20,
+// ING-25, ING-26, ING-33, ING-34, G6). Validation functions are pure, so the eval harness runs them on
+// fixtures (QA-20a) exactly as the server does.
+//
+// Facet code never sees stored knowledge (ING-I2): it supplies instructions and schemas, and gets
+// everything else from the bundle. Output scope is never asked of the model; Release 1 passes produce
+// only `bounded` data (ING-19, ING-I7).
+import { comparePoints, type Locator, type Point, type TextRange } from "@lore/api";
+import type { PortableSchema } from "../ai/schema.ts";
+import { validate } from "../ai/schema.ts";
+import type { Part } from "../ai/types.ts";
+import { Matcher, matchTerm, type TermEntry, normaliseTerm } from "../boundary/terms.ts";
+import { hashOf } from "./jobs.ts";
+import type { RegistryOp } from "./entities.ts";
+import { resolveMentions, type KnownEntity, type Mention } from "./entities.ts";
+import type { DetectedQuote } from "./quotes.ts";
+import { checkSpeakers } from "./quotes.ts";
+import { isEdtf, payloadStrings, resolveCitation, type StepBlock } from "./text.ts";
+
+export type StepKind = "registry" | "local" | "progressive" | "quotes" | "speakers" | "verify";
+
+export interface RegistryEntry {
+  h: string;
+  id: string;
+  kind: string;
+  name: string;
+  aliases: string[];
+  firstSeen: Point;
+}
+
+export interface PrevSnapshot {
+  kind: string;
+  subject: string;
+  asOf: Point;
+  text: string;
+}
+
+export interface DepFact {
+  facet: string;
+  type: string;
+  payload: unknown;
+  learnedAt: Point;
+}
+
+interface Base {
+  v: 1;
+  step: string;
+  kind: StepKind;
+  bookId: string;
+  facet: string;
+  facetVersion: string;
+  promptVersion: string;
+  model: string | null;
+  /** The provider role the step calls (`extract`, or `judge` for verification when one is bound). */
+  role: "extract" | "judge";
+  /** The latest point any input may cover (ING-17, ING-I1). */
+  horizon: Point;
+  /** Book language, for quotation and name rules. */
+  lang: string;
+}
+
+export interface RegistryBundle extends Base {
+  kind: "registry";
+  instructions: string;
+  blocks: StepBlock[];
+  registry: RegistryEntry[];
+  entityKinds: { kind: string; description: string; payloadSchema?: PortableSchema }[];
+}
+
+export interface PassBundle extends Base {
+  kind: "local" | "progressive";
+  pass: string;
+  instructions: string;
+  blocks: StepBlock[];
+  registry: RegistryEntry[];
+  snapshots: PrevSnapshot[];
+  facts: DepFact[];
+  factTypes: { type: string; description: string; schema: PortableSchema; storyTime: boolean; knownBy: boolean }[];
+  snapshotKinds: { kind: string; description: string }[];
+  maxOutputTokens: number;
+}
+
+export interface SpeakersBundle extends Base {
+  kind: "speakers";
+  blocks: StepBlock[];
+  registry: RegistryEntry[];
+  quotes: { q: string; text: string }[];
+  /** Quotes asked a second time (ING-33). */
+  again?: string[];
+}
+
+export interface VerifyBundle extends Base {
+  kind: "verify";
+  candidates: { id: string; type: string; statement: string; cited: string[]; before: string }[];
+}
+
+export type Bundle = RegistryBundle | PassBundle | SpeakersBundle | VerifyBundle;
+
+// ---- Requests (the runner side) -------------------------------------------------------------------
+
+const citationSchema: PortableSchema = {
+  type: "object",
+  properties: {
+    h: { type: "string", description: "The handle of the block, for example b3." },
+    quote: { type: "string", description: "An exact, short substring of that block." },
+  },
+  required: ["h", "quote"],
+  additionalProperties: false,
+};
+const citations: PortableSchema = { type: "array", items: citationSchema, minItems: 1 };
+
+export function outputSchema(b: Bundle): PortableSchema {
+  switch (b.kind) {
+    case "registry": {
+      const props: Record<string, PortableSchema> = {};
+      for (const k of b.entityKinds) {
+        const item: Record<string, PortableSchema> = {
+          name: { type: "string", description: "The name exactly as written in the text." },
+          h: { type: "string" },
+          quote: { type: "string", description: "An exact substring of that block containing the name." },
+          present: { type: "boolean", description: "Whether the entity appears on the page here, not only mentioned." },
+          aliasOf: { type: "string", description: "The handle of a known entity this is another name for, or empty." },
+          sameAs: {
+            type: "string",
+            description: "The handle of a known entity the text reveals here to be the same, or empty.",
+          },
+        };
+        if (k.payloadSchema) item["payload"] = k.payloadSchema;
+        props[k.kind] = {
+          type: "array",
+          items: {
+            type: "object",
+            properties: item,
+            required: ["name", "h", "quote", "present", "aliasOf", "sameAs"],
+            additionalProperties: false,
+          },
+        };
+      }
+      return {
+        type: "object",
+        properties: { mentions: { type: "object", properties: props, additionalProperties: false } },
+        required: ["mentions"],
+        additionalProperties: false,
+      };
+    }
+    case "local":
+    case "progressive": {
+      const facts: Record<string, PortableSchema> = {};
+      for (const t of b.factTypes) {
+        const item: Record<string, PortableSchema> = {
+          payload: t.schema,
+          entities: { type: "array", items: { type: "string", description: "An entity handle such as e2." } },
+          citations,
+        };
+        if (t.storyTime) item["storyTime"] = { type: "string", description: "An EDTF date, or empty." };
+        if (t.knownBy)
+          item["knownBy"] = {
+            type: "array",
+            items: {
+              type: "object",
+              properties: { entity: { type: "string" }, h: { type: "string" }, quote: { type: "string" } },
+              required: ["entity", "h", "quote"],
+              additionalProperties: false,
+            },
+          };
+        facts[t.type] = {
+          type: "array",
+          items: {
+            type: "object",
+            properties: item,
+            required: ["payload", "entities", "citations"],
+            additionalProperties: false,
+          },
+        };
+      }
+      const props: Record<string, PortableSchema> = {
+        facts: { type: "object", properties: facts, additionalProperties: false },
+      };
+      if (b.snapshotKinds.length)
+        props["snapshots"] = {
+          type: "array",
+          items: {
+            type: "object",
+            properties: {
+              kind: { type: "string", enum: b.snapshotKinds.map((k) => k.kind) },
+              subject: { type: "string", description: "An entity handle, or book." },
+              text: { type: "string" },
+              citations: { type: "array", items: citationSchema },
+            },
+            required: ["kind", "subject", "text", "citations"],
+            additionalProperties: false,
+          },
+        };
+      return { type: "object", properties: props, required: ["facts"], additionalProperties: false };
+    }
+    case "speakers":
+      return {
+        type: "object",
+        properties: {
+          speakers: {
+            type: "array",
+            items: {
+              type: "object",
+              properties: {
+                q: { type: "string" },
+                speaker: { type: "string", description: "The speaker's entity handle, or empty if unclear." },
+                confidence: { type: "number", minimum: 0, maximum: 1 },
+                h: { type: "string", description: "Where the text names the speaker: a block handle, or empty." },
+                quote: { type: "string", description: "An exact substring naming the speaker, or empty." },
+              },
+              required: ["q", "speaker", "confidence", "h", "quote"],
+              additionalProperties: false,
+            },
+          },
+        },
+        required: ["speakers"],
+        additionalProperties: false,
+      };
+    case "verify":
+      return {
+        type: "object",
+        properties: {
+          verdicts: {
+            type: "array",
+            items: {
+              type: "object",
+              properties: { id: { type: "string" }, supported: { type: "boolean" } },
+              required: ["id", "supported"],
+              additionalProperties: false,
+            },
+          },
+        },
+        required: ["verdicts"],
+        additionalProperties: false,
+      };
+  }
+}
+
+const rules =
+  "Use only the text given here. Do not use anything you may remember about this or any other book, " +
+  "and do not mention anything the text given here does not say. Cite each item with a block handle and an " +
+  "exact short quote from that block. Reply with JSON only.";
+
+function textPart(blocks: readonly StepBlock[]): string {
+  return blocks.map((x) => `[${x.h}]${x.speaker ? ` (${x.speaker})` : ""} ${x.text}`).join("\n");
+}
+
+function registryPart(reg: readonly RegistryEntry[]): string {
+  if (reg.length === 0) return "Known entities: none yet.";
+  return `Known entities:\n${reg.map((e) => `${e.h}: ${e.name} (${e.kind})${e.aliases.length ? `, also ${e.aliases.join(", ")}` : ""}`).join("\n")}`;
+}
+
+/** The request parts for a bundle: stable rules and instructions first (cacheable), then the text. */
+export function requestParts(b: Bundle, hint?: string[]): Part[] {
+  const parts: Part[] = [];
+  const again = hint?.length
+    ? [
+        {
+          kind: "user" as const,
+          text: `Your previous answer used these names or terms, which the text has not introduced by that point: ${hint.join(", ")}. Answer again without them.`,
+        },
+      ]
+    : [];
+  switch (b.kind) {
+    case "registry":
+      parts.push(
+        {
+          kind: "system",
+          cacheable: true,
+          text: `${rules}\nList the named entities that appear in the text below, in reading order, by kind: ${b.entityKinds.map((k) => `${k.kind} (${k.description})`).join("; ")}. ${b.instructions}`,
+        },
+        { kind: "context", text: registryPart(b.registry) },
+        { kind: "user", text: textPart(b.blocks) },
+      );
+      break;
+    case "local":
+    case "progressive":
+      parts.push(
+        {
+          kind: "system",
+          cacheable: true,
+          text: `${rules}\n${b.instructions}\nFact types: ${b.factTypes.map((t) => `${t.type}: ${t.description}`).join("; ")}.${
+            b.snapshotKinds.length
+              ? ` Snapshot kinds: ${b.snapshotKinds.map((k) => `${k.kind}: ${k.description}`).join("; ")}.`
+              : ""
+          }`,
+        },
+        { kind: "context", text: registryPart(b.registry) },
+      );
+      if (b.snapshots.length)
+        parts.push({
+          kind: "context",
+          text: `Previous snapshots:\n${b.snapshots.map((s) => `${s.kind} ${s.subject}: ${s.text}`).join("\n")}`,
+        });
+      if (b.facts.length)
+        parts.push({
+          kind: "context",
+          text: `Known facts:\n${b.facts.map((f) => `${f.type}: ${JSON.stringify(f.payload)}`).join("\n")}`,
+        });
+      parts.push({ kind: "user", text: textPart(b.blocks) });
+      break;
+    case "speakers":
+      parts.push(
+        {
+          kind: "system",
+          cacheable: true,
+          text: `${rules}\nFor each numbered quotation, name who speaks it, from the known entities, with a confidence between 0 and 1. Leave the speaker empty when the text does not make it clear.`,
+        },
+        { kind: "context", text: registryPart(b.registry) },
+        { kind: "context", text: textPart(b.blocks) },
+        {
+          kind: "user",
+          text: `Quotations:\n${b.quotes
+            .filter((q) => !b.again || b.again.includes(q.q))
+            .map((q) => `${q.q}: ${q.text}`)
+            .join("\n")}`,
+        },
+      );
+      break;
+    case "verify":
+      parts.push(
+        {
+          kind: "system",
+          cacheable: true,
+          text: "For each statement, say whether the cited text and the text before it support everything it states. A statement that says anything they do not support is not supported. Reply with JSON only.",
+        },
+        {
+          kind: "user",
+          text: b.candidates
+            .map((c) => `${c.id} (${c.type}): ${c.statement}\nText before: ${c.before}\nCited: ${c.cited.join(" / ")}`)
+            .join("\n\n"),
+        },
+      );
+      break;
+  }
+  return [...parts, ...again];
+}
+
+// ---- Validation (the server side) -----------------------------------------------------------------
+
+/** A hindsight lint over generated text (ING-34): terms first met after the stamp. */
+export class Lint {
+  private readonly matcher: Matcher;
+  private readonly byId: Map<string, TermEntry>;
+
+  constructor(terms: readonly TermEntry[], exemptions: ReadonlySet<string> = new Set()) {
+    const list = terms.filter((t) => !exemptions.has(t.normalised));
+    this.byId = new Map(list.map((t) => [t.id, t]));
+    this.matcher = new Matcher(list.map(matchTerm));
+  }
+
+  /** Terms in `text` with no occurrence in counting text at or before `stamp` (a term's presence elsewhere in the step's input is not an exemption). */
+  hits(texts: readonly string[], stamp: Point): string[] {
+    const out = new Set<string>();
+    for (const t of texts)
+      for (const m of this.matcher.scanAll(t)) {
+        const e = this.byId.get(m.term.id)!;
+        if (!e.first || comparePoints(e.first, stamp) > 0) out.add(e.term);
+      }
+    return [...out].sort();
+  }
+}
+
+export interface Rejection {
+  item: string;
+  rule:
+    "schema" | "citations" | "learned-at" | "entities" | "terms" | "story-time" | "support" | "speaker" | "registry";
+  detail: string;
+}
+
+export interface StoredFact {
+  id: string;
+  type: string;
+  payload: unknown;
+  entities: string[];
+  citations: TextRange[];
+  learned: Locator;
+  learnedPoint: Point;
+  composite: boolean;
+  storyTime: string | null;
+  knownBy: { entityId: string; learnedAt: Locator }[] | null;
+  /** Needs a support verdict before it is stored (ING-25). */
+  verify: boolean;
+}
+
+export interface StoredSnapshot {
+  id: string;
+  kind: string;
+  subjectId: string;
+  asOf: Locator;
+  asOfPoint: Point;
+  text: string;
+  citations: TextRange[];
+}
+
+export interface PassResult {
+  facts: StoredFact[];
+  snapshots: StoredSnapshot[];
+  rejected: Rejection[];
+  lintHits: string[];
+}
+
+export interface Outcome<T> {
+  status: "accepted" | "regenerate" | "invalid";
+  stored: T;
+  rejected: Rejection[];
+  hint: string[];
+  message?: string;
+}
+
+function rangeOf(r: { start: Locator; end: Locator }): TextRange {
+  return { start: r.start, end: r.end };
+}
+
+function itemsOf(raw: unknown, key: string): Record<string, unknown> {
+  const v = raw && typeof raw === "object" ? (raw as Record<string, unknown>)[key] : undefined;
+  return v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
+}
+
+function str(v: unknown): string {
+  return typeof v === "string" ? v : "";
+}
+
+/** Too many rejections fail the step (ING-20). */
+function tooMany(total: number, rejected: number, share: number): boolean {
+  return total > 0 && rejected / total > share;
+}
+
+/**
+ * Validates a local or progressive pass result (ING-25): schema, citations that resolve in the step's
+ * input, learnedAt from the citations and at or before the horizon, entities first seen by then, no
+ * future terms (lint, ING-34), valid EDTF. Facts of types marked for verification wait for a verdict.
+ */
+export function validatePass(
+  b: PassBundle,
+  raw: unknown,
+  d: { lint: Lint; final: boolean; composite: ReadonlySet<string>; verify: ReadonlySet<string>; rejectShare: number },
+): Outcome<PassResult> {
+  const reg = new Map(b.registry.map((e) => [e.h, e]));
+  const rejected: Rejection[] = [];
+  const facts: StoredFact[] = [];
+  const snapshots: StoredSnapshot[] = [];
+  const lintHits = new Set<string>();
+  let total = 0;
+  const factItems = itemsOf(raw, "facts");
+  for (const t of b.factTypes) {
+    const list = Array.isArray(factItems[t.type]) ? (factItems[t.type] as unknown[]) : [];
+    list.forEach((it, i) => {
+      total++;
+      const item = `${t.type}[${i}]`;
+      const o = (it && typeof it === "object" ? it : {}) as Record<string, unknown>;
+      const errs = validate(t.schema, o["payload"]);
+      if (errs.length) return rejected.push({ item, rule: "schema", detail: errs.slice(0, 3).join("; ") });
+      const cs = Array.isArray(o["citations"]) ? (o["citations"] as unknown[]) : [];
+      if (cs.length === 0) return rejected.push({ item, rule: "citations", detail: "no citation" });
+      const resolved = [];
+      for (const c of cs) {
+        const r = resolveCitation(b.blocks, {
+          h: str((c as Record<string, unknown>)?.["h"]),
+          quote: str((c as Record<string, unknown>)?.["quote"]),
+        });
+        if ("error" in r) return rejected.push({ item, rule: "citations", detail: r.error });
+        resolved.push(r);
+      }
+      const ends = resolved.map((r) => r.endPoint).sort(comparePoints);
+      const composite = d.composite.has(t.type);
+      const learned = composite ? ends[ends.length - 1]! : ends[0]!;
+      const learnedRange = resolved.find((r) => comparePoints(r.endPoint, learned) === 0)!;
+      if (comparePoints(learned, b.horizon) > 0)
+        return rejected.push({ item, rule: "learned-at", detail: "after the step's input horizon" });
+      const ents: string[] = [];
+      for (const h of Array.isArray(o["entities"]) ? (o["entities"] as unknown[]) : []) {
+        const e = reg.get(str(h));
+        if (!e) return rejected.push({ item, rule: "entities", detail: `unknown entity ${str(h)}` });
+        if (comparePoints(e.firstSeen, learned) > 0)
+          return rejected.push({ item, rule: "entities", detail: `${e.h} is first seen after the fact is learned` });
+        ents.push(e.id);
+      }
+      let knownBy: StoredFact["knownBy"] = null;
+      if (t.knownBy && Array.isArray(o["knownBy"])) {
+        knownBy = [];
+        for (const k of o["knownBy"] as Record<string, unknown>[]) {
+          const e = reg.get(str(k["entity"]));
+          const r = resolveCitation(b.blocks, { h: str(k["h"]), quote: str(k["quote"]) });
+          if (!e || "error" in r) return rejected.push({ item, rule: "entities", detail: "knownBy does not resolve" });
+          if (comparePoints(e.firstSeen, r.endPoint) > 0)
+            return rejected.push({ item, rule: "entities", detail: "knownBy entity is first seen later" });
+          knownBy.push({ entityId: e.id, learnedAt: r.end });
+        }
+      }
+      const storyTime = t.storyTime ? str(o["storyTime"]) || null : null;
+      if (storyTime && !isEdtf(storyTime)) return rejected.push({ item, rule: "story-time", detail: "not valid EDTF" });
+      const hits = d.lint.hits(payloadStrings(o["payload"]), learned);
+      if (hits.length) {
+        for (const h of hits) lintHits.add(h);
+        if (d.final)
+          return rejected.push({
+            item,
+            rule: "terms",
+            detail: `names what the text has not yet introduced: ${hits.join(", ")}`,
+          });
+      }
+      const citations = resolved.map(rangeOf);
+      facts.push({
+        id: `fct_${hashOf([b.facet, t.type, o["payload"], citations]).slice(0, 24)}`,
+        type: t.type,
+        payload: o["payload"],
+        entities: ents,
+        citations,
+        learned: learnedRange.end,
+        learnedPoint: learned,
+        composite,
+        storyTime,
+        knownBy,
+        verify: d.verify.has(t.type),
+      });
+    });
+  }
+  const snaps = raw && typeof raw === "object" ? (raw as Record<string, unknown>)["snapshots"] : undefined;
+  for (const [i, s] of (Array.isArray(snaps) ? (snaps as Record<string, unknown>[]) : []).entries()) {
+    total++;
+    const item = `snapshot[${i}]`;
+    const kind = str(s?.["kind"]);
+    if (!b.snapshotKinds.some((k) => k.kind === kind)) {
+      rejected.push({ item, rule: "schema", detail: "unknown snapshot kind" });
+      continue;
+    }
+    const subject = str(s["subject"]);
+    const subjectId = subject === "book" ? "book" : reg.get(subject)?.id;
+    if (!subjectId) {
+      rejected.push({ item, rule: "entities", detail: `unknown subject ${subject}` });
+      continue;
+    }
+    const cs: TextRange[] = [];
+    let bad = false;
+    for (const c of Array.isArray(s["citations"]) ? (s["citations"] as Record<string, unknown>[]) : []) {
+      const r = resolveCitation(b.blocks, { h: str(c["h"]), quote: str(c["quote"]) });
+      if ("error" in r) {
+        rejected.push({ item, rule: "citations", detail: r.error });
+        bad = true;
+        break;
+      }
+      cs.push(rangeOf(r));
+    }
+    if (bad) continue;
+    const hits = d.lint.hits([str(s["text"])], b.horizon);
+    if (hits.length) {
+      for (const h of hits) lintHits.add(h);
+      if (d.final) {
+        rejected.push({
+          item,
+          rule: "terms",
+          detail: `names what the text has not yet introduced: ${hits.join(", ")}`,
+        });
+        continue;
+      }
+    }
+    const last = b.blocks[b.blocks.length - 1]!;
+    snapshots.push({
+      id: `snp_${hashOf([b.facet, kind, subjectId, last.blockId]).slice(0, 24)}`,
+      kind,
+      subjectId,
+      asOf: { blockId: last.blockId, offset: last.text.length },
+      asOfPoint: b.horizon,
+      text: str(s["text"]),
+      citations: cs,
+    });
+  }
+  const stored = { facts, snapshots, rejected, lintHits: [...lintHits].sort() };
+  if (lintHits.size && !d.final) return { status: "regenerate", stored, rejected, hint: [...lintHits].sort() };
+  if (tooMany(total, rejected.length, d.rejectShare))
+    return {
+      status: "invalid",
+      stored,
+      rejected,
+      hint: [],
+      message: `${rejected.length} of ${total} items were rejected`,
+    };
+  return { status: "accepted", stored, rejected, hint: [] };
+}
+
+/** Validates a registry step and resolves its mentions to registry outcomes (ING-27 to ING-31). */
+export function validateRegistry(
+  b: RegistryBundle,
+  raw: unknown,
+  d: { lint: Lint; final: boolean; rejectShare: number },
+): Outcome<{ ops: RegistryOp[]; payloads: Record<string, unknown>; rejected: Rejection[] }> {
+  const rejected: Rejection[] = [];
+  const mentions: Mention[] = [];
+  const payloads: Record<string, unknown> = {};
+  const lintHits = new Set<string>();
+  const byH = new Map(b.registry.map((e) => [e.h, e]));
+  const ref = (v: unknown): string | null => {
+    const s = str(v).trim();
+    if (!s) return null;
+    return byH.get(s)?.id ?? s;
+  };
+  let total = 0;
+  const groups = itemsOf(raw, "mentions");
+  for (const k of b.entityKinds) {
+    const list = Array.isArray(groups[k.kind]) ? (groups[k.kind] as Record<string, unknown>[]) : [];
+    list.forEach((m, i) => {
+      total++;
+      const item = `${k.kind}[${i}]`;
+      const name = str(m?.["name"]).trim();
+      const r = resolveCitation(b.blocks, { h: str(m?.["h"]), quote: str(m?.["quote"]) });
+      if (!name) return rejected.push({ item, rule: "registry", detail: "no name" });
+      if ("error" in r) return rejected.push({ item, rule: "citations", detail: r.error });
+      // The name itself must be in the cited text: a registry entry stands on where it is read.
+      const block = b.blocks.find((x) => x.blockId === r.start.blockId)!;
+      const cited = block.text.slice(r.start.offset, r.end.offset);
+      if (!normaliseTerm(cited).includes(normaliseTerm(name)))
+        return rejected.push({ item, rule: "citations", detail: "the quote does not contain the name" });
+      if (k.payloadSchema && m["payload"] !== undefined) {
+        const errs = validate(k.payloadSchema, m["payload"]);
+        if (errs.length) return rejected.push({ item, rule: "schema", detail: errs.slice(0, 3).join("; ") });
+        const hits = d.lint.hits(payloadStrings(m["payload"]), r.endPoint);
+        if (hits.length) {
+          for (const h of hits) lintHits.add(h);
+          if (d.final) return rejected.push({ item, rule: "terms", detail: hits.join(", ") });
+        }
+        payloads[`${k.kind}\u0000${normaliseTerm(name)}`] = m["payload"];
+      }
+      mentions.push({
+        name,
+        kind: k.kind,
+        at: rangeOf(r),
+        point: r.endPoint,
+        present: m["present"] === true,
+        unitId: block.unitId ?? null,
+        aliasOf: ref(m["aliasOf"]),
+        sameAs: ref(m["sameAs"]),
+      });
+    });
+  }
+  mentions.sort((x, y) => comparePoints(x.point, y.point));
+  const known: KnownEntity[] = b.registry.map((e) => ({ id: e.id, kind: e.kind, name: e.name, aliases: e.aliases }));
+  const r = resolveMentions({ bookId: b.bookId, facet: b.facet, lang: b.lang }, known, mentions);
+  for (const x of r.rejected) rejected.push({ item: x.name, rule: "registry", detail: x.rule });
+  const stored = { ops: r.ops, payloads, rejected };
+  if (lintHits.size && !d.final) return { status: "regenerate", stored, rejected, hint: [...lintHits].sort() };
+  if (tooMany(total, rejected.length, d.rejectShare))
+    return {
+      status: "invalid",
+      stored,
+      rejected,
+      hint: [],
+      message: `${rejected.length} of ${total} mentions were rejected`,
+    };
+  return { status: "accepted", stored, rejected, hint: [] };
+}
+
+export interface StoredQuote {
+  id: string;
+  quote: DetectedQuote;
+  speaker: string | null;
+  learned: Locator;
+  learnedPoint: Point;
+}
+
+/** Speaker assignments, verified (ING-33). Returns the quotes to ask again when not final. */
+export function validateSpeakers(
+  b: SpeakersBundle,
+  quotes: readonly DetectedQuote[],
+  raw: unknown,
+  d: { final: boolean },
+): Outcome<{ quotes: StoredQuote[] }> {
+  const reg = new Map(b.registry.map((e) => [e.h, e]));
+  const list = raw && typeof raw === "object" ? (raw as Record<string, unknown>)["speakers"] : undefined;
+  const items = Array.isArray(list) ? (list as Record<string, unknown>[]) : [];
+  const assigned = items.map((s) => {
+    const ev =
+      str(s["h"]) && str(s["quote"]) ? resolveCitation(b.blocks, { h: str(s["h"]), quote: str(s["quote"]) }) : null;
+    return {
+      q: str(s["q"]),
+      entityId: reg.get(str(s["speaker"]))?.id ?? null,
+      confidence: typeof s["confidence"] === "number" ? s["confidence"] : 0,
+      evidence: ev && !("error" in ev) ? ev.endPoint : null,
+      evidenceLoc: ev && !("error" in ev) ? ev.end : null,
+    };
+  });
+  const entities = b.registry.map((e) => ({ id: e.id, names: [e.name, ...e.aliases], firstSeen: e.firstSeen }));
+  const bad = checkSpeakers(b.blocks, quotes, assigned, entities);
+  const asked = b.again ? new Set(b.again) : null;
+  const flagged = [...bad].filter((q) => !asked || asked.has(q));
+  if (flagged.length && !d.final) return { status: "regenerate", stored: { quotes: [] }, rejected: [], hint: flagged };
+  const rejected: Rejection[] = flagged.map((q) => ({ item: q, rule: "speaker", detail: "kept without a speaker" }));
+  const stored: StoredQuote[] = quotes.map((q) => {
+    const a = assigned.find((x) => x.q === q.q);
+    const last = q.parts[q.parts.length - 1]!;
+    const end: Point = { seq: last.seq, offset: last.end };
+    const endLoc: Locator = { blockId: last.blockId, offset: last.end };
+    const ok = a && a.entityId && !bad.has(q.q);
+    const later = ok && a.evidence && comparePoints(a.evidence, end) > 0;
+    return {
+      id: `qte_${hashOf([b.facet, q.parts]).slice(0, 24)}`,
+      quote: q,
+      speaker: ok ? a.entityId : null,
+      learned: later ? a.evidenceLoc! : endLoc,
+      learnedPoint: later ? a.evidence! : end,
+    };
+  });
+  return { status: "accepted", stored: { quotes: stored }, rejected, hint: [] };
+}
+
+/** Support verdicts (ING-25, ING-26): a candidate without a `supported: true` verdict is unsupported. */
+export function validateVerify(b: VerifyBundle, raw: unknown): Record<string, boolean> {
+  const list = raw && typeof raw === "object" ? (raw as Record<string, unknown>)["verdicts"] : undefined;
+  const out: Record<string, boolean> = {};
+  for (const c of b.candidates) out[c.id] = false;
+  for (const v of Array.isArray(list) ? (list as Record<string, unknown>[]) : [])
+    if (str(v["id"]) in out) out[str(v["id"])] = v["supported"] === true;
+  return out;
+}

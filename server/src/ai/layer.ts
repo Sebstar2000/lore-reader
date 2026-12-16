@@ -298,6 +298,13 @@ export class ProviderLayer {
     for (const cap of this.caps(ctx)) {
       if (cap.remaining < 1) refuse("CapReached", `the ${cap.name} call cap (${cap.limit}) is reached`);
     }
+    for (const s of ctx.spend ?? []) {
+      if (worst === null) refuse("CapReached", "the job's spending cap cannot bound a model with unknown prices");
+      // The cap is the run's high estimate, so a single call's worst case (every input at its token
+      // limit) would refuse calls the estimate expects. A call is refused once the cap is spent; the
+      // overshoot is at most one call's actual cost.
+      else if (worst > 0 && s.spentMicros >= s.limitMicros) refuse("CapReached", "the job's spending cap is reached");
+    }
     let reservation: string;
     try {
       reservation = this.d.budgets.reserve(worst, ctx.purpose);
@@ -534,6 +541,7 @@ export class ProviderLayer {
       const nothing = usage === undefined && text.length === 0;
       const actual = this.replaying || nothing ? 0 : (costMicros(model.prices, u) ?? worst ?? 0);
       if (pre.reservation) this.d.budgets.settle(pre.reservation, actual);
+      for (const s of ctx.spend ?? []) s.spentMicros += actual;
       if (u.exact && !this.replaying) this.d.tokens.calibrate(model.id, partsChars(input.parts), u.inputTokens);
       state.recordId = this.d.records.write({
         ...pre.recordBase,
@@ -715,6 +723,7 @@ export class ProviderLayer {
         // A failed embedding call returns nothing and is not billed.
         const actual = this.replaying || outcome !== "ok" ? 0 : (costMicros(t.model.prices, usage) ?? worst ?? 0);
         if (pre.reservation) this.d.budgets.settle(pre.reservation, actual);
+        for (const s of c.spend ?? []) s.spentMicros += actual;
         retryOf = this.d.records.write({
           ...pre.recordBase,
           inputTokens: usage.inputTokens,
