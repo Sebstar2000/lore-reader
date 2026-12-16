@@ -101,10 +101,13 @@ export const test = base.extend<Options & { lore: Lore; axe: (page: Page) => Pro
     // module it names really loads (checked after the test), so a missing or broken script still fails. Any
     // other failed request, and any failed response for a page's resources, is an error. Refused form posts
     // answer 4xx by design, and each test checks the status of the pages it opens.
+    // Firefox sometimes wraps the console text as [JavaScript Error: "TypeError: …" {file: …}].
     const importFailed =
-      /^(?:TypeError: Importing a module script failed\.|error loading dynamically imported module: (\S+))$/;
+      /^(?:TypeError: Importing a module script failed\.|(?:TypeError: )?error loading dynamically imported module: (\S+))$/;
+    const firefoxWrapped = /^\[JavaScript Error: "(.*)"(?: \{.*\})?\]$/s;
     const importsToCheck: (string | undefined)[] = [];
-    const report = (text: string): void => {
+    const report = (raw: string): void => {
+      const text = firefoxWrapped.exec(raw)?.[1] ?? raw;
       if (text.startsWith("Failed to load resource")) return;
       const m = importFailed.exec(text);
       if (m) importsToCheck.push(m[1]);
