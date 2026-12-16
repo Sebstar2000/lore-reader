@@ -106,8 +106,14 @@ describe("stream screening (BND-27, BND-I5)", { tags: ["unit", "deterministic"] 
     const r = run(["Kelmora walked ", "from the hills."], early);
     expect(r).toEqual({ shown: "Kelmora walked from the hills.", hit: null });
   });
-  it("stops on a future term with possessives, plurals and any case", () => {
-    for (const text of ["Then DRAVIK came.", "Dravik's boat.", "the Draviks arrived", "Ostrelle’s harbour"])
+  it("stops on a future term with possessives, plurals, simple endings and any case", () => {
+    for (const text of [
+      "Then DRAVIK came.",
+      "Dravik's boat.",
+      "the Draviks arrived",
+      "Ostrelle’s harbour",
+      "they Draviked",
+    ])
       expect(run([text], early).hit).toMatchObject({ kind: "term" });
   });
   it("never shows a term split across chunks, even partly", () => {

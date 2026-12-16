@@ -85,10 +85,10 @@ Foundation: [product](../foundation/product.md), [architecture](../foundation/ar
 
 | Item | In bounds when |
 |---|---|
-| Entity | `firstSeen` is in bounds (for per-unit: any first occurrence in a reached unit) |
+| Entity | `firstSeen` (the end of its first mention) is in bounds (for per-unit: any first occurrence in a reached unit) |
 | Alias | `learnedAt` is in bounds (per-unit as entity) |
 | Fact | `learnedAt` is in bounds, and `scope` is `bounded` or the Boundary is whole |
-| Snapshot | the latest one whose `asOf` is at or before the point; under per-unit, book-scoped snapshots use the point and unit-scoped snapshots are served for reached units |
+| Snapshot | the latest one whose `asOf` is at or before the point; under per-unit, a book-scoped snapshot also needs every unit that starts before its `asOf` to be reached, and unit-scoped snapshots are served for reached units |
 | Passage | `endSeq` is at or before the point, or the passage lies wholly in a reached unit |
 | Canonical text | blocks up to the point (the boundary block clipped at its offset) plus reached units |
 
@@ -313,6 +313,7 @@ Code in `server/src/boundary/` (`view.ts`, `core.ts` computation, `service.ts` B
 - **BND-6**: the rule for collections is built over a scope of members (`{ collection: { kind, members } }`); the collection records themselves arrive with M23. "Started" is a frontier past the start of the first counting block. Single-book scopes refuse with `boundary.unavailable` (409, with `reason`); collections exclude failed members and name them, and refuse with `boundary.scope-empty` (409) when none remain.
 - **BND-10**: a Boundary is minted only inside `core.ts`, recorded in a private set and deep-frozen; every layer operation refuses anything else, so copies and hand-built objects fail.
 - **BND-12, BND-I3**: knowledge stamps are the end of the text that establishes them (an entity's `firstSeen` is the end of its first mention), so a boundary inside a name never serves it. Under per-unit, a **book-scoped snapshot** is served only when every unit starting before its `asOf` is reached, because it may summarise them (serve less, never more). Canonical text clipped at the boundary is clipped before a word the point falls inside, so a cut word never reads as another word. Snapshots return the latest book-scoped one plus, under per-unit, the latest for each reached unit.
+- **BND-11**: passages reach reader-facing code only through `searchPassages`, `searchText` and `screenQuote` on the layer; the index's own `searchUnbounded` is called by the layer alone, and the static check (BND-20) fails the build if a reader-facing module calls it.
 - **BND-11 to BND-16, BND-18**: entities, aliases, facts, snapshots and voices read a `KnowledgeSource` that ingestion registers at M15; until then it is empty in the server, and the filters are proven on the synthetic books' truth manifests (evals) and in unit tests. Voices: the book voice always, and entities of voice kinds once present in bounds; real-person policy fields stay server-side.
 - **BND-17, BND-17a**: `searchText` scans in-bounds counting text only; `screenQuote` matches whitespace- and quote-normalised text across block joins and returns no location for `beyond`. `searchPassages` asks the passage index for in-bounds candidates before taking the top k (the index's search is now `searchUnbounded`), and never serves another content version (BND-15).
 - **BND-20**: reader-facing modules are `routes/`, `notebook/` and the later `conversation/`, `explorer/`, `recaps/`, `audio/` and `export/`. The check (a repo test) fails an import of `boundary/unbounded` or `boundary/core`, a call to `searchUnbounded`, `findQuote`, `versionText` or `computeBoundary`, and SQL on knowledge tables. Reading the book itself (sections, annotation anchors) is not a knowledge read: a reader may page anywhere (D-ENG-5), so those keep canonical text.

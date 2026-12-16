@@ -4,7 +4,7 @@
 // A term is future for a boundary when it has no occurrence in counting text inside that boundary.
 // Occurrences come from the canonical text itself, never from extraction stamps, so a term that occurs
 // early is never future. Matching is case- and form-insensitive (accents folded, curly apostrophes), on
-// word boundaries, with possessives and a plural on the last word. A term that is also a common word in
+// word boundaries, with possessives and a plural or -ed/-ing ending on the last word. A term that is also a common word in
 // the book (it appears in lower case) only matches where it is capitalised mid-sentence.
 //
 // At the `readable` tier the index holds proper names found deterministically: words capitalised
@@ -46,7 +46,7 @@ export interface TermEntry {
 }
 
 /** Bumped when the builder or matcher changes, so stored indexes are rebuilt. */
-export const termIndexVersion = 1;
+export const termIndexVersion = 2;
 
 /** Accent- and case-folded form of one word, without a possessive. */
 export function foldWord(w: string): string {
@@ -71,6 +71,8 @@ export interface Token {
 const wordRe = /[\p{L}\p{N}]+(?:['’][\p{L}\p{N}]+)*['’]?/gu;
 const initialMarks = new Set([".", "!", "?", ":", ";", '"', "'", "“", "”", "‘", "(", "[", "]", "—", "–"]);
 const asciiWord = /^[a-z]+$/;
+/** Endings accepted on a term's last word (BND-26 "form-insensitive"). */
+const endings = ["s", "es", "ed", "ing"] as const;
 
 export function tokenize(text: string): Token[] {
   const out: Token[] = [];
@@ -171,15 +173,20 @@ export class Matcher {
 
   private tokenIs(tok: Token, want: string, last: boolean): boolean {
     if (tok.norm === want) return true;
-    // A plural on the last word ("the Hydes"), never a stripped stem of another word.
-    return last && (tok.norm === `${want}s` || tok.norm === `${want}es`);
+    // A plural or simple inflection on the last word ("the Hydes", "Hyded"), never a stripped stem of
+    // another word.
+    return last && endings.some((x) => tok.norm === want + x);
   }
 
   private candidates(tok: Token): MatchTerm[] {
     const a = this.byFirst.get(tok.norm) ?? [];
-    const b = tok.norm.endsWith("s") ? (this.byFirst.get(tok.norm.slice(0, -1)) ?? []) : [];
-    const c = tok.norm.endsWith("es") ? (this.byFirst.get(tok.norm.slice(0, -2)) ?? []) : [];
-    return b.length || c.length ? [...a, ...b, ...c] : a;
+    let more: MatchTerm[] | undefined;
+    for (const x of endings)
+      if (tok.norm.length > x.length && tok.norm.endsWith(x)) {
+        const list = this.byFirst.get(tok.norm.slice(0, -x.length));
+        if (list) (more ??= [...a]).push(...list);
+      }
+    return more ?? a;
   }
 
   /** The term matched at token i, if any (longest first). */

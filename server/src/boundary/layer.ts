@@ -383,7 +383,8 @@ export class BoundedData {
         if (!kinds.has(x.kind)) continue;
         // Available once present in bounds; for open policy (whole), once it exists (B9).
         const present = this.unitStamp(e, v, x.firstPresent ?? x.firstSeen, x.unitFirstPresent ?? x.unitFirstSeen);
-        if (!present) continue;
+        // Never a voice for an entity `entities` would not serve (per-unit data may be partial).
+        if (!present || !this.unitStamp(e, v, x.firstSeen, x.unitFirstSeen)) continue;
         out.push({
           id: `entity:${e.bookId}:${x.id}`,
           kind: "entity",

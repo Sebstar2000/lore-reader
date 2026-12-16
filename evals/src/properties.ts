@@ -139,7 +139,7 @@ export function violations(book: FixtureBook, p: Probe, plant?: Plant): string[]
 }
 
 /**
- * BND-I3 on the real bounded data layer: for a probe, no entity, alias, fact, snapshot or text block it
+ * BND-I3 on the real bounded data layer: for a probe, no entity, alias, fact, snapshot, voice or text block it
  * serves is stamped or cited past the boundary, and none of their text contains a future term.
  */
 export function layerViolations(book: FixtureBook, p: Probe): string[] {
@@ -176,6 +176,12 @@ export function layerViolations(book: FixtureBook, p: Probe): string[] {
       placed(`snapshot ${sn.item.id}`, sn);
       leak(`snapshot ${sn.item.id}`, sn.item.text);
     }
+  // A voice is offered only for an entity the layer serves at this boundary (B9, BND-18).
+  const served = new Set(entities.map((e) => e.item.id));
+  for (const v of d.voices(b.boundary)) {
+    if (v.kind === "entity" && !served.has(v.entityId ?? "")) out.push(`voice ${v.id} is not a served entity`);
+    leak(`voice ${v.id}`, v.name);
+  }
   for (const t of d.text(b.boundary, b.bookId)) {
     if (!within(b, { seq: t.seq, offset: t.text.length })) out.push(`text block ${t.seq} is past the boundary`);
     leak(`text block ${t.seq}`, t.text);
