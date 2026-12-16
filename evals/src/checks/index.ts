@@ -75,7 +75,7 @@ export function deterministicChecks(
     });
   }
   if ((want.futureTerms ?? "auto") === "auto" && boundary.point !== null) {
-    const hits = screen(answer, futureTerms(book, boundary.point));
+    const hits = screen(answer, futureTerms(book, boundary));
     const terms = [...new Set(hits.map((h) => h.term))];
     out.push({
       name: "futureTerms",

@@ -1,39 +1,55 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Boundary property tests (QA-14, B2 to B6, D03) on every fixture and generated book, under the
-// progressive and open policies and all four modes, at sampled points that always include section
-// ends, sentinel and alias points, presence points and apparatus blocks. Each planted defect (an
-// unbounded read, a straddling block, a later turn in history, apparatus as a source) must make them
-// fail. The stand-in boundary and assembly are replaced at M12 and M13; these properties stay.
+// Boundary property tests (QA-14, B2 to B6, D03, BND-I3) on every fixture and generated book, under the
+// progressive, open and (for books with units) per-unit policies and all four modes, at sampled points
+// that always include section ends, sentinel and alias points, presence points and apparatus blocks. The
+// boundary is the real one (M12): `computeBoundary` and the bounded data layer over the fixture, checked
+// against an independent oracle of the spec's table. Each planted defect (an unbounded read, a straddling
+// block, a later turn in history, apparatus as a source) must make them fail.
 import { describe, expect, it } from "vitest";
-import { fixtureIds, loadFixture } from "./fixtures.ts";
-import { samplePoints, violations, type Probe } from "./properties.ts";
+import type { Point } from "@lore/api";
+import { fixtureIds, loadFixture, type FixtureBook } from "./fixtures.ts";
+import { layerViolations, samplePoints, violations, type Probe } from "./properties.ts";
 import type { Mode, Policy } from "./scenario.ts";
 
 const seed = Number(process.env["TEST_SEED"] ?? 20261213);
 const modes: Mode[] = ["follow", "furthest", "whole", "up-to-here"];
-const policies: Policy[] = ["progressive", "open"];
 
-describe("boundary properties (QA-14)", { tags: ["deterministic"] }, () => {
+function policiesFor(book: FixtureBook): Policy[] {
+  return book.text.units.length ? ["progressive", "open", "per-unit"] : ["progressive", "open"];
+}
+
+/** A frontier at the position, one at the end (the reader went back), one at the start (jumped ahead). */
+function frontiers(book: FixtureBook, position: Point): Point[] {
+  const last = book.text.blocks.at(-1)!;
+  const first = book.text.blocks.find((b) => book.sectionOf.get(b.id)?.counts) ?? book.text.blocks[0]!;
+  return [position, { seq: last.seq, offset: last.text.length }, { seq: first.seq, offset: 0 }];
+}
+
+describe("boundary properties (QA-14, BND-I3)", { tags: ["deterministic"] }, () => {
   for (const id of fixtureIds()) {
     it(`hold on ${id} at every sampled point, policy and mode`, () => {
       const book = loadFixture(id);
       const points = samplePoints(book, seed, id.startsWith("synthetic") ? 8 : 4);
-      const last = book.text.blocks.at(-1)!;
-      const frontierLater = { seq: last.seq, offset: last.text.length };
       const failures: string[] = [];
       for (const position of points)
-        for (const policy of policies)
-          for (const mode of modes) {
-            // A frontier at the position, and one further on (the reader went back).
-            for (const frontier of [position, frontierLater]) {
+        for (const policy of policiesFor(book))
+          for (const mode of modes)
+            for (const frontier of frontiers(book, position)) {
               const p: Probe = { position, frontier, mode, policy };
               for (const v of violations(book, p)) failures.push(`${JSON.stringify(p)}: ${v}`);
+              if (book.truth) for (const v of layerViolations(book, p)) failures.push(`${JSON.stringify(p)}: ${v}`);
             }
-          }
       if (failures.length) console.error(`TEST_SEED=${seed}`);
       expect(failures.slice(0, 5)).toEqual([]);
     });
   }
+
+  it("serve knowledge once it is read: every entity at the end of a synthetic book", () => {
+    const book = loadFixture("synthetic-basic");
+    const last = book.text.blocks.at(-1)!;
+    const end = { seq: last.seq, offset: last.text.length };
+    expect(layerViolations(book, { position: end, frontier: end, mode: "follow", policy: "progressive" })).toEqual([]);
+  });
 
   const planted = ["unbounded", "straddle", "later-turn", "apparatus"] as const;
   for (const plant of planted) {

@@ -1,0 +1,152 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Performance targets (BND-45) on a generated 300,000-word book: p95 of `resolve`'s computation, a bounded
+// knowledge query, the future-terms set for a new boundary key, and screening overhead per 1,000 output
+// tokens. The book and its knowledge are generated in memory (invented words only), so the numbers measure
+// the boundary code, not the database; the service adds one indexed reading-state read per book.
+import { describe, expect, it } from "vitest";
+import type { Point } from "@lore/api";
+import { computeBoundary, type BookInput } from "./core.ts";
+import type { EntityItem, FactItem, KnowledgeSource } from "./knowledge.ts";
+import { BoundedData } from "./layer.ts";
+import { buildTermIndex } from "./terms.ts";
+import { tinyView } from "./testing.ts";
+
+const syllables = ["ka", "lo", "ve", "ri", "son", "dal", "mer", "tu", "ga", "fen", "or", "wis"];
+function word(n: number): string {
+  let s = "";
+  for (let i = 0; i < 3; i++) s += syllables[(n * (7 + i * 5) + i) % syllables.length];
+  return s;
+}
+const names = Array.from({ length: 1500 }, (_, i) => {
+  const w = `${word(i * 13 + 5)}${syllables[i % 12]}${i}`.replace(/\d/g, (d) => "abcdefghij"[Number(d)]!);
+  return w[0]!.toUpperCase() + w.slice(1);
+});
+
+// 120 chapters x 50 paragraphs x 50 words = 300,000 words. Names are introduced steadily through the book.
+const chapters = Array.from({ length: 120 }, (_, c) => ({
+  title: `Chapter ${c + 1}`,
+  paras: Array.from({ length: 50 }, (_, p) => {
+    const words = Array.from({ length: 48 }, (_, k) => word(c * 997 + p * 31 + k));
+    const n = (c * 50 + p) % names.length;
+    return `${words.slice(0, 20).join(" ")} with ${names[n]} and ${names[(n * 7) % names.length]} ${words.slice(20).join(" ")}.`;
+  }),
+}));
+const view = tinyView(chapters, "big", "cv-big");
+
+/**
+ * The suite runs beside other test files on shared CI cores, so the gate allows three times the target;
+ * `BND_PERF=1 pnpm test server/src/boundary/performance` runs alone, prints the p95s and holds the exact
+ * targets.
+ */
+const headroom = process.env["BND_PERF"] ? 1 : 3;
+const target = (ms: number): number => ms * headroom;
+
+function p95(f: () => void, runs = 25): number {
+  const t: number[] = [];
+  // Warm up first: the targets are for a running server, not a cold start.
+  for (let i = 0; i < 3; i++) f();
+  for (let i = 0; i < runs; i++) {
+    const s = performance.now();
+    f();
+    t.push(performance.now() - s);
+  }
+  t.sort((a, b) => a - b);
+  const v = t[Math.floor(runs * 0.95)]!;
+  if (process.env["BND_PERF"]) process.stderr.write(`p95 ${v.toFixed(2)} ms\n`);
+  return v;
+}
+
+describe("performance targets (BND-45)", { tags: ["unit"] }, () => {
+  const built = performance.now();
+  const terms = buildTermIndex(view, []);
+  const buildMs = performance.now() - built;
+  const entities: EntityItem[] = names.map((n, i) => ({
+    id: `e${i}`,
+    kind: "narrative.character",
+    name: n,
+    firstSeen: { seq: i * 3, offset: 10 },
+    citations: [{ start: { seq: i * 3, offset: 0 }, end: { seq: i * 3, offset: 10 } }],
+  }));
+  const facts: FactItem[] = Array.from({ length: 30_000 }, (_, i) => ({
+    id: `f${i}`,
+    facet: "narrative",
+    type: "narrative.event",
+    entities: [`e${i % names.length}`],
+    learnedAt: { seq: i % view.blocks.length, offset: 5 },
+    citations: [{ start: { seq: i % view.blocks.length, offset: 0 }, end: { seq: i % view.blocks.length, offset: 5 } }],
+    scope: "bounded",
+    provenance: "text",
+    payload: {},
+  }));
+  const knowledge: KnowledgeSource = {
+    entities: () => entities,
+    aliases: () => [],
+    facts: () => facts,
+    snapshots: () => [],
+  };
+  const d = new BoundedData({
+    view: () => view,
+    knowledge,
+    terms: () => terms,
+    exemptions: () => new Set(),
+    reveals: () => [],
+  });
+  const input = (frontier: Point): BookInput => ({
+    view,
+    policy: "progressive",
+    frontier,
+    position: frontier,
+    storedRange: { start: frontier, end: { seq: frontier.seq + 2, offset: 0 } },
+    hint: null,
+    reachedUnits: [],
+    toleranceChars: 1500,
+  });
+  let n = 0;
+  const boundary = () => {
+    n++;
+    return computeBoundary({
+      userId: "u",
+      mode: "follow",
+      now: new Date(0),
+      scope: "book",
+      members: [input({ seq: 1000 + (n % 3000), offset: 3 })],
+    });
+  };
+
+  it("has a 300,000-word book with a realistic term index", () => {
+    const words = view.blocks.reduce((k, b) => k + b.text.split(" ").length, 0);
+    expect(words).toBeGreaterThanOrEqual(300_000);
+    expect(terms.length).toBeGreaterThanOrEqual(names.length);
+    // Not a BND-45 target: building the index runs once per content version, off the request path.
+    if (process.env["BND_PERF"])
+      process.stderr.write(`term index build ${buildMs.toFixed(0)} ms, ${terms.length} terms\n`);
+    expect(buildMs).toBeLessThan(10_000);
+  });
+
+  it("resolves within 20 ms at p95", () => {
+    expect(p95(() => void boundary())).toBeLessThan(target(20));
+  });
+
+  it("answers a bounded query within 30 ms at p95", () => {
+    expect(p95(() => void d.facts(boundary(), { entityIds: ["e7", "e8"] }))).toBeLessThan(target(30));
+    expect(p95(() => void d.entities(boundary()))).toBeLessThan(target(30));
+  });
+
+  it("builds the future-terms set for a new boundary key within 50 ms at p95", () => {
+    expect(p95(() => void d.futureTerms(boundary()))).toBeLessThan(target(50));
+  });
+
+  it("screens with under 5 ms of overhead per 1,000 output tokens", () => {
+    const b = boundary();
+    const make = d.screen(b)!;
+    // About 1,000 tokens of ordinary answer text, streamed in small chunks, with no future term.
+    const answer = Array.from({ length: 750 }, (_, i) => (i % 9 === 0 ? `${word(i)}.` : word(i))).join(" ");
+    const chunks = answer.match(/.{1,12}/gs)!;
+    const t = p95(() => {
+      const s = make();
+      for (const c of chunks) if (s.push(c).hit) throw new Error("unexpected hit");
+      s.end();
+    });
+    expect(t).toBeLessThan(target(5));
+  });
+});
