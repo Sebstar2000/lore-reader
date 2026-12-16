@@ -16,7 +16,7 @@ Short records of choices that shape the pack. Status says whether the owner conf
 | [D10](D10-public-domain-importers.md) | Optional public-domain importers | confirmed |
 | [D11](D11-pack-layout.md) | Spec pack layout | confirmed |
 | [D12](D12-facets-and-profiles.md) | Composable genre model: facets and profiles | proposed, presented |
-| [D13](D13-reading-engine-base.md) | Reading engine base: spike Readium ts-toolkit vs foliate-js | open |
+| [D13](D13-reading-engine-base.md) | Reading engine base: spike Readium ts-toolkit vs foliate-js vs own | confirmed: own engine (M06 spike) |
 | [D14](D14-progressive-generation.md) | Progressive generation of summaries and dossiers | proposed |
 | [D15](D15-voices-as-identity-and-stance.md) | Voices as identity plus stance | proposed, presented |
 | [D16](D16-web-online-only.md) | Web app online-only in R1 | confirmed |

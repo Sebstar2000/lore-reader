@@ -100,7 +100,7 @@ Each contract has one owning area spec that defines it precisely. Consumers use 
 ## 6. Clients
 
 - **Web app**: library, reader, conversations, notebook, explorer views, settings and admin. Online-only in the first release (no service worker offline mode). It uses only the public API.
-- **Reading engine**: a self-contained bundle (no network access of its own) that receives canonical text and assets, renders paged and scroll modes, paints decorations (highlights, read-along, boundary marker) and emits events (position, selection, taps). It is built on an existing permissively licensed engine chosen by a spike (decision D13).
+- **Reading engine**: a self-contained bundle (no network access of its own) that receives canonical text and assets, renders paged and scroll modes, paints decorations (highlights, read-along, boundary marker) and emits events (position, selection, taps). It is Lore's own engine over its generated DOM, paginated with CSS multi-column and informed by Readium and foliate-js, chosen by the M06 spike (decision D13).
 - **Apple apps**: SwiftUI for library, conversations, notebook, audio, downloads, settings and sign-in. The engine runs in a WKWebView from local files. Local persistence in SQLite, audio files on disk, credentials in the Keychain, playback through the system audio stack with lock-screen controls. Offline reading, annotations and listening work fully; conversations need the server.
 - **Android** later, as a thin shell around the same engine.
 
@@ -112,7 +112,7 @@ Each contract has one owning area spec that defines it precisely. Consumers use 
 | Database | SQLite in WAL mode, one file, plus sqlite-vec for vectors | decided (D09) |
 | API style | HTTP JSON, SSE for streaming, OpenAPI description in `api/` | decided |
 | Web framework | SvelteKit, built ahead and mounted as a request handler in the server process | decided (M03, [web-app](../areas/web-app.md) WEB-O1) |
-| Reading engine base | Readium ts-toolkit or foliate-js, chosen by a spike against Lore's canonical format | open (D13) |
+| Reading engine base | Own engine over generated DOM, CSS multi-column pagination (spike: Readium ts-toolkit, foliate-js, own) | confirmed (D13, M06 spike; WKWebView gate at M31) |
 | Embedding model bundled | a small MIT- or Apache-licensed English model run in-process; model id recorded with every vector | decided in principle; model chosen at build after licence check |
 | Read-aloud | device speech voices (browser speech synthesis; the Apple system synthesiser) with word highlighting from speech callbacks; no provider, no download | decided (D18) |
 | Generated narration (later) | a `tts` provider; any bundled speech or alignment component must be permissively licensed in code, weights and transitive dependencies, phonemisers included; a GPL or non-commercial component runs only as a separate process the admin installs | later (D18; audio spec) |
