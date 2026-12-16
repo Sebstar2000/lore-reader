@@ -60,6 +60,7 @@ export class Runner {
   private readonly controllers = new Set<AbortController>();
   private closed = false;
   private pumping = false;
+  private release = true;
 
   constructor(o: RunnerOptions) {
     this.o = o;
@@ -107,6 +108,7 @@ export class Runner {
    */
   async close(o: { release?: boolean } = {}): Promise<void> {
     this.closed = true;
+    this.release = o.release !== false;
     for (const c of this.controllers) c.abort();
     if (o.release === false) return;
     await Promise.allSettled([...this.active]);
@@ -175,6 +177,7 @@ export class Runner {
     } finally {
       clearInterval(beat);
       this.controllers.delete(abort);
+      if (this.closed && this.release && !stop) p.release(lease.token);
     }
   }
 
@@ -210,6 +213,8 @@ export class Runner {
       return false;
     } catch (e) {
       if (halt(e)) return true;
+      // Shutting down aborts calls in flight: that is not the step's failure, and the job is released.
+      if (this.closed) return true;
       const code = isAiError(e) ? e.code : isJobError(e) ? e.code : "error";
       const retryable = isAiError(e) ? e.transient || e.code === "SchemaInvalid" : isJobError(e, "validation_failed");
       this.o.log.warn("step failed", { jobId: lease.jobId, step: key, code, error: (e as Error).message });

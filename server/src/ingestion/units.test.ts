@@ -1,0 +1,280 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// The pure parts of ingestion: quotation detection on a labelled synthetic sample (ING-32), the entity
+// registry's merge rules (ING-29 to ING-31), citation resolution, output validation (ING-20, ING-26,
+// G6), the hindsight lint (ING-34) and windows (ING-22). No database, no model.
+import { describe, expect, it } from "vitest";
+import type { TermEntry } from "../boundary/terms.ts";
+import { buildRegistry, resolveMentions, type Mention } from "./entities.ts";
+import { checkSpeakers, detectQuotes } from "./quotes.ts";
+import { Lint, validatePass, type PassBundle } from "./steps.ts";
+import { resolveCitation, windows, type StepBlock } from "./text.ts";
+
+const blocks = (texts: string[], type = "paragraph"): StepBlock[] =>
+  texts.map((text, i) => ({ h: `b${i + 1}`, blockId: `blk${i + 1}`, seq: i, type, text }));
+
+describe("quotation detection (ING-32)", { tags: ["unit"] }, () => {
+  // A labelled sample: each paragraph with the speech it holds. Invented text.
+  const sample: [string, string[]][] = [
+    ["“Come in,” said the keeper, “and shut the door.”", ["Come in,", "and shut the door."]],
+    ["She looked at the sea for a long time.", []],
+    ["“Is it far?” he asked.", ["Is it far?"]],
+    ["The sign read ‘Closed’ in faded paint, and nobody spoke.", []],
+    ["“The captain said ‘never again’ and meant it,” Wren replied.", ["The captain said ‘never again’ and meant it,"]],
+    ["It was the boat’s third winter; the men’s hands were raw.", []],
+    ["“Wait!”", ["Wait!"]],
+    ["They walked on in silence until dusk.", []],
+  ];
+  it("finds the speech in a labelled sample with full precision and recall", () => {
+    const bs = blocks(sample.map((s) => s[0]));
+    const found = detectQuotes(bs).map((q) => q.text);
+    const expected = sample.flatMap((s) => s[1]);
+    const hits = found.filter((f) => expected.includes(f)).length;
+    expect(hits / found.length).toBe(1); // precision
+    expect(hits / expected.length).toBe(1); // recall
+  });
+
+  it("continues a quotation across paragraphs that reopen with a mark", () => {
+    const bs = blocks(["“It began in the spring,” she said. “We had no warning.", "“Then the river rose.”"]);
+    const qs = detectQuotes(bs);
+    expect(qs.map((q) => q.text)).toEqual(["It began in the spring,", "We had no warning.\nThen the river rose."]);
+    expect(qs[1]!.parts.map((p) => p.h)).toEqual(["b1", "b2"]);
+  });
+
+  it("reads straight quotes and dash dialogue when there are no marks", () => {
+    expect(detectQuotes(blocks(['"Go now," he said.'])).map((q) => q.text)).toEqual(["Go now,"]);
+    expect(
+      detectQuotes(blocks(["— Where are you going? — asked the boy.", "No one answered."])).map((q) => q.text),
+    ).toEqual(["Where are you going?"]);
+  });
+
+  it("refuses a speaker not yet met, or one only named later in the section (ING-33)", () => {
+    const bs = blocks(["“Hello,” said someone at the door.", "It was Tamsin Reed, soaked through."]);
+    const qs = detectQuotes(bs);
+    const tamsin = { id: "e1", names: ["Tamsin Reed"], firstSeen: { seq: 1, offset: 20 } };
+    const bad = checkSpeakers(bs, qs, [{ q: qs[0]!.q, entityId: "e1", confidence: 0.9, evidence: null }], [tamsin]);
+    expect(bad.has(qs[0]!.q)).toBe(true);
+    // Low confidence is refused even for a known speaker.
+    const known = { ...tamsin, firstSeen: { seq: 0, offset: 0 } };
+    const bs2 = blocks(["Tamsin Reed came in. “Hello,” she said."]);
+    const q2 = detectQuotes(bs2);
+    expect(
+      checkSpeakers(bs2, q2, [{ q: q2[0]!.q, entityId: "e1", confidence: 0.3, evidence: null }], [known]).size,
+    ).toBe(1);
+    expect(
+      checkSpeakers(bs2, q2, [{ q: q2[0]!.q, entityId: "e1", confidence: 0.9, evidence: null }], [known]).size,
+    ).toBe(0);
+  });
+});
+
+const range = (seq: number, start: number, end: number) => ({
+  start: { blockId: `blk${seq}`, offset: start },
+  end: { blockId: `blk${seq}`, offset: end },
+});
+const mention = (name: string, seq: number, over: Partial<Mention> = {}): Mention => ({
+  name,
+  kind: "narrative.character",
+  at: range(seq, 0, name.length),
+  point: { seq, offset: name.length },
+  present: true,
+  unitId: null,
+  aliasOf: null,
+  sameAs: null,
+  ...over,
+});
+const d = { bookId: "bk", facet: "narrative" };
+
+describe("the entity registry (ING-29 to ING-31)", { tags: ["unit"] }, () => {
+  it("never merges on a bare surname: it proposes and creates nothing", () => {
+    const first = resolveMentions(d, [], [mention("Harlan Voss", 0)]);
+    const voss = first.ops.find((o) => o.op === "mention")!;
+    const known = [
+      { id: (voss as { entityId: string }).entityId, kind: "narrative.character", name: "Harlan Voss", aliases: [] },
+    ];
+    const r = resolveMentions(d, known, [mention("Voss", 3)]);
+    expect(r.ops.map((o) => o.op)).toEqual(["proposal"]);
+    const built = buildRegistry(d, [...first.ops, ...r.ops], []);
+    expect(built.entities).toHaveLength(1);
+    expect(built.proposals).toHaveLength(1);
+    // An admin accepting the proposal makes it an alias, learned where it was seen.
+    const merged = buildRegistry(
+      d,
+      [...first.ops, ...r.ops],
+      [{ id: "d1", kind: "merge", subject: { name: "Voss", kind: "narrative.character", into: known[0]!.id } }],
+    );
+    expect(merged.proposals).toHaveLength(0);
+    expect(merged.aliases.map((a) => [a.text, a.learned.point.seq])).toEqual([["Voss", 3]]);
+  });
+
+  it("is deterministic and keeps the earliest first point (ING-30)", () => {
+    const ops = resolveMentions(d, [], [mention("Ada Quell", 5), mention("Ada Quell", 2)]).ops;
+    const a = buildRegistry(d, ops, []);
+    expect(buildRegistry(d, ops, [])).toEqual(a);
+    expect(a.entities[0]!.first.point.seq).toBe(2);
+  });
+
+  it("links two entities as the same only where the text reveals it (ING-31)", () => {
+    const one = resolveMentions(d, [], [mention("The Grey Rider", 1), mention("Lord Ambry", 2)]);
+    const known = one.ops
+      .filter((o) => o.op === "mention")
+      .map((o) => ({
+        id: (o as { entityId: string }).entityId,
+        kind: "narrative.character",
+        name: (o as { name: string }).name,
+        aliases: [],
+      }));
+    const reveal = resolveMentions(d, known, [mention("The Grey Rider", 9, { sameAs: known[1]!.id })]);
+    const built = buildRegistry(d, [...one.ops, ...reveal.ops], []);
+    expect(built.entities).toHaveLength(2); // never merged
+    expect(built.sameAs).toHaveLength(1);
+    expect(built.sameAs[0]!.point.seq).toBe(9);
+  });
+});
+
+describe("citations, lint and validation (ING-20, ING-26, ING-34)", { tags: ["unit"] }, () => {
+  const bs = blocks(["Orla Fenn mended the net.", "At noon Brannoc Hale rowed out to meet Orla Fenn."]);
+  const terms: TermEntry[] = [
+    { id: "t1", term: "Orla Fenn", normalised: "orla fenn", kind: "name", first: { seq: 0, offset: 9 } } as TermEntry,
+    {
+      id: "t2",
+      term: "Brannoc Hale",
+      normalised: "brannoc hale",
+      kind: "name",
+      first: { seq: 1, offset: 8 },
+    } as TermEntry,
+  ];
+  const bundle = (over: Partial<PassBundle> = {}): PassBundle => ({
+    v: 1,
+    step: "loc:events:s1:0",
+    kind: "local",
+    bookId: "bk",
+    facet: "narrative",
+    facetVersion: "1",
+    promptVersion: "1",
+    model: "m",
+    role: "extract",
+    horizon: { seq: 1, offset: bs[1]!.text.length },
+    lang: "en",
+    pass: "events",
+    instructions: "",
+    blocks: bs,
+    registry: [
+      {
+        h: "e1",
+        id: "ent1",
+        kind: "narrative.character",
+        name: "Orla Fenn",
+        aliases: [],
+        firstSeen: { seq: 0, offset: 9 },
+      },
+      {
+        h: "e2",
+        id: "ent2",
+        kind: "narrative.character",
+        name: "Brannoc Hale",
+        aliases: [],
+        firstSeen: { seq: 1, offset: 20 },
+      },
+    ],
+    snapshots: [],
+    facts: [],
+    factTypes: [
+      {
+        type: "narrative.event",
+        description: "",
+        storyTime: true,
+        knownBy: false,
+        schema: {
+          type: "object",
+          properties: { summary: { type: "string" } },
+          required: ["summary"],
+          additionalProperties: false,
+        },
+      },
+    ],
+    snapshotKinds: [],
+    maxOutputTokens: 1000,
+    ...over,
+  });
+  const run = (facts: unknown[], final = true) =>
+    validatePass(
+      bundle(),
+      { facts: { "narrative.event": facts } },
+      {
+        lint: new Lint(terms),
+        final,
+        composite: new Set(),
+        verify: new Set(),
+        rejectShare: 0.9,
+      },
+    );
+
+  it("resolves a citation to the last occurrence of the quote in its block, with typographic quotes normalised", () => {
+    const b = blocks(["He said 'yes' and then he said 'yes' again."]);
+    const r = resolveCitation(b, { h: "b1", quote: "said ‘yes’" });
+    expect("error" in r).toBe(false);
+    expect((r as { start: { offset: number } }).start.offset).toBe(b[0]!.text.lastIndexOf("said 'yes'"));
+    expect("error" in resolveCitation(b, { h: "b2", quote: "yes" })).toBe(true);
+    expect("error" in resolveCitation(b, { h: "b1", quote: "no" })).toBe(true);
+  });
+
+  it("stamps a fact at its citation and rejects bad items, keeping the good ones (G6)", () => {
+    const good = {
+      payload: { summary: "Orla Fenn mends a net." },
+      entities: ["e1"],
+      citations: [{ h: "b1", quote: "mended the net" }],
+    };
+    const r = run([
+      good,
+      { payload: { summary: 3 }, entities: [], citations: [{ h: "b1", quote: "net" }] }, // schema
+      { payload: { summary: "x" }, entities: [], citations: [] }, // no citation
+      { payload: { summary: "x" }, entities: [], citations: [{ h: "b1", quote: "not there" }] }, // quote
+      { payload: { summary: "x" }, entities: ["e9"], citations: [{ h: "b1", quote: "net" }] }, // unknown entity
+      { payload: { summary: "x" }, entities: ["e2"], citations: [{ h: "b1", quote: "net" }] }, // entity met later
+      { payload: { summary: "x" }, entities: [], storyTime: "last spring", citations: [{ h: "b1", quote: "net" }] }, // EDTF
+    ]);
+    expect(r.status).toBe("accepted");
+    const out = r as unknown as {
+      stored: { facts: { learnedPoint: { seq: number } }[] };
+      rejected: { rule: string }[];
+    };
+    expect(out.stored.facts).toHaveLength(1);
+    expect(out.stored.facts[0]!.learnedPoint.seq).toBe(0);
+    expect(out.rejected.map((x) => x.rule)).toEqual([
+      "schema",
+      "citations",
+      "citations",
+      "entities",
+      "entities",
+      "story-time",
+    ]);
+  });
+
+  it("asks for one regeneration when a fact names a later character, then rejects it (ING-34)", () => {
+    const planted = {
+      payload: { summary: "Orla Fenn waits for Brannoc Hale." },
+      entities: ["e1"],
+      citations: [{ h: "b1", quote: "net" }],
+    };
+    const first = run([planted], false);
+    expect(first.status).toBe("regenerate");
+    expect((first as { hint: string[] }).hint).toEqual(["Brannoc Hale"]);
+    const last = run([planted], true);
+    const out = last as unknown as { status: string; rejected: { rule: string }[] };
+    expect(out.status === "invalid" || out.rejected.some((x) => x.rule === "terms")).toBe(true);
+    // Cited where he is introduced, the same summary is fine.
+    expect(run([{ ...planted, citations: [{ h: "b2", quote: "meet Orla Fenn" }] }]).status).toBe("accepted");
+  });
+
+  it("splits an oversized section into ordered, overlapping windows (ING-22)", () => {
+    const many = blocks(Array.from({ length: 30 }, (_, i) => `Paragraph ${i} `.repeat(10)));
+    const ws = windows(many, 600, 2);
+    expect(ws.length).toBeGreaterThan(1);
+    expect(
+      ws
+        .flat()
+        .map((b) => b.h)
+        .filter((h, i, a) => a.indexOf(h) === i),
+    ).toEqual(many.map((b) => b.h));
+    for (let i = 1; i < ws.length; i++) expect(ws[i]![0]!.h).toBe(ws[i - 1]!.at(-2)!.h);
+  });
+});

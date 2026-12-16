@@ -208,10 +208,6 @@ export function hashOf(v: unknown): string {
   return sha(stableJson(v));
 }
 
-/** Runs `fn` in a transaction unless one is open already. */
-export function inTransaction<T>(db: DatabaseSync, fn: () => T): T {
-  return db.isTransaction ? fn() : transaction(db, fn);
-}
 
 export class JobProtocol {
   private readonly db: DatabaseSync;
@@ -467,11 +463,51 @@ export class JobProtocol {
       this.db
         .prepare(
           `UPDATE jobs SET state = 'queued', lease_holder = NULL, lease_token_hash = NULL, lease_expires_at = NULL,
-             attempts = attempts + 1, updated_at = ? WHERE id = ? AND state = 'running'`,
+             lease_generation = lease_generation + 1, attempts = attempts + 1, updated_at = ? WHERE id = ? AND state = 'running'`,
         )
         .run(now, r.id);
       this.log.info("job lease expired; requeued", { jobId: r.id });
     }
+  }
+
+  /**
+   * A runner stopping on purpose hands its job back: queued again at once, finished steps kept, and the
+   * old token dead (the generation moved on). Not an attempt: nothing went wrong (RL4).
+   */
+  release(token: string): void {
+    let r: JobRow;
+    try {
+      r = this.current(token);
+    } catch {
+      return;
+    }
+    this.db
+      .prepare(
+        `UPDATE jobs SET state = 'queued', lease_holder = NULL, lease_token_hash = NULL, lease_expires_at = NULL,
+           lease_generation = lease_generation + 1, updated_at = ? WHERE id = ? AND state = 'running'`,
+      )
+      .run(this.now(), r.id);
+    this.onChange(this.get(r.id)!);
+  }
+
+  /**
+   * At start: jobs leased by an earlier in-process runner of this instance are requeued at once. The
+   * database is opened by one process only, so that runner is gone (crashed); its lease need not run out.
+   */
+  reclaim(currentHolder: string): number {
+    const rows = this.db
+      .prepare(`SELECT id FROM jobs WHERE state = 'running' AND lease_holder LIKE 'in-process:%' AND lease_holder != ?`)
+      .all(currentHolder) as { id: string }[];
+    for (const r of rows) {
+      this.db
+        .prepare(
+          `UPDATE jobs SET state = 'queued', lease_holder = NULL, lease_token_hash = NULL, lease_expires_at = NULL,
+             lease_generation = lease_generation + 1, attempts = attempts + 1, updated_at = ? WHERE id = ?`,
+        )
+        .run(this.now(), r.id);
+      this.log.info("job of a stopped runner requeued", { jobId: r.id });
+    }
+    return rows.length;
   }
 
   /** The step keys that can run now: pending, with every dependency done, in plan order. */
@@ -591,7 +627,7 @@ export class JobProtocol {
     cached: boolean,
     cost?: StepCost,
   ): void {
-    inTransaction(this.db, () => {
+    transaction(this.db, () => {
       if (cache && !cached)
         this.db
           .prepare(

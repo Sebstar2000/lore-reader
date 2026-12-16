@@ -18,6 +18,7 @@
 // Materialisation is a delete-then-insert from cached step results, per (run, section) for facts and
 // quotations, per (run, step) for snapshots, and the whole registry replayed in order; repeating it
 // gives identical rows and needs no model call (ING-41, ING-I6).
+import { transaction } from "../db/database.ts";
 import type { DatabaseSync } from "node:sqlite";
 import { comparePoints, type Block, type Locator, type Point } from "@lore/api";
 import type { ProviderLayer } from "../ai/layer.ts";
@@ -33,7 +34,6 @@ import { buildRegistry, type RegistryDecision, type RegistryOp } from "./entitie
 import { estimateRun, type PassCost } from "./estimate.ts";
 import {
   hashOf,
-  inTransaction,
   JobError,
   type Accepted,
   type JobView,
@@ -728,7 +728,7 @@ export class ExtractionKind implements KindHandler {
     const s = this.layoutOf(job).byKey.get(key);
     if (!s) return;
     const run = this.run(job);
-    inTransaction(this.d.db, () => {
+    transaction(this.d.db, () => {
       if (s.kind === "reg") this.applyRegistry(job, run);
       else this.applySection(job, run, s.sectionId);
       this.updateReady(job, run);
@@ -959,7 +959,7 @@ export class ExtractionKind implements KindHandler {
   /** Re-materialises a run from its cached results (an admin decision changed, ING-I6). */
   rematerialise(job: JobView): void {
     const run = this.run(job);
-    inTransaction(this.d.db, () => {
+    transaction(this.d.db, () => {
       this.applyRegistry(job, run);
       for (const s of this.layoutOf(job).sections) this.applySection(job, run, s.id);
     });
@@ -973,7 +973,7 @@ export class ExtractionKind implements KindHandler {
     const m = this.module(job.facet);
     const run = this.run(job);
     const now = this.d.clock.now().toISOString();
-    inTransaction(this.d.db, () => {
+    transaction(this.d.db, () => {
       this.d.db
         .prepare(
           `UPDATE extraction_runs SET active = 0, state = 'superseded', superseded_at = ? WHERE book_id = ? AND facet = ? AND active = 1`,

@@ -33,7 +33,14 @@ export interface CostModel {
   callsPer100k: number;
   inputTokensPer100k: number;
   outputTokensPer100k: number;
+  /**
+   * Tokens every call carries whatever the text's length: rules, instructions, the registry, and the
+   * smallest answer. Defaults to `perCallDefault`. Matters most for short sections.
+   */
+  perCall?: { inputTokens: number; outputTokens: number };
 }
+
+export const perCallDefault = { inputTokens: 400, outputTokens: 150 };
 
 export interface PassCost {
   pass: string;
@@ -66,8 +73,9 @@ export function estimateRun(
     if (it.steps === 0) continue;
     const scale = it.words / 100_000;
     const calls = Math.max(it.steps, Math.ceil(it.model.callsPer100k * scale));
-    const tokensIn = Math.ceil(it.model.inputTokensPer100k * scale);
-    const tokensOut = Math.ceil(it.model.outputTokensPer100k * scale);
+    const per = it.model.perCall ?? perCallDefault;
+    const tokensIn = Math.ceil(it.model.inputTokensPer100k * scale) + calls * per.inputTokens;
+    const tokensOut = Math.ceil(it.model.outputTokensPer100k * scale) + calls * per.outputTokens;
     const e = layer.estimate([
       {
         role: it.role,

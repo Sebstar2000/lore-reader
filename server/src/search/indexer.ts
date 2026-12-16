@@ -20,6 +20,7 @@
 //
 // Search here is not a reader-facing read path: the bounded data layer (M12) wraps it and applies the
 // boundary to passages (B3). Nothing reader-facing calls it before then.
+import { transaction } from "../db/database.ts";
 import type { DatabaseSync } from "node:sqlite";
 import type { Clock } from "../determinism.ts";
 import type { Logger } from "../log/logger.ts";
@@ -29,7 +30,6 @@ import type { EmbeddingSpace, Estimate, ProviderLayer } from "../ai/layer.ts";
 import { estimateRun } from "../ingestion/estimate.ts";
 import {
   hashOf,
-  inTransaction,
   isJobError,
   JobError,
   type Accepted,
@@ -278,7 +278,7 @@ export class PassageIndex implements KindHandler {
    */
   bookDeleted(bookId: string): void {
     this.jobs.cancelBook(bookId, "book deleted", KIND);
-    inTransaction(this.db, () => {
+    transaction(this.db, () => {
       this.db.prepare(`DELETE FROM passages WHERE book_id = ?`).run(bookId);
       this.db.prepare(`DELETE FROM facet_status WHERE book_id = ? AND facet = 'passages'`).run(bookId);
     });
@@ -567,7 +567,7 @@ export class PassageIndex implements KindHandler {
     const passages = this.passagesFor(job.bookId, version);
     if (this.firstMissing(job.bookId, version, spaceId, passages) !== (passages[passages.length - 1]?.endSeq ?? null))
       throw new JobError("incomplete_steps", "some passages have no vector");
-    inTransaction(this.db, () => {
+    transaction(this.db, () => {
       this.db
         .prepare(
           `UPDATE facet_status SET state = 'ready', reason = NULL, content_version = ?, space_id = ?, active_version = ?, active_space = ?,
@@ -621,7 +621,7 @@ export class PassageIndex implements KindHandler {
   }
 
   private storePassages(bookId: string, version: string, ps: BuiltPassage[]): void {
-    inTransaction(this.db, () => {
+    transaction(this.db, () => {
       const ins = this.db.prepare(
         `INSERT INTO passages (book_id, content_version, id, section_id, start_seq, end_seq, start_block_id, end_block_id, text_hash)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)

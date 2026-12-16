@@ -76,6 +76,7 @@ export class IngestionService {
   private readonly text: CanonicalText;
   private readonly ai: Ai;
   private readonly cfg: IngestionConfig;
+  private readonly holder: string;
   private readonly backup: (reason: string) => Promise<unknown>;
 
   constructor(d: {
@@ -148,12 +149,13 @@ export class IngestionService {
     });
     this.jobs.register(this.extraction);
     this.jobs.register(new TermsKind({ view, build: (v) => d.terms.build(v).length, layer: d.ai.layer }));
+    this.holder = `in-process:${d.ids.hex(6)}`;
     this.runner = new Runner({
       protocol: this.jobs,
       layer: d.ai.layer,
       log: d.log,
       executors: [extractionExecutor, passagesExecutor, termsExecutor],
-      holder: `in-process:${d.ids.hex(6)}`,
+      holder: this.holder,
       heartbeatMs: Math.max(250, Math.floor((d.config.leaseSeconds * 1000) / 3)),
       enabled: d.config.runner,
     });
@@ -358,6 +360,12 @@ export class IngestionService {
     if (open) this.jobs.cancel(open.id, "superseded");
     const idle = { state: (active ? "stale" : "pending") as StatusState, contentVersion: cv, staleReasons: stale };
     if (!explicit && tiers.indexOf(this.autoTier(bookId)) < tiers.indexOf("full")) {
+      // Above the automatic tier a stale facet is refreshed only when that costs nothing: every model
+      // step is already cached (a structure-only change, ING-44), so no model is called (ING-43).
+      if (active) {
+        const free = this.planFree(bookId, facet, cv);
+        if (free) return free;
+      }
       this.writeStatus(bookId, facet, { ...idle, reason: facetReasons.autoTier });
       return null;
     }
@@ -376,6 +384,20 @@ export class IngestionService {
         this.writeStatus(bookId, facet, { ...idle, reason: facetReasons.noProvider });
         return null;
       }
+      throw e;
+    }
+  }
+
+  /** Plans a run and keeps it only if it needs no model call; otherwise it is withdrawn. */
+  private planFree(bookId: string, facet: string, cv: string): JobView | null {
+    try {
+      const job = this.jobs.plan({ kind: EXTRACT, bookId, facet, contentVersion: cv });
+      const e = job.estimate;
+      if (job.state === "queued" && e && e.modelSteps === e.cachedSteps) return job;
+      this.jobs.cancel(job.id, "needs model calls above the automatic tier");
+      return null;
+    } catch (e) {
+      if (isJobError(e, "no_binding")) return null;
       throw e;
     }
   }
@@ -458,6 +480,7 @@ export class IngestionService {
 
   /** At start: plan what each ready book is missing; leased jobs whose runner died resume (RL4). */
   resume(): void {
+    this.jobs.reclaim(this.holder);
     const books = this.db
       .prepare(
         `SELECT id, current_content_version AS v FROM books WHERE status = 'ready' AND current_content_version IS NOT NULL ORDER BY id`,
@@ -628,7 +651,8 @@ export class IngestionService {
     return true;
   }
 
-  private rematerialise(bookId: string, facet: string): void {
+  /** Rebuilds the stored rows of the runs that serve from cached step results (no model call, ING-41). */
+  rematerialise(bookId: string, facet: string): void {
     for (const run of this.knowledge.servingRuns(bookId)) {
       if (run.facet !== facet || !run.job_id) continue;
       const job = this.jobs.get(run.job_id);
