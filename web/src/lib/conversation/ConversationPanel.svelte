@@ -1,0 +1,935 @@
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<!-- The conversation dock (WEB-26 to WEB-35): a voice answers from what the reader has read. It lives in a
+     reader panel, so it docks beside the text on desktops and is a full-height sheet on phones (WEB-26). The
+     header shows the simulation label, the boundary in reader terms and its mode (WEB-30); turns stream with
+     stop and retry and are announced once when done (WEB-28); citations open a peek with "Go to passage"
+     (WEB-29); turns from later in the book collapse behind a warning (WEB-31); labels show paraphrase,
+     outside knowledge and safety replies (WEB-32); the list resumes, renames, deletes and exports
+     (WEB-35). The client sends ids, words, ranges and the page on screen, never history or a boundary. -->
+<script lang="ts">
+  import type { Locator } from "@lore/api";
+  import { messages } from "#lib/messages.ts";
+  import { problemMessage } from "#lib/problem.ts";
+  import {
+    conversationApi as api,
+    type BoundaryMode,
+    type Citation,
+    type Conversation,
+    type Header,
+    type Label,
+    newId,
+    regeneratePath,
+    type StreamEvent,
+    streamTurn,
+    type Transcript,
+    type Turn,
+    turnPath,
+    type Visible,
+    type Voice,
+  } from "./client.ts";
+  import { layout, type Piece } from "./render.ts";
+
+  interface Props {
+    bookId: string;
+    /** The panel is open: load on first open. */
+    open: boolean;
+    /** Book content language attributes, for quoted book text (WEB-54). */
+    textLang: Record<string, string>;
+    /** The page on screen now (BND-1). */
+    visible: () => Visible | null;
+    /** A passage the reader chose to ask about, until it is sent or dismissed. */
+    selection: { range: { start: Locator; end: Locator }; text: string } | null;
+    onselectionused: () => void;
+    /** Go to a cited passage (WEB-29): the reader moves there and highlights it briefly. */
+    ongo: (range: { start: Locator; end: Locator }) => void;
+  }
+  let { bookId, open, textLang, visible, selection, onselectionused, ongo }: Props = $props();
+
+  let view = $state<"chat" | "list">("chat");
+  let loaded = $state(false);
+  let voices = $state<Voice[]>([]);
+  let voiceId = $state("");
+  let stance = $state("conversation");
+  let header = $state<Header | null>(null);
+  let conversations = $state<Conversation[]>([]);
+  let transcript = $state<Transcript | null>(null);
+  let laterShown = $state(false);
+  let draft = $state("");
+  let busy = $state(false);
+  let streamingId = $state<string | null>(null);
+  let error = $state("");
+  let announcement = $state("");
+  let peek = $state<Citation | null>(null);
+  let confirm = $state<"whole" | "later" | "delete" | null>(null);
+  let deleting = $state<Conversation | null>(null);
+  let renaming = $state<string | null>(null);
+  let renameText = $state("");
+  let dismissedBanner = $state(false);
+  let confirmDialog = $state<HTMLDialogElement | undefined>();
+  let peekDialog = $state<HTMLDialogElement | undefined>();
+
+  const voice = $derived(voices.find((v) => v.id === voiceId) ?? null);
+  const conv = $derived(transcript?.conversation ?? null);
+  const shownHeader = $derived(transcript?.header ?? header);
+
+  $effect(() => {
+    if (open && !loaded) void load();
+  });
+  $effect(() => {
+    if (confirm && confirmDialog && !confirmDialog.open) confirmDialog.showModal();
+  });
+  $effect(() => {
+    if (peek && peekDialog && !peekDialog.open) peekDialog.showModal();
+  });
+
+  async function load(): Promise<void> {
+    loaded = true;
+    const [v, l] = await Promise.all([api.voices(bookId), api.list(bookId)]);
+    if (v.ok) {
+      voices = v.data.voices;
+      header = v.data.header;
+      voiceId ||= voices[0]?.id ?? "";
+      stance = voices[0]?.defaultStance ?? "conversation";
+    } else error = problemMessage(v.problem);
+    if (l.ok) {
+      conversations = l.data.items;
+      if (conversations[0]) await openConversation(conversations[0].id);
+    }
+  }
+
+  async function refreshList(): Promise<void> {
+    const l = await api.list(bookId);
+    if (l.ok) conversations = l.data.items;
+  }
+
+  async function openConversation(id: string): Promise<void> {
+    const t = await api.transcript(id, visible(), laterShown);
+    if (!t.ok) {
+      error = problemMessage(t.problem);
+      return;
+    }
+    transcript = t.data;
+    dismissedBanner = false;
+    view = "chat";
+    error = "";
+    if (t.data.active) streamingId = t.data.active;
+  }
+
+  async function reload(): Promise<void> {
+    if (conv) await openConversation(conv.id);
+  }
+
+  function startNew(): void {
+    transcript = null;
+    laterShown = false;
+    view = "chat";
+    error = "";
+  }
+
+  /** The turn being written, kept up to date from the stream until the stored transcript replaces it. */
+  function live(): Turn | null {
+    return transcript?.turns.find((t) => t.id === streamingId) ?? null;
+  }
+
+  function onEvent(e: StreamEvent, pending: { reader: Turn; reply: Turn }): void {
+    if (!transcript) return;
+    const d = e.data;
+    const reply = (): Turn => {
+      const t = transcript!.turns.find((x) => x.id === pending.reply.id || x.id === streamingId);
+      return t ?? pending.reply;
+    };
+    switch (e.event) {
+      case "boundary":
+        transcript.header = d["header"] as Header;
+        if (typeof d["readerTurnId"] === "string") pending.reader.id = d["readerTurnId"];
+        break;
+      case "voice":
+        if (d["phase"] === "start" && typeof d["turnId"] === "string") {
+          const r = reply();
+          r.id = d["turnId"];
+          streamingId = r.id;
+        }
+        break;
+      case "text":
+        reply().text = (reply().text ?? "") + String(d["text"] ?? "");
+        break;
+      case "citation":
+        reply().citations = [...reply().citations, d as unknown as Citation];
+        break;
+      case "label": {
+        const l = d as unknown as Label & { participantId?: string; turnId?: string };
+        const label: Label = { kind: l.kind, from: l.from, to: l.to };
+        if (l.handle !== undefined) label.handle = l.handle;
+        if (l.date !== undefined) label.date = l.date;
+        reply().labels = [...reply().labels, label];
+        break;
+      }
+      case "reset":
+        reply().text = "";
+        reply().citations = [];
+        reply().labels = [];
+        break;
+      case "safety": {
+        const t = reply();
+        t.safety = {
+          kind: String(d["kind"]),
+          message: String(d["message"] ?? ""),
+          resources: String(d["resources"] ?? ""),
+        };
+        if (d["kind"] === "crisis") t.author = "lore";
+        break;
+      }
+      case "error":
+        reply().error = { code: String(d["code"]), message: String(d["message"] ?? ""), retry: d["retry"] === true };
+        break;
+    }
+  }
+
+  async function run(path: string, body: unknown, pending: { reader: Turn | null; reply: Turn }): Promise<void> {
+    busy = true;
+    error = "";
+    const r = await streamTurn(path, body, (e) =>
+      onEvent(e, { reader: pending.reader ?? pending.reply, reply: pending.reply }),
+    );
+    busy = false;
+    const done = live() ?? pending.reply;
+    streamingId = null;
+    if (!r.ok) {
+      error = problemMessage(r.problem);
+      // Nothing was stored: take the optimistic turns away and give the words back.
+      if (transcript) transcript.turns = transcript.turns.filter((t) => t !== pending.reader && t !== pending.reply);
+      if (pending.reader) draft = pending.reader.text ?? "";
+      return;
+    }
+    announcement =
+      done.status === "failed" || done.error
+        ? messages.convReplyFailed
+        : messages.convReplyDone(voice?.displayName ?? messages.convTitle);
+    await reload();
+    await refreshList();
+  }
+
+  function optimistic(author: Turn["author"], text: string, extra: Partial<Turn> = {}): Turn {
+    return {
+      id: newId("local"),
+      author,
+      participantId: null,
+      replyTo: null,
+      variantIndex: 0,
+      selected: true,
+      status: author === "reader" ? "complete" : "streaming",
+      collapsed: false,
+      text,
+      selection: null,
+      citations: [],
+      labels: [],
+      boundaryMode: "follow",
+      simulationLabel: author === "voice" ? messages.convSimulation : null,
+      createdAt: new Date().toISOString(),
+      ...extra,
+    };
+  }
+
+  async function send(): Promise<void> {
+    const text = draft.trim();
+    if (!text || busy) return;
+    if (!transcript) {
+      if (!voice) return;
+      const c = await api.create(bookId, voice.id, stance);
+      if (!c.ok) {
+        error = problemMessage(c.problem);
+        return;
+      }
+      transcript = { conversation: c.data.conversation, header: c.data.header, turns: [], banners: [], active: null };
+    }
+    const sel = selection;
+    const reader = optimistic(
+      "reader",
+      text,
+      sel ? { selection: { bookId, range: sel.range, exact: sel.text, orphaned: false } } : {},
+    );
+    const reply = optimistic("voice", "");
+    transcript.turns = [...transcript.turns, reader, reply];
+    streamingId = reply.id;
+    draft = "";
+    if (sel) onselectionused();
+    const v = visible();
+    await run(
+      turnPath(transcript.conversation.id),
+      {
+        clientTurnId: newId("t"),
+        text,
+        ...(sel ? { selection: { bookId, start: sel.range.start, end: sel.range.end } } : {}),
+        ...(v ? { position: v } : {}),
+      },
+      { reader, reply },
+    );
+  }
+
+  async function regenerate(t: Turn): Promise<void> {
+    if (!transcript || busy) return;
+    const reply = optimistic("voice", "", { replyTo: t.replyTo, variantIndex: t.variantIndex + 1 });
+    transcript.turns = [
+      ...transcript.turns.map((x) => (x.replyTo === t.replyTo ? { ...x, selected: false } : x)),
+      reply,
+    ];
+    streamingId = reply.id;
+    const v = visible();
+    await run(regeneratePath(transcript.conversation.id, t.id), v ? { position: v } : {}, { reader: null, reply });
+  }
+
+  async function stop(): Promise<void> {
+    if (conv && streamingId) await api.stop(conv.id, streamingId);
+  }
+
+  async function selectVariant(t: Turn): Promise<void> {
+    if (!conv) return;
+    const r = await api.select(conv.id, t.id);
+    if (!r.ok) error = problemMessage(r.problem);
+    await reload();
+  }
+
+  async function deleteExchange(readerTurn: Turn): Promise<void> {
+    if (!conv) return;
+    const r = await api.deleteExchange(conv.id, readerTurn.id);
+    if (!r.ok) error = problemMessage(r.problem);
+    await reload();
+  }
+
+  async function setMode(mode: BoundaryMode, confirmed = false): Promise<void> {
+    const allowed = shownHeader?.overrides.find((o) => o.mode === mode);
+    if (allowed?.confirm && !confirmed) {
+      pendingMode = mode;
+      confirm = "whole";
+      return;
+    }
+    if (!conv) {
+      const v = await api.voices(bookId, mode);
+      if (v.ok) header = v.data.header;
+      return;
+    }
+    const r = await api.update(conv.id, conv.revision, { boundaryMode: mode });
+    if (!r.ok) error = problemMessage(r.problem);
+    await reload();
+  }
+  let pendingMode: BoundaryMode = "whole";
+
+  async function rename(c: Conversation): Promise<void> {
+    const title = renameText.trim();
+    if (!title) return;
+    const r = await api.update(c.id, c.revision, { title });
+    if (!r.ok) error = problemMessage(r.problem);
+    renaming = null;
+    await refreshList();
+    if (conv?.id === c.id) await reload();
+  }
+
+  async function remove(c: Conversation): Promise<void> {
+    const r = await api.remove(c.id);
+    if (!r.ok) error = problemMessage(r.problem);
+    if (conv?.id === c.id) transcript = null;
+    await refreshList();
+  }
+
+  async function confirmed(): Promise<void> {
+    const what = confirm;
+    confirm = null;
+    confirmDialog?.close();
+    if (what === "whole") await setMode(pendingMode, true);
+    if (what === "later") {
+      laterShown = true;
+      await reload();
+    }
+    if (what === "delete" && deleting) await remove(deleting);
+    deleting = null;
+  }
+
+  /** Turns in order, with runs of collapsed turns folded into one row (WEB-31). */
+  type Row = { kind: "turn"; turn: Turn; variants: Turn[] } | { kind: "later"; count: number };
+  const rows = $derived.by((): Row[] => {
+    const out: Row[] = [];
+    const turns = transcript?.turns ?? [];
+    for (const t of turns) {
+      if (t.author !== "reader" && !t.selected) continue;
+      if (t.collapsed && !laterShown) {
+        const last = out.at(-1);
+        if (last?.kind === "later") last.count++;
+        else out.push({ kind: "later", count: 1 });
+        continue;
+      }
+      const variants =
+        t.author === "voice" && t.replyTo ? turns.filter((x) => x.replyTo === t.replyTo && x.author === "voice") : [];
+      out.push({ kind: "turn", turn: t, variants });
+    }
+    return out;
+  });
+  const latestReader = $derived([...(transcript?.turns ?? [])].reverse().find((t) => t.author === "reader") ?? null);
+  const latestReply = $derived(
+    [...(transcript?.turns ?? [])]
+      .reverse()
+      .find((t) => t.author === "voice" && t.selected && t.replyTo === latestReader?.id) ?? null,
+  );
+
+  function cite(t: Turn, handle: number): Citation | undefined {
+    return t.citations.find((c) => c.handle === handle);
+  }
+
+  function labelTitle(p: Extract<Piece, { kind: "span" }>): string {
+    if (p.label.kind === "paraphrase") return messages.convParaphrase;
+    if (p.label.kind === "outside-knowledge") return messages.convOutside(p.label.date);
+    if (p.label.kind === "quotation-verified") return messages.convVerified;
+    return "";
+  }
+
+  function keydown(e: KeyboardEvent): void {
+    if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
+      e.preventDefault();
+      void send();
+    }
+  }
+</script>
+
+{#snippet inline(nodes: import("#lib/markdown.ts").Inline[])}
+  {#each nodes as n, i (i)}
+    {#if n.kind === "text"}{n.text}{:else if n.kind === "em"}<em>{@render inline(n.children)}</em>{:else}<strong>
+        {@render inline(n.children)}
+      </strong>{/if}
+  {/each}
+{/snippet}
+
+{#snippet pieces(t: Turn, list: Piece[])}
+  {#each list as p, i (i)}
+    {#if p.kind === "text"}{@render inline(p.inline)}{:else if p.kind === "cite"}{@const c = cite(
+        t,
+        p.handle,
+      )}{#if c}<button
+          type="button"
+          class="cite"
+          class:ahead={c.labels.includes("ahead")}
+          aria-label={messages.convCiteLabel(p.handle)}
+          onclick={() => (peek = c)}
+        >
+          {p.handle}
+        </button>{/if}{:else}<span class="label {p.label.kind}" title={labelTitle(p)}>
+        {@render pieces(t, p.children)}{#if p.label.kind !== "quotation-verified"}<span class="sr">
+            {messages.convLabelNote(labelTitle(p))}
+          </span>{/if}
+      </span>{/if}
+  {/each}
+{/snippet}
+
+<div class="conversation">
+  {#if view === "list"}
+    <div class="bar">
+      <button type="button" onclick={() => (view = "chat")}>{messages.convBack}</button>
+      <button type="button" onclick={startNew}>{messages.convNew}</button>
+    </div>
+    {#if conversations.length === 0}
+      <p class="muted">{messages.convEmptyList}</p>
+    {:else}
+      <ul class="list">
+        {#each conversations as c (c.id)}
+          <li>
+            {#if renaming === c.id}
+              <form
+                onsubmit={(e) => {
+                  e.preventDefault();
+                  void rename(c);
+                }}
+              >
+                <label>
+                  <span class="sr">{messages.convRenameLabel}</span>
+                  <input type="text" maxlength="200" bind:value={renameText} />
+                </label>
+                <button type="submit">{messages.convSave}</button>
+                <button type="button" onclick={() => (renaming = null)}>{messages.convCancel}</button>
+              </form>
+            {:else}
+              <button type="button" class="open" onclick={() => void openConversation(c.id)}>
+                <span class="name">{c.title || messages.convUntitled}</span>
+                <span class="preview" {...c.preview?.later ? {} : textLang}>
+                  {c.preview?.later ? messages.convPreviewLater : (c.preview?.text ?? "")}
+                </span>
+              </button>
+              <div class="actions">
+                <button
+                  type="button"
+                  onclick={() => {
+                    renaming = c.id;
+                    renameText = c.title;
+                  }}
+                >
+                  {messages.convRename}
+                </button>
+                <a href={api.exportUrl(c.id, "markdown")} download>{messages.convExportMarkdown}</a>
+                <a href={api.exportUrl(c.id, "json")} download>{messages.convExportJson}</a>
+                <button
+                  type="button"
+                  class="danger"
+                  onclick={() => {
+                    deleting = c;
+                    confirm = "delete";
+                  }}
+                >
+                  {messages.convDelete}
+                </button>
+              </div>
+            {/if}
+          </li>
+        {/each}
+      </ul>
+    {/if}
+  {:else}
+    <div class="head">
+      <p class="sim">{messages.convSimulation}</p>
+      {#if shownHeader}
+        <p class="where">{shownHeader.books.map((b) => b.label).join(" · ")}</p>
+        <label class="mode">
+          <span>{messages.convMode}</span>
+          <select
+            value={shownHeader.mode}
+            onchange={(e) => void setMode((e.currentTarget as HTMLSelectElement).value as BoundaryMode)}
+          >
+            {#each shownHeader.overrides as o (o.mode)}
+              <option value={o.mode}>{messages.convModes[o.mode] ?? o.mode}</option>
+            {/each}
+          </select>
+        </label>
+      {/if}
+      <div class="bar">
+        <button type="button" onclick={() => void refreshList().then(() => (view = "list"))}>
+          {messages.convList}
+        </button>
+        {#if transcript}<button type="button" onclick={startNew}>{messages.convNew}</button>{/if}
+      </div>
+    </div>
+
+    {#if !transcript}
+      {#if voices.length > 0}
+        <div class="picker">
+          {#if voices.length > 1}
+            <label>
+              <span>{messages.convVoice}</span>
+              <select bind:value={voiceId}>
+                {#each voices as v (v.id)}<option value={v.id}>{v.displayName}</option>{/each}
+              </select>
+            </label>
+          {/if}
+          {#if voice && voice.stances.length > 1}
+            <label>
+              <span>{messages.convStance}</span>
+              <select bind:value={stance}>
+                {#each voice.stances as s (s)}<option value={s}>{messages.convStances[s] ?? s}</option>{/each}
+              </select>
+            </label>
+          {/if}
+        </div>
+        <p class="note">{messages.convSimulationNote}</p>
+        {#if voice?.unavailableReason === "no-provider"}<p class="warn" role="status">{messages.convNoProvider}</p>{/if}
+        {#if voice?.degraded.includes("lexical-only")}<p class="muted">{messages.convLexical}</p>{/if}
+      {/if}
+    {:else}
+      {#if transcript.banners.length && !dismissedBanner}
+        {#each transcript.banners as b, i (i)}
+          {#if b.kind === "gone-back"}
+            <div class="banner" role="status">
+              <p>{messages.convGoneBack(b.label, b.hidden ?? 0)}</p>
+              <button type="button" onclick={() => (dismissedBanner = true)}>{messages.convContinueHere}</button>
+              {#if shownHeader?.overrides.some((o) => o.mode === "furthest")}
+                <button type="button" onclick={() => void setMode("furthest")}>{messages.convUseFurthest}</button>
+              {/if}
+            </div>
+          {/if}
+        {/each}
+      {/if}
+      <ol class="turns">
+        {#each rows as row, i (row.kind === "turn" ? row.turn.id : `later-${i}`)}
+          {#if row.kind === "later"}
+            <li class="later">
+              <span>{messages.convLater(row.count)}</span>
+              <button type="button" onclick={() => (confirm = "later")}>{messages.convLaterShow}</button>
+            </li>
+          {:else}
+            {@const t = row.turn}
+            <li class="turn {t.author}" class:collapsed={t.collapsed}>
+              <p class="who">
+                {t.author === "reader"
+                  ? messages.convYou
+                  : t.author === "lore"
+                    ? messages.convLore
+                    : (voice?.displayName ?? messages.convTitle)}
+                {#if t.author === "voice"}<span class="sim-tag">{messages.convSimulation}</span>{/if}
+              </p>
+              {#if t.selection}
+                <blockquote class="quote" {...textLang} aria-label={messages.convAboutPassage}>
+                  {t.selection.exact}
+                </blockquote>
+              {/if}
+              {#if t.safety && t.safety.kind === "crisis"}
+                <div class="safety">
+                  <p class="from">{messages.convCrisisFrom}</p>
+                  <p>{t.text || t.safety.message}</p>
+                </div>
+              {:else if t.status === "withheld" || t.safety?.kind === "withheld"}
+                <p class="safety">{messages.convWithheld}</p>
+              {:else if t.text}
+                <div class="text" {...t.author === "voice" ? textLang : {}}>
+                  {#each layout(t.text, t.labels) as para, j (j)}<p>{@render pieces(t, para)}</p>{/each}
+                </div>
+              {:else if t.id === streamingId}
+                <p class="muted">{messages.convThinking}</p>
+              {/if}
+              {#if t.author === "voice" && messages.convStatus[t.status]}
+                <p class="status">{messages.convStatus[t.status]}</p>
+              {/if}
+              {#if t.author === "voice" && !busy && row.variants.length > 1}
+                {@const k = row.variants.findIndex((x) => x.id === t.id)}
+                <div class="variants">
+                  <button
+                    type="button"
+                    disabled={k <= 0}
+                    aria-label={messages.convPrevVariant}
+                    onclick={() => void selectVariant(row.variants[k - 1]!)}
+                  >
+                    {messages.convPrevIcon}
+                  </button>
+                  <span>{messages.convVariant(k + 1, row.variants.length)}</span>
+                  <button
+                    type="button"
+                    disabled={k >= row.variants.length - 1}
+                    aria-label={messages.convNextVariant}
+                    onclick={() => void selectVariant(row.variants[k + 1]!)}
+                  >
+                    {messages.convNextIcon}
+                  </button>
+                </div>
+              {/if}
+              {#if t === latestReply && !busy && !t.collapsed}
+                <div class="turn-actions">
+                  <button type="button" onclick={() => void regenerate(t)}>
+                    {t.status === "complete" ? messages.convAnother : messages.convRetry}
+                  </button>
+                  {#if latestReader}
+                    <button type="button" onclick={() => void deleteExchange(latestReader)}>
+                      {messages.convDeleteExchange}
+                    </button>
+                  {/if}
+                </div>
+              {/if}
+            </li>
+          {/if}
+        {/each}
+      </ol>
+    {/if}
+
+    {#if error}<p class="error" role="alert">{error}</p>{/if}
+
+    <form
+      class="composer"
+      onsubmit={(e) => {
+        e.preventDefault();
+        void send();
+      }}
+    >
+      {#if selection}
+        <div class="attached">
+          <blockquote class="quote" {...textLang}>{selection.text}</blockquote>
+          <button type="button" aria-label={messages.convCancel} onclick={onselectionused}>
+            {messages.convRemoveIcon}
+          </button>
+        </div>
+      {/if}
+      <label>
+        <span class="sr">{messages.convMessageLabel}</span>
+        <textarea
+          rows="3"
+          maxlength="4000"
+          placeholder={messages.convPlaceholder}
+          bind:value={draft}
+          onkeydown={keydown}></textarea>
+      </label>
+      {#if busy}
+        <button type="button" onclick={() => void stop()}>{messages.convStop}</button>
+      {:else}
+        <button type="submit" class="primary" disabled={!draft.trim() || (!transcript && !voice?.available)}>
+          {messages.convSend}
+        </button>
+      {/if}
+    </form>
+  {/if}
+  <div class="sr" aria-live="polite">{announcement}</div>
+</div>
+
+<dialog
+  bind:this={confirmDialog}
+  class="confirm"
+  aria-labelledby="conv-confirm"
+  onclose={() => {
+    confirm = null;
+    deleting = null;
+  }}
+>
+  <p id="conv-confirm">
+    {confirm === "whole"
+      ? messages.convWholeConfirm
+      : confirm === "later"
+        ? messages.convLaterWarn
+        : messages.convDeleteConfirm}
+  </p>
+  <div class="actions">
+    <button type="button" class="primary" onclick={() => void confirmed()}>
+      {confirm === "whole" ? messages.convWholeYes : confirm === "later" ? messages.convLaterYes : messages.convDelete}
+    </button>
+    <button type="button" onclick={() => confirmDialog?.close()}>{messages.convCancel}</button>
+  </div>
+</dialog>
+
+<dialog bind:this={peekDialog} class="peek" aria-labelledby="conv-peek" onclose={() => (peek = null)}>
+  {#if peek}
+    <h3 id="conv-peek">{messages.convPeekTitle(peek.handle)}</h3>
+    {#if peek.labels.includes("ahead")}<p class="tag">{messages.convAhead}</p>{/if}
+    {#if peek.labels.includes("not-started")}<p class="tag">{messages.convNotStarted}</p>{/if}
+    {#if peek.orphaned}<p class="muted">{messages.convOrphaned}</p>{/if}
+    <blockquote class="quote" {...textLang}>{peek.text}</blockquote>
+    <div class="actions">
+      {#if peek.range}
+        {@const range = peek.range}
+        <button
+          type="button"
+          class="primary"
+          onclick={() => {
+            peekDialog?.close();
+            ongo(range);
+          }}
+        >
+          {messages.convGoToPassage}
+        </button>
+      {/if}
+      <button type="button" onclick={() => peekDialog?.close()}>{messages.convClosePeek}</button>
+    </div>
+  {/if}
+</dialog>
+
+<style>
+  .conversation {
+    display: grid;
+    gap: 0.75rem;
+  }
+  .head {
+    display: grid;
+    gap: 0.35rem;
+    border-block-end: 1px solid var(--border);
+    padding-block-end: 0.5rem;
+  }
+  .sim,
+  .sim-tag {
+    font-size: 0.75rem;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--muted);
+    margin: 0;
+  }
+  .sim-tag {
+    margin-inline-start: 0.5rem;
+  }
+  .where {
+    margin: 0;
+    font-weight: 600;
+  }
+  .mode,
+  .picker label {
+    display: flex;
+    gap: 0.5rem;
+    align-items: center;
+    font-size: 0.9rem;
+  }
+  .bar,
+  .actions,
+  .turn-actions,
+  .variants {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    align-items: center;
+  }
+  .picker {
+    display: grid;
+    gap: 0.5rem;
+  }
+  .note,
+  .muted {
+    color: var(--muted);
+    font-size: 0.9rem;
+  }
+  .warn,
+  .error {
+    color: var(--danger, var(--text));
+    font-weight: 600;
+  }
+  .banner {
+    border: 1px solid var(--border);
+    border-radius: 0.5rem;
+    padding: 0.5rem 0.75rem;
+    display: grid;
+    gap: 0.4rem;
+  }
+  .banner p {
+    margin: 0;
+  }
+  .turns,
+  .list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: grid;
+    gap: 0.9rem;
+  }
+  .turn .who {
+    margin: 0 0 0.2rem;
+    font-size: 0.8rem;
+    font-weight: 600;
+    color: var(--muted);
+  }
+  .turn.reader .text,
+  .turn.reader > p:not(.who) {
+    background: var(--surface-2, transparent);
+  }
+  .turn.collapsed {
+    opacity: 0.75;
+  }
+  .text p {
+    margin: 0 0 0.5rem;
+  }
+  .quote {
+    margin: 0.25rem 0;
+    padding-inline-start: 0.6rem;
+    border-inline-start: 3px solid var(--border);
+    font-style: italic;
+  }
+  .cite {
+    font-size: 0.75em;
+    vertical-align: super;
+    padding: 0 0.25em;
+    margin-inline: 0.1em;
+    min-inline-size: 1.4em;
+    border-radius: 0.3em;
+  }
+  .cite.ahead {
+    outline: 1px dashed var(--muted);
+  }
+  .label.paraphrase {
+    text-decoration: underline dotted;
+  }
+  .label.outside-knowledge {
+    display: block;
+    margin-block: 0.4rem;
+    padding: 0.3rem 0.5rem;
+    border: 1px dashed var(--border);
+    border-radius: 0.4rem;
+    font-size: 0.92em;
+  }
+  .label.outside-knowledge::before {
+    content: attr(title);
+    display: block;
+    font-size: 0.75rem;
+    color: var(--muted);
+  }
+  .safety {
+    border: 1px solid var(--border);
+    border-radius: 0.5rem;
+    padding: 0.5rem 0.75rem;
+  }
+  .safety .from {
+    font-size: 0.75rem;
+    font-weight: 600;
+    color: var(--muted);
+    margin: 0;
+  }
+  .status {
+    font-size: 0.85rem;
+    color: var(--muted);
+    margin: 0;
+  }
+  .later {
+    display: flex;
+    gap: 0.5rem;
+    align-items: center;
+    justify-content: space-between;
+    border: 1px dashed var(--border);
+    border-radius: 0.5rem;
+    padding: 0.4rem 0.6rem;
+    color: var(--muted);
+  }
+  .composer {
+    display: grid;
+    gap: 0.4rem;
+    position: sticky;
+    inset-block-end: 0;
+    background: var(--surface, inherit);
+    padding-block: 0.5rem;
+  }
+  .composer textarea {
+    inline-size: 100%;
+    box-sizing: border-box;
+    font: inherit;
+  }
+  .attached {
+    display: flex;
+    gap: 0.5rem;
+    align-items: start;
+  }
+  .attached .quote {
+    flex: 1;
+    max-block-size: 6rem;
+    overflow: auto;
+  }
+  .list li {
+    border: 1px solid var(--border);
+    border-radius: 0.5rem;
+    padding: 0.5rem 0.6rem;
+    display: grid;
+    gap: 0.35rem;
+  }
+  .list .open {
+    display: grid;
+    text-align: start;
+    background: none;
+    border: 0;
+    padding: 0;
+    color: inherit;
+    font: inherit;
+    cursor: pointer;
+  }
+  .list .name {
+    font-weight: 600;
+  }
+  .list .preview {
+    color: var(--muted);
+    font-size: 0.85rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .tag {
+    font-size: 0.8rem;
+    font-weight: 600;
+    margin: 0;
+  }
+  dialog.peek,
+  dialog.confirm {
+    max-inline-size: min(32rem, 92vw);
+    border: 1px solid var(--border);
+    border-radius: 0.6rem;
+    background: var(--surface, Canvas);
+    color: var(--text, CanvasText);
+  }
+  .sr {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+</style>

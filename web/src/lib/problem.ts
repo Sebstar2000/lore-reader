@@ -9,11 +9,19 @@ const byCode: Record<string, string> = {
   "auth.cross-origin": "This form was sent from another site, so it was refused. Open Lore directly and try again.",
   "setup.complete": "Setup is already complete. Sign in instead.",
   "validation.invalid": "Check the fields marked below.",
+  "conversation.no-provider": "AI isn't set up on this Lore yet, so voices can't answer. Reading and notes still work.",
+  "conversation.budget-exhausted":
+    "This Lore's AI budget for the month is used up. An admin can raise it; it resets at the start of next month.",
+  "conversation.turn-in-progress": "Wait for the current answer to finish, or stop it.",
+  "conversation.input-too-long": "That message is too long. Shorten it and send it again.",
+  "context.selection-outside-boundary":
+    "That passage is past where you've read. Mark the book as read up to there first, or choose an earlier passage.",
 };
 
 /** The message for a problem: Lore's own wording where it has one, otherwise the server's. */
 export function problemMessage(p: Problem): string {
-  if (p.code === "rate.limited") return messages.tryAgainIn(p.retryAfterSeconds);
+  if (p.code === "rate.limited" || p.code === "conversation.rate-limited")
+    return messages.tryAgainIn(p.retryAfterSeconds);
   return byCode[p.code] ?? p.detail ?? p.title;
 }
 

@@ -4,7 +4,8 @@
      percentage and time left, and buttons for contents, search and settings. On phones the chrome hides
      while reading and comes back with a tap in the middle of the page; it respects safe areas.
      Highlights, notes and bookmarks (M09) are painted through the engine's decorations; the notebook panel
-     lists them. The conversation button joins with the milestone that builds it (M14). Since M26 a Listen
+     lists them. Since M14 an Ask button opens the conversation dock, a selection offers "Ask about this
+     passage", and a citation's "Go to passage" (or a `?range=` link) jumps there and highlights it. Since M26 a Listen
      button reads the book aloud with the device's own voices (WEB-39, audio §4.0): a player bar in the
      footer, word highlighting through the engine's read-along decoration, and pages turned with the voice.
      Since M25 the layout follows three window classes (WEB-51): on compact windows panels are bottom sheets, on
@@ -47,6 +48,8 @@
   import SettingsPanel from "./SettingsPanel.svelte";
   import TocPanel, { type TocEntry } from "./TocPanel.svelte";
   import NotebookPanel from "../notebook/NotebookPanel.svelte";
+  import ConversationPanel from "../conversation/ConversationPanel.svelte";
+  import { parseRange } from "../conversation/client.ts";
   import { AnnotationStore, type NotebookItem } from "../notebook/store.svelte.ts";
 
   interface Props {
@@ -72,7 +75,9 @@
   let prefs = $state<ReaderPreferences>({ ...DEFAULT_READER_PREFERENCES });
   let spreadPossible = $state(false);
   let chromeShown = $state(true);
-  let panel = $state<"toc" | "search" | "settings" | "notebook" | "listen" | null>(null);
+  let panel = $state<"toc" | "search" | "settings" | "notebook" | "listen" | "conversation" | null>(null);
+  /** A passage the reader chose to ask about (CONV-17), until it is sent or dismissed. */
+  let askAbout = $state<{ range: { start: Locator; end: Locator }; text: string } | null>(null);
   /** The notebook entry to open first (a tapped highlight or marker). */
   let focusId = $state<string | null>(null);
   /** An item being reattached: the next selection offers "Attach here" (NOTE-10). */
@@ -305,6 +310,32 @@
     status = "ready";
     await notes.refresh();
     await paint();
+    // A citation's deep link (`?range=`, WEB-29) opens at the passage and highlights it briefly.
+    const cited = parseRange(page.url.searchParams.get("range"));
+    if (cited) await goCitation(cited);
+  }
+
+  /** Go to a cited passage (WEB-29): a deliberate jump, highlighted briefly, with "Back to where I was". */
+  let citationTimer: ReturnType<typeof setTimeout> | undefined;
+  async function goCitation(range: { start: Locator; end: Locator }): Promise<void> {
+    if (!engine) return;
+    if (!docked) panel = null;
+    try {
+      await engine.decorate("citation", [{ id: "cited", range, style: "citation" }]);
+      await engine.goTo({ locator: range.start, source: "citation" });
+    } catch {
+      notice = messages.convOrphaned;
+      return;
+    }
+    clearTimeout(citationTimer);
+    citationTimer = setTimeout(() => void engine?.decorate("citation", []), 4000);
+  }
+
+  function askPassage(): void {
+    if (!selection) return;
+    askAbout = { range: selection.range, text: selection.text };
+    selection = null;
+    panel = "conversation";
   }
 
   // Sends the reading context only when it changes (the marker appears once the frontier leaves the screen).
@@ -869,6 +900,16 @@
         </button>
         <button
           type="button"
+          onclick={() => (panel = "conversation")}
+          aria-haspopup="dialog"
+          title={messages.readerAsk}
+        >
+          <span class="nb-icon" aria-hidden="true">{messages.readerAskIcon}</span><span class="nb-label">
+            {messages.readerAsk}
+          </span>
+        </button>
+        <button
+          type="button"
           onclick={() => {
             focusId = null;
             panel = "notebook";
@@ -931,6 +972,7 @@
               ></button>
             {/each}
             <button type="button" onclick={startNote}>{messages.readerAddNote}</button>
+            <button type="button" onclick={askPassage}>{messages.readerAskPassage}</button>
           {/if}
           <button type="button" onclick={() => void copySelection()}>
             {copied ? messages.readerCopied : messages.readerCopy}
@@ -1117,6 +1159,23 @@
       {focusId}
       ongo={(l) => void goAnnotation(l)}
       onreattach={startReattach}
+    />
+  </Panel>
+  <Panel
+    id="conversation"
+    title={messages.convTitle}
+    open={panel === "conversation"}
+    {docked}
+    onclose={() => (panel = null)}
+  >
+    <ConversationPanel
+      bookId={book.id}
+      open={panel === "conversation"}
+      textLang={bookLang(book.language)}
+      visible={() => (position ? { bookId: book.id, range: position.visibleRange } : null)}
+      selection={askAbout}
+      onselectionused={() => (askAbout = null)}
+      ongo={(r) => void goCitation(r)}
     />
   </Panel>
   <dialog bind:this={noteDialog} class="mark" aria-labelledby="note-title" onclose={() => (noteFor = null)}>
