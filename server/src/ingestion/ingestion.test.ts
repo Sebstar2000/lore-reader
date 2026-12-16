@@ -422,6 +422,31 @@ describe("approval, budget, cancel and no provider (ING-11 to ING-15)", { tags: 
     expect(listed.json.items.map((j: { state: string }) => j.state)).toEqual(["cancelled"]);
   });
 
+  it("sizes the run's largest call from the text up to its horizon, capped by the context window", async () => {
+    // Long filler early in the book grows what a late step may carry (registry, snapshots, facts).
+    const filler = Array.from(
+      { length: 2_000 },
+      (_, i) => `Day ${i + 1} passed with grey water, slack sails and the slow count of the ship's bell.`,
+    );
+    const padded = [{ ...demoChapters[0]!, paras: [...demoChapters[0]!.paras, ...filler] }, ...demoChapters.slice(1)];
+    const maxCall = async (w: World, chapters: typeof demoChapters): Promise<number> => {
+      const { bookId } = await importDemo(w, chapters);
+      const r = await api(w.admin, "POST", `/api/v1/admin/books/${bookId}/ingestion/narrative/plan`, {});
+      expect(r.status).toBe(200);
+      return r.json.estimate.maxCallMoney as number;
+    };
+    const short = await maxCall(await world(), demoChapters);
+    const long = await maxCall(await world(), padded);
+    expect(long).toBeGreaterThan(short);
+    const small = await world();
+    small.app.ai.catalogue.put(chatModel("fake:chat-a", { contextWindow: 9_000 }));
+    const capped = await maxCall(small, padded);
+    expect(capped).toBeLessThan(long);
+    expect(capped).toBeLessThanOrEqual(
+      small.app.ai.layer.estimate([{ role: "extract", calls: 1, inputTokens: 9_000, outputTokens: 4_000 }]).high,
+    );
+  });
+
   it("runs only the deterministic steps with no extract binding, and the book stays searchable", async () => {
     const t = testEnv({ ...env, LORE_INGESTION__AUTO_TIER: "full" });
     const w = await boot(t, {}, false);

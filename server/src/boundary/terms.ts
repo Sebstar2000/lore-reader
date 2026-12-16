@@ -305,7 +305,7 @@ const rareEndings = ["s", "es", "ed", "d", "ing", "ly", "er", "ers", "est", "nes
 /**
  * Rare terms (ING-35): words written in lower case that occur at most twice in the book's counting text
  * and are not ordinary in its language, nor an inflection of an ordinary word. A word of such rarity
- * first met late in a book ("the lantern-salt") is as telling as a name.
+ * first met late in a book ("the saltwrack") is as telling as a name.
  */
 export function rareWords(view: TextView, reference: WordReference): TermContribution[] {
   const count = new Map<string, number>();

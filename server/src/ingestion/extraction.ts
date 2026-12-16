@@ -72,8 +72,11 @@ export const EXTRACT = "extract";
 const verifyChunk = 20;
 /** The text before a candidate the verifier sees (characters). */
 const verifyBeforeChars = 4000;
-/** Tokens a call may carry beyond its text: rules, instructions, registry, snapshots, facts. */
+/** Tokens a call carries beyond its text and context lists: rules, instructions, schema, framing. */
 const callAllowanceTokens = 8000;
+/** The provider layer's own pricing of input (ai/tokens.ts): at most 3 characters a token, 1.1 margin. */
+const layerCharsPerToken = 3;
+const layerMargin = 1.1;
 
 interface StepInfo {
   key: string;
@@ -294,6 +297,7 @@ export class ExtractionKind implements KindHandler {
     const deterministicOnly = !extract.ok;
     if (deterministicOnly && !m.quotations) throw new JobError("no_binding", "no extraction provider");
     const ctx = extract.ok ? this.d.layer.capabilities("extract").contextWindow : 0;
+    const judgeCtx = this.d.layer.available("judge").ok ? this.d.layer.capabilities("judge").contextWindow : ctx;
     const o: JobOptions = {
       facetVersion: m.version,
       extractionVersion: m.extractionVersion,
@@ -311,6 +315,10 @@ export class ExtractionKind implements KindHandler {
     const steps: StepPlan[] = [];
     const cached = new Set<string>();
     const passCost = new Map<string, PassCost>();
+    // Characters of counting text up to and including each block, for the context-list bound below.
+    const upTo = new Float64Array(v.blocks.length);
+    v.blocks.forEach((b, i) => (upTo[i] = (i ? upTo[i - 1]! : 0) + (v.counts(b.seq) ? b.text.length : 0)));
+    const countingChars = (p: Point): number => (p.seq < 0 ? 0 : upTo[Math.min(p.seq, v.blocks.length - 1)]!);
     const cost = (s: StepInfo): PassCost => {
       const name =
         s.kind === "reg"
@@ -337,14 +345,23 @@ export class ExtractionKind implements KindHandler {
         c = { pass: name, role: s.kind === "ver" ? o.verifyRole : "extract", steps: 0, words: 0, model };
         passCost.set(name, c);
       }
-      // The step's largest call, as the provider layer will price its worst case: the text plus room
-      // for rules, the registry, snapshots and a regeneration's previous answer, and the output limit.
+      // The step's largest call, priced as the provider layer will price its worst case. The registry,
+      // snapshots and facts it carries are not known at plan time, but they come from the text up to
+      // the step's horizon, so that text bounds them; a regeneration adds the previous answer. No call
+      // can exceed the model's context window (the layer refuses it), so that caps the bound.
       const out = s.kind === "loc" || s.kind === "prog" ? (s.pass!.maxOutputTokens ?? 4000) : 4000;
       const chars = s.blocks.reduce((n, b) => n + b.text.length + 8, 0);
-      const input =
+      const window = s.kind === "ver" ? judgeCtx : ctx;
+      const input = Math.min(
+        window,
         s.kind === "ver"
-          ? Math.ceil((verifyChunk * (verifyBeforeChars + 1200)) / 3) + 1000
-          : Math.ceil(chars / 3) * (s.kind === "spk" ? 2 : 1) + callAllowanceTokens + 2 * out;
+          ? Math.ceil(((verifyChunk * (verifyBeforeChars + 1200)) / layerCharsPerToken) * layerMargin) + 1000
+          : Math.ceil(
+              ((chars * (s.kind === "spk" ? 2 : 1) + countingChars(s.horizon)) / layerCharsPerToken) * layerMargin,
+            ) +
+              callAllowanceTokens +
+              2 * out,
+      );
       if (!c.maxCall || input > c.maxCall.inputTokens) c.maxCall = { inputTokens: input, outputTokens: out };
       return c;
     };
