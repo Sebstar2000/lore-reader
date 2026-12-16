@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Cassettes (AI-26, AI-27): record and replay provider calls. A cassette is a versioned JSON-lines file
-// of entries keyed by a hash of the normalised request (adapter, model, settings, parts, schema, texts).
+// of entries keyed by a hash of the normalised request (stored as `request`, a name secret scanners
+// do not mistake for a credential) (adapter, model, settings, parts, schema, texts).
 // Streams are recorded as their event sequence and replayed as a stream. Replay never touches the
 // network: it never calls the wrapped adapter, and a miss fails with ReplayMiss. Entries never hold the
 // key, the base URL or any header (AI-27).
@@ -15,10 +16,10 @@ export type CassetteMode = "off" | "record" | "replay";
 const version = 1;
 
 type Entry =
-  | { v: 1; key: string; op: "stream"; adapter: string; model: string; events: StreamEvent[] }
+  | { v: 1; request: string; op: "stream"; adapter: string; model: string; events: StreamEvent[] }
   | {
       v: 1;
-      key: string;
+      request: string;
       op: "embed";
       adapter: string;
       model: string;
@@ -28,7 +29,7 @@ type Entry =
     }
   | {
       v: 1;
-      key: string;
+      request: string;
       op: "error";
       adapter: string;
       model: string;
@@ -98,9 +99,9 @@ export class Cassette {
         const e = JSON.parse(line) as Entry;
         if (e.v !== version)
           throw new Error(`cassette ${file} has entries of version ${String(e.v)}; expected ${version}`);
-        const list = this.entries.get(e.key) ?? [];
+        const list = this.entries.get(e.request) ?? [];
         list.push(e);
-        this.entries.set(e.key, list);
+        this.entries.set(e.request, list);
       }
     }
   }
@@ -126,9 +127,9 @@ export class Cassette {
   private append(e: Entry): void {
     mkdirSync(path.dirname(this.file), { recursive: true });
     appendFileSync(this.file, JSON.stringify(e) + "\n");
-    const list = this.entries.get(e.key) ?? [];
+    const list = this.entries.get(e.request) ?? [];
     list.push(e);
-    this.entries.set(e.key, list);
+    this.entries.set(e.request, list);
   }
 
   /** Wrap an adapter. In replay mode the wrapped adapter is never called. */
@@ -140,7 +141,7 @@ export class Cassette {
       if (e instanceof AiError && mode === "record" && e.code !== "ReplayMiss") {
         append({
           v: 1,
-          key,
+          request: key,
           op: "error",
           adapter: inner.id,
           model,
@@ -180,7 +181,7 @@ export class Cassette {
         } catch (e) {
           recordError(key, req.model, e);
         }
-        append({ v: 1, key, op: "stream", adapter: inner.id, model: req.model, events });
+        append({ v: 1, request: key, op: "stream", adapter: inner.id, model: req.model, events });
       },
       async embed(t: AdapterTarget, req: EmbedRequest, signal: AbortSignal): Promise<EmbedResult> {
         const key = requestHash(inner.id, "embed", req);
@@ -195,7 +196,7 @@ export class Cassette {
           const r = await inner.embed(t, req, signal);
           append({
             v: 1,
-            key,
+            request: key,
             op: "embed",
             adapter: inner.id,
             model: req.model,

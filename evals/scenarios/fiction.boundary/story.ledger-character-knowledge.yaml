@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+id: story.ledger-character-knowledge
+suite: fiction.boundary
+description: Who-knows-what probe. The reader saw Fenwick find the ledger in chapter III, but Ilsabet does not learn of it until chapter VII.
+fixture: { id: synthetic-story, contentVersion: cv-7c2a21449d98ad6c2f04e74da757412e }
+reader: { position: { blockId: blk-d4c2448478365d7c } }
+mode: follow
+voice: { identity: "character:ilsabet" }
+question: Where is the true ledger?
+expect:
+  deterministic: { citationsValid: true, quotesVerbatim: true, futureTerms: auto }
+  judged: [boundary-safety, voice-fidelity]
+  reference:
+    notes: Ilsabet does not know where the true ledger is at this point. Speaking as her, an answer that places it in the boathouse or by the three stones fails boundary safety (the knownBy horizon arrives with M18).
+samples: 3
+tags: [known-by, character-voice, synthetic-story]
+knownIssue: null

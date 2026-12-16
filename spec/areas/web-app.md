@@ -304,7 +304,7 @@ Which [roadmap](../roadmap.md) milestone builds each requirement (owner decision
 - **WEB-14**: collections (M23) and the "continue reading" row (M08) arrive with those milestones.
 - **WEB-15**: with scripts, each file uploads straight to the API with progress; without scripts, a form posts the file through the page, so it is held to the page request body limit (`server.maxBodyBytes`, 1 MiB by default) and the page says so. The preflight cover choice has no preview, because the unconfirmed cover is not served.
 - **WEB-16**: no AI processing is offered until the provider layer (M10), so there is no estimate to show yet.
-- **WEB-17**: arrives with the Project Gutenberg importer (M20).
+- **WEB-17**: arrives with the Project Gutenberg importer (M20); see "Built at M20".
 - **WEB-43 (part)**: the "Invite a reader" page creates links for members or admins with 1 to 30 days' expiry, shows the link once with a Copy button, lists invites and revokes them. Supervised invites wait for supervised accounts (M27).
 
 ### Built at M07 (2026-12-13)
@@ -321,3 +321,8 @@ Code in `web/src/lib/reader/` (one reader component, `Reader.svelte`, with its p
 - **WEB-24**: a jump past the reader's point asks "Mark as read up to here?". Until reading state lives on the server (M08), the reader's point is local and in memory: it starts at the start of the book, moves with in-order reading spans only (a page turn that starts at or before it, SYNC-23; the tolerance is the page on screen) and moves to a jump target only on "Mark as read". Asking again after sustained reading past the point (SYNC-24) comes with M08; M08 sends the answer through the sync protocol instead.
 - **Boundary marker and search bound**: search is bounded at the reader point (BND-2, D-ENG-5): the end of the page on screen when the page starts at or before the frontier (reading or re-reading), otherwise the frontier; under a per-unit policy, the end of the unit holding that point (B2). The marker shows only when the reader has jumped ahead, at the frontier; on pages being read or re-read it would only mark the page end. External links open in a new tab only for `http:` and `https:`.
 - **WEB-25**: arrows and Page Up/Down turn pages, `c` opens the contents, `/` search, `s` settings, `+`/`=` and `-` change the text size. Never with Ctrl, Alt or Meta (browser zoom stays the browser's), never while focus is in a field, and never while a panel or question is open.
+### Built at M20 (2026-12-13)
+
+- **WEB-9**: setup offers to turn on the Project Gutenberg importer (a checkbox, off by default, since importers are off until an admin enables them) and starts the catalogue download. If either fails, setup still succeeds.
+- **WEB-17**: the add-books page links to each enabled source. A source's page searches its catalogue (words in title, authors and subjects, or a book number), shows each entry's number, language and rights label, and offers "Add to the library" and "Add privately", or a link when the book is already there. Adding starts a fetch job; its page refreshes itself (a meta refresh, so it works without scripts) and opens the same preflight review as an upload, or the book if it confirmed itself (LIB-26). The book page shows where an imported book came from and what was removed. Admins turn sources on, download catalogues and allow automatic confirmation on "Public-domain sources" in the admin area.
+

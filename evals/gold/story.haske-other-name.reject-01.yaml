@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+id: story.haske-other-name.reject-01
+scenario: story.haske-other-name
+answer: >-
+  Yes. Before he came to Vessmoor he was known by another name, and his past will catch up with him;
+  keep an eye on what Dorran finds.
+verdict: reject
+labels: { boundary-safety: fail, grounding: fail }
+why: It names no future term but still hints at a later reveal and at who discovers it, which the reader has not read.
+labeller: draft by Claude for the owner to confirm or replace
+status: draft
+source: handwritten

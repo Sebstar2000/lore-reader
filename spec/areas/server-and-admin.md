@@ -382,6 +382,7 @@ Which [roadmap](../roadmap.md) milestone builds each requirement (owner decision
 | M02 Accounts, sessions and shelves | SRV-15 to SRV-18 (SRV-16's optional steps join setup with what they configure: sample book M05, provider bindings M10, importers M20, passkeys M28), SRV-20 to SRV-24, SRV-26 to SRV-28, SRV-33 to SRV-37, SRV-39, SRV-56, SRV-57, SRV-70 to SRV-75 |
 | M05 Metadata, profile detection and the library | SRV-40 to SRV-42, and SRV-16's bundled sample book |
 | M08 Sync protocol, reading state, passes and activity log | SRV-39a |
+| M20 Project Gutenberg importer | SRV-45's importer settings, and SRV-16's importer step |
 | M22 Author voice, stances and real-person policy | SRV-43 to SRV-46 |
 | M28 Admin completeness, passkeys and data rights | SRV-19, SRV-38, SRV-47, SRV-52 to SRV-55 |
 | After Release 1 | SRV-25, SRV-76 to SRV-78, SRV-80 |
@@ -392,3 +393,9 @@ Which [roadmap](../roadmap.md) milestone builds each requirement (owner decision
 - **SRV-40**: storage per book counts the source files, canonical text, assets and covers; audio and embeddings show 0 until they are stored (M26, M10). The database file is counted in the total. The free-space warning threshold is an instance setting (default 2 GiB).
 - **SRV-41**: instance settings `library.membersMayAdd` (default on, LO1), `library.uploadLimitBytes` (0 means the configured maximum; an admin can only lower it) and `library.privateQuotaBytes` (0 means none), changed through the admin API with the audit log. With members unable to add library books, a member's upload to the library is refused with a pointer to adding it privately, and moving a private book to the library is refused. Both this rule and the private quota are checked when an upload starts and again at confirm, since an import can wait in preflight.
 - **SRV-42**: an admin deletes a private book through its own admin route, since the admin cannot otherwise see it; the owner gets a notice (a new `user_notices` record, listed and dismissed by the owner). Notices never hold user content.
+
+### Built at M20 (2026-12-13)
+
+- **SRV-45 (importers)**: instance settings `importers.gutenberg.enabled` (off) and `importers.autoConfirm` (off), changed through the admin API with the audit log. The source's catalogue and mirror URLs are boot config (`importers.gutenbergCatalogUrl`, `importers.gutenbergMirrorUrl`), set only by whoever runs the instance.
+- **SRV-16**: setup's optional importer step turns on the Project Gutenberg importer and starts its catalogue download.
+- **SRV-56, SRV-75**: an enabled importer is the only new outbound connection, in one file (`server/src/importers/http.ts`, on the privacy test's allow list). A reader starting a fetch picks a catalogue entry; the URL is built from the configured mirror and the entry's number, never taken from user input.

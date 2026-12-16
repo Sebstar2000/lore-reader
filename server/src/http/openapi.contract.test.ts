@@ -13,6 +13,7 @@ import { libraryShelfId } from "../accounts/users.ts";
 import { buildEpub } from "../testing/zip.ts";
 import type { Json } from "../testing/library.ts";
 import { PNG } from "pngjs";
+import { fakeSource, importerEnv } from "../testing/importers.ts";
 
 const apiDir = path.resolve(import.meta.dirname, "../../../api");
 const srcDir = path.resolve(import.meta.dirname, "..");
@@ -36,8 +37,8 @@ const devToken = "d".repeat(40);
 
 beforeAll(async () => {
   // The dev-agent sign-in is on, so its operation is checked too (SRV-28; off by default).
-  t = testEnv({ LORE_DEV__AGENT_LOGIN: "true", LORE_DEV__AGENT_TOKEN: devToken });
-  app = await startTestApp(t);
+  t = testEnv({ LORE_DEV__AGENT_LOGIN: "true", LORE_DEV__AGENT_TOKEN: devToken, ...importerEnv });
+  app = await startTestApp(t, { importerTransport: fakeSource().transport, importerSleep: () => Promise.resolve() });
   const db = app.instance.db;
   const adminId = (db.prepare(`SELECT id FROM users WHERE username = 'admin'`).get() as { id: string }).id;
   memberId = await seedUser(db, t, "member", "member", "member@example.org");
@@ -460,6 +461,66 @@ describe("OpenAPI contract (SRV-59)", { tags: ["integration"] }, () => {
     await call("member", "GET", `/api/v1/books/${id}/deletion`, "/api/v1/books/{bookId}/deletion");
     await call("member", "DELETE", `/api/v1/books/${id}`, "/api/v1/books/{bookId}");
     await call("admin", "DELETE", `/api/v1/books/${id}`, "/api/v1/books/{bookId}");
+  });
+
+  it("importer responses validate against the described schemas (M20)", async () => {
+    const ajv = ajvFor();
+    const base = `http://127.0.0.1:${app.port()}`;
+    const call = async (who: string, method: string, p: string, specPath: string, body?: unknown): Promise<Json> => {
+      const res = await fetch(base + p, {
+        method,
+        headers: {
+          origin: "http://localhost:3000",
+          ...as[who]!(),
+          ...(body !== undefined ? { "content-type": "application/json" } : {}),
+        },
+        ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+      });
+      const copy = res.clone();
+      await expectValid(ajv, method, p, specPath, res);
+      return copy.json();
+    };
+    await call("member", "GET", "/api/v1/importers", "/api/v1/importers");
+    await call("member", "GET", "/api/v1/importers/gutenberg/catalog", "/api/v1/importers/{source}/catalog");
+    await call("admin", "GET", "/api/v1/admin/importers", "/api/v1/admin/importers");
+    await call("admin", "PUT", "/api/v1/admin/importers", "/api/v1/admin/importers", { autoConfirm: false });
+    await call("admin", "PUT", "/api/v1/admin/importers/gutenberg", "/api/v1/admin/importers/{source}", {
+      enabled: true,
+    });
+    await call("admin", "PUT", "/api/v1/admin/importers/nope", "/api/v1/admin/importers/{source}", { enabled: true });
+    await call("member", "GET", "/api/v1/importers/gutenberg/catalog", "/api/v1/importers/{source}/catalog");
+    await call(
+      "admin",
+      "POST",
+      "/api/v1/admin/importers/gutenberg/refresh",
+      "/api/v1/admin/importers/{source}/refresh",
+    );
+    await app.importers.idle();
+    await call("member", "GET", "/api/v1/importers", "/api/v1/importers");
+    await call("member", "GET", "/api/v1/importers/gutenberg/catalog?q=bacon", "/api/v1/importers/{source}/catalog");
+    const job = await call("admin", "POST", "/api/v1/importers/gutenberg/jobs", "/api/v1/importers/{source}/jobs", {
+      sourceBookId: "575",
+    });
+    await call("member", "POST", "/api/v1/importers/gutenberg/jobs", "/api/v1/importers/{source}/jobs", {
+      sourceBookId: "1",
+    });
+    await app.importers.idle();
+    await app.imports.idle();
+    const done = await call("admin", "GET", `/api/v1/importer-jobs/${job.id}`, "/api/v1/importer-jobs/{jobId}");
+    await call("member", "GET", `/api/v1/importer-jobs/${job.id}`, "/api/v1/importer-jobs/{jobId}");
+    const rec = await call("admin", "GET", `/api/v1/imports/${done.importId}`, "/api/v1/imports/{importId}");
+    const confirmed = await call(
+      "admin",
+      "POST",
+      `/api/v1/imports/${rec.id}/confirm`,
+      "/api/v1/imports/{importId}/confirm",
+      { revision: rec.report.revision },
+    );
+    const book = await call("member", "GET", `/api/v1/books/${confirmed.result.bookId}`, "/api/v1/books/{bookId}");
+    expect(book.importedFrom.sourceBookId).toBe("575");
+    await call("admin", "PUT", "/api/v1/admin/importers/gutenberg", "/api/v1/admin/importers/{source}", {
+      enabled: false,
+    });
   });
 
   it("provider admin and capability responses validate against the described schemas (M10)", async () => {

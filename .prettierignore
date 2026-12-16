@@ -6,3 +6,10 @@ fixtures/synthetic/
 CODE_OF_CONDUCT.md
 web/test-results/
 web/playwright-report/
+# Eval data written by the harness and the tuning tool
+evals/snapshots/
+evals/cassettes/
+evals/baselines/
+evals/gold/
+evals/scenarios/
+evals/runs/

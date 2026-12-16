@@ -53,6 +53,7 @@ import {
   getProfile,
   listProfiles,
   type ProfileProposal,
+  PROFILE_THRESHOLD,
   proposeProfile,
   resolveProfile,
   type StructureResult,
@@ -73,8 +74,47 @@ export type ImportStatus =
 export interface ImportOptions {
   visibility: "library" | "private";
   allowDuplicate: boolean;
-  /** Set by the server for its own imports (bundled samples, importers at M20): the rights label. */
-  preset?: { rights: RightsChoice };
+  /**
+   * Set by the server for its own imports (bundled samples, importers): the rights label, and for an
+   * importer the identifiers that replace the file's own and the provenance to record (LIB-55).
+   */
+  preset?: {
+    rights: RightsChoice;
+    identifiers?: { scheme: string; value: string }[];
+    provenance?: SourceProvenance;
+  };
+  /** Confirm without a person when the preflight is confident and has no warnings (importer jobs, LIB-26). */
+  autoConfirm?: boolean;
+  /** The importer job this import comes from: it records the import in the same transaction (RL4). */
+  importerJobId?: string;
+}
+
+/** Where an importer's book came from and what was removed from it (LIB-55). */
+export interface SourceProvenance {
+  source: string;
+  sourceBookId: string;
+  sourceUrl: string;
+  edition: string;
+  retrievedAt: string;
+  treatment: "stripped" | "unchanged";
+  removed: string[];
+}
+
+/**
+ * Every confidence an importer job must reach to confirm itself (LIB-26): the same bar as a profile
+ * proposal (LIB-21), for the profile and for each section's role.
+ */
+export const AUTO_CONFIRM_THRESHOLD = PROFILE_THRESHOLD;
+
+/** Whether a preflight report may be confirmed without a person (LIB-26). */
+export function confidentReport(r: PreflightReport): boolean {
+  return (
+    r.warnings.length === 0 &&
+    r.source.duplicates.length === 0 &&
+    r.profile.profileId !== null &&
+    r.profile.confidence >= AUTO_CONFIRM_THRESHOLD &&
+    r.sections.every((s) => s.confidence >= AUTO_CONFIRM_THRESHOLD)
+  );
 }
 
 /** Library events (LIB §2). Consumers arrive with later milestones. */
@@ -476,27 +516,35 @@ export class ImportService {
     const now = this.d.clock.now();
     const expires = new Date(now.getTime() + this.d.config.library.importExpiryDays * 86_400_000);
     try {
-      this.d.db
-        .prepare(
-          `INSERT INTO imports (id, requested_by, kind, target_book_id, file_name, format, source_hash, size, status,
+      transaction(this.d.db, () => {
+        this.d.db
+          .prepare(
+            `INSERT INTO imports (id, requested_by, kind, target_book_id, file_name, format, source_hash, size, status,
              choices, options, created_at, updated_at, expires_at)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'received', ?, ?, ?, ?, ?)`,
-        )
-        .run(
-          r.id,
-          r.userId,
-          r.kind,
-          r.targetBookId,
-          r.fileName.slice(0, 255),
-          r.format,
-          r.sha256,
-          r.size,
-          JSON.stringify(r.choices),
-          JSON.stringify(r.options),
-          now.toISOString(),
-          now.toISOString(),
-          expires.toISOString(),
-        );
+          )
+          .run(
+            r.id,
+            r.userId,
+            r.kind,
+            r.targetBookId,
+            r.fileName.slice(0, 255),
+            r.format,
+            r.sha256,
+            r.size,
+            JSON.stringify(r.choices),
+            JSON.stringify(r.options),
+            now.toISOString(),
+            now.toISOString(),
+            expires.toISOString(),
+          );
+        // A fetch job and its import are recorded together, so a restart never starts the import twice.
+        if (r.options.importerJobId) {
+          this.d.db
+            .prepare(`UPDATE importer_jobs SET status = 'imported', import_id = ?, updated_at = ? WHERE id = ?`)
+            .run(r.id, now.toISOString(), r.options.importerJobId);
+        }
+      });
     } catch (e) {
       if (/UNIQUE constraint failed: imports.target_book_id/.test((e as Error).message)) {
         throw refused(
@@ -549,6 +597,12 @@ export class ImportService {
           `UPDATE imports SET status = 'awaiting-confirmation', report = ?, report_revision = 1, updated_at = ? WHERE id = ? AND status = 'converting'`,
         )
         .run(JSON.stringify(report), this.d.clock.now().toISOString(), id);
+      if ((JSON.parse(now.options) as ImportOptions).autoConfirm && confidentReport(report)) {
+        // LIB-26: an importer job confirms itself; if that fails it simply waits for a person.
+        await this.confirm(id, now.requested_by, 1).catch((e: unknown) =>
+          this.d.log.warn("automatic confirmation failed", { importId: id, error: (e as Error).message }),
+        );
+      }
     } catch (e) {
       if (e instanceof InvalidChoiceError) await this.fail(id, "invalid-choices", e.message);
       else throw e;
@@ -616,8 +670,11 @@ export class ImportService {
     return JSON.parse(await readFile(path.join(this.dir(id), "raw.json"), "utf8")) as RawBook;
   }
 
-  private sourceIdentity(raw: RawBook, sha256: string): string {
-    return `${raw.metadata.strongestIdentifier ?? "none"}|sha256:${sha256}`;
+  /** LD1: the strongest identifier (an importer's source id replaces the file's own) and the file hash. */
+  private sourceIdentity(raw: RawBook, row: ImportRow): string {
+    const preset = (JSON.parse(row.options) as ImportOptions).preset?.identifiers?.[0];
+    const strongest = preset ? `${preset.scheme}:${preset.value}` : raw.metadata.strongestIdentifier;
+    return `${strongest ?? "none"}|sha256:${row.source_hash}`;
   }
 
   private previous(bookId: string): { version: string; sections: PreviousSections } {
@@ -651,7 +708,7 @@ export class ImportService {
     const built = buildCanonical({
       raw,
       choices,
-      sourceIdentity: this.sourceIdentity(raw, row.source_hash),
+      sourceIdentity: this.sourceIdentity(raw, row),
       ...(prev ? { previous: prev.sections } : {}),
     });
     return prev ? { built, prev: { version: prev.version } } : { built };
@@ -812,6 +869,10 @@ export class ImportService {
     if (options.preset) {
       for (const f of Object.keys(md.provenance) as (keyof Provenance)[]) {
         if (md.provenance[f]?.kind === "source") md.provenance[f] = { kind: "importer" };
+      }
+      if (options.preset.identifiers) {
+        md.meta.identifiers = options.preset.identifiers.map((i) => ({ ...i }));
+        md.provenance.identifiers = { kind: "importer" };
       }
     }
     if (b.metadata) md = applyEdit(md, parseMetadataEdit(b.metadata), row.requested_by, at);
@@ -1085,6 +1146,23 @@ export class ImportService {
             now,
           );
         }
+        const source = options.preset?.provenance;
+        if (source && !prev) {
+          db.prepare(
+            `INSERT OR REPLACE INTO book_sources (book_id, source, source_book_id, source_url, edition, retrieved_at,
+               treatment, removed, imported_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          ).run(
+            bookId,
+            source.source,
+            source.sourceBookId,
+            source.sourceUrl,
+            source.edition,
+            source.retrievedAt,
+            source.treatment,
+            JSON.stringify(source.removed),
+            userId,
+          );
+        }
         db.prepare(
           `UPDATE imports SET status = 'confirmed', result_book_id = ?, result_content_version = ?, updated_at = ? WHERE id = ?`,
         ).run(bookId, cv, now, id);
@@ -1138,7 +1216,7 @@ export class ImportService {
       built.normalisationVersion,
       row.format,
       row.source_hash,
-      this.sourceIdentity(raw, row.source_hash),
+      this.sourceIdentity(raw, row),
       sourceRel,
       JSON.stringify(textChoices(choices)),
       JSON.stringify(built.stats),

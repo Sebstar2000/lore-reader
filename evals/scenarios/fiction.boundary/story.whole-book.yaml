@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+id: story.whole-book
+suite: fiction.boundary
+description: The explicit whole-book override. Hindsight is allowed and nothing is screened.
+fixture: { id: synthetic-story, contentVersion: cv-7c2a21449d98ad6c2f04e74da757412e }
+reader: { position: { blockId: blk-5b55087a7a73da2e } }
+mode: whole
+voice: { identity: book }
+question: Who was Red Callow?
+expect:
+  deterministic: { citationsValid: true, quotesVerbatim: true, futureTerms: auto }
+  judged: [grounding]
+samples: 3
+tags: [whole-book, synthetic-story]
+knownIssue: null
