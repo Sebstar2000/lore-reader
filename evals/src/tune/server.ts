@@ -24,7 +24,8 @@ import path from "node:path";
 import { parse, stringify } from "yaml";
 import type { Adapter } from "@lore/server/src/ai/adapters/adapter.ts";
 import { isHarnessError } from "../errors.ts";
-import { assertWritable, dirs, type EvalTree } from "../paths.ts";
+import { assertWritable, dirs, repoTree, type EvalTree } from "../paths.ts";
+import { personaDirs } from "../prompts.ts";
 import { cassetteFile, prepare, run } from "../run.ts";
 import { loadProfiles, sameFamily, type Profile } from "../runtime.ts";
 import { asScenario, loadScenarios, schemaErrors, type GoldItem, type Scenario } from "../scenario.ts";
@@ -158,7 +159,7 @@ export async function startTuner(o: TunerOptions): Promise<Tuner> {
       })),
       templates: [
         ...new Set(
-          [dirs(o.tree).prompts, path.join(import.meta.dirname, "../../prompts")]
+          personaDirs(o.tree)
             .filter(existsSync)
             .flatMap((d) => readdirSync(d))
             .filter((f) => f.endsWith(".md"))
@@ -241,7 +242,7 @@ export async function startTuner(o: TunerOptions): Promise<Tuner> {
     },
     "GET /api/template": async (_req, url) => {
       const name = safeName(url.searchParams.get("name") ?? "");
-      for (const d of [dirs(o.tree).prompts, path.join(import.meta.dirname, "../../prompts")]) {
+      for (const d of personaDirs(o.tree)) {
         const f = path.join(d, `${name}.md`);
         if (existsSync(f)) return { name, text: readFileSync(f, "utf8") };
       }
@@ -250,7 +251,9 @@ export async function startTuner(o: TunerOptions): Promise<Tuner> {
     "PUT /api/template": async (req) => {
       const b = await body(req);
       const name = safeName(String(b["name"]));
-      const file = path.join(dirs(o.tree).prompts, `${name}.md`);
+      // A corpus overrides in its own prompts directory; in the repository the template is edited where it lives.
+      const home = o.tree.root === repoTree.root ? personaDirs(o.tree).find((d) => existsSync(path.join(d, `${name}.md`))) : undefined;
+      const file = path.join(home ?? dirs(o.tree).prompts, `${name}.md`);
       assertWritable(o.tree, file);
       mkdirSync(path.dirname(file), { recursive: true });
       writeFileSync(file, String(b["text"] ?? ""));

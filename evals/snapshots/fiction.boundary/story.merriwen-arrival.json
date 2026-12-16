@@ -8,23 +8,25 @@
   },
   "recipe": "chat",
   "templates": [
-    "system@12bffd6d8517",
-    "boundary@e410198690be",
-    "voice-book@ccde15ebca09"
+    "system@a8f632639d88",
+    "boundary@157b88434ed6",
+    "voice-book@ccde15ebca09",
+    "no-outside@96aa7380424e",
+    "policy-health@63c203d0cf9d"
   ],
   "budget": {
     "kind": "default",
     "method": "trigram",
-    "budget": 3395,
-    "used": 849,
+    "budget": 3615,
+    "used": 1069,
     "tokenizer": "estimate"
   },
   "items": [
     {
       "layer": 1,
       "kind": "rules",
-      "ref": "system+boundary+voice-book",
-      "tokens": 366
+      "ref": "system+boundary+voice-book+no-outside+policy-health",
+      "tokens": 586
     },
     {
       "layer": 4,
@@ -49,6 +51,6 @@
   "droppedForBudget": 0,
   "lint": [],
   "degraded": [],
-  "tokens": 849,
-  "textSha": "3cfb33c7f83f7ae1"
+  "tokens": 1069,
+  "textSha": "85b3795a82d9ad43"
 }
