@@ -31,6 +31,7 @@ tags:
   - name: text
   - name: sync
   - name: reading
+  - name: notebook
   - name: admin
   - name: importers
   - name: ai
@@ -2109,6 +2110,66 @@ paths:
                         openFields: { $ref: "#/components/schemas/MergeStrategy" }
                         maxBodyBytes: { type: integer }
         default: { $ref: "#/components/responses/Problem" }
+  /api/v1/annotations:
+    get:
+      operationId: listAnnotations
+      tags: [notebook]
+      x-lore-access: user
+      summary: The caller's annotations on one book, with anchor status and locations (NOTE-14)
+      description: >-
+        Highlights, notes and bookmarks are created and changed through sync push (types `annotation` and
+        `tag`); this lists them with display locations, filtered and sorted. Annotations on a book the caller
+        can no longer open are still listed, with their stored quotes and no location (NOTE-40), so the book
+        is a query parameter, not a path parameter.
+      parameters:
+        - { name: bookId, in: query, required: true, schema: { type: string } }
+        - $ref: "#/components/parameters/AnnotationKind"
+        - $ref: "#/components/parameters/AnnotationColour"
+        - $ref: "#/components/parameters/AnnotationTag"
+        - $ref: "#/components/parameters/AnnotationStatus"
+        - { name: sort, in: query, schema: { type: string, enum: [book, date] } }
+      responses:
+        "200":
+          description: The book's annotations.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BookNotebook" }
+        default: { $ref: "#/components/responses/Problem" }
+  /api/v1/annotations/export:
+    get:
+      operationId: exportAnnotations
+      tags: [notebook]
+      x-lore-access: user
+      summary: Export the caller's annotations as JSON, Markdown or W3C Web Annotation (NOTE-30, NOTE-31)
+      description: >-
+        One book (bookId), a filtered result, or everything. JSON follows the versioned format
+        `lore.notebook` (schema in api/export/). Orphaned items, original anchors of repaired items and the
+        generated-items section are always included (NOTE-32).
+      parameters:
+        - { name: format, in: query, schema: { type: string, enum: [json, markdown, web-annotation] } }
+        - { name: bookId, in: query, schema: { type: string } }
+        - $ref: "#/components/parameters/AnnotationKind"
+        - $ref: "#/components/parameters/AnnotationColour"
+        - $ref: "#/components/parameters/AnnotationTag"
+        - $ref: "#/components/parameters/AnnotationStatus"
+        - { name: sort, in: query, schema: { type: string, enum: [book, date] } }
+      responses:
+        "200":
+          description: The export, as a download.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [format, formatVersion, exportedAt, books, tags, annotations, generated]
+                properties:
+                  format: { const: lore.notebook }
+                  formatVersion: { type: string }
+            text/markdown:
+              schema: { type: string }
+            application/ld+json:
+              schema:
+                { type: object, required: [type, total, first], properties: { type: { const: AnnotationCollection } } }
+        default: { $ref: "#/components/responses/Problem" }
   /api/v1/books/{bookId}/reading:
     get:
       operationId: getReadingState
@@ -2337,6 +2398,14 @@ paths:
         default: { $ref: "#/components/responses/Problem" }
 components:
   parameters:
+    AnnotationKind: { name: kind, in: query, schema: { type: string, enum: [highlight, note, bookmark] } }
+    AnnotationColour: { name: colour, in: query, schema: { type: string, enum: [yellow, green, blue, pink, purple] } }
+    AnnotationTag:
+      { name: tag, in: query, description: A tag id; merged tags count as their target., schema: { type: string } }
+    AnnotationStatus:
+      name: status
+      in: query
+      schema: { type: string, enum: [exact, moved, fuzzy, orphaned, needs-repair] }
     ExpectedOwner:
       name: expectedOwner
       in: query
@@ -3701,6 +3770,67 @@ components:
               revision: { type: integer }
               device: { type: string }
               at: { type: string, format: date-time }
+    BookNotebook:
+      type: object
+      required: [book, items, counts, tags]
+      additionalProperties: false
+      properties:
+        book:
+          type: object
+          required: [id, title, available, contentVersion]
+          additionalProperties: false
+          properties:
+            id: { type: string }
+            title: { type: [string, "null"], description: Null when the caller can no longer open the book. }
+            available: { type: boolean }
+            contentVersion: { type: [string, "null"] }
+        items:
+          type: array
+          items:
+            type: object
+            required: [id, revision, createdAt, updatedAt, body, location, point, needsRepair]
+            additionalProperties: false
+            properties:
+              id: { type: string }
+              revision: { type: integer, minimum: 1 }
+              createdAt: { type: string, format: date-time }
+              updatedAt: { type: string, format: date-time }
+              body:
+                type: object
+                description: The `annotation` record body (api/src/annotations.ts).
+                required: [bookId, kind, anchor, status]
+              history: { $ref: "#/components/schemas/SyncEnvelope/properties/history" }
+              location:
+                oneOf:
+                  - type: "null"
+                  - type: object
+                    required: [sectionTitle, chapter, percentage, sourcePage]
+                    properties:
+                      sectionTitle: { type: [string, "null"] }
+                      chapter: { type: [integer, "null"] }
+                      percentage: { type: number }
+                      sourcePage: { type: [string, "null"] }
+              point:
+                oneOf:
+                  - type: "null"
+                  - type: object
+                    required: [seq, offset]
+                    properties: { seq: { type: integer }, offset: { type: integer } }
+              needsRepair: { type: boolean }
+        counts:
+          type: object
+          required: [total, needsRepair, status]
+          properties:
+            total: { type: integer }
+            needsRepair: { type: integer }
+            status: { type: object, additionalProperties: { type: integer } }
+        tags:
+          type: array
+          items:
+            type: object
+            required: [id, name]
+            additionalProperties: false
+            properties: { id: { type: string }, name: { type: string }, mergedInto: { type: string } }
     SyncMutation:
       type: object
       required: [mutationId, type, id, op]

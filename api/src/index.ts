@@ -3,3 +3,4 @@
 export const packageName = "@lore/api";
 export * from "./canonical.ts";
 export * from "./sync.ts";
+export * from "./annotations.ts";

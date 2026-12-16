@@ -372,6 +372,29 @@ export class CanonicalText {
     return { exact, prefix: book.slice(Math.max(0, start - 32), start), suffix: book.slice(end, end + 32) };
   }
 
+  /**
+   * A bookmark's quote (NOTE-7): a short run of text from a point, up to 32 UTF-16 units within its
+   * section, as the selector of the range that run covers, so the run can be found again after a change.
+   */
+  runAt(bookId: string, loc: Locator, version?: string): { range: TextRange; selector: Selector } {
+    const l = this.load(bookId, version);
+    this.block(l, loc);
+    const idx = this.indexOf(l);
+    const sec = idx.sections.find((s) => s.blocks.some((b) => b.id === loc.blockId))!;
+    const at = idx.bookOffset(loc)! - idx.sectionStart(sec.id);
+    const end = Math.min(at + 32, sec.text.length);
+    const range = { start: loc, end: idx.locate(sec, end, true) };
+    return { range, selector: this.makeSelector(bookId, range, l.version) };
+  }
+
+  /** Whether the book has (or had, before pruning) this content version. */
+  hasVersion(bookId: string, version: string): "stored" | "pruned" | "unknown" {
+    const row = this.db
+      .prepare(`SELECT status FROM content_versions WHERE book_id = ? AND id = ?`)
+      .get(bookId, version) as { status: string } | undefined;
+    return !row ? "unknown" : row.status === "pruned" ? "pruned" : "stored";
+  }
+
   /** Candidate ranges for a selector, scored by context match (1 = exact text and full context). */
   findQuote(
     bookId: string,

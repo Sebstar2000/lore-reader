@@ -555,6 +555,35 @@ describe("OpenAPI contract (SRV-59)", { tags: ["integration"] }, () => {
       baseRevision: r.state.revision + 1,
       confirmed: true,
     });
+    // Annotations (M09): created through sync, listed and exported here.
+    await call("member", "POST", `/api/v1/sync/push`, "/api/v1/sync/push", {
+      expectedOwner: memberId,
+      mutations: [
+        {
+          mutationId: "contract-a1",
+          type: "annotation",
+          id: "contract-ann-1",
+          op: "create",
+          set: {
+            bookId: id,
+            kind: "highlight",
+            colour: "yellow",
+            noteText: "n",
+            anchor: {
+              contentVersion: m.contentVersion,
+              range: { start: loc, end: { blockId: block.id, offset: 8 } },
+              quote: { exact: "" },
+            },
+          },
+        },
+      ],
+    });
+    await call("member", "GET", `/api/v1/annotations?bookId=${id}`, "/api/v1/annotations");
+    await call("member", "GET", `/api/v1/annotations?bookId=${id}&sort=date&kind=note`, "/api/v1/annotations");
+    await call("member", "GET", `/api/v1/annotations`, "/api/v1/annotations");
+    for (const format of ["json", "markdown", "web-annotation", "csv"]) {
+      await call("member", "GET", `/api/v1/annotations/export?format=${format}`, "/api/v1/annotations/export");
+    }
     await call("admin", "GET", "/api/v1/admin/activity", "/api/v1/admin/activity");
     await call("member", "GET", "/api/v1/admin/activity", "/api/v1/admin/activity");
     await call("admin", "PUT", "/api/v1/admin/activity/settings", "/api/v1/admin/activity/settings", { enabled: true });

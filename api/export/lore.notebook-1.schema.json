@@ -1,0 +1,140 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:lore:schema:lore.notebook:1",
+  "title": "Lore Reader notebook export, format lore.notebook, version 1.x",
+  "description": "The lossless JSON export of a reader's notebook (annotations-and-notebook NOTE-30, D25). Readers of a later 1.x version ignore fields they do not know; a 2.0 brings a converter from 1.x. Ranges are block ids and UTF-16 offsets into a named content version (data model, locators).",
+  "type": "object",
+  "required": ["format", "formatVersion", "exportedAt", "books", "tags", "annotations", "generated"],
+  "properties": {
+    "format": { "const": "lore.notebook" },
+    "formatVersion": { "type": "string", "pattern": "^1\\.\\d+\\.\\d+$" },
+    "exportedAt": { "type": "string", "format": "date-time" },
+    "books": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "title", "available", "contentVersion"],
+        "properties": {
+          "id": { "type": "string" },
+          "title": {
+            "type": ["string", "null"],
+            "description": "Null when the reader can no longer open the book (NOTE-40)."
+          },
+          "available": { "type": "boolean" },
+          "contentVersion": { "type": ["string", "null"] }
+        }
+      }
+    },
+    "tags": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "name"],
+        "properties": {
+          "id": { "type": "string" },
+          "name": { "type": "string" },
+          "mergedInto": { "type": "string", "description": "This tag was merged into the named tag." }
+        }
+      }
+    },
+    "annotations": { "type": "array", "items": { "$ref": "#/$defs/annotation" } },
+    "generated": {
+      "type": "array",
+      "description": "Generated items (G4), kept apart from the reader's own notes. Empty until the generated store exists (ND5).",
+      "items": { "type": "object" }
+    }
+  },
+  "$defs": {
+    "locator": {
+      "type": "object",
+      "required": ["blockId", "offset"],
+      "properties": { "blockId": { "type": "string" }, "offset": { "type": "integer", "minimum": 0 } }
+    },
+    "anchor": {
+      "type": "object",
+      "required": ["contentVersion", "range", "quote"],
+      "properties": {
+        "contentVersion": { "type": "string" },
+        "range": {
+          "type": "object",
+          "required": ["start", "end"],
+          "properties": { "start": { "$ref": "#/$defs/locator" }, "end": { "$ref": "#/$defs/locator" } }
+        },
+        "quote": {
+          "type": "object",
+          "required": ["exact"],
+          "properties": {
+            "exact": { "type": "string" },
+            "prefix": { "type": "string" },
+            "suffix": { "type": "string" }
+          }
+        }
+      }
+    },
+    "annotation": {
+      "type": "object",
+      "required": [
+        "id",
+        "bookId",
+        "kind",
+        "audience",
+        "anchor",
+        "status",
+        "tagIds",
+        "tags",
+        "createdAt",
+        "updatedAt",
+        "revision",
+        "history"
+      ],
+      "properties": {
+        "id": { "type": "string" },
+        "bookId": { "type": "string" },
+        "kind": { "enum": ["highlight", "note", "bookmark"] },
+        "audience": { "enum": ["private"] },
+        "anchor": { "$ref": "#/$defs/anchor" },
+        "status": { "enum": ["exact", "moved", "fuzzy", "orphaned"] },
+        "confidence": { "type": "number", "minimum": 0, "maximum": 1 },
+        "original": {
+          "$ref": "#/$defs/anchor",
+          "description": "The anchor as the reader made it, before re-anchoring or repair rewrote it."
+        },
+        "repaired": { "type": "boolean" },
+        "detached": { "type": "boolean", "description": "Kept as an unanchored note." },
+        "colour": { "enum": ["yellow", "green", "blue", "pink", "purple"] },
+        "noteText": { "type": "string" },
+        "title": { "type": "string" },
+        "tagIds": { "type": "array", "items": { "type": "string" } },
+        "tags": { "type": "array", "items": { "type": "string" } },
+        "restoredFrom": { "type": "string" },
+        "location": {
+          "type": ["object", "null"],
+          "properties": {
+            "sectionTitle": { "type": ["string", "null"] },
+            "chapter": { "type": ["integer", "null"] },
+            "percentage": { "type": "number" },
+            "sourcePage": { "type": ["string", "null"] }
+          }
+        },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "revision": { "type": "integer", "minimum": 1 },
+        "history": {
+          "type": "array",
+          "description": "Earlier versions of text fields that lost a sync conflict (NOTE-43).",
+          "items": {
+            "type": "object",
+            "required": ["field", "text", "revision", "at"],
+            "properties": {
+              "field": { "type": "string" },
+              "text": {},
+              "revision": { "type": "integer" },
+              "device": { "type": "string" },
+              "at": { "type": "string" }
+            }
+          }
+        }
+      }
+    }
+  }
+}

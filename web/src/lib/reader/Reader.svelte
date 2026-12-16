@@ -3,7 +3,8 @@
      chrome around the text (WEB-19): back to the book, book and section title, a scrubber with location,
      percentage and time left, and buttons for contents, search and settings. On phones the chrome hides
      while reading and comes back with a tap in the middle of the page; it respects safe areas.
-     The notebook, conversation and audio buttons join with the milestones that build them (M09, M14, M26). -->
+     Highlights, notes and bookmarks (M09) are painted through the engine's decorations; the notebook panel
+     lists them. The conversation and audio buttons join with the milestones that build them (M14, M26). -->
 <script lang="ts">
   import { onMount } from "svelte";
   import type {
@@ -15,6 +16,7 @@
     SearchHit,
     SelectionEvent,
   } from "@lore/engine";
+  import { HIGHLIGHT_COLOURS, paintable } from "@lore/api";
   import { replaceState } from "$app/navigation";
   import { page } from "$app/state";
   import { messages } from "#lib/messages.ts";
@@ -33,6 +35,8 @@
   import SearchPanel, { emptySearch, type SearchState } from "./SearchPanel.svelte";
   import SettingsPanel from "./SettingsPanel.svelte";
   import TocPanel, { type TocEntry } from "./TocPanel.svelte";
+  import NotebookPanel from "../notebook/NotebookPanel.svelte";
+  import { AnnotationStore, type NotebookItem } from "../notebook/store.svelte.ts";
 
   interface Props {
     book: Book;
@@ -57,7 +61,14 @@
   let prefs = $state<ReaderPreferences>({ ...DEFAULT_READER_PREFERENCES });
   let spreadPossible = $state(false);
   let chromeShown = $state(true);
-  let panel = $state<"toc" | "search" | "settings" | null>(null);
+  let panel = $state<"toc" | "search" | "settings" | "notebook" | null>(null);
+  /** The notebook entry to open first (a tapped highlight or marker). */
+  let focusId = $state<string | null>(null);
+  /** An item being reattached: the next selection offers "Attach here" (NOTE-10). */
+  let repairing = $state<NotebookItem | null>(null);
+  let noteDialog = $state<HTMLDialogElement | undefined>();
+  let noteText = $state("");
+  let noteFor = $state<SelectionEvent | null>(null);
   let markRead = $state<PositionReport | null>(null);
   let markDialog = $state<HTMLDialogElement | undefined>();
   let announcement = $state("");
@@ -75,6 +86,8 @@
 
   // svelte-ignore state_referenced_locally
   const client = new SyncClient(ownerId);
+  // svelte-ignore state_referenced_locally
+  const notes = new AnnotationStore(client, book.id);
   let progress: ReadingProgress | null = null;
   let prefSync: PreferenceSync | null = null;
 
@@ -178,6 +191,10 @@
       copied = false;
     });
     e.on("selectionCleared", () => (selection = null));
+    e.on("decorationActivated", (d) => {
+      focusId = d.id;
+      panel = "notebook";
+    });
     e.on("linkActivated", (l) => {
       // Only web links leave the reader; any other scheme is ignored.
       let url: URL;
@@ -237,6 +254,8 @@
     sendContext(point.context(policy, first?.visibleRange));
     model = await e.progressModel();
     status = "ready";
+    await notes.refresh();
+    await paint();
   }
 
   // Sends the reading context only when it changes (the marker appears once the frontier leaves the screen).
@@ -401,6 +420,150 @@
     if (!r) canGoBack = false;
   }
 
+  // ---- annotations (NOTE-1 to NOTE-13) ----
+
+  /**
+   * Paint what may be painted on this copy of the text (NOTE-I1, NOTE-13): highlights in their colour, fuzzy
+   * matches underlined as "check this" (ND1), note markers and bookmarks in the margin. Orphans and items
+   * kept without a place are only listed.
+   */
+  async function paint(): Promise<void> {
+    const e = engine;
+    if (!e || status !== "ready") return;
+    const v = manifest.contentVersion;
+    const shown = notes.items.filter((i) => paintable(i.body, v));
+    const kindName = (i: NotebookItem): string =>
+      i.body.kind === "highlight"
+        ? messages.readerHighlight(messages.colourNames[i.body.colour ?? ""] ?? "")
+        : (messages.notebookKinds[i.body.kind] ?? "");
+    await e.decorate(
+      "highlight",
+      shown
+        .filter((i) => i.body.kind === "highlight")
+        .map((i) => ({
+          id: i.id,
+          range: i.body.anchor.range,
+          style: i.body.status === "fuzzy" ? "underline" : (i.body.colour ?? "yellow"),
+          ariaLabel: kindName(i),
+        })),
+    );
+    await e.decorate(
+      "note",
+      shown
+        .filter((i) => i.body.kind === "note" || (i.body.kind === "highlight" && i.body.noteText))
+        .map((i) => ({
+          id: i.id,
+          range: i.body.anchor.range,
+          style: "marker",
+          label: "✎",
+          ariaLabel: messages.notebookNoteLabel,
+        })),
+    );
+    await e.decorate(
+      "bookmark",
+      shown
+        .filter((i) => i.body.kind === "bookmark")
+        .map((i) => ({
+          id: i.id,
+          point: i.body.anchor.range.start,
+          style: "blue",
+          label: "⚑",
+          ariaLabel: i.body.title ? `${messages.readerBookmark}: ${i.body.title}` : messages.readerBookmark,
+        })),
+    );
+  }
+
+  function anchorOf(s: SelectionEvent): NotebookItem["body"]["anchor"] {
+    return { contentVersion: manifest.contentVersion, range: s.range, quote: s.quote };
+  }
+
+  async function highlight(colour: string): Promise<void> {
+    if (!selection) return;
+    const s = selection;
+    await engine?.clearSelection();
+    selection = null;
+    await notes.create({ kind: "highlight", colour, anchor: anchorOf(s) });
+    await paint();
+  }
+
+  function startNote(): void {
+    if (!selection) return;
+    noteFor = selection;
+    noteText = "";
+    noteDialog?.showModal();
+  }
+
+  async function saveNote(): Promise<void> {
+    const s = noteFor;
+    noteDialog?.close();
+    noteFor = null;
+    if (!s || !noteText.trim()) return;
+    await engine?.clearSelection();
+    selection = null;
+    await notes.create({ kind: "note", noteText: noteText.trim(), anchor: anchorOf(s) });
+    await paint();
+  }
+
+  /** Reattach an item to the selected text (NOTE-10): the server marks it exact and keeps its original. */
+  async function attachHere(): Promise<void> {
+    const item = repairing;
+    if (!selection || !item) return;
+    const s = selection;
+    repairing = null;
+    await engine?.clearSelection();
+    selection = null;
+    const range = item.body.kind === "bookmark" ? { start: s.range.start, end: s.range.start } : s.range;
+    await notes.update(item.id, {
+      set: { anchor: { ...anchorOf(s), range } as never },
+      clear: item.body.detached ? ["detached"] : [],
+    });
+    await paint();
+  }
+
+  function startReattach(item: NotebookItem): void {
+    repairing = item;
+    panel = null;
+    notice = messages.readerRepairHint;
+  }
+
+  /** The bookmark on the page on screen, if any. */
+  const bookmarkHere = $derived.by(() => {
+    const r = position?.visibleRange;
+    if (!r) return null;
+    return (
+      notes.items.find(
+        (i) =>
+          i.body.kind === "bookmark" &&
+          paintable(i.body, manifest.contentVersion) &&
+          order(i.body.anchor.range.start) >= order(r.start) &&
+          order(i.body.anchor.range.start) <= order(r.end),
+      ) ?? null
+    );
+  });
+
+  /** Bookmarks are separate from reading state: setting one is not reading (NOTE-6). */
+  async function toggleBookmark(): Promise<void> {
+    if (!position) return;
+    const here = bookmarkHere;
+    if (here) {
+      await notes.remove(here.id);
+      announcement = messages.readerBookmarkRemoved;
+    } else {
+      const at = position.visibleRange.start;
+      await notes.create({
+        kind: "bookmark",
+        anchor: { contentVersion: manifest.contentVersion, range: { start: at, end: at }, quote: { exact: "" } },
+      });
+      announcement = messages.readerBookmarked;
+    }
+    await paint();
+  }
+
+  async function goAnnotation(l: Locator): Promise<void> {
+    panel = null;
+    await engine?.goTo({ locator: l, source: "toc" });
+  }
+
   async function copySelection(): Promise<void> {
     if (!selection) return;
     try {
@@ -424,6 +587,8 @@
       c: () => (panel = "toc"),
       "/": () => (panel = "search"),
       s: () => (panel = "settings"),
+      n: () => (panel = "notebook"),
+      b: () => void toggleBookmark(),
       "+": () => void setPrefs({ fontSize: Math.min(10, prefs.fontSize + 1) }),
       "=": () => void setPrefs({ fontSize: Math.min(10, prefs.fontSize + 1) }),
       "-": () => void setPrefs({ fontSize: Math.max(1, prefs.fontSize - 1) }),
@@ -452,6 +617,8 @@
   /** Another device or tab changed something: re-read reading state and preferences (SYNC-42). */
   async function onRemoteChange(): Promise<void> {
     await progress?.refresh();
+    await notes.refresh();
+    await paint();
     try {
       const next = prefSync?.adopt(await client.pull({ types: ["preferences"] }));
       if (next) {
@@ -499,6 +666,31 @@
       <button type="button" onclick={() => (panel = "search")} aria-haspopup="dialog" disabled={status !== "ready"}>
         {messages.readerSearch}
       </button>
+      <button
+        type="button"
+        onclick={() => void toggleBookmark()}
+        aria-pressed={bookmarkHere !== null}
+        disabled={status !== "ready"}
+        title={bookmarkHere ? messages.readerBookmarkRemove : messages.readerBookmark}
+      >
+        <span aria-hidden="true">{bookmarkHere ? "⚑" : "⚐"}</span><span class="sr">{messages.readerBookmark}</span>
+      </button>
+      <button
+        type="button"
+        onclick={() => {
+          focusId = null;
+          panel = "notebook";
+        }}
+        aria-haspopup="dialog"
+      >
+        <span class="nb-icon" aria-hidden="true">✎</span><span class="nb-label">
+          {messages.readerNotebook}
+        </span>{#if notes.notebook?.counts.needsRepair}<span class="badge">
+            {notes.notebook.counts.needsRepair}<span class="sr">
+              {messages.readerNotebookRepairCount(notes.notebook.counts.needsRepair)}
+            </span>
+          </span>{/if}
+      </button>
       <button type="button" onclick={() => (panel = "settings")} aria-haspopup="dialog">
         Aa<span class="sr">{messages.readerSettings}</span>
       </button>
@@ -522,10 +714,24 @@
     {/if}
     {#if selection}
       <div class="selection" role="toolbar" aria-label={messages.readerSelectionActions}>
+        {#if repairing}
+          <button type="button" class="attach" onclick={() => void attachHere()}>{messages.readerAttachHere}</button>
+          <button type="button" onclick={() => (repairing = null)}>{messages.readerAttachCancel}</button>
+        {:else}
+          {#each HIGHLIGHT_COLOURS as c (c)}
+            <button
+              type="button"
+              class="swatch {c}"
+              aria-label={messages.readerHighlight(messages.colourNames[c] ?? c)}
+              title={messages.colourNames[c]}
+              onclick={() => void highlight(c)}
+            ></button>
+          {/each}
+          <button type="button" onclick={startNote}>{messages.readerAddNote}</button>
+        {/if}
         <button type="button" onclick={() => void copySelection()}>
           {copied ? messages.readerCopied : messages.readerCopy}
         </button>
-        <span class="later">{messages.readerSelectionLater}</span>
       </div>
     {/if}
   </div>
@@ -604,6 +810,38 @@
 <Panel id="search" title={messages.readerSearch} open={panel === "search"} onclose={() => (panel = null)}>
   <SearchPanel {search} {label} onsearch={(s) => void runSearch(s)} onpick={(h) => void pickHit(h)} />
 </Panel>
+<Panel
+  id="notebook"
+  title={messages.readerNotebook}
+  open={panel === "notebook"}
+  onclose={() => {
+    panel = null;
+    focusId = null;
+    void paint();
+  }}
+>
+  <NotebookPanel
+    store={notes}
+    contentVersion={manifest.contentVersion}
+    {focusId}
+    ongo={(l) => void goAnnotation(l)}
+    onreattach={startReattach}
+  />
+</Panel>
+<dialog bind:this={noteDialog} class="mark" aria-labelledby="note-title" onclose={() => (noteFor = null)}>
+  <h2 id="note-title">{messages.notebookNewNote}</h2>
+  {#if noteFor}<blockquote class="note-quote">{noteFor.text}</blockquote>{/if}
+  <label class="note-field">
+    <span class="sr">{messages.notebookNoteLabel}</span>
+    <textarea rows="5" maxlength="20000" bind:value={noteText}></textarea>
+  </label>
+  <div class="actions">
+    <button type="button" class="primary" onclick={() => void saveNote()} disabled={!noteText.trim()}>
+      {messages.notebookSave}
+    </button>
+    <button type="button" onclick={() => noteDialog?.close()}>{messages.notebookCancel}</button>
+  </div>
+</dialog>
 <Panel id="settings" title={messages.readerSettings} open={panel === "settings"} onclose={() => (panel = null)} clear>
   <SettingsPanel
     {prefs}
@@ -784,9 +1022,53 @@
     box-shadow: 0 4px 16px rgb(0 0 0 / 0.2);
     z-index: 3;
   }
-  .selection .later {
-    font-size: 0.8rem;
+  .selection .swatch {
+    min-inline-size: 2.25rem;
+    min-block-size: 2.25rem;
+    border-radius: 50%;
+    padding: 0;
+  }
+  .swatch.yellow {
+    background: #fde68a;
+  }
+  .swatch.green {
+    background: #bbf7d0;
+  }
+  .swatch.blue {
+    background: #bfdbfe;
+  }
+  .swatch.pink {
+    background: #fbcfe8;
+  }
+  .swatch.purple {
+    background: #ddd6fe;
+  }
+  .nb-icon {
+    display: none;
+  }
+  .badge {
+    display: inline-block;
+    margin-inline-start: 0.3rem;
+    padding: 0 0.4rem;
+    border-radius: 1rem;
+    background: var(--accent);
+    color: var(--on-accent);
+    font-size: 0.75rem;
+  }
+  .note-quote {
+    margin: 0 0 0.5rem;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 4;
+    line-clamp: 4;
+    overflow: hidden;
     color: var(--muted);
+  }
+  .note-field textarea {
+    inline-size: 100%;
+    box-sizing: border-box;
+    font: inherit;
+    margin-block-end: 0.5rem;
   }
   .show-chrome {
     position: absolute;
@@ -851,6 +1133,18 @@
     }
     .tools button {
       padding-inline: 0.4rem;
+    }
+    /* Phones: the notebook button is an icon, so the toolbar fits a 375-pixel screen. */
+    .nb-label {
+      position: absolute;
+      inline-size: 1px;
+      block-size: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+      white-space: nowrap;
+    }
+    .nb-icon {
+      display: inline !important;
     }
   }
   @media (prefers-reduced-motion: reduce) {
