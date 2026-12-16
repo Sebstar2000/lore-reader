@@ -208,7 +208,6 @@ export function hashOf(v: unknown): string {
   return sha(stableJson(v));
 }
 
-
 export class JobProtocol {
   private readonly db: DatabaseSync;
   private readonly clock: Clock;
