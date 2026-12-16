@@ -8,7 +8,7 @@
 // scrolls it (ENG-15 to ENG-17). Position reports carry the visible range, progress, pages, time left and
 // an honest movement (ENG-46 to ENG-48): only page turns and scrolling of about a viewport are reading;
 // everything else is a jump, and opening, restoring and reflowing are neither.
-import type { Block, Locator, TextRange } from "@lore/api";
+import { type Block, type Locator, nextChangeAfter, spokenAt, type TextRange, type TimingEntry } from "@lore/api";
 import { choosePainter, Decorations, isGroup } from "./decorations.ts";
 import { FONT_FAMILIES, FONT_IDS, fontKey, fontStack, type FontId } from "./fonts.ts";
 import { type ResolvedHints, resolveHints } from "./hints.ts";
@@ -60,13 +60,16 @@ import {
   type PositionReport,
   type ProgressModel,
   type RangeInfo,
+  type ReadAlongClock,
+  type ReadAlongMode,
+  type ReadAlongSpoken,
   type ReaderContext,
   type ReadyEvent,
   type SectionPayload,
   type EngineStrings,
 } from "./types.ts";
 
-export const ENGINE_VERSION = "0.8.0";
+export const ENGINE_VERSION = "0.9.0";
 
 /** The engine's own words in English, for any the host leaves out (API 1.2). */
 export const DEFAULT_STRINGS: EngineStrings = {
@@ -195,6 +198,20 @@ interface OpenState {
   assistiveUntil: number;
   /** The decoration `nextDecoration` last visited, while the reader stays on its page (ENG-45). */
   visited: { key: string; at: Locator; report: PositionReport | null } | null;
+  readAlong: ReadAlongState;
+}
+
+/** Read-along (ENG-33 to ENG-36): what is loaded, the clock, and what is painted. */
+interface ReadAlongState {
+  active: boolean;
+  entries: TimingEntry[] | null;
+  clock: (ReadAlongClock & { at: number }) | null;
+  spoken: ReadAlongSpoken | null;
+  mode: ReadAlongMode;
+  /** The reader moved by hand while following; following waits for the host to turn it on again. */
+  paused: boolean;
+  timer: ReturnType<typeof setTimeout> | null;
+  painted: string;
 }
 
 const now = (): number => (typeof performance !== "undefined" ? performance.now() : Date.now());
@@ -415,6 +432,16 @@ export class InProcessEngine implements Engine {
       strings,
       assistiveUntil: 0,
       visited: null,
+      readAlong: {
+        active: false,
+        entries: null,
+        clock: null,
+        spoken: null,
+        mode: { granularity: "word+sentence", follow: true },
+        paused: false,
+        timer: null,
+        painted: "",
+      },
     };
     state.decorations = new Decorations(
       {
@@ -462,6 +489,7 @@ export class InProcessEngine implements Engine {
     if (!s) return;
     this.state = null;
     if (s.search) s.search.cancelled = true;
+    if (s.readAlong.timer) clearTimeout(s.readAlong.timer);
     for (const f of s.cleanup) f();
     s.decorations.clearAll();
     s.frame.remove();
@@ -711,6 +739,7 @@ export class InProcessEngine implements Engine {
     }
     const pages = Math.round(dx / W);
     if (!pages || !s.layout.turnBy(pages)) return;
+    this.movedByHand(s);
     s.quietUntil = now() + 120;
     this.refresh(s);
     this.emitLayout(s);
@@ -754,6 +783,7 @@ export class InProcessEngine implements Engine {
     this.unscroll(s);
     const visible = s.layout.visible();
     if (!visible || (s.text.compare(loc, visible.start) >= 0 && s.text.compare(loc, visible.end) < 0)) return;
+    this.movedByHand(s);
     s.quietUntil = now() + 120;
     s.layout.show(loc);
     this.refresh(s);
@@ -766,6 +796,7 @@ export class InProcessEngine implements Engine {
     const distance = s.scrolled;
     s.scrolled = 0;
     if (!distance) return;
+    this.movedByHand(s);
     if (now() < s.assistiveUntil) {
       s.assistiveUntil = 0;
       this.report(s, "assistive");
@@ -925,6 +956,11 @@ export class InProcessEngine implements Engine {
     const width = s.win.innerWidth || 1;
     const zone = e.clientX < width / 3 ? "left" : e.clientX > (width * 2) / 3 ? "right" : "center";
     const hit = this.locateIn(s, e.clientX, e.clientY);
+    // During read-along a tap on text names the word, so the host can play from it (ENG-36).
+    if (s.readAlong.active && hit?.locator) {
+      this.events.emit("readAlongWord", { locator: this.wordStart(s, hit.locator) });
+      return;
+    }
     this.events.emit("tap", {
       zone,
       x: e.clientX,
@@ -1143,6 +1179,7 @@ export class InProcessEngine implements Engine {
 
   /** A jump: remembered on the back stack unless it walks the stack itself (ENG-22). */
   private jump(s: OpenState, loc: Locator, source: JumpSource, remember = true): PositionReport {
+    this.movedByHand(s);
     if (remember) this.pushBack(s);
     s.anchor = loc;
     this.showAt(s, loc);
@@ -1225,6 +1262,7 @@ export class InProcessEngine implements Engine {
     s.quietUntil = now() + 120;
     const moved = dir > 0 ? s.layout.next() : s.layout.previous();
     if (!moved) return null;
+    this.movedByHand(s);
     s.lastTop = s.doc.scrollingElement?.scrollTop ?? 0;
     s.scrolled = 0;
     this.refresh(s);
@@ -1515,6 +1553,158 @@ export class InProcessEngine implements Engine {
       text,
       position,
     };
+  }
+
+  // ---- read-along (ENG-33 to ENG-36) ----
+
+  async readAlongLoad(sectionId: string, entries: TimingEntry[]): Promise<void> {
+    const s = this.need();
+    if (!s.sections.has(sectionId)) throw new EngineError("unknown-section", `No section "${sectionId}".`);
+    if (!Array.isArray(entries)) throw new EngineError("invalid-request", "readAlongLoad needs timing entries.");
+    for (const e of entries) {
+      if (!s.text.block(e.blockId)) throw new EngineError("unknown-block", `No block "${e.blockId}".`);
+    }
+    const ra = s.readAlong;
+    ra.entries = [...entries].sort((a, b) => a.startMs - b.startMs);
+    ra.spoken = null;
+    ra.active = true;
+    this.paintReadAlong(s);
+  }
+
+  async readAlongClock(clock: ReadAlongClock): Promise<void> {
+    const s = this.need();
+    if (!Number.isFinite(clock?.positionMs) || !(clock.rate > 0)) {
+      throw new EngineError("invalid-request", "A clock needs a position and a positive rate.");
+    }
+    s.readAlong.clock = { positionMs: clock.positionMs, rate: clock.rate, playing: !!clock.playing, at: now() };
+    this.paintReadAlong(s);
+  }
+
+  async readAlongMode(mode: Partial<ReadAlongMode>): Promise<ReadAlongMode> {
+    const s = this.need();
+    const ra = s.readAlong;
+    const g = mode.granularity;
+    if (g !== undefined && !["word+sentence", "sentence", "word", "off"].includes(g)) {
+      throw new EngineError("invalid-request", `Unknown granularity "${String(g)}".`);
+    }
+    if (g !== undefined) ra.mode.granularity = g;
+    if (mode.follow !== undefined) {
+      ra.mode.follow = !!mode.follow;
+      // Turning follow on is the host's "back to audio": following resumes at once.
+      if (mode.follow && ra.paused) {
+        ra.paused = false;
+        this.events.emit("followChanged", { following: true });
+      }
+    }
+    ra.painted = "";
+    this.paintReadAlong(s);
+    return { ...ra.mode };
+  }
+
+  async readAlongSpeak(spoken: ReadAlongSpoken): Promise<void> {
+    const s = this.need();
+    // Text outside the laid-out window is allowed: following brings it on screen.
+    const check = (r: TextRange | null | undefined): void => {
+      if (!r) return;
+      if (!r.start || !r.end) throw new EngineError("invalid-request", "A range has a start and an end.");
+      for (const l of [r.start, r.end]) {
+        const bad = s.text.check(l);
+        if (bad) throw new EngineError(bad, `A range end does not resolve (${bad}).`);
+      }
+    };
+    check(spoken?.word);
+    check(spoken?.sentence);
+    const ra = s.readAlong;
+    ra.entries = null;
+    ra.clock = null;
+    ra.spoken = { word: spoken?.word ?? null, sentence: spoken?.sentence ?? null };
+    ra.active = true;
+    this.paintReadAlong(s);
+  }
+
+  async readAlongStop(): Promise<void> {
+    const s = this.need();
+    const ra = s.readAlong;
+    if (ra.timer) clearTimeout(ra.timer);
+    Object.assign(ra, {
+      active: false,
+      entries: null,
+      clock: null,
+      spoken: null,
+      paused: false,
+      timer: null,
+      painted: "",
+    });
+    s.decorations.clear("read-along-word");
+    s.decorations.clear("read-along-sentence");
+  }
+
+  /** The reader moved by hand: following pauses until the host resumes it (ENG-35). */
+  private movedByHand(s: OpenState): void {
+    const ra = s.readAlong;
+    if (!ra.active || !ra.mode.follow || ra.paused) return;
+    ra.paused = true;
+    this.events.emit("followChanged", { following: false });
+  }
+
+  /** The start of the word at a locator (ENG-36). */
+  private wordStart(s: OpenState, loc: Locator): Locator {
+    const text = s.text.block(loc.blockId)?.text ?? "";
+    const word = /[\p{L}\p{M}\p{N}'’]/u;
+    let i = Math.min(loc.offset, text.length);
+    // On a space or punctuation: the next word.
+    while (i < text.length && !word.test(text[i]!)) i++;
+    if (i >= text.length) i = Math.min(loc.offset, text.length);
+    while (i > 0 && word.test(text[i - 1]!)) i--;
+    return { blockId: loc.blockId, offset: i };
+  }
+
+  /** Paints the spoken word and sentence for the clock or the speech engine, then follows (ENG-33 to ENG-35). */
+  private paintReadAlong(s: OpenState): void {
+    if (this.state !== s) return;
+    const ra = s.readAlong;
+    if (ra.timer) clearTimeout(ra.timer);
+    ra.timer = null;
+    let word: TextRange | null = null;
+    let sentence: TextRange | null = null;
+    if (ra.entries && ra.clock) {
+      const c = ra.clock;
+      const ms = c.playing ? c.positionMs + (now() - c.at) * c.rate : c.positionMs;
+      ({ word, sentence } = spokenAt(ra.entries, ms));
+      // Interpolate locally: wake at the next moment the highlight can change (ENG-33).
+      const next = c.playing ? nextChangeAfter(ra.entries, ms) : null;
+      if (next !== null) ra.timer = setTimeout(() => this.paintReadAlong(s), Math.max(4, (next - ms) / c.rate + 1));
+    } else if (ra.spoken) {
+      word = ra.spoken.word ?? null;
+      sentence = ra.spoken.sentence ?? null;
+    }
+    const g = ra.mode.granularity;
+    if (g === "off" || g === "sentence") word = null;
+    if (g === "off" || g === "word") sentence = null;
+    const key = JSON.stringify([word, sentence]);
+    if (key === ra.painted) return;
+    ra.painted = key;
+    const paint = (group: "read-along-word" | "read-along-sentence", r: TextRange | null): void => {
+      if (r) s.decorations.set(group, [{ id: group, range: r, style: group }]);
+      else s.decorations.clear(group);
+    };
+    // Follow first, so text in a section not yet laid out is on screen before it is painted.
+    const target = word ?? sentence;
+    if (target && ra.mode.follow && !ra.paused) this.followAudio(s, target);
+    paint("read-along-sentence", sentence);
+    paint("read-along-word", word);
+  }
+
+  /** Keeps the spoken text on screen (ENG-35), as a `follow-audio` movement. */
+  private followAudio(s: OpenState, r: TextRange): void {
+    const visible = s.layout.visible();
+    if (!visible) return;
+    const inside = s.text.compare(r.start, visible.start) >= 0 && s.text.compare(r.start, visible.end) < 0;
+    if (inside) return;
+    this.dismiss(s, false);
+    this.showAt(s, r.start);
+    if (s.layout.mode === "paged") this.emitLayout(s);
+    this.report(s, "follow-audio");
   }
 
   async capabilities(): Promise<Capabilities> {

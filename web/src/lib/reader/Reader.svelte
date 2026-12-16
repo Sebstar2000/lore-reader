@@ -4,7 +4,9 @@
      percentage and time left, and buttons for contents, search and settings. On phones the chrome hides
      while reading and comes back with a tap in the middle of the page; it respects safe areas.
      Highlights, notes and bookmarks (M09) are painted through the engine's decorations; the notebook panel
-     lists them. The conversation and audio buttons join with the milestones that build them (M14, M26).
+     lists them. The conversation button joins with the milestone that builds it (M14). Since M26 a Listen
+     button reads the book aloud with the device's own voices (WEB-39, audio §4.0): a player bar in the
+     footer, word highlighting through the engine's read-along decoration, and pages turned with the voice.
      Since M25 the layout follows three window classes (WEB-51): on compact windows panels are bottom sheets, on
      medium ones side panels over the text, on expanded ones docked beside it while the text reflows. The
      chrome follows the reader's theme, and `]` and `[` move through highlights, notes and bookmarks with
@@ -26,11 +28,15 @@
   import { bookLang } from "#lib/format.ts";
   import { messages } from "#lib/messages.ts";
   import type { Book } from "#lib/types.ts";
+  import type { Block } from "@lore/api";
+  import { ListeningSync } from "./listening.ts";
+  import { ReadAloud, voicesFor } from "./readaloud.ts";
   import { apiLoaders, formatAt, parseAt, type Policy, ReaderPoint, sectionLabel, type TextManifest } from "./host.ts";
   import Panel from "./Panel.svelte";
   import {
     DEFAULT_READER_PREFERENCES,
     enginePart,
+    engineKeys,
     hidesUnreached,
     PreferenceSync,
     type ReaderPreferences,
@@ -66,7 +72,7 @@
   let prefs = $state<ReaderPreferences>({ ...DEFAULT_READER_PREFERENCES });
   let spreadPossible = $state(false);
   let chromeShown = $state(true);
-  let panel = $state<"toc" | "search" | "settings" | "notebook" | null>(null);
+  let panel = $state<"toc" | "search" | "settings" | "notebook" | "listen" | null>(null);
   /** The notebook entry to open first (a tapped highlight or marker). */
   let focusId = $state<string | null>(null);
   /** An item being reattached: the next selection offers "Attach here" (NOTE-10). */
@@ -98,6 +104,25 @@
   const notes = new AnnotationStore(client, book.id);
   let progress: ReadingProgress | null = null;
   let prefSync: PreferenceSync | null = null;
+
+  // ---- read-aloud (AUD-40 to AUD-44, WEB-39) ----
+  /** Voices installed for the book's language; the Listen button shows only when there is one (WEB-39). */
+  let voices = $state<SpeechSynthesisVoice[]>([]);
+  let listenOpen = $state(false);
+  let listen = $state<{
+    status: ReadAloud["status"];
+    words: boolean | null;
+    error: string | null;
+    sleep: ReadAloud["sleep"];
+  }>({ status: "stopped", words: null, error: null, sleep: null });
+  /** Following the voice; false after the reader moved by hand, until "Back to the voice" (ENG-35). */
+  let following = $state(true);
+  let readAloud: ReadAloud | null = null;
+  let listening: ListeningSync | null = null;
+  /** Section text as the engine loaded it, for building speech units without fetching twice. */
+  const sectionText = new Map<string, Block[]>();
+  let fetchSection: ((id: string) => Promise<unknown>) | null = null;
+  let sleepTick = $state(0);
 
   let engine: Engine | null = null;
   /** The running search, and the lowest id a new one can have: events from older searches are ignored. */
@@ -179,6 +204,7 @@
       async loadSection(id: string) {
         const p = await base.loadSection(id);
         if (typeof p !== "string") {
+          sectionText.set(id, p.blocks);
           for (const b of p.blocks) {
             blockSeq.set(b.id, b.seq);
             blockSection.set(b.id, b.sectionId);
@@ -189,7 +215,10 @@
         return p;
       },
     };
+    fetchSection = (id) => loaders.loadSection(id);
     e.on("position", onPosition);
+    e.on("readAlongWord", (w) => void playFrom(w.locator, true));
+    e.on("followChanged", (f) => (following = f.following));
     e.on("layout", (l) => (spreadPossible = l.mode === "paged" && (l.spread || prefs.spread !== "auto")));
     e.on("sectionAnnounced", (a) => (announcement = messages.readerSectionAnnounced(label(a.sectionId))));
     e.on("tap", onTap);
@@ -316,7 +345,7 @@
       askedIn = r.sectionId;
       markRead = r;
     }
-    if (r.movement === "read" && compact()) chromeShown = false;
+    if (r.movement === "read" && compact() && !listenOpen) chromeShown = false;
     const url = new URL(page.url.href);
     url.searchParams.set("at", formatAt(r.locator));
     try {
@@ -377,8 +406,7 @@
     prefs = { ...prefs, ...p };
     prefSync?.save(prefs);
     if (!engine) return;
-    const { hideUnreachedTitles, ...enginePrefs } = p;
-    void hideUnreachedTitles;
+    const enginePrefs = engineKeys(p);
     if (Object.keys(enginePrefs).length) await engine.setPreferences(enginePrefs);
   }
 
@@ -440,6 +468,116 @@
     const r = await engine?.back();
     if (!r) canGoBack = false;
   }
+
+  function syncListen(): void {
+    if (!readAloud) return;
+    listen = { status: readAloud.status, words: readAloud.words, error: readAloud.error, sleep: readAloud.sleep };
+  }
+
+  function makeReadAloud(): ReadAloud | null {
+    if (readAloud) return readAloud;
+    if (typeof speechSynthesis === "undefined") return null;
+    readAloud = new ReadAloud({
+      synth: speechSynthesis,
+      utter: (text) => new SpeechSynthesisUtterance(text),
+      sections: sections.map((x) => ({ id: x.id, role: x.role })),
+      blocks: async (id) => {
+        const have = sectionText.get(id);
+        if (have) return have;
+        await fetchSection?.(id);
+        return sectionText.get(id) ?? [];
+      },
+      language: book.language ?? manifest.language ?? null,
+      tableNote: messages.listenTableNote,
+      speak: (spoken) => void engine?.readAlongSpeak(spoken).catch(() => {}),
+      stopHighlight: () => void engine?.readAlongStop().catch(() => {}),
+      report: (kind, from, to) => {
+        progress?.recordListening(kind, from, to);
+        if (kind === "span" && point?.advanceSpan(from, to)) {
+          frontierSection = blockSection.get(point.frontier.blockId) ?? frontierSection;
+          sendContext(point.context(policy, position?.visibleRange));
+        }
+      },
+      save: (p) => listening?.save(p),
+      onChange: syncListen,
+    });
+    readAloud.configure({ rate: prefs.readAloudRate, voiceURI: prefs.readAloudVoice });
+    return readAloud;
+  }
+
+  async function openPlayer(): Promise<void> {
+    if (!makeReadAloud()) return;
+    listenOpen = true;
+    chromeShown = true;
+    if (!listening) {
+      let docs: Awaited<ReturnType<typeof client.pull>> = [];
+      try {
+        docs = await client.pull({ types: ["listeningState"], bookId: book.id });
+      } catch {
+        // Listening still works; the place is saved once the connection is back.
+      }
+      listening ??= new ListeningSync(client, book.id, manifest.contentVersion, docs);
+    }
+  }
+
+  async function readAlongMode(): Promise<void> {
+    following = true;
+    await engine?.readAlongMode({ follow: prefs.readAloudFollow, granularity: prefs.readAloudHighlight });
+  }
+
+  /**
+   * Play from here (AUD-31): where listening stopped if that is on the page on screen, else the start of the
+   * page. A tapped word is a new starting point the reader chose: a jump (AUD-44).
+   */
+  async function playFrom(at: Locator | null, chosen = false): Promise<void> {
+    const ra = makeReadAloud();
+    if (!ra || !position) return;
+    if (!listenOpen) await openPlayer();
+    let start = at;
+    if (!start) {
+      const saved = listening?.point()?.locator;
+      const v = position.visibleRange;
+      start = saved && order(saved) >= order(v.start) && order(saved) < order(v.end) ? saved : v.start;
+    }
+    const sectionId = blockSection.get(start.blockId) ?? position.sectionId;
+    await readAlongMode();
+    await ra.play(start, sectionId, chosen ? (ra.position ?? position.locator) : undefined);
+  }
+
+  function togglePlay(): void {
+    const ra = readAloud;
+    if (!ra || ra.status === "stopped") void playFrom(null);
+    else if (ra.status === "paused") ra.resume();
+    else ra.pause();
+  }
+
+  function closePlayer(): void {
+    readAloud?.stop();
+    listenOpen = false;
+    if (panel === "listen") panel = null;
+  }
+
+  async function backToVoice(): Promise<void> {
+    following = true;
+    await engine?.readAlongMode({ follow: true });
+  }
+
+  async function setListenPrefs(p: Partial<ReaderPreferences>): Promise<void> {
+    await setPrefs(p);
+    readAloud?.configure({
+      ...(p.readAloudRate !== undefined ? { rate: p.readAloudRate } : {}),
+      ...(p.readAloudVoice !== undefined ? { voiceURI: p.readAloudVoice } : {}),
+    });
+    if (p.readAloudFollow !== undefined || p.readAloudHighlight !== undefined) {
+      if (readAloud && readAloud.status !== "stopped") await readAlongMode();
+    }
+  }
+
+  const sleepLeft = $derived.by(() => {
+    void sleepTick;
+    const s = listen.sleep;
+    return s?.kind === "minutes" ? Math.max(1, Math.ceil((s.until - Date.now()) / 60_000)) : null;
+  });
 
   // ---- annotations (NOTE-1 to NOTE-13) ----
 
@@ -680,7 +818,19 @@
     expanded.addEventListener("change", classify);
     void loadPrefs().then(() => start());
     client.watch(() => void onRemoteChange());
+    // Voices arrive after load in some browsers (voiceschanged).
+    const synth = typeof speechSynthesis === "undefined" ? null : speechSynthesis;
+    const findVoices = (): void => {
+      voices = synth ? voicesFor(synth.getVoices(), book.language ?? manifest.language ?? null) : [];
+    };
+    findVoices();
+    synth?.addEventListener("voiceschanged", findVoices);
+    const tick = setInterval(() => (sleepTick += 1), 30_000);
     return () => {
+      synth?.removeEventListener("voiceschanged", findVoices);
+      clearInterval(tick);
+      readAloud?.stop();
+      listening?.close();
       medium.removeEventListener("change", classify);
       expanded.removeEventListener("change", classify);
       progress?.close();
@@ -736,6 +886,17 @@
               </span>
             </span>{/if}
         </button>
+        {#if voices.length}
+          <button
+            type="button"
+            onclick={() => (listenOpen ? closePlayer() : void openPlayer())}
+            aria-pressed={listenOpen}
+            disabled={status !== "ready"}
+            title={messages.listenOpen}
+          >
+            <span aria-hidden="true">{messages.listenIcon}</span><span class="sr">{messages.listenOpen}</span>
+          </button>
+        {/if}
         <button type="button" onclick={() => (panel = "settings")} aria-haspopup="dialog">
           <span aria-hidden="true">{messages.readerSettingsIcon}</span><span class="sr">{messages.readerSettings}</span>
         </button>
@@ -783,6 +944,82 @@
 
     <footer class="bottom" inert={!chromeShown}>
       {#if notice}<p class="notice" role="status">{notice}</p>{/if}
+      {#if listenOpen}
+        <div class="player" role="group" aria-label={messages.listenPlayer}>
+          <div class="controls">
+            <button
+              type="button"
+              aria-label={messages.listenPreviousParagraph}
+              title={messages.listenPreviousParagraph}
+              disabled={listen.status === "stopped"}
+              onclick={() => void readAloud?.skip("paragraph", -1)}
+            >
+              <span aria-hidden="true">⏮</span>
+            </button>
+            <button
+              type="button"
+              aria-label={messages.listenPreviousSentence}
+              title={messages.listenPreviousSentence}
+              disabled={listen.status === "stopped"}
+              onclick={() => void readAloud?.skip("sentence", -1)}
+            >
+              <span aria-hidden="true">⏪</span>
+            </button>
+            <button
+              type="button"
+              class="play"
+              aria-label={listen.status === "playing" || listen.status === "loading"
+                ? messages.listenPause
+                : messages.listenPlay}
+              onclick={togglePlay}
+            >
+              <span aria-hidden="true">{listen.status === "playing" || listen.status === "loading" ? "⏸" : "▶"}</span>
+            </button>
+            <button
+              type="button"
+              aria-label={messages.listenNextSentence}
+              title={messages.listenNextSentence}
+              disabled={listen.status === "stopped"}
+              onclick={() => void readAloud?.skip("sentence", 1)}
+            >
+              <span aria-hidden="true">⏩</span>
+            </button>
+            <button
+              type="button"
+              aria-label={messages.listenNextParagraph}
+              title={messages.listenNextParagraph}
+              disabled={listen.status === "stopped"}
+              onclick={() => void readAloud?.skip("paragraph", 1)}
+            >
+              <span aria-hidden="true">⏭</span>
+            </button>
+            <button
+              type="button"
+              aria-label={messages.listenOptions}
+              title={messages.listenOptions}
+              aria-haspopup="dialog"
+              onclick={() => (panel = "listen")}
+            >
+              <span aria-hidden="true">⚙</span>
+            </button>
+            <button type="button" aria-label={messages.listenStop} title={messages.listenStop} onclick={closePlayer}>
+              <span aria-hidden="true">✕</span>
+            </button>
+          </div>
+          <div class="player-info" role="status">
+            {#if listen.status === "playing"}<span class="sr">{messages.listenNowPlaying}</span>{/if}
+            {#if listen.status === "paused"}<span>{messages.listenPaused}</span>{/if}
+            {#if sleepLeft !== null}<span>{messages.listenSleepLeft(sleepLeft)}</span>{/if}
+            {#if listen.words === false}<span>{messages.listenNoWords}</span>{/if}
+            {#if listen.error}<span>{messages.listenFailed}</span>{/if}
+          </div>
+          {#if !following && listen.status === "playing"}
+            <button type="button" class="link back-to-voice" onclick={() => void backToVoice()}>
+              {messages.listenBackToAudio}
+            </button>
+          {/if}
+        </div>
+      {/if}
       <div class="row">
         <button
           type="button"
@@ -914,6 +1151,74 @@
       onchange={(p) => void setPrefs(p)}
       onreset={() => void resetPrefs()}
     />
+  </Panel>
+
+  <Panel id="listen" title={messages.listenOptions} open={panel === "listen"} {docked} onclose={() => (panel = null)}>
+    <div class="listen-options">
+      <label class="field">
+        <span>{messages.listenSpeed}: {messages.listenSpeedValue(prefs.readAloudRate)}</span>
+        <input
+          type="range"
+          min="0.5"
+          max="3"
+          step="0.1"
+          value={prefs.readAloudRate}
+          aria-valuetext={messages.listenSpeedValue(prefs.readAloudRate)}
+          onchange={(e) => void setListenPrefs({ readAloudRate: Number(e.currentTarget.value) })}
+        />
+      </label>
+      <label class="field">
+        <span>{messages.listenVoice}</span>
+        <select
+          value={prefs.readAloudVoice ?? ""}
+          onchange={(e) => void setListenPrefs({ readAloudVoice: e.currentTarget.value || null })}
+        >
+          <option value="">{messages.listenVoiceDefault}</option>
+          {#each voices as v (v.voiceURI)}
+            <option value={v.voiceURI} translate="no">{v.name} ({v.lang})</option>
+          {/each}
+        </select>
+      </label>
+      <label class="check">
+        <input
+          type="checkbox"
+          checked={prefs.readAloudFollow}
+          onchange={(e) => void setListenPrefs({ readAloudFollow: e.currentTarget.checked })}
+        />
+        <span>{messages.listenFollow}</span>
+      </label>
+      <label class="field">
+        <span>{messages.listenHighlight}</span>
+        <select
+          value={prefs.readAloudHighlight}
+          onchange={(e) =>
+            void setListenPrefs({
+              readAloudHighlight: e.currentTarget.value as ReaderPreferences["readAloudHighlight"],
+            })}
+        >
+          {#each ["word+sentence", "sentence", "off"] as h (h)}
+            <option value={h}>{messages.listenHighlights[h]}</option>
+          {/each}
+        </select>
+      </label>
+      <label class="field">
+        <span>{messages.listenSleep}</span>
+        <select
+          value={listen.sleep?.kind === "minutes" ? String(listen.sleep.minutes) : (listen.sleep?.kind ?? "")}
+          onchange={(e) => {
+            const v = e.currentTarget.value;
+            makeReadAloud()?.setSleep(v === "" ? null : v === "section" ? "section" : Number(v));
+          }}
+        >
+          <option value="">{messages.listenSleepOff}</option>
+          {#each [15, 30, 45, 60] as m (m)}
+            <option value={String(m)}>{messages.listenSleepMinutes(m)}</option>
+          {/each}
+          <option value="section">{messages.listenSleepSection}</option>
+        </select>
+      </label>
+      <p class="privacy">{messages.listenPrivacy}</p>
+    </div>
   </Panel>
 
   <dialog bind:this={markDialog} class="mark" aria-labelledby="mark-title" onclose={() => (markRead = null)}>
@@ -1197,6 +1502,56 @@
   .mark .primary {
     background: var(--accent);
     color: var(--on-accent);
+  }
+  .player {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.25rem 0.75rem;
+    padding-block: 0.25rem;
+    border-block-end: 1px solid var(--border);
+  }
+  .controls {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem;
+  }
+  .controls .play {
+    background: var(--accent);
+    color: var(--on-accent);
+  }
+  .player-info {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem 0.75rem;
+    font-size: 0.85rem;
+    color: var(--muted);
+  }
+  .back-to-voice {
+    margin-inline-start: auto;
+  }
+  .listen-options {
+    display: grid;
+    gap: 1rem;
+  }
+  .listen-options .field {
+    display: grid;
+    gap: 0.25rem;
+  }
+  .listen-options .check {
+    display: flex;
+    gap: 0.5rem;
+    align-items: center;
+  }
+  .listen-options select,
+  .listen-options input[type="range"] {
+    font: inherit;
+    min-block-size: 2.75rem;
+  }
+  .privacy {
+    margin: 0;
+    font-size: 0.85rem;
+    color: var(--muted);
   }
   .sr {
     position: absolute;

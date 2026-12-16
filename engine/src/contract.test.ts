@@ -78,7 +78,7 @@ describe.each(variants)("Engine API contract, %s (ENG-4)", { tags: ["unit"] }, (
     const ready = await open(e);
     expect(ready).toMatchObject({
       locations: expect.any(Number),
-      capabilities: { apiVersion: "1.2", painter: "overlay" },
+      capabilities: { apiVersion: "1.3", painter: "overlay" },
     });
     await vi.waitFor(() => expect(seen.map((s) => s.name)).toEqual(["ready", "position"]));
     expect(seen[1]!.payload).toMatchObject({
@@ -154,7 +154,7 @@ describe.each(variants)("Engine API contract, %s (ENG-4)", { tags: ["unit"] }, (
     const first = open(e);
     const second = open(e);
     await Promise.allSettled([first, second]);
-    await expect(second).resolves.toMatchObject({ capabilities: { apiVersion: "1.2" } });
+    await expect(second).resolves.toMatchObject({ capabilities: { apiVersion: "1.3" } });
     expect(document.querySelectorAll("iframe")).toHaveLength(1);
   });
 
@@ -408,10 +408,46 @@ describe.each(variants)("Engine API contract, %s (ENG-4)", { tags: ["unit"] }, (
     expect(marker.getAttribute("aria-label")).toBe("Ici s'arrête le savoir");
   });
 
+  it("takes read-along timings, clocks, spoken ranges and modes, and refuses bad ones (ENG-33 to ENG-35)", async () => {
+    const e = make();
+    await open(e);
+    const sectionId = edgeManifest.sections[0]!.id;
+    const word = { start: { blockId: "b-l2", offset: 0 }, end: { blockId: "b-l2", offset: 3 } };
+    await expect(e.readAlongMode({})).resolves.toEqual({ granularity: "word+sentence", follow: true });
+    await e.readAlongLoad(sectionId, [
+      {
+        blockId: "b-l2",
+        startMs: 0,
+        endMs: 900,
+        words: [{ offset: 0, length: 3, startMs: 0, endMs: 300, status: "aligned" }],
+      },
+    ]);
+    await e.readAlongClock({ positionMs: 100, rate: 1.5, playing: true });
+    await e.readAlongSpeak({ word, sentence: null });
+    await expect(e.readAlongMode({ granularity: "sentence", follow: false })).resolves.toEqual({
+      granularity: "sentence",
+      follow: false,
+    });
+    await e.readAlongStop();
+    await expect(e.readAlongLoad("nope", [])).rejects.toMatchObject({ code: "unknown-section" });
+    await expect(
+      e.readAlongLoad(sectionId, [{ blockId: "nope", startMs: 0, endMs: 1, words: [] }]),
+    ).rejects.toMatchObject({ code: "unknown-block" });
+    await expect(e.readAlongClock({ positionMs: 0, rate: 0, playing: true })).rejects.toMatchObject({
+      code: "invalid-request",
+    });
+    await expect(e.readAlongMode({ granularity: "glitter" as never })).rejects.toMatchObject({
+      code: "invalid-request",
+    });
+    await expect(
+      e.readAlongSpeak({ word: { start: { blockId: "nope", offset: 0 }, end: { blockId: "nope", offset: 1 } } }),
+    ).rejects.toMatchObject({ code: "unknown-block" });
+  });
+
   it("reports capabilities and closes", async () => {
     const e = make();
     await open(e);
-    expect(await e.capabilities()).toMatchObject({ apiVersion: "1.2", engineVersion: ENGINE_VERSION });
+    expect(await e.capabilities()).toMatchObject({ apiVersion: "1.3", engineVersion: ENGINE_VERSION });
     await e.close();
     await expect(e.getPosition()).resolves.toBeNull();
     expect(document.querySelector("iframe")).toBeNull();
@@ -477,7 +513,7 @@ describe("message bridge (§6.5)", { tags: ["unit"] }, () => {
     const client = connectEngine(hostPort, { platform: "test", handshakeTimeoutMs: 2000 });
     disposers.push(stop, () => client.disconnect());
     await expect(client.open({ manifest: edgeManifest, loaders: loaders() })).resolves.toMatchObject({
-      capabilities: { apiVersion: "1.2" },
+      capabilities: { apiVersion: "1.3" },
     });
   });
 

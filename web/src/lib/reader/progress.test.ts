@@ -26,13 +26,13 @@ describe("reading reports", { tags: ["unit"] }, () => {
     expect(r).toEqual({ reportId: id(), kind: "span", from: loc("b1"), to: loc("b2"), via: "reading" });
   });
 
-  it("reports listening as a span via listening (SYNC-27)", () => {
+  it("leaves listening to the player: a page turned to follow the audio is no report (AUD-44)", () => {
     const r = toReport(
       { ...base, movement: "follow-audio", readingSpan: { start: loc("b1"), end: loc("b2") } },
       null,
       id,
     );
-    expect(r?.via).toBe("listening");
+    expect(r).toBeNull();
   });
 
   it("turns contents, search and scrubber moves into jumps", () => {
