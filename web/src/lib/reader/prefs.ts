@@ -7,12 +7,35 @@ import { type Body, type Envelope, rebase } from "@lore/api";
 import { SyncClient } from "../sync/client.svelte.ts";
 import type { Policy } from "./host.ts";
 
-export interface ReaderPreferences extends ResolvedPreferences {
+/** Preferences the host keeps for itself; the engine never sees them. */
+export interface HostPreferences {
   /** "Hide chapter titles I have not reached" (WEB-21); null follows the book's policy. */
   hideUnreachedTitles: boolean | null;
+  /** Read-aloud (AUD-43): speed as a multiple of the voice's own, the chosen voice, follow-text and highlight. */
+  readAloudRate: number;
+  /** A voice's `voiceURI`; null takes the browser's default voice for the book's language. */
+  readAloudVoice: string | null;
+  readAloudFollow: boolean;
+  /** The reader's cap on read-along (AUD-32). */
+  readAloudHighlight: "word+sentence" | "sentence" | "off";
 }
 
-export const DEFAULT_READER_PREFERENCES: ReaderPreferences = { ...DEFAULT_PREFERENCES, hideUnreachedTitles: null };
+export interface ReaderPreferences extends ResolvedPreferences, HostPreferences {}
+
+export const DEFAULT_HOST_PREFERENCES: HostPreferences = {
+  hideUnreachedTitles: null,
+  readAloudRate: 1,
+  readAloudVoice: null,
+  readAloudFollow: true,
+  readAloudHighlight: "word+sentence",
+};
+
+export const DEFAULT_READER_PREFERENCES: ReaderPreferences = { ...DEFAULT_PREFERENCES, ...DEFAULT_HOST_PREFERENCES };
+
+/** The keys of a partial set the engine takes. */
+export function engineKeys(p: Partial<ReaderPreferences>): Partial<ResolvedPreferences> {
+  return Object.fromEntries(Object.entries(p).filter(([k]) => !(k in DEFAULT_HOST_PREFERENCES)));
+}
 
 /** On for progressive books, off for open ones, unless the reader chose (WEB-21). */
 export function hidesUnreached(p: ReaderPreferences, policy: Policy): boolean {
@@ -21,9 +44,7 @@ export function hidesUnreached(p: ReaderPreferences, policy: Policy): boolean {
 
 /** Engine preferences only (the engine refuses keys it does not know). */
 export function enginePart(p: ReaderPreferences): ResolvedPreferences {
-  const { hideUnreachedTitles, ...rest } = p;
-  void hideUnreachedTitles;
-  return rest;
+  return engineKeys(p) as ResolvedPreferences;
 }
 
 /** Presets (WEB-20): named starting points, each a partial preference set. */

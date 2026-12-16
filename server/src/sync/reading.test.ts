@@ -406,6 +406,69 @@ describe("access and what counts as reading", { tags: ["integration"] }, () => {
     expect(bookUsersWithData(app.instance.db, bookId).has(u)).toBe(false);
   });
 
+  it("counts listening as reading by block, never in apparatus, and keeps one listening state per book (AUD-29, AUD-44)", async () => {
+    const u = await seedUser(app.instance.db, t, "listener");
+    // Read-aloud reports a span at the end of each block it spoke (no word callbacks); the frontier follows.
+    let r = await report(u, [span(at(0), end(0), "listening"), span(end(0), end(1), "listening")]);
+    expect(r.json.state.body.frontier).toEqual(end(1));
+    // Listening in the front matter never moves it (B6).
+    r = await report(u, [
+      span({ blockId: front!.id, offset: 0 }, { blockId: front!.id, offset: front!.len }, "listening"),
+    ]);
+    expect(r.json.state.body.frontier).toEqual(end(1));
+    const push = (mutations: Json[]) => api(as(u), "POST", "/api/v1/sync/push", { expectedOwner: u, mutations });
+    const listening = {
+      bookId,
+      contentVersion: version,
+      narrationId: null,
+      sectionId: body[1]!.sectionId,
+      ms: null,
+      locator: at(1, 4),
+    };
+    const created = await push([
+      { mutationId: "listen-0001", type: "listeningState", id: "listen-state-1", op: "create", set: listening },
+      {
+        mutationId: "listen-0002",
+        type: "listeningState",
+        id: "listen-state-2",
+        op: "create",
+        set: { ...listening, locator: at(2) },
+      },
+      {
+        mutationId: "listen-0003",
+        type: "listeningState",
+        id: "listen-state-3",
+        op: "create",
+        set: { ...listening, bookId: "no-such-book" },
+      },
+      {
+        mutationId: "listen-0004",
+        type: "listeningState",
+        id: "listen-state-4",
+        op: "create",
+        set: { ...listening, locator: { blockId: 5 } },
+      },
+    ]);
+    expect(created.json.results.map((x: Json) => x.reason ?? x.status)).toEqual([
+      "applied",
+      "scope-exists",
+      "no-access",
+      "invalid-locator",
+    ]);
+    // The device that listened last wins (§7.2).
+    const moved = await push([
+      {
+        mutationId: "listen-0005",
+        type: "listeningState",
+        id: "listen-state-1",
+        op: "update",
+        baseRevision: 1,
+        set: { locator: at(3) },
+      },
+    ]);
+    expect(moved.json.results[0].record.body.locator).toEqual(at(3));
+  });
+
   it("refuses a preferences document whose scope and book disagree", async () => {
     const r = await api(as(aliceId), "POST", "/api/v1/sync/push", {
       expectedOwner: aliceId,

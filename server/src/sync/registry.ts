@@ -168,10 +168,50 @@ export const readingPassType: RecordType = {
   maxBodyBytes: 16_384,
 };
 
+const isLocator = (v: Json | undefined): boolean =>
+  typeof v === "object" &&
+  v !== null &&
+  !Array.isArray(v) &&
+  typeof v["blockId"] === "string" &&
+  v["blockId"].length <= 64 &&
+  Number.isInteger(v["offset"]) &&
+  (v["offset"] as number) >= 0 &&
+  Object.keys(v).length === 2;
+
+/**
+ * Where the reader is listening in one book (audio AUD-29, data model §6): kept apart from the reading state
+ * and written by the listening device, so the active device wins (§7.2). Device read-aloud has no audio time
+ * (AUD-43): `narrationId` and `ms` stay null and the locator is the position. Generated narration (later)
+ * fills both and derives the locator through the timing conversion (AUD-30).
+ */
+export const listeningStateType: RecordType = {
+  name: "listeningState",
+  clientCreate: true,
+  clientWrite: true,
+  fields: {
+    bookId: { kind: "string", merge: "rebase", required: true, immutable: true, max: 64 },
+    contentVersion: { kind: "string", merge: "rebase", required: true, max: 64 },
+    narrationId: { kind: "string", merge: "rebase", nullable: true, max: 64 },
+    sectionId: { kind: "string", merge: "rebase", required: true, max: 64 },
+    ms: { kind: "integer", merge: "rebase", nullable: true },
+    locator: { kind: "json", merge: "rebase", required: true },
+  },
+  bookField: "bookId",
+  scope: (b) => `book:${String(b["bookId"])}`,
+  prepare: (w) => {
+    if (!isLocator(w.body["locator"])) return { reject: "invalid-locator" };
+    const ms = w.body["ms"];
+    if (typeof ms === "number" && ms < 0) return { reject: "invalid" };
+    return { body: w.body };
+  },
+  maxBodyBytes: 2_048,
+};
+
 export function defaultRegistry(): Registry {
   const r = new Registry();
   r.register(preferencesType);
   r.register(readingStateType);
   r.register(readingPassType);
+  r.register(listeningStateType);
   return r;
 }

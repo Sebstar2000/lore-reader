@@ -330,7 +330,7 @@ Which [roadmap](../roadmap.md) milestone builds each requirement (owner decision
 | M19 "Explain this", alpha hardening and household deployment | QA-22 (import, read in both modes, annotate, sync, degraded AI entry points) |
 | M21 Units and ideas facets | QA-19 (with the first structure facet) |
 | M23 Collections and collection-scoped voices | QA-14 for collections (B7) |
-| M26 Device read-aloud on the web | QA-22 (playing an existing narration with no provider) |
+| M26 Device read-aloud on the web | QA-22 (device read-aloud with no provider bound; playing a stored narration comes with generated narration, D18) |
 | M29 Beta hardening and first live baseline | QA-23, QA-33, QA-34, QA-37 (the first committed baseline summaries) |
 | M30 Device sign-in and the Apple app shell | QA-43 |
 | M32 Client sync engine and offline | QA-21 (client side: long offline replay, account switching on one device) |

@@ -914,3 +914,121 @@ test("a keyboard command visits decorations with their labels, turning to their 
   expect(visits.focusedLabel).toBe("Bookmark");
   expect(visits.none).toBeNull();
 });
+
+// ---- M26: read-along (ENG-33 to ENG-36) ----
+
+for (const mode of ["paged", "scroll"] as const) {
+  test(`read-along paints the spoken word and sentence, follows the audio, and pauses following on a manual move (ENG-33 to ENG-35, ${mode})`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 360, height: 420 });
+    await open(page, { painter: "overlay", preferences: { fontSize: 8, mode } });
+    const f = frame(page);
+    const word = f.locator('[data-group="read-along-word"] div');
+    const sentence = f.locator('[data-group="read-along-sentence"] div');
+    const events = (name: string) =>
+      page.evaluate((n) => (window as unknown as Win).events.filter((e) => e.name === n).map((e) => e.p), name);
+    // A timing track for the verse section; the clock starts on its fourth line, sections away from the page.
+    await page.evaluate(async () => {
+      const e = (window as unknown as Win).engine;
+      await e.readAlongLoad("sec-verse", [
+        {
+          blockId: "b-l4",
+          startMs: 0,
+          endMs: 2000,
+          sentences: [{ offset: 0, length: 32, startMs: 0, endMs: 2000 }],
+          words: [
+            { offset: 0, length: 1, startMs: 0, endMs: 200, status: "aligned" },
+            { offset: 2, length: 6, startMs: 200, endMs: 800, status: "aligned" },
+            { offset: 9, length: 5, startMs: 800, endMs: 1400, status: "estimated" },
+          ],
+        },
+        {
+          blockId: "b-l5",
+          startMs: 2000,
+          endMs: 3000,
+          words: [{ offset: 0, length: 2, startMs: 2000, endMs: 2400, status: "aligned" }],
+        },
+      ]);
+      await e.readAlongClock({ positionMs: 250, rate: 1, playing: false });
+    });
+    await expect(word).toHaveCount(1);
+    await expect(sentence).not.toHaveCount(0);
+    await expect(word).toBeInViewport();
+    const follow = (await events("position")).at(-1);
+    expect(follow).toMatchObject({ movement: "follow-audio", sectionId: "sec-verse" });
+    // Playing: the engine moves the highlight on its own between clock updates (ENG-33): from no word (a gap
+    // from 1400 to 2000 ms) to the next block's first word, with no further update from the host.
+    await page.evaluate(() =>
+      (window as unknown as Win).engine.readAlongClock({ positionMs: 1500, rate: 1, playing: true }),
+    );
+    await expect(word).toHaveCount(0);
+    await expect(word).toHaveCount(1);
+    const l5 = await f.locator('[data-lore-block="b-l5"]').boundingBox();
+    const w5 = await word.boundingBox();
+    expect(Math.abs(w5!.y - l5!.y)).toBeLessThan(l5!.height);
+    // Sentence only (ENG-34): the word goes, the sentence stays where timings have one.
+    await page.evaluate(() =>
+      (window as unknown as Win).engine.readAlongClock({ positionMs: 500, rate: 1, playing: false }),
+    );
+    await page.evaluate(() => (window as unknown as Win).engine.readAlongMode({ granularity: "sentence" }));
+    await expect(word).toHaveCount(0);
+    await expect(sentence).not.toHaveCount(0);
+    await page.evaluate(() => (window as unknown as Win).engine.readAlongMode({ granularity: "word+sentence" }));
+    // A manual move pauses following (ENG-35); the host's "back to audio" resumes it.
+    await page.evaluate(() => (window as unknown as Win).engine.goTo({ sectionId: "sec-prose" }));
+    expect((await events("followChanged")).at(-1)).toEqual({ following: false });
+    await page.evaluate(() =>
+      (window as unknown as Win).engine.readAlongClock({ positionMs: 900, rate: 1, playing: false }),
+    );
+    expect((await events("position")).at(-1)).toMatchObject({ movement: "jump", sectionId: "sec-prose" });
+    await page.evaluate(() => (window as unknown as Win).engine.readAlongMode({ follow: true }));
+    expect((await events("followChanged")).at(-1)).toEqual({ following: true });
+    await expect.poll(async () => (await events("position")).at(-1).movement).toBe("follow-audio");
+    await expect(word).toBeInViewport();
+    // Stopping clears the highlight.
+    await page.evaluate(() => (window as unknown as Win).engine.readAlongStop());
+    await expect(word).toHaveCount(0);
+    await expect(sentence).toHaveCount(0);
+  });
+}
+
+test("a speech engine without a clock paints what it says, and a tapped word names its start (ENG-36)", async ({
+  page,
+}) => {
+  await open(page, { painter: "overlay" });
+  const f = frame(page);
+  await page.evaluate(() =>
+    (window as unknown as Win).engine.readAlongSpeak({
+      word: { start: { blockId: "b-q1", offset: 5 }, end: { blockId: "b-q1", offset: 8 } },
+      sentence: { start: { blockId: "b-q1", offset: 0 }, end: { blockId: "b-q1", offset: 39 } },
+    }),
+  );
+  await expect(f.locator('[data-group="read-along-word"] div')).toHaveCount(1);
+  // Tap the middle of "light" in the quote: the host is told where the word starts, and no tap turns a page.
+  const box = await f.locator('[data-lore-block="b-q1"]').boundingBox();
+  const at = await f.locator('[data-lore-block="b-q1"]').evaluate((el) => {
+    const node = [...el.querySelectorAll("*"), el]
+      .flatMap((n) => [...n.childNodes])
+      .find((n) => n.nodeType === 3 && n.textContent!.includes("light"))!;
+    const r = el.ownerDocument.createRange();
+    const i = node.textContent!.indexOf("light") + 2;
+    r.setStart(node, i);
+    r.setEnd(node, i + 1);
+    const rect = r.getBoundingClientRect();
+    return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
+  });
+  expect(box).not.toBeNull();
+  await page.evaluate(() => ((window as unknown as Win).events = []));
+  const frameBox = (await page.locator("#reader iframe").boundingBox())!;
+  await page.mouse.click(frameBox.x + at.x, frameBox.y + at.y);
+  await expect
+    .poll(() => page.evaluate(() => (window as unknown as Win).events.find((e) => e.name === "readAlongWord")?.p))
+    .toEqual({ locator: { blockId: "b-q1", offset: 9 } });
+  expect(await page.evaluate(() => (window as unknown as Win).events.some((e) => e.name === "tap"))).toBe(false);
+  await page.evaluate(() => (window as unknown as Win).engine.readAlongStop());
+  await page.mouse.click(frameBox.x + at.x, frameBox.y + at.y);
+  await expect
+    .poll(() => page.evaluate(() => (window as unknown as Win).events.some((e) => e.name === "tap")))
+    .toBe(true);
+});

@@ -5,3 +5,5 @@ export * from "./canonical.ts";
 export * from "./sync.ts";
 export * from "./annotations.ts";
 export * from "./language.ts";
+export * from "./speech.ts";
+export * from "./timing.ts";
