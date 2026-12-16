@@ -59,6 +59,9 @@ export function testConfig(dataDir: string, env: Record<string, string> = {}): C
     LORE_PATHS__DATA: dataDir,
     LORE_SERVER__HOST: "127.0.0.1",
     LORE_SERVER__PORT: "0",
+    // Books stay readable unless a test asks for the searchable tier, so imports elsewhere do not
+    // start the embedding model.
+    LORE_INGESTION__AUTO_TIER: "readable",
     ...env,
   });
   if (!config) throw new Error(problems.map((p) => p.message).join("; "));

@@ -33,6 +33,10 @@ import { systemRoutes } from "./routes/system.ts";
 import { serverVersion } from "./version.ts";
 import { defaultWebBuild, loadWebApp } from "./web/mount.ts";
 import { randomBytes } from "node:crypto";
+import { aiRoutes } from "./routes/ai.ts";
+import { createAi, type Ai, type AiOptions } from "./ai/service.ts";
+import { defaultModelsDir } from "./ai/embed/bundled.ts";
+import { PassageIndex } from "./search/indexer.ts";
 
 export interface AppOptions {
   config: Config;
@@ -55,6 +59,8 @@ export interface AppOptions {
   beforeServe?: (instance: Instance, accounts: Accounts) => void | Promise<void>;
   /** The built web app's directory (default `web/build`); null serves the API only. */
   webDir?: string | null;
+  /** Provider layer options (tests: fake adapters, a cassette). A serving instance passes none. */
+  ai?: AiOptions;
 }
 
 export interface App {
@@ -68,6 +74,8 @@ export interface App {
   samples: SampleBooks;
   text: CanonicalText;
   events: LibraryEvents;
+  ai: Ai;
+  passages: PassageIndex;
   /** The bound port (useful with port 0). */
   port(): number;
   /** Graceful shutdown (SRV-5). Resolves when done; never rejects. */
@@ -142,11 +150,48 @@ export async function startApp(opts: AppOptions): Promise<App> {
   });
   const samples = new SampleBooks(imports);
 
+  // The provider layer (RL2) and the searchable tier (M10). Cassettes are for tests, evals and scripts
+  // against disposable instances: a production instance serving users refuses them (AI-27).
+  if (opts.ai?.cassette && config.production)
+    throw new Error("cassette record and replay are refused on a production instance");
+  const ai = createAi(
+    {
+      db: instance.db,
+      clock,
+      ids,
+      log,
+      secrets: instance.secrets,
+      modelsDir: config.ai.modelsDir ?? defaultModelsDir,
+      embedThreads: config.ai.embedThreads,
+    },
+    // The serving instance has no process cap; its jobs and turns carry their own (AI-20).
+    { processCap: null, ...opts.ai },
+  );
+  const passages = new PassageIndex({
+    db: instance.db,
+    clock,
+    log,
+    text,
+    layer: ai.layer,
+    autoTier: config.ingestion.autoTier,
+  });
+  events.on("book.ready", ({ bookId }) => passages.bookReady(bookId));
+  ai.providers.onBindingChange = (role) => {
+    if (role === "embed") passages.embedBindingChanged();
+  };
+  health.register("ai", () =>
+    ai.bundled.available()
+      ? { status: "ok" }
+      : { status: "warn", detail: "the bundled embedding model is not installed: books stay readable, not searchable" },
+  );
+  passages.resume();
+
   const shutdown = new AbortController();
   const idempotency = new IdempotencyStore(instance.db, clock);
   const routes = [
     ...systemRoutes({ instance, config, clock, health, idempotency, startedAt, warnings }),
-    ...accountRoutes({ accounts, config, warnings }),
+    ...accountRoutes({ accounts, config, warnings, budgets: ai.budgets }),
+    ...aiRoutes({ ai, passages }),
     ...bookRoutes({
       db: instance.db,
       clock,
@@ -200,6 +245,8 @@ export async function startApp(opts: AppOptions): Promise<App> {
     try {
       const n = sessions.purge();
       accounts.throttle.purge();
+      ai.records.prune(config.ai.callRecordRetentionDays);
+      passages.pruneCache();
       void imports.expire().catch((e: unknown) => log.warn("import expiry failed", { error: (e as Error).message }));
       void collectBookFiles({
         db: instance.db,
@@ -251,6 +298,8 @@ export async function startApp(opts: AppOptions): Promise<App> {
       );
       await Promise.race([closed, grace]);
       await imports.close();
+      await passages.close();
+      await ai.bundled.close();
       await instance.backups.idle();
       try {
         checkpoint(instance.db);
@@ -272,6 +321,8 @@ export async function startApp(opts: AppOptions): Promise<App> {
     samples,
     text,
     events,
+    ai,
+    passages,
     port: () => (server.address() as AddressInfo).port,
     stop,
   };

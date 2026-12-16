@@ -380,7 +380,10 @@ export const messages = {
     `Lore is configured for ${configured}, but you opened it at ${used}. Sign-in cookies will not work until these agree: set LORE_PUBLIC_URL to the address readers use, then restart.`,
   setupChecks: "Configuration checks",
   setupLater:
-    "Reading works without AI. Connecting AI providers and public-domain catalogues come in later versions of Lore.",
+    "Reading works without AI, and search uses a small model that runs inside Lore. Connecting AI providers and public-domain catalogues come in later versions of Lore.",
+  setupBudget: (currency: string) => `Monthly AI spending limit (${currency})`,
+  setupBudgetHint:
+    "Lore stops calling paid AI providers when this month's spending reaches the limit. You can change it later. Use 0 to allow no paid calls.",
   setupSample: "Add a sample book to the library: Strange Case of Dr Jekyll and Mr Hyde (public domain)",
   setupSubmit: "Create admin account",
 
