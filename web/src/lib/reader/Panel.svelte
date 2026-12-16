@@ -23,6 +23,8 @@
   let returnTo: HTMLElement | null = null;
   /** Set while the panel closes only to reopen in another form (the window changed class). */
   let switching = false;
+  /** Whether the host has been told the panel opened and not yet that it closed. */
+  let shown = false;
 
   $effect(() => {
     const d = dialog;
@@ -34,6 +36,7 @@
       switching = false;
     }
     if (open && !d.open) {
+      shown = true;
       if (!returnTo) returnTo = document.activeElement instanceof HTMLElement ? document.activeElement : null;
       if (modal) d.showModal();
       else {
@@ -45,8 +48,14 @@
     if (!open && d.open) d.close();
   });
 
+  /**
+   * Tells the host the panel closed, once. Called as soon as the reader closes it (Escape or the Close
+   * button), not only from the `close` event, which the browser fires a task later: until the host knows,
+   * it treats the panel as open and ignores the reader's shortcuts.
+   */
   function closed(): void {
-    if (switching) return;
+    if (switching || !shown) return;
+    shown = false;
     const to = returnTo;
     returnTo = null;
     if (to?.isConnected) to.focus();
@@ -58,14 +67,32 @@
     if (e.key === "Escape" && docked) {
       e.preventDefault();
       dialog?.close();
+      closed();
     }
   }
 </script>
 
-<dialog bind:this={dialog} class:clear class:docked aria-labelledby="{id}-title" onclose={closed} onkeydown={keydown}>
+<dialog
+  bind:this={dialog}
+  class:clear
+  class:docked
+  aria-labelledby="{id}-title"
+  onclose={closed}
+  oncancel={() => queueMicrotask(closed)}
+  onkeydown={keydown}
+>
   <div class="head">
     <h2 id="{id}-title">{title}</h2>
-    <button type="button" class="close" onclick={() => dialog?.close()}>{messages.readerClose}</button>
+    <button
+      type="button"
+      class="close"
+      onclick={() => {
+        dialog?.close();
+        closed();
+      }}
+    >
+      {messages.readerClose}
+    </button>
   </div>
   <div class="body">
     {#if open}{@render children()}{/if}

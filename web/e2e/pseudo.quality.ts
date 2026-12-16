@@ -85,7 +85,7 @@ test.describe("pseudo-locale build (WEB-54)", () => {
     for (const key of ["c", "s", "/", "n"]) {
       await page.locator("main#book-text").focus();
       await page.keyboard.press(key);
-      await expect(page.locator("dialog[open]")).toHaveCount(1);
+      await expect(page.locator("dialog[open]"), `panel for ${key}`).toHaveCount(1);
       await check(`reader panel ${key}`);
       await page.keyboard.press("Escape");
       await expect(page.locator("dialog[open]")).toHaveCount(0);
