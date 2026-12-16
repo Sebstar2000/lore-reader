@@ -50,6 +50,7 @@ export const m0011: Migration = {
         selection TEXT,
         boundary_at TEXT NOT NULL,
         boundary_mode TEXT NOT NULL,
+        boundary_labels TEXT NOT NULL DEFAULT '{}',
         status TEXT NOT NULL,
         citations TEXT NOT NULL DEFAULT '[]',
         labels TEXT NOT NULL DEFAULT '[]',

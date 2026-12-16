@@ -60,6 +60,11 @@ import { KindClassifier } from "./context/kinds.ts";
 import { TraceStore } from "./context/traces.ts";
 import { contextRoutes } from "./routes/context.ts";
 import { ingestionRoutes } from "./routes/ingestion.ts";
+import { ConversationEngine } from "./conversation/engine.ts";
+import { Templates } from "./conversation/persona.ts";
+import { ConversationStore } from "./conversation/store.ts";
+import { remapConversations } from "./conversation/remap.ts";
+import { conversationRoutes } from "./routes/conversations.ts";
 
 export interface AppOptions {
   config: Config;
@@ -124,6 +129,9 @@ export interface App {
   engine: Assembler;
   /** Kept context traces (BND-44). */
   traces: TraceStore;
+  /** Conversations and the turn pipeline (M14). */
+  conversations: ConversationEngine;
+  conversationStore: ConversationStore;
   /** The bound port (useful with port 0). */
   port(): number;
   /** Graceful shutdown (SRV-5). Resolves when done; never rejects. */
@@ -378,9 +386,15 @@ export async function startApp(opts: AppOptions): Promise<App> {
     toleranceChars: config.sync.frontierToleranceChars,
   });
 
+  // Conversations (M14): stored turns are the history source context assembly reads (BND-33).
+  const conversationStore = new ConversationStore({ db: instance.db, clock, ids });
+  const interrupted = conversationStore.failInterrupted();
+  if (interrupted > 0) log.warn("turns cut off by a restart were marked failed", { count: interrupted });
+
   // Context assembly (M13): the one engine every voice surface uses, and kept traces (BND-42 to BND-44).
   const engine = new Assembler({
     bounded,
+    history: (conversationId, limit) => conversationStore.history(conversationId, limit),
     classifier: new KindClassifier(async (texts, turn) => {
       // The question is embedded once per turn and space: retrieval reuses this vector (AI-19, AI-20).
       const space = ai.layer.embedSpace().id;
@@ -414,6 +428,44 @@ export async function startApp(opts: AppOptions): Promise<App> {
     userTracing: (userId) => sync.byScope(userId, "preferences", "user")?.body?.["contextTracing"] === true,
   });
   events.on("book.deleted", ({ bookId }) => traces.bookDeleted(bookId));
+  const conversations = new ConversationEngine({
+    store: conversationStore,
+    boundary,
+    bounded,
+    assembler: engine,
+    ai: ai.layer,
+    traces,
+    templates: new Templates(),
+    clock,
+    log,
+    limits: config.conversation,
+    crisisResources: () => instance.settings.get("safety.crisisResources"),
+    outsideKnowledge: () => instance.settings.get("conversation.outsideKnowledge"),
+    bookTitle: (bookId) =>
+      (instance.db.prepare(`SELECT title FROM books WHERE id = ?`).get(bookId) as { title: string | null } | undefined)
+        ?.title ?? "this book",
+    toPoint: (bookId, loc) => text.toPoint(bookId, loc),
+    toLocator: (bookId, p, version) => {
+      try {
+        return text.locatorOf(bookId, p, version);
+      } catch {
+        return null;
+      }
+    },
+    searchable: (bookId) => passages.capability(bookId).tier === "searchable",
+    budget: () => ai.budgets.instance(),
+  });
+  events.on("book.deleted", ({ bookId }) => conversationStore.bookDeleted(bookId));
+  // Turn stamps, selections and citations follow a new content version (stamps round up, LIB-45).
+  events.on("book.contentVersionChanged", ({ bookId, from, to }) => {
+    setImmediate(() => {
+      try {
+        remapConversations({ store: conversationStore, text, bookId, from, to });
+      } catch (e) {
+        log.error("conversation remap failed", { bookId, error: (e as Error).message });
+      }
+    });
+  });
 
   const shutdown = new AbortController();
   const idempotency = new IdempotencyStore(instance.db, clock);
@@ -443,6 +495,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
       boundary,
       canAccess: (userId, bookId) => canAccess(instance.db, userId, bookId),
     }),
+    ...conversationRoutes({ engine: conversations }),
     ...devRoutes({ config, db: instance.db, sessions }),
     ...(opts.extraRoutes?.({ instance }) ?? []),
   ];
@@ -488,6 +541,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
       ai.records.prune(config.ai.callRecordRetentionDays);
       passages.pruneCache();
       traces.purge();
+      conversationStore.purge();
       void ingestion
         .purgeSuperseded()
         .catch((e: unknown) => log.warn("superseded run purge failed", { error: (e as Error).message }));
@@ -587,6 +641,8 @@ export async function startApp(opts: AppOptions): Promise<App> {
     terms,
     engine,
     traces,
+    conversations,
+    conversationStore,
     port: () => (server.address() as AddressInfo).port,
     stop,
   };

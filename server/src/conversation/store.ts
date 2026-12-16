@@ -6,6 +6,7 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { Point } from "@lore/api";
 import type { BoundaryStamp } from "../boundary/layer.ts";
+import type { HistoryTurn } from "../context/assemble.ts";
 import type { BoundaryMode } from "../boundary/service.ts";
 import { transaction } from "../db/database.ts";
 import { uuid7, type Clock, type Ids } from "../determinism.ts";
@@ -58,6 +59,8 @@ export interface TurnCitation {
   start: Point;
   end: Point;
   labels: ("ahead" | "not-started")[];
+  /** The cited text as the model was shown it (in bounds when released), for the peek and export. */
+  text: string;
   orphaned?: boolean;
 }
 
@@ -101,6 +104,8 @@ export interface Turn {
   selection: Selection | null;
   boundaryAt: BoundaryStamp[];
   boundaryMode: BoundaryMode;
+  /** The boundary label per book when the turn was made (for the "read on" divider). */
+  boundaryLabels: Record<string, string>;
   status: TurnStatus;
   citations: TurnCitation[];
   labels: TurnLabel[];
@@ -142,6 +147,7 @@ interface TurnRow {
   selection: string | null;
   boundary_at: string;
   boundary_mode: string;
+  boundary_labels: string;
   status: string;
   citations: string;
   labels: string;
@@ -186,6 +192,7 @@ function turnOf(r: TurnRow): Turn {
     selection: r.selection ? (JSON.parse(r.selection) as Selection) : null,
     boundaryAt: JSON.parse(r.boundary_at) as BoundaryStamp[],
     boundaryMode: r.boundary_mode as BoundaryMode,
+    boundaryLabels: JSON.parse(r.boundary_labels) as Record<string, string>,
     status: r.status as TurnStatus,
     citations: JSON.parse(r.citations) as TurnCitation[],
     labels: JSON.parse(r.labels) as TurnLabel[],
@@ -222,6 +229,7 @@ export interface NewTurn {
   selection?: Selection | null;
   boundaryAt: BoundaryStamp[];
   boundaryMode: BoundaryMode;
+  boundaryLabels?: Record<string, string>;
   status: TurnStatus;
   templateVersion?: string | null;
 }
@@ -391,8 +399,8 @@ export class ConversationStore {
       this.db
         .prepare(
           `INSERT INTO turns (id, conversation_id, seq, client_turn_id, author, participant_id, reply_to, variant_index,
-             selected, text, selection, boundary_at, boundary_mode, status, template_version, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?)`,
+             selected, text, selection, boundary_at, boundary_mode, boundary_labels, status, template_version, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
           id,
@@ -407,6 +415,7 @@ export class ConversationStore {
           t.selection ? JSON.stringify(t.selection) : null,
           JSON.stringify(t.boundaryAt),
           t.boundaryMode,
+          JSON.stringify(t.boundaryLabels ?? {}),
           t.status,
           t.templateVersion ?? null,
           now,
@@ -461,6 +470,17 @@ export class ConversationStore {
       .prepare(`SELECT * FROM turns WHERE conversation_id = ? ORDER BY seq`)
       .all(conversationId) as unknown as TurnRow[];
     return rows.map(turnOf);
+  }
+
+  /**
+   * The history source for context assembly (BND-33): selected turns whose text may enter context, the
+   * newest `limit`. The assembler applies B5 with each turn's stamp.
+   */
+  history(conversationId: string, limit: number): HistoryTurn[] {
+    return this.turns(conversationId)
+      .filter((t) => t.selected && t.author !== "lore" && t.text && (t.author === "reader" || historyStatuses.has(t.status)))
+      .slice(-limit)
+      .map((t) => ({ id: t.id, speaker: t.author === "reader" ? "user" : "assistant", text: t.text, stamp: t.boundaryAt }));
   }
 
   /** A turn still streaming in this conversation (CONV-11: one at a time). */

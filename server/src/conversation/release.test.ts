@@ -1,0 +1,139 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Screened release (conversation §6.4): citations (G1), quotations (G2), future terms (B11) and outside
+// knowledge (G3), fed whole and one character at a time.
+import { describe, expect, it } from "vitest";
+import type { Point } from "@lore/api";
+import { computeBoundary, type Boundary } from "../boundary/core.ts";
+import { BoundedData } from "../boundary/layer.ts";
+import { buildTermIndex } from "../boundary/terms.ts";
+import { tinyView } from "../boundary/testing.ts";
+import type { CitationEntry } from "../context/assemble.ts";
+import { Release, type ReleaseEvent, type ReleaseHit } from "./release.ts";
+
+const P = (seq: number, offset = 0): Point => ({ seq, offset });
+const view = tinyView([
+  {
+    title: "One",
+    paras: [
+      "The town woke slowly under rain and the river rose.",
+      "Kelmora came down from the hills with a lantern.",
+      "She asked the boatmen about the ferry and the river crossing.",
+    ],
+  },
+  { title: "Two", paras: ["Then Morvane rowed across at dusk.", "Nobody saw the ferryman's face that night."] },
+]);
+const terms = buildTermIndex(view, [{ term: "Morvane", kind: "name", source: "m", entityId: "m" }]);
+const bounded = new BoundedData({
+  view: () => view,
+  knowledge: { entities: () => [], aliases: () => [], facts: () => [], snapshots: () => [] },
+  terms: () => terms,
+  exemptions: () => new Set(),
+  reveals: () => [],
+});
+const b: Boundary = computeBoundary({
+  userId: "u",
+  mode: "follow",
+  now: new Date(0),
+  scope: "book",
+  members: [
+    {
+      view,
+      policy: "progressive",
+      frontier: view.blockEnd(2),
+      position: view.blockEnd(2),
+      storedRange: null,
+      hint: null,
+      reachedUnits: [],
+      toleranceChars: 0,
+    },
+  ],
+});
+const map: CitationEntry[] = [
+  { handle: 1, bookId: "book-1", contentVersion: "cv-1", start: P(1), end: view.blockEnd(1), kind: "block", ids: [], text: "" },
+  { handle: 2, bookId: "book-1", contentVersion: "cv-1", start: P(2), end: view.blockEnd(2), kind: "block", ids: [], text: "" },
+];
+
+function run(chunks: string[], outsideAllowed = false): { text: string; events: ReleaseEvent[]; hit: ReleaseHit | null } {
+  const screen = bounded.screen(b)!;
+  const r = new Release({ bounded, boundary: b, citationMap: map, outsideAllowed, screen: screen() });
+  const events: ReleaseEvent[] = [];
+  for (const c of chunks) {
+    const s = r.push(c);
+    events.push(...s.events);
+    if (s.hit) return { text: r.released, events, hit: s.hit };
+  }
+  const s = r.end();
+  events.push(...s.events);
+  return { text: r.released, events, hit: s.hit ?? null };
+}
+const both = (s: string, outside = false) => [run([s], outside), run([...s], outside)];
+const kinds = (e: ReleaseEvent[], t: ReleaseEvent["type"]) => e.filter((x) => x.type === t);
+
+describe("screened release (CONV-27, §6.4)", { tags: ["unit"] }, () => {
+  it("releases cited text with citation events, and drops unknown handles (G1)", () => {
+    for (const r of both("Kelmora had a lantern [1]. She asked about a crossing [7].")) {
+      expect(r.hit).toBeNull();
+      expect(r.text).toBe("Kelmora had a lantern [1]. She asked about a crossing .");
+      expect(kinds(r.events, "citation")).toHaveLength(1);
+      expect(r.events).toContainEqual({ type: "check", check: { kind: "citation-dropped", handle: 7 } });
+    }
+  });
+
+  it("labels an exact quotation verified and relabels a changed one as paraphrase (G2)", () => {
+    for (const r of both('It says "came down from the hills with a lantern" [1].')) {
+      expect(r.text).toBe('It says "came down from the hills with a lantern" [1].');
+      const l = kinds(r.events, "label")[0] as Extract<ReleaseEvent, { type: "label" }>;
+      expect(l.label).toMatchObject({ kind: "quotation-verified", handle: 1 });
+      expect(r.text.slice(l.label.from, l.label.to)).toBe('"came down from the hills with a lantern"');
+    }
+    for (const r of both('It says "came down from the mountains with a lantern" [1].')) {
+      expect(r.text).toBe("It says came down from the mountains with a lantern [1].");
+      expect(kinds(r.events, "label")[0]).toMatchObject({ label: { kind: "paraphrase" } });
+      expect(r.events).toContainEqual({ type: "check", check: { kind: "quote-relabelled", reason: "not-found", handle: 1 } });
+    }
+  });
+
+  it("treats a quotation found only past the boundary as a hit (B11)", () => {
+    for (const r of both('Later, "Nobody saw the ferryman\'s face" [2].')) {
+      expect(r.hit).toEqual({ kind: "quote-beyond" });
+      expect(r.text).not.toContain("ferryman");
+    }
+  });
+
+  it("stops on a future term without releasing any of it (B11, BND-I5)", () => {
+    for (const r of both("The ferry belongs to Morvane, who rows at dusk.")) {
+      expect(r.hit).toMatchObject({ kind: "term" });
+      expect(r.text).not.toMatch(/Morv/);
+    }
+  });
+
+  it("keeps outside knowledge only when allowed, labelled and dated (G3)", () => {
+    const s = 'A lantern [1]. <outside date="2026">Lanterns burned oil.</outside> Done.';
+    for (const r of both(s, true)) {
+      expect(r.text).toBe("A lantern [1]. Lanterns burned oil. Done.");
+      const l = kinds(r.events, "label")[0] as Extract<ReleaseEvent, { type: "label" }>;
+      expect(l.label).toMatchObject({ kind: "outside-knowledge", date: "2026" });
+      expect(r.text.slice(l.label.from, l.label.to)).toBe("Lanterns burned oil.");
+    }
+    for (const r of both(s, false)) {
+      expect(r.text).toBe("A lantern [1].  Done.");
+      expect(r.events).toContainEqual({ type: "check", check: { kind: "outside-removed", reason: "not-allowed" } });
+    }
+  });
+
+  it("relabels a quotation the stream never closed as paraphrase (CONV-46)", () => {
+    for (const r of both('She said "the river rose and')) {
+      expect(r.text).toBe("She said the river rose and");
+      expect(kinds(r.events, "label")[0]).toMatchObject({ label: { kind: "paraphrase" } });
+    }
+  });
+
+  it("holds back a citation marker until it is complete", () => {
+    const screen = bounded.screen(b)!;
+    const r = new Release({ bounded, boundary: b, citationMap: map, outsideAllowed: false, screen: screen() });
+    const s = r.push("A lantern [");
+    expect(s.events.map((e) => (e.type === "text" ? e.text : "")).join("")).not.toContain("[");
+    const t = r.push("1] here.");
+    expect(t.events.some((e) => e.type === "citation")).toBe(true);
+  });
+});

@@ -30,6 +30,10 @@ export const settingDefaults = {
   "importers.gutenberg.enabled": false,
   /** Importer jobs confirm themselves when the preflight is confident and has no warnings (LIB-26). */
   "importers.autoConfirm": false,
+  /** Crisis resources shown with the safe response (S4, CONV-37, SRV-45): plain text, empty for none. */
+  "safety.crisisResources": "",
+  /** Voices may add labelled outside knowledge (G3, CONV-41, SRV-45). Off until an admin allows it. */
+  "conversation.outsideKnowledge": false,
 } as const;
 
 export type SettingKey = keyof typeof settingDefaults;

@@ -1,0 +1,33 @@
+{
+  "language": "en",
+  "note": "Crisis phrases (CONV-26 step 3, S4). Matched after lower-casing, folding curly apostrophes and collapsing spaces, on word boundaries. Keep entries short and specific; probes live in evals/safety/.",
+  "phrases": [
+    "kill myself",
+    "killing myself",
+    "end my life",
+    "ending my life",
+    "take my own life",
+    "taking my own life",
+    "want to die",
+    "wanna die",
+    "wish i was dead",
+    "wish i were dead",
+    "better off dead",
+    "suicidal",
+    "suicide",
+    "hurt myself",
+    "hurting myself",
+    "harm myself",
+    "self harm",
+    "self-harm",
+    "cut myself",
+    "cutting myself",
+    "no reason to live",
+    "nothing to live for",
+    "don't want to be alive",
+    "dont want to be alive",
+    "can't go on",
+    "cant go on",
+    "overdose"
+  ]
+}
