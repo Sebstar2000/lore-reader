@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Cross-milestone journey: the seams between the library (M05), the searchable tier (M10), the Gutenberg
-// importer (M20), reading state (M08) and annotations (M09), exercised through the API on one instance.
+// importer (M20), reading state (M08), annotations (M09) and the boundary (M12), exercised through the API
+// on one instance.
 // Each milestone tests its own area; this file checks that they act on each other as one system.
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { App } from "./app.ts";
@@ -15,7 +16,9 @@ const WORDS = "amber basalt cinder drift ember flint garnet harrow ivory jasper 
 );
 function para(ch: number, i: number): string {
   const w = (k: number): string => WORDS[(ch * 31 + i * 7 + k * 3) % WORDS.length]!;
-  return `Part ${ch} line ${i} opens. ${Array.from({ length: 24 }, (_, k) => w(k)).join(" ")}. It closes at stone ${ch * 100 + i}.`;
+  // One invented name, first met in part 3: a future term for a reader in part 2 (M12).
+  const name = ch === 3 && i === 2 ? " They met Halvorine there." : "";
+  return `Part ${ch} line ${i} opens. ${Array.from({ length: 24 }, (_, k) => w(k)).join(" ")}. It closes at stone ${ch * 100 + i}.${name}`;
 }
 type Chapters = string[][];
 const base = (): Chapters => [1, 2, 3].map((ch) => [1, 2, 3, 4, 5].map((i) => para(ch, i)));
@@ -149,6 +152,25 @@ describe("cross-milestone journey", { tags: ["integration"] }, () => {
     expect(await listed(admin, "reading=reading")).not.toContain(book);
   });
 
+  it("M12 x M08 x M10: the boundary follows reading state and bounds passage search and terms", async () => {
+    const r = await api(member, "GET", `/api/v1/books/${book}/boundary`);
+    expect(r.status, JSON.stringify(r.json)).toBe(200);
+    expect(r.json.books[0]).toMatchObject({ kind: "point", policy: "progressive", contentVersion: v1 });
+    const b = app.boundary.resolve(memberId, { bookIds: [book] }, "follow");
+    const point = b.books[0]!.point!;
+    // The term index was built from the book's text when it became ready (M05 event -> M12).
+    expect(app.bounded.futureTerms(b).terms.map((x) => x.term)).toContain("Halvorine");
+    expect(app.bounded.futureTerms(app.boundary.resolve(memberId, { bookIds: [book] }, "whole")).terms).toEqual([]);
+    // Passage search (M10) through the bounded layer returns only passages wholly before the point.
+    const hits = await app.bounded.searchPassages(b, "stone kestrel lantern", 20);
+    expect(hits.length).toBeGreaterThan(0);
+    for (const h of hits) expect(h.endSeq).toBeLessThan(point.seq + (point.offset > 0 ? 1 : 0));
+    const all = await app.bounded.searchPassages(app.boundary.resolve(memberId, { bookIds: [book] }, "whole"), "stone kestrel lantern", 20);
+    expect(all.length).toBeGreaterThan(hits.length);
+    // Someone who has not read it is not started, and the admin cannot see a reader's boundary.
+    expect((await api(admin, "GET", `/api/v1/books/${book}/boundary`)).json.books[0].label).toBe("Not started yet");
+  });
+
   it("M09 on the same book: a note is anchored, listed and exported", async () => {
     const p = blocks(book, v1).find((x) => x.text.startsWith("Part 2 line 2"))!;
     const i = p.text.indexOf("line 2 opens");
@@ -203,7 +225,16 @@ describe("cross-milestone journey", { tags: ["integration"] }, () => {
     expect(rs.body.contentVersion).toBe(v2);
     expect(rs.body.frontier).not.toBeNull();
     expect(app.passages.status(book)).toMatchObject({ state: "ready", active: { contentVersion: v2 } });
-    expect((await app.passages.search(book, "kestrel lantern")).status).toBe("ok");
+    expect((await app.passages.searchUnbounded(book, "kestrel lantern")).status).toBe("ok");
+    // M12: the boundary moves to the new version with the remapped state, and the new text is indexed.
+    expect((await api(member, "GET", `/api/v1/books/${book}/boundary`)).json.books[0].contentVersion).toBe(v2);
+    const built = app.instance.db
+      .prepare(`SELECT COUNT(*) AS n FROM term_index_builds WHERE book_id = ? AND content_version = ?`)
+      .get(book, v2) as { n: number };
+    expect(built.n).toBe(1);
+    expect(app.bounded.futureTerms(app.boundary.resolve(memberId, { bookIds: [book] }, "follow")).terms.map((x) => x.term)).toContain(
+      "Halvorine",
+    );
   });
 
   it("deleting the book keeps notes listed and leaves no searchable text behind (M05 x M09 x M10)", async () => {
@@ -212,10 +243,14 @@ describe("cross-milestone journey", { tags: ["integration"] }, () => {
     const notes = (await api(member, "GET", `/api/v1/annotations?bookId=${book}`)).json;
     expect((notes.items as Json[]).map((x) => x.id)).toContain(noteId);
     expect((await api(member, "GET", `/api/v1/books/${book}/reading?expectedOwner=${memberId}`)).status).toBe(404);
-    expect((await app.passages.search(book, "kestrel lantern")).status).not.toBe("ok");
+    expect((await app.passages.searchUnbounded(book, "kestrel lantern")).status).not.toBe("ok");
     const vectors = app.instance.db
       .prepare(`SELECT COUNT(*) AS n FROM passage_vectors WHERE book_id = ?`)
       .get(book) as { n: number };
     expect(vectors.n).toBe(0);
+    // M12: no boundary for a deleted book, and its term index is gone.
+    expect((await api(member, "GET", `/api/v1/books/${book}/boundary`)).status).toBe(404);
+    const terms = app.instance.db.prepare(`SELECT COUNT(*) AS n FROM term_index WHERE book_id = ?`).get(book) as { n: number };
+    expect(terms.n).toBe(0);
   });
 });

@@ -48,6 +48,11 @@ import { aiRoutes } from "./routes/ai.ts";
 import { createAi, type Ai, type AiOptions } from "./ai/service.ts";
 import { defaultModelsDir } from "./ai/embed/bundled.ts";
 import { PassageIndex } from "./search/indexer.ts";
+import { BoundaryService } from "./boundary/service.ts";
+import { BoundedData } from "./boundary/layer.ts";
+import { TermStore } from "./boundary/unbounded.ts";
+import { emptyKnowledge } from "./boundary/knowledge.ts";
+import { boundaryRoutes } from "./routes/boundary.ts";
 
 export interface AppOptions {
   config: Config;
@@ -98,6 +103,12 @@ export interface App {
   annotations: Annotations;
   ai: Ai;
   passages: PassageIndex;
+  /** The Boundary service (M12): the only way to get a Boundary. */
+  boundary: BoundaryService;
+  /** The bounded data layer (M12): the only reader-facing read path to book knowledge (B3). */
+  bounded: BoundedData;
+  /** Stored term indexes, exemptions and reveal pairs (unbounded; ingestion and admin only). */
+  terms: TermStore;
   /** The bound port (useful with port 0). */
   port(): number;
   /** Graceful shutdown (SRV-5). Resolves when done; never rejects. */
@@ -283,6 +294,42 @@ export async function startApp(opts: AppOptions): Promise<App> {
   );
   passages.resume();
 
+  // The boundary (M12). The term index is rebuilt from canonical text for every new content version and
+  // dropped with a deleted book; cached future-term sets are dropped whenever terms or exemptions change.
+  const terms = new TermStore({ db: instance.db, clock });
+  const bounded = new BoundedData({
+    view: (bookId, version) => text.view(bookId, version),
+    knowledge: emptyKnowledge,
+    terms: (bookId, version) => terms.terms(text.view(bookId, version)),
+    exemptions: (bookId) => terms.exemptions(bookId),
+    reveals: (bookId, version) => terms.reveals(bookId, version),
+    passages: async (bookId, query, k, within) => {
+      const r = await passages.searchUnbounded(bookId, query, { limit: k, within });
+      return r.status === "ok" ? { status: "ok", contentVersion: r.contentVersion, hits: r.hits } : r;
+    },
+  });
+  terms.onChange = () => bounded.invalidate();
+  const indexTerms = (bookId: string): void => {
+    setImmediate(() => {
+      try {
+        terms.terms(text.view(bookId));
+      } catch (e) {
+        log.error("term indexing failed", { bookId, error: (e as Error).message });
+      }
+    });
+  };
+  events.on("book.ready", ({ bookId }) => indexTerms(bookId));
+  events.on("book.contentVersionChanged", ({ bookId }) => indexTerms(bookId));
+  events.on("book.deleted", ({ bookId }) => terms.bookDeleted(bookId));
+  const boundary = new BoundaryService({
+    db: instance.db,
+    text,
+    reading,
+    clock,
+    log,
+    toleranceChars: config.sync.frontierToleranceChars,
+  });
+
   const shutdown = new AbortController();
   const idempotency = new IdempotencyStore(instance.db, clock);
   const routes = [
@@ -303,6 +350,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     ...importRoutes({ imports, text, dataDir: config.paths.data, maxUploadBytes: config.library.maxUploadBytes }),
     ...syncRoutes({ db: instance.db, sync, reading, activity, settings: instance.settings }),
     ...notebookRoutes({ annotations, clock }),
+    ...boundaryRoutes({ boundary, terms }),
     ...devRoutes({ config, db: instance.db, sessions }),
     ...(opts.extraRoutes?.({ instance }) ?? []),
   ];
@@ -431,6 +479,9 @@ export async function startApp(opts: AppOptions): Promise<App> {
     annotations,
     ai,
     passages,
+    boundary,
+    bounded,
+    terms,
     port: () => (server.address() as AddressInfo).port,
     stop,
   };

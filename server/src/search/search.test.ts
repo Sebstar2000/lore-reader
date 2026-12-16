@@ -175,7 +175,7 @@ describe("searchable tier with a fake embedding provider (acceptance 7)", { tags
     });
     expect(app.passages.capability(bookId).tier).toBe("readable");
     // The query cannot be embedded in the old space any more (not the bundled model), so it waits.
-    const during = await app.passages.search(bookId, "a door");
+    const during = await app.passages.searchUnbounded(bookId, "a door");
     expect(during.status).toBe("reindexing");
     release();
     await app.passages.idle();
@@ -185,7 +185,7 @@ describe("searchable tier with a fake embedding provider (acceptance 7)", { tags
     });
     expect(count("openai-compatible:embed-r2@r2")).toBe(total);
     expect(count("openai-compatible:embed-r1@r1")).toBe(0);
-    const after = await app.passages.search(bookId, "a door", { limit: 3 });
+    const after = await app.passages.searchUnbounded(bookId, "a door", { limit: 3 });
     expect(after).toMatchObject({ status: "ok", spaceId: "openai-compatible:embed-r2@r2" });
     if (after.status === "ok") expect(after.hits).toHaveLength(3);
     // Re-embedding the same text in a known space comes from the cache.
@@ -280,7 +280,7 @@ describe.runIf(haveModel || requireModel)(
             active: { spaceId: "in-process:bge-small-en-v1.5@ea104dacec62c0de699686887e3f920caeb4f3e3" },
           },
         });
-        const r = await app.passages.search(bookId, "the lawyer reads the will that leaves everything to Hyde", {
+        const r = await app.passages.searchUnbounded(bookId, "the lawyer reads the will that leaves everything to Hyde", {
           limit: 5,
         });
         expect(r.status).toBe("ok");
@@ -321,7 +321,7 @@ describe.runIf(haveModel || requireModel)(
         app.ai.providers.bind({ role: "embed", providerId: p.id, modelId: "fake:embed" }, null);
         await new Promise((res) => setTimeout(res, 20));
         expect(app.passages.status(bookId).state).toBe("running");
-        const during = await app.passages.search(bookId, "the will", { limit: 1 });
+        const during = await app.passages.searchUnbounded(bookId, "the will", { limit: 1 });
         expect(during).toMatchObject({ status: "ok", spaceId: cap.passages.active!.spaceId });
         release();
         await app.passages.idle();

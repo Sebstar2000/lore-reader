@@ -1,0 +1,306 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// The term index and the future-terms set (BND-25, BND-26, ING-35 deterministic part, BD-2).
+//
+// A term is future for a boundary when it has no occurrence in counting text inside that boundary.
+// Occurrences come from the canonical text itself, never from extraction stamps, so a term that occurs
+// early is never future. Matching is case- and form-insensitive (accents folded, curly apostrophes), on
+// word boundaries, with possessives and a plural on the last word. A term that is also a common word in
+// the book (it appears in lower case) only matches where it is capitalised mid-sentence.
+//
+// At the `readable` tier the index holds proper names found deterministically: words capitalised
+// mid-sentence that never appear in lower case in the book's counting text. Ingestion (M15) adds the
+// registry's names and aliases and the terms facets declare through `TermContribution`; the "rare" kind
+// (low frequency against a per-language reference list, ING-35) arrives with that reference list.
+// Apparatus never counts (B6, BND-26); a structure facet may declare reference apparatus later.
+import { createHash } from "node:crypto";
+import { comparePoints, type Point } from "@lore/api";
+import type { TextView } from "./view.ts";
+
+export type TermKind = "name" | "alias" | "rare" | "facet";
+
+export interface TermContribution {
+  term: string;
+  kind: TermKind;
+  /** `text` for the deterministic builder, otherwise the entity or facet that contributed it. */
+  source: string;
+  entityId?: string | null;
+}
+
+export interface TermEntry {
+  id: string;
+  term: string;
+  normalised: string;
+  kind: TermKind;
+  source: string;
+  entityId: string | null;
+  /** End of the first occurrence in counting text, or null when it never occurs there. */
+  first: Point | null;
+  /** End of the first occurrence outside every unit (per-unit policy), or null. */
+  firstOutside: Point | null;
+  /** Units with an occurrence. */
+  units: string[];
+  frequency: number;
+  /** A common word in this book: matches only capitalised mid-sentence (BND-26). */
+  common: boolean;
+}
+
+/** Bumped when the builder or matcher changes, so stored indexes are rebuilt. */
+export const termIndexVersion = 1;
+
+/** Accent- and case-folded form of one word, without a possessive. */
+export function foldWord(w: string): string {
+  return w
+    .normalize("NFKD")
+    .replace(/\p{M}+/gu, "")
+    .toLowerCase()
+    .replace(/[’‘`]/g, "'")
+    .replace(/'s$|'$/u, "");
+}
+
+export interface Token {
+  norm: string;
+  start: number;
+  end: number;
+  /** The first letter is upper case. */
+  upper: boolean;
+  /** Starts a sentence (or a block, or follows an opening quote). */
+  initial: boolean;
+}
+
+const wordRe = /[\p{L}\p{N}]+(?:['’][\p{L}\p{N}]+)*['’]?/gu;
+const initialBefore = /[.!?:;"“”‘(\[—–]$/u;
+
+export function tokenize(text: string): Token[] {
+  const out: Token[] = [];
+  for (const m of text.matchAll(wordRe)) {
+    const start = m.index;
+    const before = text.slice(Math.max(0, start - 4), start).trimEnd();
+    const first = m[0][0]!;
+    out.push({
+      norm: foldWord(m[0]),
+      start,
+      end: start + m[0].length,
+      upper: first !== first.toLowerCase(),
+      initial: before.length === 0 || initialBefore.test(before),
+    });
+  }
+  return out;
+}
+
+export function normaliseTerm(term: string): string {
+  return tokenize(term)
+    .map((t) => t.norm)
+    .join(" ");
+}
+
+export function termId(bookId: string, normalised: string): string {
+  return `trm_${createHash("sha256").update(`${bookId}\u0000${normalised}`).digest("base64url").slice(0, 22)}`;
+}
+
+export interface MatchTerm {
+  id: string;
+  tokens: string[];
+  /** Which tokens are capitalised in the term's own form (for common-word terms). */
+  caps: boolean[];
+  common: boolean;
+  /** Length of the term in characters, for the screening hold-back. */
+  chars: number;
+}
+
+export function matchTerm(e: Pick<TermEntry, "id" | "term" | "common">): MatchTerm {
+  const t = tokenize(e.term);
+  return { id: e.id, tokens: t.map((x) => x.norm), caps: t.map((x) => x.upper), common: e.common, chars: e.term.length };
+}
+
+export interface TermMatch {
+  term: MatchTerm;
+  /** Token index range [from, to) and character range in the scanned text. */
+  from: number;
+  to: number;
+  start: number;
+  end: number;
+}
+
+/** A matcher over a fixed set of terms, keyed by their first word. */
+export class Matcher {
+  private readonly byFirst = new Map<string, MatchTerm[]>();
+  readonly maxChars: number;
+  readonly maxTokens: number;
+  readonly size: number;
+
+  constructor(terms: readonly MatchTerm[]) {
+    let chars = 0;
+    let toks = 0;
+    for (const t of terms) {
+      if (t.tokens.length === 0) continue;
+      const k = t.tokens[0]!;
+      const list = this.byFirst.get(k) ?? [];
+      list.push(t);
+      this.byFirst.set(k, list);
+      chars = Math.max(chars, t.chars);
+      toks = Math.max(toks, t.tokens.length);
+    }
+    this.maxChars = chars;
+    this.maxTokens = toks;
+    this.size = terms.length;
+  }
+
+  private tokenIs(tok: Token, want: string, last: boolean): boolean {
+    if (tok.norm === want) return true;
+    // A plural on the last word ("the Hydes"), never a stripped stem of another word.
+    return last && (tok.norm === `${want}s` || tok.norm === `${want}es`);
+  }
+
+  private candidates(tok: Token): MatchTerm[] {
+    const a = this.byFirst.get(tok.norm) ?? [];
+    const b = tok.norm.endsWith("s") ? (this.byFirst.get(tok.norm.slice(0, -1)) ?? []) : [];
+    const c = tok.norm.endsWith("es") ? (this.byFirst.get(tok.norm.slice(0, -2)) ?? []) : [];
+    return b.length || c.length ? [...a, ...b, ...c] : a;
+  }
+
+  /** The term matched at token i, if any (longest first). */
+  matchAt(tokens: readonly Token[], i: number): TermMatch | undefined {
+    let best: TermMatch | undefined;
+    for (const t of this.candidates(tokens[i]!)) {
+      const n = t.tokens.length;
+      if (i + n > tokens.length) continue;
+      let ok = true;
+      for (let k = 0; k < n && ok; k++) ok = this.tokenIs(tokens[i + k]!, t.tokens[k]!, k === n - 1);
+      if (!ok) continue;
+      if (t.common) {
+        // A common word counts only capitalised mid-sentence (BND-26).
+        if (tokens[i]!.initial) continue;
+        let caps = true;
+        for (let k = 0; k < n && caps; k++) if (t.caps[k] && !tokens[i + k]!.upper) caps = false;
+        if (!caps || !t.caps.some(Boolean)) continue;
+      }
+      if (!best || n > best.to - best.from)
+        best = { term: t, from: i, to: i + n, start: tokens[i]!.start, end: tokens[i + n - 1]!.end };
+    }
+    return best;
+  }
+
+  /** Whether tokens from i form a strict prefix of some multi-word term (so a stream must wait). */
+  prefixAt(tokens: readonly Token[], i: number): boolean {
+    for (const t of this.candidates(tokens[i]!)) {
+      const have = tokens.length - i;
+      if (t.tokens.length <= have) continue;
+      let ok = true;
+      for (let k = 0; k < have && ok; k++) ok = tokens[i + k]!.norm === t.tokens[k];
+      if (ok) return true;
+    }
+    return false;
+  }
+
+  /** Every match in a text, left to right, non-overlapping. */
+  scan(text: string): TermMatch[] {
+    const tokens = tokenize(text);
+    const out: TermMatch[] = [];
+    for (let i = 0; i < tokens.length; i++) {
+      const m = this.matchAt(tokens, i);
+      if (m) {
+        out.push(m);
+        i = m.to - 1;
+      }
+    }
+    return out;
+  }
+}
+
+// Words that are capitalised by convention, not names: days, months, titles and forms of address,
+// pronoun "I", and section words. Admins exempt anything else per book (BND-26).
+const conventional = new Set(
+  (
+    "monday tuesday wednesday thursday friday saturday sunday january february march april may june july august " +
+    "september october november december mr mrs ms miss sir madam dr st lord lady chapter book part volume act scene " +
+    "canto i ii iii iv v vi vii viii ix x xi xii god heaven christmas easter english french german latin greek"
+  ).split(" "),
+);
+
+/** Proper names found deterministically in counting text (ING-35, readable tier). */
+export function deterministicNames(view: TextView): TermContribution[] {
+  const lower = new Set<string>();
+  const capital = new Map<string, string>();
+  for (const b of view.blocks) {
+    if (!view.counts(b.seq) || b.type === "heading") continue;
+    const tokens = tokenize(b.text);
+    for (let i = 0; i < tokens.length; i++) {
+      const t = tokens[i]!;
+      if (!t.upper) {
+        lower.add(t.norm);
+        continue;
+      }
+      if (t.initial || t.norm.length < 3 || !/\p{L}/u.test(t.norm) || conventional.has(t.norm)) continue;
+      if (!capital.has(t.norm)) capital.set(t.norm, b.text.slice(t.start, t.end).replace(/['’]s?$/u, ""));
+    }
+  }
+  const out: TermContribution[] = [];
+  for (const [norm, form] of capital) if (!lower.has(norm)) out.push({ term: form, kind: "name", source: "text" });
+  return out;
+}
+
+/** Builds the index entries for a version: deterministic names plus contributions, with occurrences. */
+export function buildTermIndex(view: TextView, contributions: readonly TermContribution[]): TermEntry[] {
+  // Words that appear in lower case anywhere in counting text are common in this book.
+  const lower = new Set<string>();
+  for (const b of view.blocks) {
+    if (!view.counts(b.seq)) continue;
+    for (const t of tokenize(b.text)) if (!t.upper) lower.add(t.norm);
+  }
+  const entries = new Map<string, TermEntry>();
+  for (const c of [...deterministicNames(view), ...contributions]) {
+    const normalised = normaliseTerm(c.term);
+    if (!normalised || entries.has(normalised)) continue;
+    const words = normalised.split(" ");
+    entries.set(normalised, {
+      id: termId(view.bookId, normalised),
+      term: c.term.trim(),
+      normalised,
+      kind: c.kind,
+      source: c.source,
+      entityId: c.entityId ?? null,
+      first: null,
+      firstOutside: null,
+      units: [],
+      frequency: 0,
+      common: words.every((w) => lower.has(w)),
+    });
+  }
+  const list = [...entries.values()];
+  const byId = new Map(list.map((e) => [e.id, e]));
+  const units = new Map(list.map((e) => [e.id, new Set<string>()]));
+  const matcher = new Matcher(list.map(matchTerm));
+  for (const b of view.blocks) {
+    if (!view.counts(b.seq)) continue;
+    for (const m of matcher.scan(b.text)) {
+      const e = byId.get(m.term.id)!;
+      const at = { seq: b.seq, offset: m.end };
+      e.frequency++;
+      if (!e.first) e.first = at;
+      if (b.unitId) units.get(e.id)!.add(b.unitId);
+      else if (!e.firstOutside) e.firstOutside = at;
+    }
+  }
+  for (const e of list) e.units = [...units.get(e.id)!].sort();
+  return list.sort((a, b) => a.normalised.localeCompare(b.normalised));
+}
+
+/** Whether a term occurs inside one book's boundary (BND-25). */
+export function knownWithin(
+  e: Pick<TermEntry, "first" | "firstOutside" | "units">,
+  b: { kind: "point" | "units" | "whole" | "none"; point: Point | null; unitIds: readonly string[] },
+): boolean {
+  switch (b.kind) {
+    case "whole":
+      return true;
+    case "none":
+      return false;
+    case "point":
+      return !!e.first && !!b.point && comparePoints(e.first, b.point) <= 0;
+    case "units":
+      return (
+        (!!e.firstOutside && !!b.point && comparePoints(e.firstOutside, b.point) <= 0) ||
+        e.units.some((u) => b.unitIds.includes(u))
+      );
+  }
+}

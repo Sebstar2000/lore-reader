@@ -1,0 +1,235 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// The bounded data layer (BND-11 to BND-19, B3, B4, BND-I3) over an in-memory book and knowledge source.
+import { describe, expect, it } from "vitest";
+import type { Point } from "@lore/api";
+import { computeBoundary, type BookInput, type Boundary, type BoundaryMode } from "./core.ts";
+import type { EntityItem, FactItem, KnowledgeSource, SnapshotItem } from "./knowledge.ts";
+import { BoundedData, type RevealPair } from "./layer.ts";
+import { buildTermIndex } from "./terms.ts";
+import { tinyView } from "./testing.ts";
+
+const P = (seq: number, offset = 0): Point => ({ seq, offset });
+const view = tinyView([
+  { title: "Preface", counts: false, paras: ["Written later: Morvane is the ferryman."] },
+  {
+    title: "One",
+    paras: ["The town woke slowly under rain.", "Kelmora came down from the hills.", "She asked about the ferry."],
+  },
+  { title: "Two", paras: ["Then Morvane rowed across at dusk.", "Nobody saw the ferryman's face."] },
+  { title: "Songs", paras: ["Song of the river.", "Song of the hills."], units: ["s1", "s2"] },
+]);
+
+const ent = (id: string, name: string, firstSeen: Point, extra: Partial<EntityItem> = {}): EntityItem => ({
+  id,
+  kind: "narrative.character",
+  name,
+  firstSeen,
+  citations: [{ start: { seq: firstSeen.seq, offset: 0 }, end: firstSeen }],
+  ...extra,
+});
+const fact = (id: string, learnedAt: Point, extra: Partial<FactItem> = {}): FactItem => ({
+  id,
+  facet: "narrative",
+  type: "narrative.event",
+  entities: ["k"],
+  learnedAt,
+  citations: [{ start: { seq: learnedAt.seq, offset: 0 }, end: learnedAt }],
+  scope: "bounded",
+  provenance: "text",
+  payload: {},
+  ...extra,
+});
+const snap = (id: string, asOf: Point, extra: Partial<SnapshotItem> = {}): SnapshotItem => ({
+  id,
+  kind: "dossier",
+  subjectId: "k",
+  asOf,
+  scopeKind: "book",
+  text: id,
+  citations: [],
+  ...extra,
+});
+
+const knowledge: KnowledgeSource = {
+  entities: () => [ent("k", "Kelmora", P(2, 7)), ent("m", "Morvane", P(4, 12), { firstPresent: P(4, 25) })],
+  aliases: () => [{ entityId: "m", text: "the ferryman", learnedAt: P(5, 30), citations: [] }],
+  facts: () => [
+    fact("f1", P(2, 30)),
+    fact("f2", P(4, 28)),
+    fact("hind", P(2, 30), { scope: "hindsight" }),
+    fact("link", P(4, 28), { allCitationsRequired: true, citations: [{ start: P(2, 0), end: P(2, 30) }, { start: P(5, 0), end: P(5, 30) }] }),
+    fact("trim", P(2, 30), { citations: [{ start: P(2, 0), end: P(2, 30) }, { start: P(5, 0), end: P(5, 30) }] }),
+    fact("outside", P(1, 10), { provenance: "outside" }),
+  ],
+  snapshots: () => [snap("s-early", P(2, 33)), snap("s-late", P(5, 30)), snap("s-unit", P(6, 5), { scopeKind: "unit", unitId: "s1" })],
+};
+const reveals: RevealPair[] = [
+  { id: "pair-1", facet: "narrative", a: { entityId: "m" }, b: { role: "ferryman" }, links: ["is"], roleWords: ["ferryman"], established: P(5, 30) },
+];
+const terms = buildTermIndex(view, [{ term: "the ferryman", kind: "alias", source: "m", entityId: "m" }]);
+
+function layer(passages?: ConstructorParameters<typeof BoundedData>[0]["passages"], exempt: string[] = []): BoundedData {
+  return new BoundedData({
+    view: () => view,
+    knowledge,
+    terms: () => terms,
+    exemptions: () => new Set(exempt),
+    reveals: () => reveals,
+    ...(passages ? { passages } : {}),
+  });
+}
+
+function at(frontier: Point | null, mode: BoundaryMode = "follow", over: Partial<BookInput> = {}): Boundary {
+  return computeBoundary({
+    userId: "u",
+    mode,
+    now: new Date(0),
+    scope: "book",
+    members: [{ view, policy: "progressive", frontier, position: null, storedRange: null, hint: null, reachedUnits: [], toleranceChars: 0, ...over }],
+  });
+}
+
+describe("bounded knowledge (BND-12 to BND-16)", { tags: ["unit", "deterministic"] }, () => {
+  const d = layer();
+  it("serves entities, aliases and facts stamped at or before the point only", () => {
+    const b = at(P(3, 5));
+    expect(d.entities(b).map((x) => x.item.id)).toEqual(["k"]);
+    expect(d.aliases(b, ["m"])).toEqual([]);
+    expect(d.facts(b).map((x) => x.item.id).sort()).toEqual(["f1", "outside", "trim"]);
+    const later = at(P(5, 40));
+    expect(d.entities(later).map((x) => x.item.id)).toEqual(["k", "m"]);
+    expect(d.aliases(later, ["m"]).map((x) => x.item.text)).toEqual(["the ferryman"]);
+  });
+  it("filters citations, drops an all-required item with any citation out of bounds, and flags provenance", () => {
+    const f = d.facts(at(P(4, 30)));
+    expect(f.find((x) => x.item.id === "link")).toBeUndefined();
+    expect(f.find((x) => x.item.id === "trim")!.citations).toEqual([{ start: P(2, 0), end: P(2, 30) }]);
+    expect(f.find((x) => x.item.id === "outside")!.flags.outside).toBe(true);
+    expect(d.facts(at(P(5, 30))).find((x) => x.item.id === "link")!.citations).toHaveLength(2);
+  });
+  it("serves hindsight only under a whole boundary (B4, BND-4)", () => {
+    expect(d.facts(at(view.end())).some((x) => x.item.id === "hind")).toBe(false);
+    const w = d.facts(at(null, "whole")).find((x) => x.item.id === "hind")!;
+    expect(w.flags.hindsight).toBe(true);
+  });
+  it("serves the latest snapshot at or before the point, unit snapshots only for reached units", () => {
+    expect(d.snapshot(at(P(3, 0)), "dossier", "k").map((x) => x.item.id)).toEqual(["s-early"]);
+    expect(d.snapshot(at(P(1, 0)), "dossier", "k")).toEqual([]);
+    const units = computeBoundary({
+      userId: "u",
+      mode: "follow",
+      now: new Date(0),
+      scope: "book",
+      members: [{ view, policy: "per-unit", frontier: P(3, 0), position: null, storedRange: null, hint: null, reachedUnits: ["s1"], toleranceChars: 0 }],
+    });
+    expect(units.books[0]!.unitIds).toEqual(["s1"]);
+    // Book-scoped by the point, plus the reached unit's own snapshot.
+    expect(d.snapshot(units, "dossier", "k").map((x) => x.item.id)).toEqual(["s-early", "s-unit"]);
+  });
+  it("flags items past the reader point as forward on an open book (BND-5)", () => {
+    const b = at(P(3, 0), "follow", { policy: "open" });
+    const m = d.entities(b).find((x) => x.item.id === "m")!;
+    expect(m.flags.forward).toBe(true);
+    expect(d.entities(b).find((x) => x.item.id === "k")!.flags.forward).toBe(false);
+  });
+  it("lists the book voice always and entity voices once present in bounds (B9, BND-18)", () => {
+    expect(d.voices(at(P(4, 20))).map((v) => v.id)).toEqual(["book:book-1", "entity:book-1:k"]);
+    expect(d.voices(at(P(4, 30))).map((v) => v.name)).toEqual(["The book", "Kelmora", "Morvane"]);
+  });
+  it("refuses anything but a Boundary from the service (BND-10)", () => {
+    const b = at(P(3, 0));
+    expect(() => d.entities({ ...b })).toThrow(TypeError);
+    expect(() => d.text(JSON.parse(JSON.stringify(b)), "book-1")).toThrow(TypeError);
+  });
+});
+
+describe("bounded text (BND-12, BND-17, BND-17a)", { tags: ["unit", "deterministic"] }, () => {
+  const d = layer();
+  it("clips the boundary block at its offset and never serves apparatus (B6)", () => {
+    const t = d.text(at(P(2, 7)), "book-1");
+    expect(t.map((x) => [x.seq, x.text, x.clipped])).toEqual([
+      [1, "The town woke slowly under rain.", false],
+      [2, "Kelmora", true],
+    ]);
+    expect(d.text(at(null, "whole"), "book-1").map((x) => x.seq)).toEqual([1, 2, 3, 4, 5, 6, 7]);
+  });
+  it("serves reached units in full under per-unit", () => {
+    const b = computeBoundary({
+      userId: "u",
+      mode: "follow",
+      now: new Date(0),
+      scope: "book",
+      members: [{ view, policy: "per-unit", frontier: P(2, 0), position: P(7, 2), storedRange: null, hint: null, reachedUnits: [], toleranceChars: 0 }],
+    });
+    expect(d.text(b, "book-1").map((x) => x.seq)).toEqual([1, 7]);
+  });
+  it("searches text inside the boundary only, with no count of later matches", () => {
+    expect(d.searchText(at(P(3, 99)), "ferry").map((x) => x.seq)).toEqual([3]);
+    expect(d.searchText(at(P(3, 99)), "dusk")).toEqual([]);
+    expect(d.searchText(at(null, "whole"), "dusk").map((x) => x.seq)).toEqual([4]);
+  });
+  it("answers screenQuote in-bounds with a range, beyond with no location, or not-found", () => {
+    expect(d.screenQuote(at(P(3, 99)), "Kelmora came down")).toEqual({ status: "in-bounds", bookId: "book-1", start: P(2, 0), end: P(2, 17) });
+    expect(d.screenQuote(at(P(3, 99)), "rowed across")).toEqual({ status: "beyond" });
+    expect(d.screenQuote(at(P(3, 99)), "never written")).toEqual({ status: "not-found" });
+    // A quote across two blocks matches with the join as a space.
+    expect(d.screenQuote(at(null, "whole"), "at dusk. Nobody saw")).toMatchObject({ status: "in-bounds" });
+  });
+  it("never serves a passage that straddles the point, and asks for in-bounds candidates first", async () => {
+    const seen: boolean[] = [];
+    const d2 = layer(async (_book, _q, k, within) => {
+      const all = [
+        { passageId: "p1", sectionId: "sec-1", startSeq: 1, endSeq: 2, score: 0.5 },
+        { passageId: "p2", sectionId: "sec-1", startSeq: 2, endSeq: 3, score: 0.9 },
+        { passageId: "p3", sectionId: "sec-2", startSeq: 4, endSeq: 5, score: 0.8 },
+      ];
+      for (const h of all) seen.push(within(h));
+      return { status: "ok", contentVersion: "cv-1", hits: all.filter(within).slice(0, k) };
+    });
+    const hits = await d2.searchPassages(at(P(3, 5)), "ferry", 5);
+    expect(hits.map((h) => h.passageId)).toEqual(["p1"]);
+    expect(seen).toEqual([true, false, false]);
+  });
+  it("never serves passages from another content version (BND-15)", async () => {
+    const d2 = layer(async () => ({ status: "ok", contentVersion: "cv-old", hits: [{ passageId: "p1", sectionId: "s", startSeq: 1, endSeq: 1, score: 1 }] }));
+    expect(await d2.searchPassages(at(view.end()), "x")).toEqual([]);
+  });
+});
+
+describe("future terms, screening and lint (BND-24 to BND-29a)", { tags: ["unit", "deterministic"] }, () => {
+  it("derives the future set from first occurrences and honours admin exemptions", () => {
+    const d = layer();
+    const names = (b: Boundary) => d.futureTerms(b).terms.map((t) => t.term).sort();
+    expect(names(at(P(3, 99)))).toEqual(["Morvane", "the ferryman"]);
+    expect(names(at(P(4, 12)))).toEqual(["the ferryman"]);
+    expect(names(at(null, "whole"))).toEqual([]);
+    expect(layer(undefined, ["morvane"]).futureTerms(at(P(3, 99))).terms.map((t) => t.term)).toEqual(["the ferryman"]);
+  });
+  it("does not screen under a whole boundary, and screens open books lowered by up-to-here (BND-24)", () => {
+    const d = layer();
+    expect(d.screen(at(null, "whole"))).toBeNull();
+    expect(d.screen(at(P(3, 0), "follow", { policy: "open" }))).toBeNull();
+    expect(d.screen(at(P(3, 0), "up-to-here", { policy: "open" }))).not.toBeNull();
+  });
+  it("screens future terms and reveal pairs established after the boundary", () => {
+    const d = layer();
+    const s1 = d.screen(at(P(3, 99)))!();
+    expect(s1.push("Morvane will come. ").hit).toMatchObject({ kind: "term" });
+    // After Morvane is met but before the reveal: the pair is checked with his in-bounds name.
+    const s2 = d.screen(at(P(4, 28)))!();
+    expect(s2.push("Morvane is the one who rows. He is a ferryman. ").hit).toBeUndefined();
+    const s3 = d.screen(at(P(4, 28)))!();
+    expect(s3.push("Morvane is a ferryman. ").hit).toEqual({ kind: "reveal", pairId: "pair-1" });
+    // Once the reveal is read, the pair is no longer checked.
+    expect(d.screen(at(P(5, 30)))!().push("Morvane is a ferryman. ").hit).toBeUndefined();
+  });
+  it("lints an assembled context, dropping items with future terms by id (BND-29)", () => {
+    const d = layer();
+    const r = d.lintContext(at(P(3, 99)), [
+      { id: "ok", text: "Kelmora asked about the ferry." },
+      { id: "bad", text: "A dossier naming Morvane early." },
+    ]);
+    expect(r.kept.map((x) => x.id)).toEqual(["ok"]);
+    expect(r.dropped).toEqual([{ id: "bad", termId: terms.find((t) => t.term === "Morvane")!.id }]);
+  });
+});

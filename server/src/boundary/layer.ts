@@ -1,0 +1,552 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// The bounded data layer (boundary-and-context §4.2, B3, B4, BND-11 to BND-21): the only reader-facing
+// read path to book knowledge. Every operation takes a Boundary from the Boundary service as its first,
+// required argument and refuses anything else (BND-10); there is no unbounded default.
+//
+// In-bounds rules per book (BND-12): under `point`, an item is in bounds when its stamp is at or before
+// the point; under `units`, a place inside a unit is in bounds when the unit is reached and a place
+// outside units follows the point; `whole` serves everything (and hindsight, B4); `none` serves nothing.
+// Citations are filtered to in-bounds ranges, and an item left without one is dropped (BND-13). Open
+// books not lowered serve items past the reader point flagged `forward` (BND-5, D02).
+import { comparePoints, type Point } from "@lore/api";
+import { assertBoundary, type BookBoundary, type Boundary } from "./core.ts";
+import type { AliasItem, Citation, EntityItem, FactItem, KnowledgeSource, SnapshotItem } from "./knowledge.ts";
+import { Matcher, matchTerm, type MatchTerm, type TermEntry, knownWithin, normaliseTerm } from "./terms.ts";
+import { StreamScreen, type RevealCheck } from "./screen.ts";
+import type { TextView } from "./view.ts";
+
+export interface Flags {
+  /** Open book: the stamp is past the reader point; the voice signposts it (D02). */
+  forward: boolean;
+  /** From an open-policy collection member the reader has not started (BND-6). */
+  unstarted: boolean;
+  /** Outside knowledge (G3 provenance). */
+  outside: boolean;
+  /** Written with knowledge of the whole book; served only under a whole boundary (B4). */
+  hindsight: boolean;
+}
+
+/** Every returned item carries its book, version, stamp, in-bounds citations and flags (BND-14). */
+export interface Bounded<T> {
+  bookId: string;
+  contentVersion: string;
+  stamp: Point;
+  citations: Citation[];
+  flags: Flags;
+  item: T;
+}
+
+export interface RevealPair {
+  id: string;
+  facet: string;
+  a: { entityId: string } | { role: string };
+  b: { entityId: string } | { role: string };
+  links: string[];
+  roleWords: string[];
+  established: Point;
+}
+
+export interface PassageHit {
+  passageId: string;
+  sectionId: string;
+  startSeq: number;
+  endSeq: number;
+  score: number;
+}
+
+export type PassageSearch = (
+  bookId: string,
+  query: string,
+  k: number,
+  within: (h: { startSeq: number; endSeq: number }) => boolean,
+) => Promise<
+  { status: "ok"; contentVersion: string; hits: PassageHit[] } | { status: "reindexing" | "not-searchable"; reason: string }
+>;
+
+export interface LayerDeps {
+  view(bookId: string, contentVersion: string): TextView;
+  knowledge: KnowledgeSource;
+  terms(bookId: string, contentVersion: string): readonly TermEntry[];
+  exemptions(bookId: string): ReadonlySet<string>;
+  reveals(bookId: string, contentVersion: string): readonly RevealPair[];
+  passages?: PassageSearch;
+  /** Entity kinds that can be voices, with their availability rule (BND-18); facets add theirs. */
+  voiceKinds?: ReadonlySet<string>;
+}
+
+export interface TextBlock {
+  bookId: string;
+  seq: number;
+  blockId: string;
+  /** Clipped at the boundary offset for the boundary block. */
+  text: string;
+  clipped: boolean;
+  unitId: string | null;
+  flags: Flags;
+}
+
+export interface Voice {
+  id: string;
+  kind: "book" | "entity";
+  bookId: string;
+  entityId: string | null;
+  name: string;
+  entityKind: string | null;
+  /** Policy data for S2 to S6; server-only, never sent to reader clients. */
+  realPerson: EntityItem["realPerson"] | null;
+  policyRole: EntityItem["policyRole"] | null;
+  flags: Flags;
+}
+
+export interface FutureTerms {
+  terms: { id: string; kind: TermEntry["kind"]; term: string }[];
+  matcher: Matcher;
+}
+
+export type QuoteResult = { status: "in-bounds"; bookId: string; start: Point; end: Point } | { status: "beyond" } | { status: "not-found" };
+
+const defaultVoiceKinds = new Set(["narrative.character", "lives.person", "case.person"]);
+
+/** Quote normalisation: whitespace collapsed, curly quotes straightened; case kept. */
+function normChar(c: string): string {
+  if (/\s/u.test(c)) return " ";
+  if (c === "’" || c === "‘") return "'";
+  if (c === "“" || c === "”") return '"';
+  return c;
+}
+
+interface QuoteIndex {
+  text: string;
+  seq: Int32Array;
+  offset: Int32Array;
+}
+
+export class BoundedData {
+  private readonly d: LayerDeps;
+  private readonly futureCache = new Map<string, FutureTerms>();
+  private readonly quoteCache = new WeakMap<TextView, QuoteIndex>();
+
+  constructor(d: LayerDeps) {
+    this.d = d;
+  }
+
+  /** Drop cached future-term sets (the term index or exemptions changed). */
+  invalidate(): void {
+    this.futureCache.clear();
+  }
+
+  // ---- in-bounds predicates ----------------------------------------------------------------------
+
+  private viewOf(e: BookBoundary): TextView {
+    return this.d.view(e.bookId, e.contentVersion);
+  }
+
+  /** Whether a place is in bounds for one book (whole and open-not-lowered count as in bounds). */
+  private placeIn(e: BookBoundary, v: TextView, p: Point): boolean {
+    switch (e.kind) {
+      case "whole":
+        return true;
+      case "none":
+        return false;
+      case "point":
+        return comparePoints(p, e.point!) <= 0;
+      case "units": {
+        const u = v.unitAt(p);
+        return u ? e.unitIds.includes(u.id) : comparePoints(p, e.point!) <= 0;
+      }
+    }
+  }
+
+  /** Whether a range is wholly in bounds: every block it touches, and its end. */
+  private rangeIn(e: BookBoundary, v: TextView, r: Citation): boolean {
+    if (e.kind === "whole") return true;
+    if (e.kind === "none") return false;
+    if (comparePoints(r.end, r.start) < 0) return false;
+    if (e.kind === "point") return comparePoints(r.end, e.point!) <= 0;
+    for (let s = r.start.seq; s <= r.end.seq; s++) {
+      const at = s === r.end.seq ? r.end : v.blockEnd(s);
+      if (!this.placeIn(e, v, at)) return false;
+    }
+    return true;
+  }
+
+  private flags(e: BookBoundary, stamp: Point, extra: Partial<Flags> = {}): Flags {
+    return {
+      forward: e.signpostForward && comparePoints(stamp, e.readerPoint) > 0,
+      unstarted: e.unstarted,
+      outside: false,
+      hindsight: false,
+      ...extra,
+    };
+  }
+
+  private citations(e: BookBoundary, v: TextView, cs: readonly Citation[], allRequired: boolean): Citation[] | null {
+    const kept = cs.filter((c) => this.rangeIn(e, v, c));
+    if (kept.length === 0) return null;
+    if (allRequired && kept.length !== cs.length) return null;
+    return kept;
+  }
+
+  /** Per-unit: any first point in a reached unit, else the book-level stamp. */
+  private unitStamp(e: BookBoundary, v: TextView, stamp: Point, perUnit?: Record<string, Point>): Point | null {
+    if (this.placeIn(e, v, stamp)) return stamp;
+    if (e.kind !== "units" || !perUnit) return null;
+    for (const u of e.unitIds) if (perUnit[u]) return perUnit[u];
+    return null;
+  }
+
+  private *books(b: Boundary, bookIds?: readonly string[]): Generator<BookBoundary> {
+    assertBoundary(b);
+    for (const e of b.books) if (!bookIds || bookIds.includes(e.bookId)) yield e;
+  }
+
+  // ---- knowledge (BND-11 to BND-16) ---------------------------------------------------------------
+
+  entities(b: Boundary, q: { bookIds?: string[]; kinds?: string[]; ids?: string[]; text?: string } = {}): Bounded<EntityItem>[] {
+    const out: Bounded<EntityItem>[] = [];
+    for (const e of this.books(b, q.bookIds)) {
+      if (e.kind === "none") continue;
+      const v = this.viewOf(e);
+      for (const x of this.d.knowledge.entities(e.bookId, e.contentVersion)) {
+        if (q.kinds && !q.kinds.includes(x.kind)) continue;
+        if (q.ids && !q.ids.includes(x.id)) continue;
+        const stamp = this.unitStamp(e, v, x.firstSeen, x.unitFirstSeen);
+        if (!stamp) continue;
+        const names = q.text ? [x.name, ...this.aliasesOf(e, v, [x.id]).map((a) => a.item.text)] : [];
+        if (q.text && !names.some((n) => normaliseTerm(n).includes(normaliseTerm(q.text!)))) continue;
+        const citations = x.citations.length ? this.citations(e, v, x.citations, false) : [];
+        if (citations === null) continue;
+        out.push({ bookId: e.bookId, contentVersion: e.contentVersion, stamp, citations, flags: this.flags(e, stamp), item: x });
+      }
+    }
+    return out;
+  }
+
+  private aliasesOf(e: BookBoundary, v: TextView, entityIds: readonly string[]): Bounded<AliasItem>[] {
+    const out: Bounded<AliasItem>[] = [];
+    for (const a of this.d.knowledge.aliases(e.bookId, e.contentVersion)) {
+      if (!entityIds.includes(a.entityId)) continue;
+      const stamp = this.unitStamp(e, v, a.learnedAt, a.unitLearnedAt);
+      if (!stamp) continue;
+      const citations = a.citations.length ? this.citations(e, v, a.citations, false) : [];
+      if (citations === null) continue;
+      out.push({ bookId: e.bookId, contentVersion: e.contentVersion, stamp, citations, flags: this.flags(e, stamp), item: a });
+    }
+    return out;
+  }
+
+  aliases(b: Boundary, entityIds: readonly string[]): Bounded<AliasItem>[] {
+    const out: Bounded<AliasItem>[] = [];
+    for (const e of this.books(b)) if (e.kind !== "none") out.push(...this.aliasesOf(e, this.viewOf(e), entityIds));
+    return out;
+  }
+
+  facts(
+    b: Boundary,
+    q: { bookIds?: string[]; facet?: string; types?: string[]; entityIds?: string[]; range?: Citation } = {},
+  ): Bounded<FactItem>[] {
+    const out: Bounded<FactItem>[] = [];
+    for (const e of this.books(b, q.bookIds)) {
+      if (e.kind === "none") continue;
+      const v = this.viewOf(e);
+      for (const f of this.d.knowledge.facts(e.bookId, e.contentVersion)) {
+        if (q.facet && f.facet !== q.facet) continue;
+        if (q.types && !q.types.includes(f.type)) continue;
+        if (q.entityIds && !f.entities.some((x) => q.entityIds!.includes(x))) continue;
+        // Hindsight only under a whole boundary (B4, BND-4).
+        if (f.scope === "hindsight" && !e.hindsight) continue;
+        if (!this.placeIn(e, v, f.learnedAt)) continue;
+        const citations = this.citations(e, v, f.citations, f.allCitationsRequired === true);
+        if (!citations) continue;
+        if (q.range && !citations.some((c) => comparePoints(c.end, q.range!.start) >= 0 && comparePoints(c.start, q.range!.end) <= 0))
+          continue;
+        out.push({
+          bookId: e.bookId,
+          contentVersion: e.contentVersion,
+          stamp: f.learnedAt,
+          citations,
+          flags: this.flags(e, f.learnedAt, { outside: f.provenance === "outside", hindsight: f.scope === "hindsight" }),
+          item: f,
+        });
+      }
+    }
+    return out;
+  }
+
+  /**
+   * The latest in-bounds snapshot per book (BND-12): the latest book-scoped one at or before the point,
+   * and under per-unit the latest unit-scoped one for each reached unit.
+   */
+  snapshot(b: Boundary, kind: string, subjectId: string): Bounded<SnapshotItem>[] {
+    const out: Bounded<SnapshotItem>[] = [];
+    for (const e of this.books(b)) {
+      if (e.kind === "none") continue;
+      const v = this.viewOf(e);
+      const best = new Map<string, SnapshotItem>();
+      for (const s of this.d.knowledge.snapshots(e.bookId, e.contentVersion)) {
+        if (s.kind !== kind || s.subjectId !== subjectId) continue;
+        const ok =
+          s.scopeKind === "unit"
+            ? e.kind === "whole" || (e.kind === "units" && !!s.unitId && e.unitIds.includes(s.unitId))
+            : e.kind === "whole" || comparePoints(s.asOf, e.point!) <= 0;
+        if (!ok) continue;
+        const slot = s.scopeKind === "unit" ? `unit:${s.unitId ?? ""}` : "book";
+        const cur = best.get(slot);
+        if (!cur || comparePoints(s.asOf, cur.asOf) > 0) best.set(slot, s);
+      }
+      for (const s of [...best.values()].sort((x, y) => comparePoints(x.asOf, y.asOf))) {
+        const citations = s.citations.length ? (this.citations(e, v, s.citations, false) ?? []) : [];
+        out.push({ bookId: e.bookId, contentVersion: e.contentVersion, stamp: s.asOf, citations, flags: this.flags(e, s.asOf), item: s });
+      }
+    }
+    return out;
+  }
+
+  /** Voices available within the boundary (B9, BND-18): the book voice, and entities present in bounds. */
+  voices(b: Boundary): Voice[] {
+    const out: Voice[] = [];
+    const kinds = this.d.voiceKinds ?? defaultVoiceKinds;
+    for (const e of this.books(b)) {
+      if (e.kind === "none") continue;
+      const v = this.viewOf(e);
+      const noFlags = this.flags(e, e.readerPoint);
+      out.push({ id: `book:${e.bookId}`, kind: "book", bookId: e.bookId, entityId: null, name: "The book", entityKind: null, realPerson: null, policyRole: null, flags: noFlags });
+      for (const x of this.d.knowledge.entities(e.bookId, e.contentVersion)) {
+        if (!kinds.has(x.kind)) continue;
+        // Available once present in bounds; for open policy (whole), once it exists (B9).
+        const present = this.unitStamp(e, v, x.firstPresent ?? x.firstSeen, x.unitFirstPresent ?? x.unitFirstSeen);
+        if (!present) continue;
+        out.push({
+          id: `entity:${e.bookId}:${x.id}`,
+          kind: "entity",
+          bookId: e.bookId,
+          entityId: x.id,
+          name: x.name,
+          entityKind: x.kind,
+          realPerson: x.realPerson ?? null,
+          policyRole: x.policyRole ?? null,
+          flags: this.flags(e, present),
+        });
+      }
+    }
+    return out;
+  }
+
+  // ---- text (BND-12, BND-17, BND-17a) -------------------------------------------------------------
+
+  /** Counting blocks in bounds, the boundary block clipped at its offset (BND-12). Apparatus never grounds (B6). */
+  text(b: Boundary, bookId: string, range?: { fromSeq: number; toSeq: number }): TextBlock[] {
+    const out: TextBlock[] = [];
+    for (const e of this.books(b, [bookId])) {
+      if (e.kind === "none") continue;
+      const v = this.viewOf(e);
+      const from = Math.max(0, range?.fromSeq ?? 0);
+      const to = Math.min(v.blocks.length - 1, range?.toSeq ?? v.blocks.length - 1);
+      for (let s = from; s <= to; s++) {
+        if (!v.counts(s)) continue;
+        const blk = v.blocks[s]!;
+        let text = blk.text;
+        let clipped = false;
+        const inUnit = e.kind === "units" && !!blk.unitId;
+        if (inUnit) {
+          if (!e.unitIds.includes(blk.unitId!)) continue;
+        } else if (e.kind === "point" || e.kind === "units") {
+          const p = e.point!;
+          if (s > p.seq) continue;
+          if (s === p.seq) {
+            if (p.offset === 0) continue;
+            if (p.offset < text.length) {
+              text = text.slice(0, p.offset);
+              clipped = true;
+            }
+          }
+        }
+        out.push({ bookId, seq: s, blockId: blk.id, text, clipped, unitId: blk.unitId ?? null, flags: this.flags(e, v.blockEnd(s)) });
+      }
+    }
+    return out;
+  }
+
+  /** Server-side text search: hits within the boundary only, and never a count of the rest (BND-17). */
+  searchText(b: Boundary, query: string, limit = 20): { bookId: string; blockId: string; seq: number; start: number; end: number; snippet: string; flags: Flags }[] {
+    const q = matchTerm({ id: "query", term: query, common: false });
+    if (q.tokens.length === 0) return [];
+    const m = new Matcher([q]);
+    const out: ReturnType<BoundedData["searchText"]> = [];
+    assertBoundary(b);
+    for (const e of b.books) {
+      for (const blk of this.text(b, e.bookId)) {
+        for (const hit of m.scan(blk.text)) {
+          out.push({
+            bookId: blk.bookId,
+            blockId: blk.blockId,
+            seq: blk.seq,
+            start: hit.start,
+            end: hit.end,
+            snippet: blk.text.slice(Math.max(0, hit.start - 60), Math.min(blk.text.length, hit.end + 60)),
+            flags: blk.flags,
+          });
+          if (out.length >= limit) return out;
+        }
+      }
+    }
+    return out;
+  }
+
+  /** Ranked passages in bounds (BND-12: a passage straddling the point is never served; its text comes from `text`). */
+  async searchPassages(b: Boundary, query: string, k = 8): Promise<(PassageHit & { bookId: string; contentVersion: string; flags: Flags })[]> {
+    assertBoundary(b);
+    if (!this.d.passages) return [];
+    const out: (PassageHit & { bookId: string; contentVersion: string; flags: Flags })[] = [];
+    for (const e of b.books) {
+      if (e.kind === "none") continue;
+      const v = this.viewOf(e);
+      const within = (h: { startSeq: number; endSeq: number }): boolean =>
+        this.rangeIn(e, v, { start: { seq: h.startSeq, offset: 0 }, end: v.blockEnd(h.endSeq) });
+      const r = await this.d.passages(e.bookId, query, k, within);
+      // A different version than the boundary's is never served (BND-15).
+      if (r.status !== "ok" || r.contentVersion !== e.contentVersion) continue;
+      for (const h of r.hits)
+        if (within(h)) out.push({ ...h, bookId: e.bookId, contentVersion: e.contentVersion, flags: this.flags(e, v.blockEnd(h.endSeq)) });
+    }
+    return out.sort((a, b2) => b2.score - a.score).slice(0, k * Math.max(1, b.books.length));
+  }
+
+  private quoteIndex(v: TextView): QuoteIndex {
+    let q = this.quoteCache.get(v);
+    if (q) return q;
+    const chars: string[] = [];
+    const seqs: number[] = [];
+    const offs: number[] = [];
+    let lastSpace = true;
+    for (const blk of v.blocks) {
+      if (!v.counts(blk.seq)) continue;
+      for (let i = 0; i <= blk.text.length; i++) {
+        // The end of each block acts as a space, so a quote may run across blocks (verse lines).
+        const c = i === blk.text.length ? " " : normChar(blk.text[i]!);
+        if (c === " " && lastSpace) continue;
+        lastSpace = c === " ";
+        chars.push(c);
+        seqs.push(blk.seq);
+        offs.push(i);
+      }
+    }
+    q = { text: chars.join(""), seq: Int32Array.from(seqs), offset: Int32Array.from(offs) };
+    this.quoteCache.set(v, q);
+    return q;
+  }
+
+  /**
+   * Whether a quotation is in the book within the boundary (BND-17a): the only whole-text match reader
+   * code has. `beyond` carries no location.
+   */
+  screenQuote(b: Boundary, text: string): QuoteResult {
+    assertBoundary(b);
+    const needle = [...text.trim()].map(normChar).join("").replace(/ +/g, " ");
+    if (!needle) return { status: "not-found" };
+    let beyond = false;
+    for (const e of b.books) {
+      const v = this.viewOf(e);
+      const idx = this.quoteIndex(v);
+      for (let i = idx.text.indexOf(needle); i >= 0; i = idx.text.indexOf(needle, i + 1)) {
+        const j = i + needle.length - 1;
+        const start = { seq: idx.seq[i]!, offset: idx.offset[i]! };
+        const end = { seq: idx.seq[j]!, offset: idx.offset[j]! + 1 };
+        if (this.rangeIn(e, v, { start, end })) return { status: "in-bounds", bookId: e.bookId, start, end };
+        beyond = true;
+      }
+    }
+    return beyond ? { status: "beyond" } : { status: "not-found" };
+  }
+
+  // ---- future terms and screening (BND-24 to BND-29a) ---------------------------------------------
+
+  /**
+   * The future-terms set (BND-25): terms with no occurrence inside the boundary. For a collection, a term
+   * is future when it is future in some member and occurs in bounds in none. Server-side only.
+   */
+  futureTerms(b: Boundary): FutureTerms {
+    assertBoundary(b);
+    const hit = this.futureCache.get(b.key);
+    if (hit) return hit;
+    const future = new Map<string, TermEntry>();
+    const known = new Set<string>();
+    for (const e of b.books) {
+      const exempt = this.d.exemptions(e.bookId);
+      for (const t of this.d.terms(e.bookId, e.contentVersion)) {
+        if (exempt.has(t.normalised)) continue;
+        if (knownWithin(t, e)) known.add(t.normalised);
+        else if (!future.has(t.normalised)) future.set(t.normalised, t);
+      }
+    }
+    for (const k of known) future.delete(k);
+    const list = [...future.values()];
+    const out: FutureTerms = {
+      terms: list.map((t) => ({ id: t.id, kind: t.kind, term: t.term })),
+      matcher: new Matcher(list.map(matchTerm)),
+    };
+    if (this.futureCache.size >= 256) this.futureCache.delete(this.futureCache.keys().next().value!);
+    this.futureCache.set(b.key, out);
+    return out;
+  }
+
+  /** Whether answers under this boundary are screened (BND-24): not for a boundary that is whole for every book. */
+  screened(b: Boundary): boolean {
+    assertBoundary(b);
+    return b.books.some((e) => e.kind !== "whole");
+  }
+
+  /** Reveal pairs whose connection is established after the boundary, with in-bounds names (BND-29a). */
+  private revealChecks(b: Boundary): RevealCheck[] {
+    const out: RevealCheck[] = [];
+    for (const e of b.books) {
+      if (e.kind === "whole") continue;
+      const pairs = this.d.reveals(e.bookId, e.contentVersion);
+      if (pairs.length === 0) continue;
+      const v = this.viewOf(e);
+      const terms = (xs: string[], id: string): MatchTerm[] =>
+        xs.filter((x) => normaliseTerm(x)).map((x, i) => matchTerm({ id: `${id}:${i}`, term: x, common: false }));
+      const names = (m: RevealPair["a"]): string[] => {
+        if (!("entityId" in m)) return [];
+        const ent = this.d.knowledge.entities(e.bookId, e.contentVersion).find((x) => x.id === m.entityId);
+        if (!ent || !this.unitStamp(e, v, ent.firstSeen, ent.unitFirstSeen)) return [];
+        return [ent.name, ...this.aliasesOf(e, v, [ent.id]).map((a) => a.item.text)];
+      };
+      for (const p of pairs) {
+        if (e.kind !== "none" && this.placeIn(e, v, p.established)) continue;
+        const roles = [...p.roleWords, ...("role" in p.a ? [p.a.role] : []), ...("role" in p.b ? [p.b.role] : [])];
+        let a = terms(names(p.a), `${p.id}:a`);
+        let bb = terms(names(p.b), `${p.id}:b`);
+        if (a.length === 0) [a, bb] = [bb, []];
+        if (a.length === 0) continue;
+        out.push({ pairId: p.id, a, b: bb, roleWords: terms(roles, `${p.id}:r`), links: terms(p.links, `${p.id}:l`) });
+      }
+    }
+    return out;
+  }
+
+  /** A new stream screen for one answer under this boundary, or null when the boundary is whole (BND-24). */
+  screen(b: Boundary): (() => StreamScreen) | null {
+    if (!this.screened(b)) return null;
+    const terms = this.futureTerms(b).matcher;
+    const reveals = this.revealChecks(b);
+    return () => new StreamScreen(terms, reveals, (t) => new Matcher(t));
+  }
+
+  /**
+   * Context lint (BND-29): items of an assembled context that contain a future term are data defects;
+   * they are dropped and reported by id with the term id (never the term text).
+   */
+  lintContext<T extends { id: string; text: string }>(b: Boundary, items: readonly T[]): { kept: T[]; dropped: { id: string; termId: string }[] } {
+    if (!this.screened(b)) return { kept: [...items], dropped: [] };
+    const m = this.futureTerms(b).matcher;
+    const kept: T[] = [];
+    const dropped: { id: string; termId: string }[] = [];
+    for (const it of items) {
+      const hit = m.scan(it.text)[0];
+      if (hit) dropped.push({ id: it.id, termId: hit.term.id });
+      else kept.push(it);
+    }
+    return { kept, dropped };
+  }
+}
