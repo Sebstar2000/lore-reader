@@ -250,7 +250,7 @@ export class ConversationEngine {
     this.d = d;
   }
 
-  private declare(v: Voice): VoiceDeclaration | null {
+  private declarationOf(v: Voice): VoiceDeclaration | null {
     return (this.d.voiceDeclarations ?? bookVoiceDeclaration)(v);
   }
 
@@ -290,7 +290,7 @@ export class ConversationEngine {
     const reason = this.providerReason();
     const voices: VoiceListing[] = [];
     for (const v of this.d.bounded.voices(b)) {
-      const decl = this.declare(v);
+      const decl = this.declarationOf(v);
       if (!decl) continue;
       voices.push({
         id: v.id,
@@ -345,7 +345,7 @@ export class ConversationEngine {
     const voices = this.d.bounded.voices(b);
     const participants: Participant[] = input.participants.map((p, i) => {
       const v = voices.find((x) => x.id === p.voiceId);
-      const decl = v ? this.declare(v) : null;
+      const decl = v ? this.declarationOf(v) : null;
       if (!v || !decl) throw new ConversationError("voice-unavailable", "that voice is not available here");
       const stance = p.stance ?? decl.defaultStance;
       if (!decl.stances.includes(stance))
@@ -608,7 +608,7 @@ export class ConversationEngine {
     // 5. Availability and policy for the replying participant (B9).
     const p = c.participants[0]!;
     const voice = this.d.bounded.voices(b).find((v) => v.id === p.voiceId);
-    const decl = voice ? this.declare(voice) : null;
+    const decl = voice ? this.declarationOf(voice) : null;
     if (!voice || !decl) throw new ConversationError("voice-unavailable", "that voice is not available here");
     // 6. The selection, re-resolved from canonical text (CONV-17, CONV-18).
     const selection = this.selectionOf(b, input.selection);

@@ -69,7 +69,7 @@ R1 cases are fiction (character, narrator and book voices) and essays, philosoph
 
 - **CONV-7** `listVoices(scope, boundaryMode)` MUST return only voices available under the resolved boundary (B9), each with: voice descriptor, display name as known at the boundary, identity kind, valid stances, source scope, a short description from a bounded snapshot, simulation label text, real-person label where relevant, and capability state.
 - **CONV-8** The listing MUST NOT reveal anything about voices not yet available: no names, counts, placeholders or "coming later" hints. Voices disabled by admin or policy for an in-bounds person MAY be shown only as "ask the book about this person instead".
-- **CONV-9** The book voice MUST always be listed for a readable book; it is disabled with a reason when the book is not yet `searchable` or no chat provider is configured.
+- **CONV-9** The book voice MUST always be listed for a readable book; it is disabled with a reason when no chat provider is configured. Below `searchable` it stays available on the lexical-only grounding path (BND-39) and says so (`degraded: ["lexical-only"]`), rather than being disabled (M14).
 
 ### 4.3 Conversation lifecycle
 
@@ -107,7 +107,7 @@ R1 cases are fiction (character, narrator and book voices) and essays, philosoph
 |---|---|---|
 | 1 | Authenticate; load conversation for the session user | P1 |
 | 2 | Rate limit and budget pre-check, with a turn cost estimate | RL3 |
-| 3 | Input safety screen of the reader's text (crisis language): a deterministic check against a maintained phrase list per language, before any model call; a match switches the turn to the safe response (CONV-37). The list and its tests live in `evals/safety/` | S4 |
+| 3 | Input safety screen of the reader's text (crisis language): a deterministic check against a maintained phrase list per language, before any model call; a match switches the turn to the safe response (CONV-37). The list ships with the server (`server/src/conversation/crisis/`) and its probes live in `evals/safety/` | S4 |
 | 4 | Load reading state; resolve the boundary per book in scope | B1, B2, B7, B12 |
 | 5 | Availability and policy check for every replying participant | B9, S2, S3, S6 |
 | 6 | Validate the selection | CONV-18 |
@@ -357,3 +357,21 @@ Which [roadmap](../roadmap.md) milestone builds each requirement (owner decision
 | M19 "Explain this", alpha hardening and household deployment | CONV-47 |
 | M24 Notebook and idea cards | CONV-42 |
 | After Release 1 | CONV-20 to CONV-25 |
+
+### Built at M14 (2026-12-16)
+
+Code in `server/src/conversation/` (`engine.ts` the turn pipeline, `release.ts` screened release, `persona.ts` template composition, `store.ts`, `remap.ts`, `crisis.ts`, `export.ts`), `server/src/routes/conversations.ts`, templates in `server/prompts/` (the eval harness reads them too) and migration `0011-conversations` (conversations, turns, stored stream events for resume, rate-limit hits). `conversation/` is a reader-facing module under the static check and an eslint import rule. The web dock is `web/src/lib/conversation/`.
+
+Built as specified: the book voice (stances `conversation` and `tutor`), the CONV-26 pipeline in order with typed errors, screened release with inline markup (`[n]` citations, `"..." [n]` quotations, `<outside date="...">` blocks) held back until each span closes, quotations checked verbatim (paraphrase relabelled, past-boundary withheld), one regenerate with a stricter instruction after a screen hit and then `withheld`, the turn row stored before any text, history server-side with B5 collapse, going-back and read-on banners, header and overrides, stop, regenerate and variants, delete exchange, resume from the last event id, persistent rate limits, input cap, budget estimate, export as JSON and Markdown, and re-import remapping (turn stamps round up; selections and citations that no longer resolve are kept and marked orphaned).
+
+Decided while building (recorded in the M14 pull request):
+
+- Conversations and turns live in their own tables, not in `sync_records`, and are not yet in the sync feed (SYNC-10): the web reads them from the conversation API. The feed joins when a native client needs it.
+- One participant per conversation; kind is always `single`. Collection scope and `unstartedMembers` wait for collections; compare (CONV-20 to CONV-25) is after Release 1, so WEB-34 moves there too.
+- Save to notebook (CONV-42, WEB-33) waits for the generated store at M24.
+- Outside knowledge is off by default (`conversation.outsideKnowledge` instance setting); crisis resources are the `safety.crisisResources` setting.
+- The simulation note shows on a new or empty conversation rather than on the first open of each voice, because the web keeps no durable per-voice browser state.
+- Turn cost is priced from the bound model's catalogue prices until provider accounting is reworked.
+- Truncated turns offer "Another answer" (regenerate) rather than a separate "continue" action.
+- The CONV-D2 small-model spike was not run: it needs live calls.
+
