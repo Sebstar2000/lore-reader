@@ -11,7 +11,7 @@ import { openTestInstance, seedUser, testEnv, type TestEnv } from "../testing/ha
 import { chatModel, collect, fakeAi, FakeAdapter } from "../testing/ai.ts";
 import { Cassette } from "./cassette.ts";
 import { createAi } from "./service.ts";
-import { AiError, CallCap, capSizes, type Part } from "./types.ts";
+import { AiError, CallCap, capSizes, SpendCap, type Part } from "./types.ts";
 
 let t: TestEnv;
 let instance: Instance;
@@ -96,6 +96,21 @@ describe("provider layer", { tags: ["unit"] }, () => {
     ai.budgets.setInstance({ enabled: false });
     await collect(ai.layer.stream({ role: "chat", purpose: "test" }, { parts, maxOutputTokens: 10 }));
     expect(fake.chatCalls).toHaveLength(1);
+  });
+
+  it("refuses a call whose worst case would cross the job's spending cap, before sending it (ING-13, RL3)", async () => {
+    const { ai, fake } = fakeAi(instance, t);
+    fake.script = [{ text: "ok" }];
+    // chat-a costs one unit per million tokens each way: 1,000 output tokens are 1,000 micro-units at worst.
+    const roomy = new SpendCap(100_000);
+    await collect(ai.layer.stream({ role: "chat", purpose: "test", spend: [roomy] }, { parts, maxOutputTokens: 1000 }));
+    expect(roomy.spentMicros).toBeGreaterThan(0);
+    const tight = new SpendCap(roomy.spentMicros + 500, roomy.spentMicros);
+    await expect(
+      collect(ai.layer.stream({ role: "chat", purpose: "test", spend: [tight] }, { parts, maxOutputTokens: 1000 })),
+    ).rejects.toMatchObject({ code: "CapReached" });
+    expect(fake.chatCalls).toHaveLength(1);
+    expect(tight.spentMicros).toBe(roomy.spentMicros);
   });
 
   it("enforces process, job and turn caps before sending (AI-20)", async () => {

@@ -37,8 +37,10 @@
     label: (sectionId: string) => string;
     onsearch: (s: { query: string; wholeWord: boolean; caseSensitive: boolean; includeLater: boolean }) => void;
     onpick: (hit: SearchHit) => void;
+    /** The book's language and direction, for its titles and snippets (WEB-54). */
+    textLang?: { lang?: string; dir?: "ltr" | "rtl" };
   }
-  let { search, label, onsearch, onpick }: Props = $props();
+  let { search, label, onsearch, onpick, textLang = {} }: Props = $props();
   // The form keeps its own copy of what the reader types; results come from the host.
   let query = $state("");
   let wholeWord = $state(false);
@@ -81,10 +83,10 @@
       <li>
         <button type="button" onclick={() => onpick(h)}>
           <span class="where">
-            {label(h.sectionId)} · {messages.readerLocationShort(h.location)}
+            <span {...textLang}>{label(h.sectionId)}</span> · {messages.readerLocationShort(h.location)}
             {#if h.later}<span class="tag">{messages.readerSearchLater}</span>{/if}
           </span>
-          <span class="snippet">{h.snippet.before}<mark>{h.snippet.match}</mark>{h.snippet.after}</span>
+          <span class="snippet" {...textLang}>{h.snippet.before}<mark>{h.snippet.match}</mark>{h.snippet.after}</span>
         </button>
       </li>
     {/each}

@@ -10,6 +10,7 @@ export default tseslint.config(
       "**/.generated/",
       "**/dist/",
       "**/build/",
+      "**/build-pseudo/",
       "**/.svelte-kit/",
       "coverage/",
       "spec/",

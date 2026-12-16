@@ -88,7 +88,7 @@
   <legend>{messages.settingsSize}</legend>
   <div class="size">
     <button type="button" disabled={prefs.fontSize <= 1} onclick={() => onchange({ fontSize: prefs.fontSize - 1 })}>
-      <span aria-hidden="true">A−</span><span class="sr">{messages.settingsSmaller}</span>
+      <span aria-hidden="true">{messages.settingsSmallerIcon}</span><span class="sr">{messages.settingsSmaller}</span>
     </button>
     <output aria-live="polite">{messages.settingsSizeStep(prefs.fontSize, FONT_SIZE_STEPS)}</output>
     <button
@@ -96,7 +96,7 @@
       disabled={prefs.fontSize >= FONT_SIZE_STEPS}
       onclick={() => onchange({ fontSize: prefs.fontSize + 1 })}
     >
-      <span aria-hidden="true">A+</span><span class="sr">{messages.settingsLarger}</span>
+      <span aria-hidden="true">{messages.settingsLargerIcon}</span><span class="sr">{messages.settingsLarger}</span>
     </button>
   </div>
   <label class="check">
@@ -117,7 +117,12 @@
           checked={prefs.fontFamily === id}
           onchange={() => onchange({ fontFamily: id })}
         />
-        <span style:font-family={fontStack(id)}>{FONT_FAMILIES[id].label}</span>
+        <!-- Font names are proper names; the system stacks are described in the reader's language. -->
+        {#if messages.settingsFontNames[id]}
+          <span style:font-family={fontStack(id)}>{messages.settingsFontNames[id]}</span>
+        {:else}
+          <span style:font-family={fontStack(id)} translate="no">{FONT_FAMILIES[id].label}</span>
+        {/if}
       </label>
     {/each}
   </div>

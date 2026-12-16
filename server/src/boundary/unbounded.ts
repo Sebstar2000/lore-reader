@@ -8,6 +8,7 @@ import { accessibleBookSql } from "../access/books.ts";
 import { transaction } from "../db/database.ts";
 import type { Clock } from "../determinism.ts";
 import type { RevealPair } from "./layer.ts";
+import { wordReference } from "./reference.ts";
 import { buildTermIndex, normaliseTerm, termIndexVersion, type TermContribution, type TermEntry } from "./terms.ts";
 import type { TextView } from "./view.ts";
 
@@ -63,7 +64,9 @@ export class TermStore {
         entity_id: string | null;
       }[]
     ).map((r): TermContribution => ({ term: r.term, kind: r.kind, source: r.source, entityId: r.entity_id }));
-    const entries = buildTermIndex(view, contributions);
+    const lang = this.db.prepare(`SELECT language FROM books WHERE id = ?`).get(view.bookId) as
+      { language: string | null } | undefined;
+    const entries = buildTermIndex(view, contributions, wordReference(lang?.language ?? null));
     transaction(this.db, () => {
       this.db
         .prepare(`DELETE FROM term_index_builds WHERE book_id = ? AND content_version = ?`)

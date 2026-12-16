@@ -7,8 +7,8 @@
 // book or user takes its traces with it.
 import type { Migration } from "../migrations.ts";
 
-export const m0009: Migration = {
-  version: 9,
+export const m0010: Migration = {
+  version: 10,
   name: "context",
   up(db) {
     db.exec(`

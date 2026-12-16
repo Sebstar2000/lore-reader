@@ -22,7 +22,7 @@
 
   <header>
     <div class="bar">
-      <a class="brand" href="/">{data.meta.displayName}</a>
+      <a class="brand" href="/" translate="no">{data.meta.displayName}</a>
       {#if data.user}
         <nav aria-label={messages.primaryNav}>
           <a href="/" aria-current={page.url.pathname === "/" ? "page" : undefined}>{messages.library}</a>

@@ -18,7 +18,8 @@ const announcerHash: `sha256-${string}` = `sha256-${createHash("sha256").update(
 export default defineConfig({
   plugins: [
     sveltekit({
-      adapter: adapter({ precompress: false }),
+      // The pseudo-locale build (WEB-54) goes to its own directory, beside the real one.
+      adapter: adapter({ precompress: false, out: process.env["LORE_WEB_OUT"] || "build" }),
       csp: {
         mode: "nonce",
         directives: {

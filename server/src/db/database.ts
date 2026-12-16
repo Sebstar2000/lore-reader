@@ -36,8 +36,26 @@ export function openDatabase(file: string): OpenDatabase {
   return { db, created };
 }
 
-/** Run `fn` in one transaction; roll back on any error. */
+let savepoints = 0;
+
+/**
+ * Run `fn` in one transaction; roll back on any error. Called inside an open transaction it runs in a
+ * savepoint, so an error undoes only its own writes and the outer transaction decides the rest.
+ */
 export function transaction<T>(db: DatabaseSync, fn: () => T): T {
+  if (db.isTransaction) {
+    const sp = `sp_${++savepoints}`;
+    db.exec(`SAVEPOINT ${sp}`);
+    try {
+      const out = fn();
+      db.exec(`RELEASE ${sp}`);
+      return out;
+    } catch (e) {
+      db.exec(`ROLLBACK TO ${sp}`);
+      db.exec(`RELEASE ${sp}`);
+      throw e;
+    }
+  }
   db.exec("BEGIN IMMEDIATE");
   try {
     const out = fn();

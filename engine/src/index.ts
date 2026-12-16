@@ -3,7 +3,7 @@
 export const packageName = "@lore/engine";
 export { BRIDGE_EVENTS, BRIDGE_OPERATIONS, BRIDGE_VERSION, connectEngine, serveEngine } from "./bridge.ts";
 export type { BridgePort, Envelope, HostInfo } from "./bridge.ts";
-export { createEngine, ENGINE_VERSION, InProcessEngine } from "./engine.ts";
+export { createEngine, DEFAULT_STRINGS, ENGINE_VERSION, InProcessEngine } from "./engine.ts";
 export type { EngineOptions } from "./engine.ts";
 export { DEFAULT_HINTS } from "./hints.ts";
 export { FONT_FAMILIES, FONT_IDS, fontKey, fontStack } from "./fonts.ts";
@@ -13,3 +13,4 @@ export type { ResolvedPreferences } from "./preferences.ts";
 export { STYLE_TOKENS } from "./styles.ts";
 export type { StyleToken } from "./styles.ts";
 export * from "./types.ts";
+export { contrastRatio } from "./contrast.ts";

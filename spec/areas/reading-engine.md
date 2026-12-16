@@ -107,7 +107,7 @@ Foundation: [product](../foundation/product.md), [architecture](../foundation/ar
 
 ### Accessibility (a release gate)
 - **ENG-39** Content MUST stay in reading order in the DOM with semantic elements (headings, block quotes, figures with captions, tables), `lang` from language marks and block attrs, and landmarks the host can label.
-- **ENG-40** When assistive technology moves into text on another page, the engine MUST turn to it (movement `assistive`). Section changes MUST be announced through a live region.
+- **ENG-40** When assistive technology moves into text on another page, the engine MUST turn to it (movement `assistive`). In paged mode this covers the section on screen; reaching another section takes a page turn (see Built at M25). Section changes MUST be announced through a live region.
 - **ENG-41** Everything MUST be keyboard operable: page turns (arrows, Page Up and Down, Space), start and end of section, footnote popovers, figures, links, decorations. Key handling MUST never fire while focus is in an editable field, and MUST NOT hijack browser zoom.
 - **ENG-42** MUST honour reduced motion (no slide or curl; instant or fade turns; no animated follow-scroll), `prefers-contrast` and `prefers-color-scheme`, and on iOS the host's Dynamic Type mapping.
 - **ENG-43** Text MUST scale to 200 percent with no clipping, overlap or lost function, in both modes.
@@ -141,7 +141,7 @@ Area invariants:
 
 | Operation | Input | Output and semantics | Errors |
 |---|---|---|---|
-| `open` | manifest (from `getManifest`), initial locator or none, preferences, hints, reader context (policy, frontier point), host loaders | `ready` with location count and capabilities; position report with movement `open` or `restore` | `content-version-mismatch`, `section-load-failed` |
+| `open` | manifest (from `getManifest`), initial locator or none, preferences, hints, reader context (policy, frontier point), host loaders, host strings (the engine's own words in the reader's language; API 1.2) | `ready` with location count and capabilities; position report with movement `open` or `restore` | `content-version-mismatch`, `section-load-failed` |
 | `close` | | releases DOM and memory | |
 | `goTo` | locator, `{location}`, `{progress}`, section id, unit id; jump source | resolved locator; report with movement `jump` | `unknown-block`, `offset-out-of-range` |
 | `next`, `previous` | | one page (paged) or one viewport (scroll); movement `read` | |
@@ -159,6 +159,7 @@ Area invariants:
 | `readAlong.clock` | position ms, rate, playing, host timestamp | | |
 | `readAlong.mode` | granularity (`word+sentence`, `sentence`, `word`, `off`), follow | | |
 | `progressModel` | | sections with location spans, roles, counting flag; frontier; total locations | |
+| `nextDecoration` | direction (next or previous), groups (default: all but read-along and search) | the decoration's id, group, label, range or point, covered text (at most 200 code units) and the position report; a decoration on the page on screen does not move the page, one elsewhere is a jump with source `annotation`; none when there is no more that way (ENG-45; API 1.2) | `invalid-request` |
 | `capabilities` | | API version, painter in use, spread available, fonts available | |
 
 Host loaders (called by the engine): `loadSection(sectionId) → blocks or URL` and `loadAsset(assetId) → URL`. The web host fetches through the API and hands over data or blob URLs; the Apple host serves the local text package through its custom scheme.
@@ -334,3 +335,17 @@ Code in `engine/src/` (`layout.ts`, `progress.ts`, `search.ts`, `preferences.ts`
 - **Fonts (ENG-28, D-ENG-4):** Literata (the default), Source Serif 4, Atkinson Hyperlegible Next, Lexend and OpenDyslexic, all OFL-1.1, as the WOFF2 files of their Fontsource packages, unmodified (latin and latin-ext, OpenDyslexic latin only). Hosts supply bytes or a URL through an optional `loadFont` loader; a family loads into the frame on first use and falls back to its stack if it fails. Over the bridge, fonts travel as URLs. The licences are on the web app's font licences page.
 - **Search (ENG-37, ENG-38):** case and diacritic folding with matches mapped back to the original code units (a match takes any combining marks that follow it), whole-word option, streamed in slices, cancellable, at most 500 hits. A bounded search does not look past the boundary at all, so it cannot leak whether later matches exist; snippets never run past it; no policy or no boundary point fails closed.
 - **Keys and gestures:** the engine turns pages on arrow and page keys (and space in paged mode), swipes and wheel gestures in paged mode, and sends every other key to the host as a `key` event for its shortcuts (API 1.1 adds `next`, `previous`, `back`, `forward`, `progressModel`, `search`, `cancelSearch`, and the `searchHit`, `searchDone` and `key` events).
+
+### Built at M25 (2026-12-16)
+
+Engine 0.8, API 1.2. Code in `engine/src/` (`engine.ts`, `render.ts`, `styles.ts`, `decorations.ts`, `contrast.ts`), with `directionOf` in `api/src/language.ts`; unit tests in `engine/src/contrast.test.ts`, `render.test.ts` and `contract.test.ts`; browser tests at the end of `engine/e2e/engine.e2e.ts`.
+
+- **ENG-39:** the frame's title and the text's landmark (`main`) take names the host passes as `strings` at `open`, with every other word the engine shows itself (note popover labels, "Go to note", "Close", the boundary marker's label, missing-image text); English defaults stand in for any left out. Sections are regions named by their title, table headers carry `scope`, and the frame and every block or language mark carry `lang`, with `dir` where the direction differs (from `Intl.Locale` text info, or a list of right-to-left languages and scripts).
+- **ENG-40:** paged mode never scrolls, so when the browser scrolls anyway (focus moving into text on another page, or a screen reader asking for an element to be shown), the engine takes the scroll back and turns to that page: to the focused element when focus moved, otherwise by the whole pages scrolled. In scroll mode a scroll that settles just after focus moved is reported as `assistive` rather than read or jump. Either way the report's movement is `assistive`, which carries a reading span when forward. A screen reader's cursor can reach only the section on screen in paged mode; moving into another section needs a page turn.
+- **ENG-41:** Home and End go to the start and end of the section on screen (a jump with source `goto`). Footnote popovers open from the keyboard (the marker is a link), take focus, close on Escape and return focus; figures zoom from their button the same way.
+- **ENG-42:** unchanged from M07 (reduced motion turns off page-turn animation; "follow system" follows `prefers-color-scheme` and `prefers-contrast`), plus a forced-colours rule: overlay highlights become outlines in the system highlight colour and margin markers use system button colours.
+- **ENG-43:** at size step 10 (37 pixels, about 205 percent of the default) in a 320-pixel frame both modes read the edge-case book end to end without gaps; footnote popovers scale with the text and are placed inside the frame (above the marker when there is no room below, scrolling inside when taller than the frame); line numbers sit in a margin reserved when the `verse.lineNumbers` hint is on, so they are never cut off.
+- **ENG-44:** `engine/src/contrast.test.ts` computes, for every theme, body text at least 7:1, links and muted text at least 4.5:1, text over every highlight token at least 4.5:1, marker labels at least 4.5:1, and underlines on read-along and search tokens in the high-contrast themes. The dark and true-black read-along word colour was darkened to pass. Margin markers now carry the text colour on pale tokens (a bookmark's flag was unreadable on blue) and are 24 pixels square (WEB-52 target size).
+- **ENG-45:** line numbers and page labels stay hidden from screen readers; speaker labels are paragraphs, so they are read. `nextDecoration` visits decorations in reading order (ties by group and id), from the one visited last while the reader has not moved, else from the page start; a margin marker visited takes focus. The web reader binds it to `]` and `[` and announces the label and text.
+- **`verse.keepStanzas`:** stanzas of up to that many lines are kept on one page (`break-inside: avoid`); longer ones break between lines.
+- **Not built here:** screen-reader passes with VoiceOver and NVDA (manual, before Release 1, §10 item 5); visual regression baselines (§10 item 3); the real-device checklist (M31).

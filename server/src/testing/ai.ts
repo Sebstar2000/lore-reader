@@ -17,6 +17,8 @@ export type Scripted =
 export class FakeAdapter implements Adapter {
   readonly id: string;
   script: Scripted[] = [];
+  /** Answers from the request instead of the script, when set. */
+  respond: ((req: ChatRequest) => Scripted) | undefined;
   chatCalls: ChatRequest[] = [];
   embedCalls: EmbedRequest[] = [];
   targets: AdapterTarget[] = [];
@@ -31,7 +33,7 @@ export class FakeAdapter implements Adapter {
   async *stream(target: AdapterTarget, req: ChatRequest, signal: AbortSignal): AsyncIterable<StreamEvent> {
     this.chatCalls.push(req);
     this.targets.push(target);
-    const s = this.script.length > 1 ? this.script.shift()! : this.script[0];
+    const s = this.respond ? this.respond(req) : this.script.length > 1 ? this.script.shift()! : this.script[0];
     if (!s) throw new Error("the fake adapter has no script");
     if ("error" in s) throw s.error;
     if ("delayMs" in s && s.delayMs) await new Promise((r) => setTimeout(r, s.delayMs));
@@ -53,7 +55,13 @@ export class FakeAdapter implements Adapter {
     if (this.embedError) throw this.embedError;
     return {
       vectors: req.texts.map((t) => fakeVector(t, this.dims)),
-      usage: { inputTokens: req.texts.join(" ").length, cachedTokens: 0, outputTokens: 0, exact: true },
+      // About four characters a token, as the layer's estimator counts, so a job's spending cap holds.
+      usage: {
+        inputTokens: Math.ceil(req.texts.join(" ").length / 4),
+        cachedTokens: 0,
+        outputTokens: 0,
+        exact: true,
+      },
       model: req.model,
     };
   }

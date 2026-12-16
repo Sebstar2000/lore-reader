@@ -22,6 +22,8 @@ A `views/` package (MPL-2.0) will be added when the explorer view framework is b
 
 **Bundled third-party data.** `server/src/auth/common-passwords.bin`, the list of common passwords that sign-up refuses, is derived from `Pwdb_top-1000000.txt` in [SecLists](https://github.com/danielmiessler/SecLists) (MIT licence, copyright (c) 2018 Daniel Miessler; the full notice is in [`server/src/auth/common-passwords.LICENSE`](server/src/auth/common-passwords.LICENSE), which ships beside it). It holds only 4-byte hash prefixes of the entries, no words; [`tools/passwords/build.ts`](tools/passwords/build.ts) rebuilds it from a pinned commit.
 
+**Term reference list.** `server/src/boundary/reference/en-common.bin`, the English list the term index uses to tell rare words from ordinary ones (ING-35), is derived from 200 public-domain books from Project Gutenberg (only their book numbers are kept, in [`tools/terms/build.ts`](tools/terms/build.ts), which rebuilds it). It holds only 4-byte hash prefixes of words, no text, and no Project Gutenberg trademark or licence text, so no notice is needed.
+
 ## Rules that keep this map true
 
 - **Permissive dependencies only.** Packages may depend only on MIT, BSD, Apache-2.0, MPL-2.0, ISC, 0BSD, Unlicense, Zlib, BlueOak-1.0.0 or, for fonts, OFL-1.1 code, and on CC0-1.0 or CC-BY-4.0 data. CI fails on anything else unless it is on the reviewed exception list in [`tools/checks/licence-policy.json`](tools/checks/licence-policy.json). GPL tools (for example Calibre, Pandoc or espeak-ng) may only ever be optional external programs an admin installs.

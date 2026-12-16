@@ -768,3 +768,149 @@ test("page turns from keys, taps report zones, and opening makes no network requ
   expect(seen.filter((e) => e.name === "position").map((e) => e.p.movement)).toEqual(["open", "read"]);
   expect(seen.find((e) => e.name === "key")?.p).toMatchObject({ key: "t" });
 });
+
+// ---- M25: accessibility (ENG-39 to ENG-45) ----
+
+/** The joined-text position of a locator in the edge book, computed in the page. */
+async function edgeBlocks(page: Page): Promise<Book["blocks"]> {
+  return page.evaluate(() => {
+    const T = (window as unknown as Win).LoreTest;
+    return T.edgeManifest.sections.flatMap((s) => T.edgeSection(s.id).blocks) as Book["blocks"];
+  });
+}
+
+test("focus and screen-reader scrolling into another page turn to it as assistive reading (ENG-40)", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 360, height: 420 });
+  await open(page, { preferences: { fontSize: 8 } });
+  const f = frame(page);
+  // The figure's zoom button sits pages ahead in the first section; focusing it (a Tab, or a screen reader
+  // moving into it) brings its page on screen.
+  const target = f.locator('[data-lore-block="b-f1"] button');
+  await target.focus();
+  const last = () =>
+    page.evaluate(() => (window as unknown as Win).events.filter((e) => e.name === "position").at(-1)!.p);
+  await expect.poll(async () => (await last()).movement).toBe("assistive");
+  const r = await last();
+  expect(r.readingSpan).toBeDefined();
+  await expect(target).toBeInViewport();
+  // A screen reader asking the browser to scroll paged text: the engine takes the scroll back and turns.
+  await page.evaluate(() => (window as unknown as Win).engine.goTo({ sectionId: "sec-prose" }));
+  const before = (await last()).locator;
+  await f.locator("html").evaluate((html) => {
+    (html.ownerDocument.activeElement as HTMLElement | null)?.blur();
+    // In paged mode the body is the box the browser scrolls.
+    html.ownerDocument.body.scrollLeft = html.clientWidth * 1.5;
+  });
+  await expect.poll(async () => f.locator("html").evaluate((h) => h.ownerDocument.body.scrollLeft)).toBe(0);
+  await expect.poll(async () => (await last()).locator).not.toEqual(before);
+  expect((await last()).movement).toBe("assistive");
+});
+
+test("Home and End go to the start and end of the section; key handling skips fields (ENG-41)", async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 420 });
+  await open(page, { preferences: { fontSize: 8 } });
+  const f = frame(page);
+  await f.locator("main").focus();
+  await f.locator('[data-lore-block="b-p1"] a').focus();
+  await page.keyboard.press("End");
+  const last = () =>
+    page.evaluate(() => (window as unknown as Win).events.filter((e) => e.name === "position").at(-1)!.p);
+  await expect.poll(async () => (await last()).jumpSource).toBe("goto");
+  const end = await last();
+  expect(end.page.index).toBe(end.page.count - 1);
+  await page.keyboard.press("Home");
+  await expect.poll(async () => (await last()).page.index).toBe(0);
+  expect((await last()).sectionId).toBe("sec-prose");
+});
+
+for (const mode of ["paged", "scroll"] as const) {
+  test(`text at 200 percent in a 320-pixel window reads without gaps or clipping in ${mode} mode (ENG-43)`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 320, height: 568 });
+    await open(page, { preferences: { fontSize: 10, mode }, hints: { "verse.lineNumbers": 1 } });
+    const blocks = await edgeBlocks(page);
+    const book = { blocks } as Book;
+    const reports = await readToEnd(page);
+    for (let i = 1; i < reports.length; i++) {
+      const prev = reports[i - 1];
+      const r = reports[i];
+      const start = positionOf(book, r.visibleRange.start);
+      const prevEnd = positionOf(book, prev.visibleRange.end);
+      if (mode === "paged" && r.sectionId === prev.sectionId) expect(start).toBe(prevEnd);
+      else expect(start).toBeLessThanOrEqual(prevEnd + 1);
+    }
+    const last = blocks.at(-1)!;
+    expect(reports.at(-1).visibleRange.end).toEqual({ blockId: last.id, offset: last.text.length });
+    // Nothing reaches past the frame's sides: line numbers sit in the reserved margin, tables scroll.
+    const overflow = await frame(page)
+      .locator("html")
+      .evaluate((html) => {
+        const W = html.clientWidth;
+        const out: string[] = [];
+        for (const el of html.querySelectorAll<HTMLElement>(".lore-line-number, .lore-content p, .lore-content h2")) {
+          const r = el.getBoundingClientRect();
+          if (!r.width) continue;
+          const left = html.classList.contains("lore-paged") ? ((r.left % W) + W) % W : r.left;
+          if (left < 0 || left + Math.min(r.width, W) > W + 1) out.push(el.className || el.tagName);
+        }
+        if (!html.classList.contains("lore-paged") && html.scrollWidth > W + 1) out.push("document");
+        return out;
+      });
+    expect(overflow).toEqual([]);
+  });
+}
+
+test("a footnote popover at 200 percent stays inside the frame (ENG-43, ENG-11)", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 568 });
+  await open(page, { preferences: { fontSize: 10 } });
+  const f = frame(page);
+  await page.evaluate(() => (window as unknown as Win).engine.goTo({ locator: { blockId: "b-p1", offset: 66 } }));
+  // Playwright's viewport check misjudges an element on a translated page, so the click is dispatched.
+  await f.locator('[data-lore-block="b-p1"] a[role="doc-noteref"]').dispatchEvent("click");
+  const pop = f.getByRole("dialog", { name: "Note 1" });
+  await expect(pop).toBeVisible();
+  const box = await pop.evaluate((el) => {
+    const r = el.getBoundingClientRect();
+    return { l: r.left, r: r.right, t: r.top, b: r.bottom, W: innerWidth, H: innerHeight };
+  });
+  expect(box.l).toBeGreaterThanOrEqual(0);
+  expect(box.t).toBeGreaterThanOrEqual(0);
+  expect(box.r).toBeLessThanOrEqual(box.W);
+  expect(box.b).toBeLessThanOrEqual(box.H);
+});
+
+test("a keyboard command visits decorations with their labels, turning to their pages (ENG-45)", async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 420 });
+  await open(page, { preferences: { fontSize: 8 } });
+  const visits = await page.evaluate(async () => {
+    const w = window as unknown as Win;
+    await w.engine.decorate("highlight", [
+      {
+        id: "h1",
+        range: { start: { blockId: "b-q1", offset: 0 }, end: { blockId: "b-q1", offset: 8 } },
+        style: "yellow",
+        ariaLabel: "Yellow highlight",
+      },
+    ]);
+    await w.engine.decorate("bookmark", [
+      { id: "bm", point: { blockId: "b-l1", offset: 0 }, style: "blue", label: "⚑", ariaLabel: "Bookmark" },
+    ]);
+    const a = await w.engine.nextDecoration();
+    const b = await w.engine.nextDecoration();
+    const focused = w.document.querySelector("#reader iframe") as HTMLIFrameElement;
+    return {
+      a,
+      b,
+      focusedLabel: focused.contentDocument!.activeElement?.getAttribute("aria-label") ?? null,
+      none: await w.engine.nextDecoration(),
+    };
+  });
+  expect(visits.a).toMatchObject({ id: "h1", label: "Yellow highlight", text: "Keep the" });
+  expect(visits.a?.position.visibleRange.start.blockId).toBeDefined();
+  expect(visits.b).toMatchObject({ id: "bm", label: "Bookmark" });
+  expect(visits.focusedLabel).toBe("Bookmark");
+  expect(visits.none).toBeNull();
+});

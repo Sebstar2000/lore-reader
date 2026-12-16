@@ -2,8 +2,8 @@
 // Book knowledge as the bounded data layer reads it (data model §5). Ingestion (M15) stores entities,
 // aliases, facts and snapshots and registers a `KnowledgeSource` that returns one content version's items
 // with their stamps and citations already resolved to points in that version (ING-44); an item whose
-// stamp does not resolve is not returned (BND-15). Until then the source is empty, and the layer's
-// filters are proven on the synthetic books' truth manifests (evals) and in unit tests.
+// stamp does not resolve is not returned (BND-15). The source is `KnowledgeStore.source()` in
+// `ingestion/knowledge.ts`; the evals also run the layer over the synthetic books' truth manifests.
 //
 // A stamp is the point where the reader has read what establishes the item: the end of an entity's first
 // mention, not its start, so a boundary that falls inside a name never serves the name (BND-I3).

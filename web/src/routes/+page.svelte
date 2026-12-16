@@ -22,7 +22,8 @@
 {#each data.notices as n (n.id)}
   <div class="notice">
     <Alert tone="info">
-      <span>{n.message}</span>
+      <!-- Known kinds read from the message table (WEB-54); others show the server's own words. -->
+      <span>{messages.noticeText[n.kind] ?? n.message}</span>
       <form method="POST" action="?/dismiss" use:enhance>
         <input type="hidden" name="id" value={n.id} />
         <button type="submit" class="link">{messages.dismiss}</button>

@@ -331,3 +331,15 @@ Status rules: 401 when there is no valid session; 403 for a known resource the c
 ## ai-data-ack-required
 
 `ai.data-ack-required` (409): the catalogue's data notes say this provider may use the inputs it is sent (`opt-out`, `yes` or `unknown`), and nobody has acknowledged that for this provider yet (AI-36). `data` holds the notes. Send the request again with `acknowledgeDataPolicy: true` to bind it.
+
+## ingestion-budget-exceeded
+
+`ingestion.budget-exceeded` (409): the run's high estimate (or the ceiling set) does not fit what is left in the instance budget, so it was not approved (ING-13). The job stays waiting; raise the budget or set a lower ceiling.
+
+## ingestion-no-binding
+
+`ingestion.no-binding` (409): a role the run needs (usually `extract`) has no model bound, so it cannot be planned or approved. Bind a model in the AI settings and plan it again.
+
+## ingestion-not-waiting
+
+`ingestion.not-waiting` (409): the job is not in a state that allows this, for example approving a job that already finished or was cancelled.

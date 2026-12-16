@@ -37,6 +37,7 @@ tags:
   - name: ai
   - name: boundary
   - name: context
+  - name: ingestion
 paths:
   /healthz:
     get:
@@ -998,6 +999,259 @@ paths:
                 properties:
                   bookId: { type: string }
                   terms: { type: array, items: { type: string } }
+        default: { $ref: "#/components/responses/Problem" }
+  /api/v1/admin/ingestion/jobs:
+    get:
+      operationId: listIngestionJobs
+      tags: [admin, ingestion]
+      x-lore-access: admin
+      summary: Ingestion jobs, newest first, with estimates, actual costs and progress (ING-12, ING-15)
+      parameters:
+        - { name: state, in: query, schema: { $ref: "#/components/schemas/JobState" } }
+        - { name: kind, in: query, schema: { type: string } }
+        - { name: bookId, in: query, schema: { type: string } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 500, default: 100 } }
+      responses:
+        "200":
+          description: The jobs.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: { type: array, items: { $ref: "#/components/schemas/IngestionJob" } }
+        default: { $ref: "#/components/responses/Problem" }
+  /api/v1/admin/ingestion/jobs/{jobId}:
+    get:
+      operationId: getIngestionJob
+      tags: [admin, ingestion]
+      x-lore-access: admin
+      summary: One job with its quality report (verification, rejection and lint rates; estimate error) (ING-31)
+      parameters:
+        - { name: jobId, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: The job and its report.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [job, events, verificationRate, rejectionRate, lintHits, estimateError]
+                properties:
+                  job: { $ref: "#/components/schemas/IngestionJob" }
+                  events: { type: object, additionalProperties: { type: integer }, description: "Counts by kind:rule." }
+                  verificationRate: { type: [number, "null"] }
+                  rejectionRate: { type: [number, "null"] }
+                  lintHits: { type: integer }
+                  estimateError: { type: [number, "null"], description: Actual money over the mid estimate, minus one. }
+        default: { $ref: "#/components/responses/Problem" }
+  /api/v1/admin/ingestion/jobs/{jobId}/approve:
+    post:
+      operationId: approveIngestionJob
+      tags: [admin, ingestion]
+      x-lore-access: admin
+      summary: Approve a job waiting for approval, optionally with a lower spending ceiling; it is charged to the admin (ING-12, ING-13)
+      parameters:
+        - { name: jobId, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                ceiling: { type: number, minimum: 0, description: In the budget currency. }
+      responses:
+        "200":
+          description: The queued job.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/IngestionJob" }
+        default: { $ref: "#/components/responses/Problem" }
+  /api/v1/admin/ingestion/jobs/{jobId}/cancel:
+    post:
+      operationId: cancelIngestionJob
+      tags: [admin, ingestion]
+      x-lore-access: admin
+      summary: Cancel an open job; finished steps stay cached, so a later run reuses them (ING-4)
+      parameters:
+        - { name: jobId, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: The cancelled job.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/IngestionJob" }
+        default: { $ref: "#/components/responses/Problem" }
+  /api/v1/admin/ingestion/stale:
+    get:
+      operationId: listStaleIngestion
+      tags: [admin, ingestion]
+      x-lore-access: admin
+      summary: Facets that are stale, with why and the job that would refresh them (ING-29)
+      responses:
+        "200":
+          description: The stale facets.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required: [bookId, facet, state, reason, staleReasons, job]
+                      properties:
+                        bookId: { type: string }
+                        facet: { type: string }
+                        state: { $ref: "#/components/schemas/StatusState" }
+                        reason: { type: [string, "null"] }
+                        staleReasons: { type: array, items: { type: string } }
+                        job: { oneOf: [{ type: "null" }, { $ref: "#/components/schemas/IngestionJob" }] }
+        default: { $ref: "#/components/responses/Problem" }
+  /api/v1/admin/books/{ingestBookId}/ingestion:
+    put:
+      operationId: setBookIngestion
+      tags: [admin, ingestion]
+      x-lore-access: admin
+      summary: Set or clear a book's automatic tier override (ING-11); a private book of another user answers book.not-found
+      parameters:
+        - { name: ingestBookId, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [autoTier]
+              properties:
+                autoTier: { type: [string, "null"], enum: [readable, searchable, full, null] }
+      responses:
+        "200":
+          description: The tier in force.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [bookId, autoTier, override]
+                properties:
+                  bookId: { type: string }
+                  autoTier: { type: string, enum: [readable, searchable, full] }
+                  override: { type: [string, "null"] }
+        default: { $ref: "#/components/responses/Problem" }
+  /api/v1/admin/books/{ingestBookId}/ingestion/{facet}/plan:
+    post:
+      operationId: planBookFacet
+      tags: [admin, ingestion]
+      x-lore-access: admin
+      summary: Plan (and optionally approve) a knowledge run for one facet of a book, past the automatic tier (ING-11, ING-12)
+      parameters:
+        - { name: ingestBookId, in: path, required: true, schema: { type: string } }
+        - { name: facet, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                approve: { type: boolean }
+                ceiling: { type: number, minimum: 0 }
+      responses:
+        "200":
+          description: The planned (or already open) job.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/IngestionJob" }
+        default: { $ref: "#/components/responses/Problem" }
+  /api/v1/admin/books/{ingestBookId}/registry/{facet}:
+    get:
+      operationId: getBookRegistry
+      tags: [admin, ingestion]
+      x-lore-access: admin
+      summary: The entity registry's open proposals and the admin's decisions for a facet (ING-I6)
+      parameters:
+        - { name: ingestBookId, in: path, required: true, schema: { type: string } }
+        - { name: facet, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: Proposals and decisions.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [runId, proposals, decisions]
+                properties:
+                  runId: { type: [string, "null"] }
+                  proposals:
+                    type: array
+                    items:
+                      type: object
+                      required: [name, kind, candidates]
+                      properties:
+                        name: { type: string }
+                        kind: { type: string }
+                        candidates: { type: array, items: { type: string } }
+                  decisions:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, kind, subject, decidedAt, revertedAt]
+                      properties:
+                        id: { type: string }
+                        kind: { type: string, enum: [merge, separate] }
+                        subject: { type: object, additionalProperties: { type: string } }
+                        decidedAt: { type: string, format: date-time }
+                        revertedAt: { type: [string, "null"], format: date-time }
+        default: { $ref: "#/components/responses/Problem" }
+  /api/v1/admin/books/{ingestBookId}/registry/{facet}/decisions:
+    post:
+      operationId: addRegistryDecision
+      tags: [admin, ingestion]
+      x-lore-access: admin
+      summary: Merge or keep apart registry entities; knowledge is re-materialised without a model call (ING-I6)
+      parameters:
+        - { name: ingestBookId, in: path, required: true, schema: { type: string } }
+        - { name: facet, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [kind, subject]
+              properties:
+                kind: { type: string, enum: [merge, separate] }
+                subject:
+                  type: object
+                  description: "merge: { from, into } or { name, kind, into } (a proposal accepted); separate: { name, kind }."
+                  additionalProperties: { type: string, minLength: 1, maxLength: 300 }
+      responses:
+        "201":
+          description: The decision.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id]
+                properties:
+                  id: { type: string }
+        default: { $ref: "#/components/responses/Problem" }
+  /api/v1/admin/books/{ingestBookId}/registry/{facet}/decisions/{decisionId}:
+    delete:
+      operationId: revertRegistryDecision
+      tags: [admin, ingestion]
+      x-lore-access: admin
+      summary: Revert a registry decision (ING-I6)
+      parameters:
+        - { name: ingestBookId, in: path, required: true, schema: { type: string } }
+        - { name: facet, in: path, required: true, schema: { type: string } }
+        - { name: decisionId, in: path, required: true, schema: { type: string } }
+      responses:
+        "204": { description: Reverted. }
         default: { $ref: "#/components/responses/Problem" }
   /api/v1/admin/context/dry-run:
     post:
@@ -3970,12 +4224,161 @@ components:
         estimate: { $ref: "#/components/schemas/AiEstimate" }
     Capability:
       type: object
-      required: [tier, contentVersion, passages]
+      required: [tier, contentVersion, passages, facets]
       additionalProperties: false
       properties:
         tier: { type: string, enum: [readable, searchable, full] }
         contentVersion: { type: [string, "null"] }
         passages: { $ref: "#/components/schemas/PassageStatus" }
+        facets:
+          type: object
+          description: The book's enabled knowledge facets (by profile) and their status (M15).
+          additionalProperties: { $ref: "#/components/schemas/FacetStatus" }
+    JobState: { type: string, enum: [estimated, queued, running, succeeded, failed, cancelled] }
+    IntRange:
+      type: object
+      required: [low, high]
+      additionalProperties: false
+      properties:
+        low: { type: number }
+        high: { type: number }
+    JobEstimate:
+      type: object
+      required:
+        [
+          steps,
+          modelSteps,
+          cachedSteps,
+          calls,
+          tokensIn,
+          tokensOut,
+          money,
+          durationSeconds,
+          unknownPrices,
+          notConfigured,
+          perPass,
+          maxCallMoney,
+        ]
+      additionalProperties: false
+      properties:
+        steps: { type: integer }
+        modelSteps: { type: integer }
+        cachedSteps: { type: integer }
+        calls: { $ref: "#/components/schemas/IntRange" }
+        tokensIn: { $ref: "#/components/schemas/IntRange" }
+        tokensOut: { $ref: "#/components/schemas/IntRange" }
+        money:
+          type: object
+          required: [low, high, currency]
+          additionalProperties: false
+          properties:
+            low: { type: number }
+            high: { type: number }
+            currency: { type: string }
+        durationSeconds: { $ref: "#/components/schemas/IntRange" }
+        unknownPrices: { type: array, items: { $ref: "#/components/schemas/AiRole" } }
+        notConfigured: { type: array, items: { $ref: "#/components/schemas/AiRole" } }
+        perPass:
+          type: array
+          items:
+            type: object
+            required: [pass, role, calls, money]
+            additionalProperties: false
+            properties:
+              pass: { type: string }
+              role: { $ref: "#/components/schemas/AiRole" }
+              calls: { $ref: "#/components/schemas/IntRange" }
+              money: { $ref: "#/components/schemas/IntRange" }
+        maxCallMoney:
+          type: number
+          description: The worst case of the largest single call; the job's spending cap adds this much room.
+    IngestionJob:
+      type: object
+      required:
+        [
+          id,
+          kind,
+          bookId,
+          facet,
+          contentVersion,
+          state,
+          options,
+          estimate,
+          actual,
+          pinnedBindings,
+          approvedBy,
+          approvedAt,
+          autoApproved,
+          ceilingMicros,
+          attempts,
+          generation,
+          runId,
+          error,
+          progress,
+          createdAt,
+          updatedAt,
+          finishedAt,
+        ]
+      additionalProperties: false
+      properties:
+        id: { type: string }
+        kind: { type: string, description: "passages, terms or extract." }
+        bookId: { type: string }
+        facet: { type: string }
+        contentVersion: { type: string }
+        state: { $ref: "#/components/schemas/JobState" }
+        options: { type: object }
+        estimate: { oneOf: [{ type: "null" }, { $ref: "#/components/schemas/JobEstimate" }] }
+        actual:
+          type: object
+          required: [calls, tokensIn, tokensOut, micros]
+          additionalProperties: false
+          properties:
+            calls: { type: integer }
+            tokensIn: { type: integer }
+            tokensOut: { type: integer }
+            micros: { type: integer }
+        pinnedBindings: { type: object }
+        approvedBy: { type: [string, "null"] }
+        approvedAt: { type: [string, "null"], format: date-time }
+        autoApproved: { type: boolean }
+        ceilingMicros: { type: [integer, "null"] }
+        attempts: { type: integer }
+        generation: { type: integer }
+        runId: { type: [string, "null"] }
+        error:
+          oneOf:
+            - type: "null"
+            - type: object
+              required: [code, message, retryable]
+              properties:
+                code: { type: string }
+                message: { type: string }
+                retryable: { type: boolean }
+        progress:
+          type: object
+          required: [done, total, cached]
+          additionalProperties: false
+          properties:
+            done: { type: integer }
+            total: { type: integer }
+            cached: { type: integer }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+        finishedAt: { type: [string, "null"], format: date-time }
+    FacetStatus:
+      type: object
+      required: [state, reason, readyThrough, activeRun, staleReasons, jobId]
+      additionalProperties: false
+      properties:
+        state: { $ref: "#/components/schemas/StatusState" }
+        reason: { type: [string, "null"] }
+        readyThrough:
+          type: [integer, "null"]
+          description: The last block seq whose knowledge is served while a first run is still building (D14).
+        activeRun: { type: [string, "null"] }
+        staleReasons: { type: array, items: { type: string } }
+        jobId: { type: [string, "null"] }
     Locator:
       type: object
       required: [blockId, offset]

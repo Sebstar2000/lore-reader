@@ -290,6 +290,47 @@ export const configSchema = [
       "The highest tier a book reaches without an admin starting it (ING-11): `readable` (text only), `searchable` (passages embedded, free with the bundled model) or `full` (knowledge extraction, from M15). Runs that cost money still wait for approval.",
   },
   {
+    key: "ingestion.autoApproveMaxCents",
+    type: "integer",
+    default: 0,
+    min: 0,
+    description:
+      "Knowledge runs whose high estimate is at most this many cents (hundredths of the budget currency) start without an admin approving them (ING-9). Runs with unknown prices always wait. `0` means every paid run waits for approval.",
+  },
+  {
+    key: "ingestion.leaseSeconds",
+    type: "integer",
+    default: 60,
+    min: 10,
+    max: 3600,
+    description:
+      "How long a worker holds a job between heartbeats. A job whose lease runs out (a crashed worker) goes back to the queue and resumes from its last finished step (ING-2).",
+  },
+  {
+    key: "ingestion.maxStepAttempts",
+    type: "integer",
+    default: 3,
+    min: 1,
+    max: 20,
+    description: "How many times one step of a knowledge job may fail before the whole job is marked failed.",
+  },
+  {
+    key: "ingestion.runner",
+    type: "boolean",
+    default: true,
+    description:
+      "Run ingestion jobs in this process. Turn off only on an instance whose jobs are run by an outside worker; jobs then wait in the queue.",
+  },
+  {
+    key: "ingestion.supersededRetentionDays",
+    type: "integer",
+    default: 7,
+    min: 0,
+    max: 365,
+    description:
+      "Days the rows of a replaced knowledge run are kept before the daily purge removes them (a backup is taken first).",
+  },
+  {
     key: "dev.agentLogin",
     type: "boolean",
     default: false,

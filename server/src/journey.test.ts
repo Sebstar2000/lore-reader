@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Cross-milestone journey: the seams between the library (M05), the searchable tier (M10), the Gutenberg
-// importer (M20), reading state (M08), annotations (M09), the boundary (M12) and context assembly (M13),
-// exercised through the API on one instance.
+// importer (M20), reading state (M08), annotations (M09), the boundary (M12), context assembly (M13) and
+// ingestion (M15), exercised through the API on one instance.
 // Each milestone tests its own area; this file checks that they act on each other as one system.
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { App } from "./app.ts";
 import { chatModel, FakeAdapter } from "./testing/ai.ts";
 import { cookieFor, seedUser, startTestApp, testEnv, type TestEnv } from "./testing/harness.ts";
 import { fakeSource, importerEnv } from "./testing/importers.ts";
+import { demoChapters, demoEpub, demoNarrative, demoResponder } from "./testing/ingestion.ts";
 import { api, type Client, importBook, type Json, upload } from "./testing/library.ts";
 import { buildEpub } from "./testing/zip.ts";
 import type { Assembly } from "./context/assemble.ts";
@@ -42,6 +43,8 @@ let member: Client;
 let adminId: string;
 let memberId: string;
 let n = 0;
+const fake = new FakeAdapter();
+const model = demoResponder();
 const uid = (p: string): string => `${p}${String(++n).padStart(8, "0")}`;
 
 beforeAll(async () => {
@@ -52,10 +55,12 @@ beforeAll(async () => {
     LORE_RATE_LIMIT__PER_USER_PER_MINUTE: "100000",
   });
   const source = fakeSource();
+  fake.respond = model.respond;
   app = await startTestApp(t, {
     importerTransport: source.transport,
     importerSleep: () => Promise.resolve(),
-    ai: { adapters: { "openai-compatible": new FakeAdapter() }, sleep: async () => {} },
+    facets: [demoNarrative],
+    ai: { adapters: { "openai-compatible": fake }, sleep: async () => {} },
   });
   const db = app.instance.db;
   adminId = (db.prepare(`SELECT id FROM users WHERE username = 'admin'`).get() as { id: string }).id;
@@ -72,6 +77,11 @@ beforeAll(async () => {
     }),
   );
   app.ai.providers.bind({ role: "embed", providerId: p.id, modelId: "fake:embed-r1" }, null);
+  // A paid extraction model (M15): knowledge runs wait for an admin's approval.
+  app.ai.providers.setSecret(p.id, "test-key");
+  app.ai.catalogue.put(chatModel("fake:chat-a"));
+  for (const role of ["extract", "judge"] as const)
+    app.ai.providers.bind({ role, providerId: p.id, modelId: "fake:chat-a" }, null);
 });
 afterAll(async () => {
   await app.stop("test");
@@ -84,6 +94,7 @@ async function settle(): Promise<void> {
     await app.imports.idle();
     await new Promise((r) => setImmediate(r));
     await app.passages.idle();
+    await app.ingestion.runner.idle();
   }
 }
 
@@ -334,5 +345,84 @@ describe("cross-milestone journey", { tags: ["integration"] }, () => {
       .get(book) as { n: number };
     expect(traces.n).toBe(0);
     expect(app.instance.db.prepare(`SELECT COUNT(*) AS n FROM context_traces`).get()).toMatchObject({ n: 0 });
+  });
+});
+
+describe("knowledge across the journey (M15 x M04 x M08 x M12)", { tags: ["integration"] }, () => {
+  let story: string;
+  let v1: string;
+  const names = (): string[] =>
+    app.bounded
+      .entities(app.boundary.resolve(memberId, { bookIds: [story] }, "follow"))
+      .map((e) => e.item.name)
+      .sort();
+  const body = (bookId: string): { id: string; text: string }[] => {
+    const v = app.text.view(bookId);
+    return v.blocks.filter((b) => v.counts(b.seq) && b.type === "paragraph");
+  };
+
+  it("an admin approves a run; the reader sees only what they have read, through the bounded layer", async () => {
+    const rec = await importBook(member, demoEpub(), "voyage.epub", { visibility: "library" });
+    story = rec.result!.bookId;
+    v1 = rec.result!.contentVersion;
+    await settle();
+    // The automatic tier is searchable: the paid knowledge run waits for an admin.
+    expect((await api(member, "GET", `/api/v1/books/${story}/capability`)).json).toMatchObject({
+      tier: "searchable",
+      facets: { narrative: { state: "pending", reason: "auto-tier" } },
+    });
+    const plan = await api(admin, "POST", `/api/v1/admin/books/${story}/ingestion/narrative/plan`, {});
+    expect(plan.json.state).toBe("estimated");
+    const ok = await api(admin, "POST", `/api/v1/admin/ingestion/jobs/${plan.json.id}/approve`, {});
+    expect(ok.status, JSON.stringify(ok.json)).toBe(200);
+    await settle();
+    expect((await api(member, "GET", `/api/v1/books/${story}/capability`)).json.tier).toBe("full");
+    // The run was charged to the approving admin (ING-12).
+    const recs = app.ai.records.list({ purpose: "extraction" });
+    expect(recs.length).toBeGreaterThan(0);
+    expect(recs.every((r) => r.payerUserId === adminId)).toBe(true);
+    // Reading the first chapter (M08) moves the boundary (M12), and with it the knowledge served.
+    const b = body(story);
+    expect(names()).toEqual([]);
+    const s = (await api(member, "GET", `/api/v1/books/${story}/reading?expectedOwner=${memberId}`)).json;
+    const to = { blockId: b[4]!.id, offset: b[4]!.text.length };
+    const r = await api(member, "POST", `/api/v1/books/${story}/reading/reports`, {
+      expectedOwner: memberId,
+      contentVersion: v1,
+      reports: [{ reportId: uid("rep-"), kind: "span", from: { blockId: b[0]!.id, offset: 0 }, to, via: "reading" }],
+      position: { baseRevision: s.revision, locator: to },
+    });
+    expect(r.status, JSON.stringify(r.json)).toBe(200);
+    expect(names()).toEqual(["Mira Sallow", "Orrin Vell"]);
+  });
+
+  it("a re-import that edits the last chapter keeps unchanged knowledge serving and marks the facet stale", async () => {
+    const calls = fake.chatCalls.length;
+    const edited = [
+      ...demoChapters.slice(0, 2),
+      { ...demoChapters[2]!, paras: [...demoChapters[2]!.paras, "The end."] },
+    ];
+    const up = await upload(member, demoEpub(edited), "voyage-2.epub", { targetBookId: story });
+    const done = await api(member, "POST", `/api/v1/imports/${up.json.id}/confirm`, {
+      revision: up.json.report.revision,
+    });
+    expect(done.status, JSON.stringify(done.json)).toBe(200);
+    await settle();
+    // No paid call without approval (ING-43); the reader's knowledge carried forward by locator (ING-44).
+    expect(fake.chatCalls.length).toBe(calls);
+    const cap = (await api(member, "GET", `/api/v1/books/${story}/capability`)).json;
+    expect(cap.facets.narrative).toMatchObject({ state: "stale", staleReasons: ["content-version-changed"] });
+    expect(names()).toEqual(["Mira Sallow", "Orrin Vell"]);
+  });
+
+  it("deleting the book removes its jobs and knowledge", async () => {
+    expect((await api(member, "DELETE", `/api/v1/books/${story}`)).status).toBeLessThan(300);
+    await settle();
+    const count = (sql: string): number => (app.instance.db.prepare(sql).get(story) as { n: number }).n;
+    for (const table of ["jobs", "extraction_runs", "step_results"])
+      expect(count(`SELECT COUNT(*) AS n FROM ${table} WHERE book_id = ?`), table).toBe(0);
+    // Knowledge rows belong to runs; this was the only book with any.
+    for (const table of ["entities", "facts", "snapshots"])
+      expect(count(`SELECT COUNT(*) AS n FROM ${table} WHERE ? IS NOT NULL`), table).toBe(0);
   });
 });
