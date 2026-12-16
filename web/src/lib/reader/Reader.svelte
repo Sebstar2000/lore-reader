@@ -4,7 +4,11 @@
      percentage and time left, and buttons for contents, search and settings. On phones the chrome hides
      while reading and comes back with a tap in the middle of the page; it respects safe areas.
      Highlights, notes and bookmarks (M09) are painted through the engine's decorations; the notebook panel
-     lists them. The conversation and audio buttons join with the milestones that build them (M14, M26). -->
+     lists them. The conversation and audio buttons join with the milestones that build them (M14, M26).
+     Since M25 the layout follows three window classes (WEB-51): on compact windows panels are bottom sheets, on
+     medium ones side panels over the text, on expanded ones docked beside it while the text reflows. The
+     chrome follows the reader's theme, and `]` and `[` move through highlights, notes and bookmarks with
+     their labels announced (ENG-45). -->
 <script lang="ts">
   import { onMount } from "svelte";
   import type {
@@ -19,6 +23,7 @@
   import { HIGHLIGHT_COLOURS, paintable } from "@lore/api";
   import { replaceState } from "$app/navigation";
   import { page } from "$app/state";
+  import { bookLang } from "#lib/format.ts";
   import { messages } from "#lib/messages.ts";
   import type { Book } from "#lib/types.ts";
   import { apiLoaders, formatAt, parseAt, type Policy, ReaderPoint, sectionLabel, type TextManifest } from "./host.ts";
@@ -72,6 +77,9 @@
   let markRead = $state<PositionReport | null>(null);
   let markDialog = $state<HTMLDialogElement | undefined>();
   let announcement = $state("");
+  /** The window class (WEB-51): compact phones, medium tablets and small windows, expanded desktops. */
+  let windowClass = $state<"compact" | "medium" | "expanded">("compact");
+  const docked = $derived(windowClass === "expanded");
   let canGoBack = $state(false);
   let scrub = $state<number | null>(null);
   let search = $state<SearchState>(emptySearch());
@@ -222,6 +230,18 @@
       manifest,
       preferences: enginePart(prefs),
       loaders,
+      // The engine's own words, from the message table (WEB-54).
+      strings: {
+        frameTitle: messages.readerTextLabel,
+        textLabel: messages.readerTextLabel,
+        note: messages.readerNote,
+        noteNumbered: messages.readerNoteNumbered,
+        goToNote: messages.readerGoToNote,
+        close: messages.readerClose,
+        figure: messages.readerFigure,
+        imageUnavailable: messages.readerImageUnavailable,
+        boundary: messages.readerBoundary,
+      },
     };
     try {
       try {
@@ -344,7 +364,8 @@
   );
 
   function onTap(t: { zone: "left" | "center" | "right" }): void {
-    if (panel) return;
+    // A docked panel leaves the text in use beside it.
+    if (panel && !docked) return;
     if (t.zone === "center" || prefs.mode === "scroll") {
       if (compact()) chromeShown = !chromeShown;
       return;
@@ -564,6 +585,15 @@
     await engine?.goTo({ locator: l, source: "toc" });
   }
 
+  /** Moves to the next or previous highlight, note or bookmark and announces it (ENG-45). */
+  async function visitMark(direction: 1 | -1): Promise<void> {
+    if (!engine) return;
+    const v = await engine.nextDecoration({ direction, groups: ["highlight", "note", "bookmark", "boundary"] });
+    // The same words twice in a row would not be announced again; a trailing space makes them new.
+    const say = v ? messages.readerMarkAnnounced(v.label, v.text) : messages.readerNoMoreMarks;
+    announcement = announcement === say ? `${say} ` : say;
+  }
+
   async function copySelection(): Promise<void> {
     if (!selection) return;
     try {
@@ -589,6 +619,8 @@
       s: () => (panel = "settings"),
       n: () => (panel = "notebook"),
       b: () => void toggleBookmark(),
+      "]": () => void visitMark(1),
+      "[": () => void visitMark(-1),
       "+": () => void setPrefs({ fontSize: Math.min(10, prefs.fontSize + 1) }),
       "=": () => void setPrefs({ fontSize: Math.min(10, prefs.fontSize + 1) }),
       "-": () => void setPrefs({ fontSize: Math.max(1, prefs.fontSize - 1) }),
@@ -637,9 +669,20 @@
   }
 
   onMount(() => {
+    // The window class follows the window (WEB-51); the frame reflows by itself when the text area changes.
+    const medium = window.matchMedia("(min-width: 48rem)");
+    const expanded = window.matchMedia("(min-width: 75rem)");
+    const classify = (): void => {
+      windowClass = expanded.matches ? "expanded" : medium.matches ? "medium" : "compact";
+    };
+    classify();
+    medium.addEventListener("change", classify);
+    expanded.addEventListener("change", classify);
     void loadPrefs().then(() => start());
     client.watch(() => void onRemoteChange());
     return () => {
+      medium.removeEventListener("change", classify);
+      expanded.removeEventListener("change", classify);
       progress?.close();
       prefSync?.close();
       client.close();
@@ -654,225 +697,271 @@
 
 <svelte:window onkeydown={onKeydown} />
 
-<div class="reader" class:chrome-hidden={!chromeShown} data-theme={prefs.theme}>
-  <header class="top" inert={!chromeShown}>
-    <a class="back" href="/"><span aria-hidden="true">‹</span> {messages.readerBack}</a>
-    <div class="titles">
-      <span class="book-title">{book.title}</span>
-      {#if position}<span class="section">{label(position.sectionId)}</span>{/if}
-    </div>
-    <nav class="tools" aria-label={messages.readerSettings}>
-      <button type="button" onclick={() => (panel = "toc")} aria-haspopup="dialog">{messages.readerContents}</button>
-      <button type="button" onclick={() => (panel = "search")} aria-haspopup="dialog" disabled={status !== "ready"}>
-        {messages.readerSearch}
-      </button>
-      <button
-        type="button"
-        onclick={() => void toggleBookmark()}
-        aria-pressed={bookmarkHere !== null}
-        disabled={status !== "ready"}
-        title={bookmarkHere ? messages.readerBookmarkRemove : messages.readerBookmark}
-      >
-        <span aria-hidden="true">{bookmarkHere ? "⚑" : "⚐"}</span><span class="sr">{messages.readerBookmark}</span>
-      </button>
-      <button
-        type="button"
-        onclick={() => {
-          focusId = null;
-          panel = "notebook";
-        }}
-        aria-haspopup="dialog"
-      >
-        <span class="nb-icon" aria-hidden="true">✎</span><span class="nb-label">
-          {messages.readerNotebook}
-        </span>{#if notes.notebook?.counts.needsRepair}<span class="badge">
-            {notes.notebook.counts.needsRepair}<span class="sr">
-              {messages.readerNotebookRepairCount(notes.notebook.counts.needsRepair)}
-            </span>
-          </span>{/if}
-      </button>
-      <button type="button" onclick={() => (panel = "settings")} aria-haspopup="dialog">
-        Aa<span class="sr">{messages.readerSettings}</span>
-      </button>
-    </nav>
-  </header>
-
-  <div class="stage-wrap">
-    <div class="stage" bind:this={stage} aria-busy={status === "loading"}></div>
-    {#if status === "loading"}<p class="message overlay">{messages.readerLoading}</p>{/if}
-    <noscript><p class="message overlay noscript">{messages.readerNeedsScript}</p></noscript>
-    {#if status === "failed"}
-      <div class="message overlay" role="alert">
-        <p>{messages.readerFailed}</p>
-        <button type="button" onclick={() => void start()}>{messages.readerRetry}</button>
+<div class="reader-theme" data-theme={prefs.theme}>
+  <a class="skip" href="#book-text">{messages.readerSkipToText}</a>
+  <div class="reader {windowClass}" class:chrome-hidden={!chromeShown} class:docked={docked && panel !== null}>
+    <header class="top" inert={!chromeShown}>
+      <a class="back" href="/"><span aria-hidden="true">‹</span> {messages.readerBack}</a>
+      <div class="titles">
+        <span class="book-title" {...bookLang(book.language)}>{book.title}</span>
+        {#if position}<span class="section" {...bookLang(book.language)}>{label(position.sectionId)}</span>{/if}
       </div>
-    {/if}
-    {#if !chromeShown}
-      <button type="button" class="show-chrome" onclick={() => (chromeShown = true)}>
-        <span class="sr">{messages.readerShowChrome}</span>
-      </button>
-    {/if}
-    {#if selection}
-      <div class="selection" role="toolbar" aria-label={messages.readerSelectionActions}>
-        {#if repairing}
-          <button type="button" class="attach" onclick={() => void attachHere()}>{messages.readerAttachHere}</button>
-          <button type="button" onclick={() => (repairing = null)}>{messages.readerAttachCancel}</button>
-        {:else}
-          {#each HIGHLIGHT_COLOURS as c (c)}
-            <button
-              type="button"
-              class="swatch {c}"
-              aria-label={messages.readerHighlight(messages.colourNames[c] ?? c)}
-              title={messages.colourNames[c]}
-              onclick={() => void highlight(c)}
-            ></button>
-          {/each}
-          <button type="button" onclick={startNote}>{messages.readerAddNote}</button>
-        {/if}
-        <button type="button" onclick={() => void copySelection()}>
-          {copied ? messages.readerCopied : messages.readerCopy}
+      <nav class="tools" aria-label={messages.readerTools}>
+        <button type="button" onclick={() => (panel = "toc")} aria-haspopup="dialog">{messages.readerContents}</button>
+        <button type="button" onclick={() => (panel = "search")} aria-haspopup="dialog" disabled={status !== "ready"}>
+          {messages.readerSearch}
+        </button>
+        <button
+          type="button"
+          onclick={() => void toggleBookmark()}
+          aria-pressed={bookmarkHere !== null}
+          disabled={status !== "ready"}
+          title={bookmarkHere ? messages.readerBookmarkRemove : messages.readerBookmark}
+        >
+          <span aria-hidden="true">{bookmarkHere ? "⚑" : "⚐"}</span><span class="sr">{messages.readerBookmark}</span>
+        </button>
+        <button
+          type="button"
+          onclick={() => {
+            focusId = null;
+            panel = "notebook";
+          }}
+          aria-haspopup="dialog"
+        >
+          <span class="nb-icon" aria-hidden="true">✎</span><span class="nb-label">
+            {messages.readerNotebook}
+          </span>{#if notes.notebook?.counts.needsRepair}<span class="badge">
+              {notes.notebook.counts.needsRepair}<span class="sr">
+                {messages.readerNotebookRepairCount(notes.notebook.counts.needsRepair)}
+              </span>
+            </span>{/if}
+        </button>
+        <button type="button" onclick={() => (panel = "settings")} aria-haspopup="dialog">
+          <span aria-hidden="true">{messages.readerSettingsIcon}</span><span class="sr">{messages.readerSettings}</span>
+        </button>
+      </nav>
+    </header>
+
+    <main class="stage-wrap" id="book-text" tabindex="-1" aria-label={book.title}>
+      <div class="stage" bind:this={stage} aria-busy={status === "loading"}></div>
+      {#if status === "loading"}<p class="message overlay">{messages.readerLoading}</p>{/if}
+      <noscript><p class="message overlay noscript">{messages.readerNeedsScript}</p></noscript>
+      {#if status === "failed"}
+        <div class="message overlay" role="alert">
+          <p>{messages.readerFailed}</p>
+          <button type="button" onclick={() => void start()}>{messages.readerRetry}</button>
+        </div>
+      {/if}
+      {#if !chromeShown}
+        <button type="button" class="show-chrome" onclick={() => (chromeShown = true)}>
+          <span class="sr">{messages.readerShowChrome}</span>
+        </button>
+      {/if}
+      {#if selection}
+        <div class="selection" role="toolbar" aria-label={messages.readerSelectionActions}>
+          {#if repairing}
+            <button type="button" class="attach" onclick={() => void attachHere()}>{messages.readerAttachHere}</button>
+            <button type="button" onclick={() => (repairing = null)}>{messages.readerAttachCancel}</button>
+          {:else}
+            {#each HIGHLIGHT_COLOURS as c (c)}
+              <button
+                type="button"
+                class="swatch {c}"
+                aria-label={messages.readerHighlight(messages.colourNames[c] ?? c)}
+                title={messages.colourNames[c]}
+                onclick={() => void highlight(c)}
+              ></button>
+            {/each}
+            <button type="button" onclick={startNote}>{messages.readerAddNote}</button>
+          {/if}
+          <button type="button" onclick={() => void copySelection()}>
+            {copied ? messages.readerCopied : messages.readerCopy}
+          </button>
+        </div>
+      {/if}
+    </main>
+
+    <footer class="bottom" inert={!chromeShown}>
+      {#if notice}<p class="notice" role="status">{notice}</p>{/if}
+      <div class="row">
+        <button
+          type="button"
+          class="turn"
+          aria-label={messages.readerPrevious}
+          onclick={() => void engine?.previous()}
+          disabled={status !== "ready"}
+        >
+          ‹
+        </button>
+        <label class="scrub">
+          <span class="sr">{messages.readerScrubber}</span>
+          <input
+            type="range"
+            min="1"
+            max={total}
+            value={scrubLocation}
+            disabled={status !== "ready"}
+            aria-valuetext={previewAt(scrubLocation)}
+            oninput={(e) => (scrub = Number(e.currentTarget.value))}
+            onchange={(e) => void engine?.goTo({ location: Number(e.currentTarget.value), source: "scrubber" })}
+          />
+        </label>
+        <button
+          type="button"
+          class="turn"
+          aria-label={messages.readerNext}
+          onclick={() => void engine?.next()}
+          disabled={status !== "ready"}
+        >
+          ›
         </button>
       </div>
-    {/if}
-  </div>
-
-  <footer class="bottom" inert={!chromeShown}>
-    {#if notice}<p class="notice" role="status">{notice}</p>{/if}
-    <div class="row">
-      <button
-        type="button"
-        class="turn"
-        aria-label={messages.readerPrevious}
-        onclick={() => void engine?.previous()}
-        disabled={status !== "ready"}
-      >
-        ‹
-      </button>
-      <label class="scrub">
-        <span class="sr">{messages.readerScrubber}</span>
-        <input
-          type="range"
-          min="1"
-          max={total}
-          value={scrubLocation}
-          disabled={status !== "ready"}
-          aria-valuetext={previewAt(scrubLocation)}
-          oninput={(e) => (scrub = Number(e.currentTarget.value))}
-          onchange={(e) => void engine?.goTo({ location: Number(e.currentTarget.value), source: "scrubber" })}
-        />
-      </label>
-      <button
-        type="button"
-        class="turn"
-        aria-label={messages.readerNext}
-        onclick={() => void engine?.next()}
-        disabled={status !== "ready"}
-      >
-        ›
-      </button>
-    </div>
-    <div class="info">
-      {#if scrub !== null}
-        <span>{previewAt(scrub)}</span>
-      {:else if position}
-        <span>{messages.readerPercent(percent)}</span>
-        <span>{messages.readerLocation(position.location.current, position.location.total)}</span>
-        {#if position.pageLabel}<span>{messages.readerPage(position.pageLabel)}</span>{/if}
-        {#if timeLeft}
-          <span>
-            {messages.readerTimeLeft(timeLeft.sectionMin)} · {messages.readerTimeLeftBook(
-              timeLeft.bookMin,
-            )}{timeLeft.learning ? ` (${messages.readerLearningPace})` : ""}
+      <div class="info">
+        {#if scrub !== null}
+          <span>{previewAt(scrub)}</span>
+        {:else if position}
+          <span>{messages.readerPercent(percent)}</span>
+          <span>{messages.readerLocation(position.location.current, position.location.total)}</span>
+          {#if position.pageLabel}<span>{messages.readerPage(position.pageLabel)}</span>{/if}
+          {#if timeLeft}
+            <span>
+              {messages.readerTimeLeft(timeLeft.sectionMin)} · {messages.readerTimeLeftBook(
+                timeLeft.bookMin,
+              )}{timeLeft.learning ? ` (${messages.readerLearningPace})` : ""}
+            </span>
+          {/if}
+        {/if}
+        {#if canGoBack}<button type="button" class="link" onclick={() => void back()}>
+            {messages.readerBackToWhere}
+          </button>{/if}
+        {#if behind}<button type="button" class="link" onclick={() => (moveBackAsk = true)}>
+            {messages.readerMoveBack}
+          </button>{/if}
+        {#if client.status !== "saved"}
+          <span class="sync" role="status">
+            {client.status === "pending" ? messages.readerNotSavedYet : messages.readerNotSaved}
           </span>
         {/if}
-      {/if}
-      {#if canGoBack}<button type="button" class="link" onclick={() => void back()}>
-          {messages.readerBackToWhere}
-        </button>{/if}
-      {#if behind}<button type="button" class="link" onclick={() => (moveBackAsk = true)}>
-          {messages.readerMoveBack}
-        </button>{/if}
-      {#if client.status !== "saved"}
-        <span class="sync" role="status">
-          {client.status === "pending" ? messages.readerNotSavedYet : messages.readerNotSaved}
-        </span>
-      {/if}
-      <a class="source" href={sourceCodeUrl} rel="noreferrer">{messages.sourceCode}</a>
-    </div>
-  </footer>
+        <a class="source" href={sourceCodeUrl} rel="noreferrer">{messages.sourceCode}</a>
+      </div>
+    </footer>
 
-  <div class="sr" aria-live="polite">{announcement}</div>
+    <div class="sr" aria-live="polite">{announcement}</div>
+  </div>
+
+  <Panel id="toc" title={messages.readerContents} open={panel === "toc"} {docked} onclose={() => (panel = null)}>
+    <TocPanel
+      entries={toc}
+      textLang={bookLang(book.language)}
+      onsection={(id) => void goSection(id)}
+      onunit={(l) => void goLocator(l)}
+    />
+  </Panel>
+  <Panel id="search" title={messages.readerSearch} open={panel === "search"} {docked} onclose={() => (panel = null)}>
+    <SearchPanel
+      {search}
+      {label}
+      textLang={bookLang(book.language)}
+      onsearch={(s) => void runSearch(s)}
+      onpick={(h) => void pickHit(h)}
+    />
+  </Panel>
+  <Panel
+    id="notebook"
+    title={messages.readerNotebook}
+    open={panel === "notebook"}
+    {docked}
+    onclose={() => {
+      panel = null;
+      focusId = null;
+      void paint();
+    }}
+  >
+    <NotebookPanel
+      store={notes}
+      contentVersion={manifest.contentVersion}
+      {focusId}
+      ongo={(l) => void goAnnotation(l)}
+      onreattach={startReattach}
+    />
+  </Panel>
+  <dialog bind:this={noteDialog} class="mark" aria-labelledby="note-title" onclose={() => (noteFor = null)}>
+    <h2 id="note-title">{messages.notebookNewNote}</h2>
+    {#if noteFor}<blockquote class="note-quote">{noteFor.text}</blockquote>{/if}
+    <label class="note-field">
+      <span class="sr">{messages.notebookNoteLabel}</span>
+      <textarea rows="5" maxlength="20000" bind:value={noteText}></textarea>
+    </label>
+    <div class="actions">
+      <button type="button" class="primary" onclick={() => void saveNote()} disabled={!noteText.trim()}>
+        {messages.notebookSave}
+      </button>
+      <button type="button" onclick={() => noteDialog?.close()}>{messages.notebookCancel}</button>
+    </div>
+  </dialog>
+  <Panel
+    id="settings"
+    title={messages.readerSettings}
+    open={panel === "settings"}
+    {docked}
+    onclose={() => (panel = null)}
+    clear
+  >
+    <SettingsPanel
+      {prefs}
+      {hideTitles}
+      spreadPossible={spreadPossible || prefs.mode === "paged"}
+      onchange={(p) => void setPrefs(p)}
+      onreset={() => void resetPrefs()}
+    />
+  </Panel>
+
+  <dialog bind:this={markDialog} class="mark" aria-labelledby="mark-title" onclose={() => (markRead = null)}>
+    <h2 id="mark-title">{messages.readerMarkReadTitle}</h2>
+    <p>{messages.readerMarkReadBody}</p>
+    <div class="actions">
+      <button type="button" class="primary" onclick={() => answerMarkRead(true)}>{messages.readerMarkReadYes}</button>
+      <button type="button" onclick={() => answerMarkRead(false)}>{messages.readerMarkReadNo}</button>
+    </div>
+  </dialog>
+
+  <dialog
+    bind:this={moveBackDialog}
+    class="mark"
+    aria-labelledby="move-back-title"
+    onclose={() => (moveBackAsk = false)}
+  >
+    <h2 id="move-back-title">{messages.readerMoveBackTitle}</h2>
+    <p>{messages.readerMoveBackBody}</p>
+    <div class="actions">
+      <button type="button" class="primary" onclick={() => void answerMoveBack(true)}>
+        {messages.readerMoveBackYes}
+      </button>
+      <button type="button" onclick={() => void answerMoveBack(false)}>{messages.readerMoveBackNo}</button>
+    </div>
+  </dialog>
 </div>
 
-<Panel id="toc" title={messages.readerContents} open={panel === "toc"} onclose={() => (panel = null)}>
-  <TocPanel entries={toc} onsection={(id) => void goSection(id)} onunit={(l) => void goLocator(l)} />
-</Panel>
-<Panel id="search" title={messages.readerSearch} open={panel === "search"} onclose={() => (panel = null)}>
-  <SearchPanel {search} {label} onsearch={(s) => void runSearch(s)} onpick={(h) => void pickHit(h)} />
-</Panel>
-<Panel
-  id="notebook"
-  title={messages.readerNotebook}
-  open={panel === "notebook"}
-  onclose={() => {
-    panel = null;
-    focusId = null;
-    void paint();
-  }}
->
-  <NotebookPanel
-    store={notes}
-    contentVersion={manifest.contentVersion}
-    {focusId}
-    ongo={(l) => void goAnnotation(l)}
-    onreattach={startReattach}
-  />
-</Panel>
-<dialog bind:this={noteDialog} class="mark" aria-labelledby="note-title" onclose={() => (noteFor = null)}>
-  <h2 id="note-title">{messages.notebookNewNote}</h2>
-  {#if noteFor}<blockquote class="note-quote">{noteFor.text}</blockquote>{/if}
-  <label class="note-field">
-    <span class="sr">{messages.notebookNoteLabel}</span>
-    <textarea rows="5" maxlength="20000" bind:value={noteText}></textarea>
-  </label>
-  <div class="actions">
-    <button type="button" class="primary" onclick={() => void saveNote()} disabled={!noteText.trim()}>
-      {messages.notebookSave}
-    </button>
-    <button type="button" onclick={() => noteDialog?.close()}>{messages.notebookCancel}</button>
-  </div>
-</dialog>
-<Panel id="settings" title={messages.readerSettings} open={panel === "settings"} onclose={() => (panel = null)} clear>
-  <SettingsPanel
-    {prefs}
-    {hideTitles}
-    spreadPossible={spreadPossible || prefs.mode === "paged"}
-    onchange={(p) => void setPrefs(p)}
-    onreset={() => void resetPrefs()}
-  />
-</Panel>
-
-<dialog bind:this={markDialog} class="mark" aria-labelledby="mark-title" onclose={() => (markRead = null)}>
-  <h2 id="mark-title">{messages.readerMarkReadTitle}</h2>
-  <p>{messages.readerMarkReadBody}</p>
-  <div class="actions">
-    <button type="button" class="primary" onclick={() => answerMarkRead(true)}>{messages.readerMarkReadYes}</button>
-    <button type="button" onclick={() => answerMarkRead(false)}>{messages.readerMarkReadNo}</button>
-  </div>
-</dialog>
-
-<dialog bind:this={moveBackDialog} class="mark" aria-labelledby="move-back-title" onclose={() => (moveBackAsk = false)}>
-  <h2 id="move-back-title">{messages.readerMoveBackTitle}</h2>
-  <p>{messages.readerMoveBackBody}</p>
-  <div class="actions">
-    <button type="button" class="primary" onclick={() => void answerMoveBack(true)}>
-      {messages.readerMoveBackYes}
-    </button>
-    <button type="button" onclick={() => void answerMoveBack(false)}>{messages.readerMoveBackNo}</button>
-  </div>
-</dialog>
-
 <style>
+  .reader-theme {
+    color: var(--text);
+  }
+  .skip {
+    position: fixed;
+    inset-inline-start: 0.5rem;
+    inset-block-start: -4rem;
+    padding: 0.5rem 1rem;
+    background: var(--surface);
+    color: var(--text);
+    z-index: 10;
+  }
+  .skip:focus {
+    inset-block-start: 0.5rem;
+  }
+  .stage-wrap:focus-visible {
+    outline: 3px solid var(--focus);
+    outline-offset: -3px;
+  }
   .reader {
     position: fixed;
     inset: 0;
@@ -886,10 +975,13 @@
     background: var(--surface);
     z-index: 2;
   }
+  /* The bar wraps rather than clip: at 320 pixels or 400 percent zoom the tools take a row of their own
+     (WEB-52 reflow). */
   .top {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
-    gap: 0.75rem;
+    gap: 0.25rem 0.75rem;
     padding: max(0.25rem, env(safe-area-inset-top)) max(0.75rem, env(safe-area-inset-right)) 0.25rem
       max(0.75rem, env(safe-area-inset-left));
     border-block-end: 1px solid var(--border);
@@ -901,7 +993,7 @@
     align-items: center;
   }
   .titles {
-    flex: 1;
+    flex: 1 1 8rem;
     min-inline-size: 0;
     display: flex;
     flex-direction: column;
@@ -922,7 +1014,10 @@
   }
   .tools {
     display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
     gap: 0.25rem;
+    margin-inline-start: auto;
   }
   button {
     font: inherit;
@@ -938,6 +1033,10 @@
   button:disabled {
     opacity: 0.5;
     cursor: default;
+  }
+  /* Expanded windows: an open panel docks beside the text, which reflows into the space left (WEB-51). */
+  .reader.docked {
+    inset-inline-end: var(--dock-width, 24rem);
   }
   .stage-wrap {
     grid-row: 2;

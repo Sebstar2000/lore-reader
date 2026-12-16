@@ -59,7 +59,7 @@ const darkTokens: ThemeColours["tokens"] = {
   purple: ["#44337a", "transparent"],
   orange: ["#7a3f12", "transparent"],
   underline: ["transparent", "#f59e0b"],
-  "read-along-word": ["#806b10", "transparent"],
+  "read-along-word": ["#5e4e0c", "transparent"],
   "read-along-sentence": ["#3d3418", "transparent"],
   "search-hit": ["#4c2a6e", "transparent"],
   "search-current": ["#6d28d9", "#ddd6fe"],
@@ -130,7 +130,8 @@ body{margin:0;}
 .lore-overlay{position:absolute;inset:0;z-index:0;pointer-events:none;}
 .lore-overlay div{position:absolute;border-radius:2px;}
 .lore-margin{position:absolute;inset:0;z-index:2;pointer-events:none;}
-.lore-margin button{position:absolute;pointer-events:auto;width:1.4rem;height:1.4rem;padding:0;border:0;border-radius:50%;background:var(--lore-tok-marker-bg);color:var(--lore-bg);font:inherit;font-size:.7rem;line-height:1.4rem;cursor:pointer;}
+.lore-margin button{position:absolute;pointer-events:auto;width:1.5rem;height:1.5rem;padding:0;border:0;border-radius:50%;background:var(--lore-tok-marker-bg);color:var(--lore-fg);font:inherit;font-size:.75rem;line-height:1.5rem;cursor:pointer;}
+.lore-margin button.lore-marker-dark{color:var(--lore-bg);}
 :root.lore-scroll .lore-root,:root:not(.lore-paged) .lore-root{max-width:calc(var(--lore-measure) + 2 * var(--lore-m));margin:0 auto;padding:2rem var(--lore-m) 4rem;}
 :root{overflow-anchor:none;} /* scroll mode keeps its own anchor (keepWindow); browser anchoring would apply it twice */
 :root.lore-paged,:root.lore-paged body{height:100%;overflow:hidden;}
@@ -153,6 +154,8 @@ body{margin:0;}
 .lore-separator::before{content:"\\2042" / "";color:var(--lore-muted);font-size:1.1em;letter-spacing:.3em;}
 .lore-unit-start{break-before:column;}
 .lore-stanza{margin:0 0 1em;}
+.lore-stanza-keep{break-inside:avoid;}
+.lore-line-numbers .lore-stanza{margin-left:2.5em;}
 .lore-line{text-align:start;position:relative;padding-left:calc(2em + var(--lore-indent,0) * 1.5em);text-indent:-2em;margin:0;break-inside:avoid;}
 .lore-line-continued{padding-left:calc(2em + var(--lore-step,0px));}
 .lore-line-number{position:absolute;right:calc(100% + .75em);top:0;text-indent:0;font-size:.75em;color:var(--lore-muted);font-variant-numeric:tabular-nums;}
@@ -178,11 +181,12 @@ body{margin:0;}
 .lore-content table{border-collapse:collapse;margin:1em 0;display:block;overflow-x:auto;max-width:100%;}
 .lore-content :is(td,th){border:1px solid var(--lore-muted);padding:.25em .5em;vertical-align:top;text-indent:0;}
 .lore-note{font-size:.9em;margin:.6em 0;}
-.lore-popover{position:absolute;z-index:3;max-width:min(28em,85vw);padding:1em 1.2em;background:var(--lore-bg);color:var(--lore-fg);border:1px solid var(--lore-muted);border-radius:6px;box-shadow:0 4px 18px rgb(0 0 0 / .25);font-size:.95rem;line-height:1.5;}
+.lore-popover{position:absolute;z-index:3;box-sizing:border-box;max-width:min(28em,calc(100vw - 16px));overflow-y:auto;padding:1em 1.2em;background:var(--lore-bg);color:var(--lore-fg);border:1px solid var(--lore-muted);border-radius:6px;box-shadow:0 4px 18px rgb(0 0 0 / .25);font-family:var(--lore-font,Georgia,serif);font-size:calc(var(--lore-size,18px) * .9);line-height:1.5;}
 .lore-popover-actions{display:flex;gap:.5em;justify-content:flex-end;margin-top:.8em;}
-.lore-popover button,.lore-zoom button{font:inherit;font-size:.85rem;padding:.3em .8em;border:1px solid var(--lore-muted);border-radius:4px;background:var(--lore-bg);color:var(--lore-fg);cursor:pointer;}
+.lore-popover button,.lore-zoom button{font:inherit;font-size:max(.85rem,.8em);min-height:24px;padding:.3em .8em;border:1px solid var(--lore-muted);border-radius:4px;background:var(--lore-bg);color:var(--lore-fg);cursor:pointer;}
 .lore-zoom{position:fixed;inset:0;z-index:4;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1em;background:var(--lore-bg);padding:1em;}
 .lore-zoom img{max-width:100%;max-height:85vh;object-fit:contain;}
 :focus-visible{outline:2px solid var(--lore-link);outline-offset:2px;}
 @media (prefers-reduced-motion: reduce){*{scroll-behavior:auto !important;transition:none !important;animation:none !important;}}
+@media (forced-colors: active){.lore-overlay div{background:none !important;box-shadow:none !important;outline:2px solid Highlight;}.lore-margin button{forced-color-adjust:none;background:ButtonText !important;color:ButtonFace !important;}}
 `;

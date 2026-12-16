@@ -7,7 +7,7 @@
 // Anything added only for display (line numbers, page labels, alt text standing in for a missing image)
 // sits under `data-lore-display` and is outside the offset mapping. Rendering branches only on block
 // types, attributes, marks and hints (ENG-14, ENG-I7).
-import type { Block, Mark, MarkKind } from "@lore/api";
+import { type Block, directionOf, LANGUAGE_TAG, type Mark, type MarkKind } from "@lore/api";
 import type { ResolvedHints } from "./hints.ts";
 import type { ManifestSection } from "./types.ts";
 
@@ -39,7 +39,17 @@ const KIND_RANK: Record<MarkKind, number> = {
   pagebreak: 9,
 };
 
-const BCP47 = /^[A-Za-z]{2,8}(-[A-Za-z0-9]{1,8})*$/;
+const BCP47 = LANGUAGE_TAG;
+
+export { directionOf };
+
+/** Sets `lang`, and `dir` where it differs from the surrounding text, from a language tag. */
+function setLang(el: HTMLElement, lang: string | null | undefined, outer: "ltr" | "rtl" | undefined): void {
+  if (!lang || !BCP47.test(lang)) return;
+  el.setAttribute("lang", lang);
+  const dir = directionOf(lang);
+  if (dir && dir !== (outer ?? "ltr")) el.setAttribute("dir", dir);
+}
 
 function display<T extends HTMLElement>(el: T, hidden: boolean): T {
   el.setAttribute(DISPLAY_ATTR, "");
@@ -60,7 +70,7 @@ function markElement(doc: Document, m: Mark, block: Block, reg: RenderRegistry):
     }
     case "lang": {
       const el = doc.createElement("span");
-      if (m.value && BCP47.test(m.value)) el.setAttribute("lang", m.value);
+      setLang(el, m.value, directionOf(block.attrs.lang ?? doc.documentElement.lang));
       return el;
     }
     case "link":
@@ -180,6 +190,8 @@ function tableBlock(doc: Document, block: Block, reg: RenderRegistry): HTMLEleme
       body.append(tr);
     }
     const cell = doc.createElement(c.header ? "th" : "td");
+    // A header in the first row heads its column; any other heads its row (ENG-39).
+    if (c.header) cell.setAttribute("scope", c.row === cells[0]!.row ? "col" : "row");
     // Text before the first cell joins it; text between cells (the joining space) ends the earlier cell.
     const end = i + 1 < cells.length ? cells[i + 1]!.start : block.text.length;
     buildInline(doc, block, pos, end, cell, reg);
@@ -273,7 +285,7 @@ export function renderBlock(
       el = doc.createElement("p");
   }
   el.setAttribute(BLOCK_ATTR, block.id);
-  if (block.attrs.lang && BCP47.test(block.attrs.lang)) el.setAttribute("lang", block.attrs.lang);
+  setLang(el, block.attrs.lang, directionOf(doc.documentElement.lang));
   if (block.type !== "figure" && block.type !== "table" && block.text) {
     buildInline(doc, block, 0, block.text.length, el, reg);
   }
@@ -297,6 +309,7 @@ export function renderSection(
   // (ENG-8). Wrappers hold no text, so they do not touch the offset mapping.
   let speech: { key: string; el: HTMLElement } | undefined;
   let stanza: { key: string; el: HTMLElement; parent: HTMLElement } | undefined;
+  const stanzas: HTMLElement[] = [];
   for (const block of blocks) {
     const b = renderBlock(doc, block, section, hints, reg);
     if (unitStartSeqs.has(block.seq)) b.classList.add("lore-unit-start");
@@ -319,6 +332,7 @@ export function renderSection(
         const g = doc.createElement("div");
         g.className = "lore-stanza";
         container.append(g);
+        stanzas.push(g);
         stanza = { key, el: g, parent: container };
       }
       stanza.el.append(b);
@@ -327,5 +341,8 @@ export function renderSection(
       container.append(b);
     }
   }
+  // Stanzas of up to `verse.keepStanzas` lines are kept on one page; longer ones break between lines.
+  const keep = hints["verse.keepStanzas"];
+  for (const g of stanzas) if (g.childElementCount <= keep) g.classList.add("lore-stanza-keep");
   return el;
 }

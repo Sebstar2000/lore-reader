@@ -21,8 +21,10 @@
     entries: TocEntry[];
     onsection: (id: string) => void;
     onunit: (locator: Locator) => void;
+    /** The book's language and direction, for its own titles (WEB-54). */
+    textLang?: { lang?: string; dir?: "ltr" | "rtl" };
   }
-  let { entries, onsection, onunit }: Props = $props();
+  let { entries, onsection, onunit, textLang = {} }: Props = $props();
 </script>
 
 <nav aria-label={messages.readerContents}>
@@ -30,14 +32,18 @@
     {#each entries as e (e.id)}
       <li class="level-{Math.min(3, Math.max(1, e.level))}">
         <button type="button" aria-current={e.current ? "location" : undefined} onclick={() => onsection(e.id)}>
-          <span>{e.label}</span>
+          <span {...textLang}>{e.label}</span>
           {#if e.apparatus}<span class="tag">{e.apparatus}</span>{/if}
           {#if e.current}<span class="sr">{messages.readerCurrentSection}</span>{/if}
         </button>
         {#if e.units.length}
           <ol aria-label={messages.readerUnits}>
             {#each e.units as u (u.id)}
-              <li><button type="button" class="unit" onclick={() => onunit(u.locator)}>{u.label}</button></li>
+              <li>
+                <button type="button" class="unit" onclick={() => onunit(u.locator)}>
+                  <span {...textLang}>{u.label}</span>
+                </button>
+              </li>
             {/each}
           </ol>
         {/if}

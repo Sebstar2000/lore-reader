@@ -11,8 +11,10 @@
   "scripts": {
     "dev": "vite dev",
     "build": "vite build",
+    "build:pseudo": "LORE_WEB_OUT=build-pseudo VITE_LORE_PSEUDO=1 vite build",
     "typecheck": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --fail-on-warnings",
-    "e2e": "playwright test"
+    "e2e": "playwright test",
+    "e2e:quality": "playwright test --config playwright.quality.config.ts"
   },
   "devDependencies": {
     "@axe-core/playwright": "^4.14.1",

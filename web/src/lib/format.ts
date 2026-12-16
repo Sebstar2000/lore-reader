@@ -1,7 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Small display helpers shared by the library, book and admin pages.
-import { messages } from "#lib/messages.ts";
+import { directionOf } from "@lore/api";
+import { dateLocale, messages } from "#lib/messages.ts";
 import type { Book, FieldProvenance } from "#lib/types.ts";
+
+/**
+ * `lang` and `dir` for book content shown in the app, such as a title, from the book's language (WEB-54).
+ * Nothing for an unknown or invalid language, so the text inherits the page's.
+ */
+export function bookLang(language: string | null | undefined): { lang?: string; dir?: "ltr" | "rtl" } {
+  const dir = directionOf(language);
+  return dir ? { lang: language!, dir } : {};
+}
 
 /** "1.5 MB": decimal units, one decimal place above a kilobyte. */
 export function formatBytes(n: number): string {
@@ -52,5 +62,5 @@ export function coverAt(url: string, size: "small" | "medium" | "large"): string
 }
 
 export function formatDate(iso: string): string {
-  return new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
+  return new Date(iso).toLocaleDateString(dateLocale, { day: "numeric", month: "short", year: "numeric" });
 }

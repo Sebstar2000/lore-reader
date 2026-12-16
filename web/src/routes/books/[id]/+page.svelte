@@ -5,7 +5,7 @@
   import Button from "#lib/components/Button.svelte";
   import MetadataFields from "#lib/components/MetadataFields.svelte";
   import TextField from "#lib/components/TextField.svelte";
-  import { authorLine, coverAt, formatDate, rightsLine } from "#lib/format.ts";
+  import { authorLine, bookLang, coverAt, formatDate, rightsLine } from "#lib/format.ts";
   import { messages } from "#lib/messages.ts";
 
   let { data, form: result } = $props();
@@ -24,11 +24,11 @@
 <article class="book">
   <img class="cover" src={coverAt(book.cover.url, "large")} alt="" />
   <div class="head">
-    <h1>{book.title}</h1>
-    {#if book.subtitle}<p class="subtitle">{book.subtitle}</p>{/if}
+    <h1 {...bookLang(book.language)}>{book.title}</h1>
+    {#if book.subtitle}<p class="subtitle" {...bookLang(book.language)}>{book.subtitle}</p>{/if}
     {#if book.contributors.length}<p class="by">{messages.byContributors(authorLine(book.contributors))}</p>{/if}
     {#if book.series}
-      <p>{book.series.name}{book.series.index !== null ? ` ${book.series.index}` : ""}</p>
+      <p {...bookLang(book.language)}>{book.series.name}{book.series.index !== null ? ` ${book.series.index}` : ""}</p>
     {/if}
     <p class="tags">
       {#if book.private}<span class="tag">{messages.privateBook}</span>{/if}
@@ -95,34 +95,34 @@
 
 <section aria-labelledby="about">
   <h2 id="about">{messages.bookAbout}</h2>
-  {#if book.description}<p class="description">{book.description}</p>{/if}
+  {#if book.description}<p class="description" {...bookLang(book.language)}>{book.description}</p>{/if}
   <dl>
     {#if book.publisher}<dt>{messages.fieldPublisher}</dt>
-      <dd>{book.publisher}</dd>{/if}
+      <dd translate="no">{book.publisher}</dd>{/if}
     {#if book.originalPublished}<dt>{messages.fieldOriginalPublished}</dt>
       <dd>{book.originalPublished}</dd>{/if}
     {#if book.editionDate}<dt>{messages.fieldEditionDate}</dt>
       <dd>{book.editionDate}</dd>{/if}
     {#if book.editionNote}<dt>{messages.fieldEditionNote}</dt>
-      <dd>{book.editionNote}</dd>{/if}
+      <dd translate="no">{book.editionNote}</dd>{/if}
     {#if book.language}<dt>{messages.fieldLanguage}</dt>
-      <dd>{book.language}</dd>{/if}
+      <dd>{messages.languageName(book.language)}</dd>{/if}
     {#if book.subjects.length}<dt>{messages.fieldSubjects}</dt>
-      <dd>{book.subjects.join(", ")}</dd>{/if}
+      <dd translate="no">{book.subjects.join(", ")}</dd>{/if}
     {#each book.contributors.filter((c) => c.role !== "author") as c (c.id + c.role)}
       <dt>{messages.roles[c.role]}</dt>
-      <dd>{c.name}</dd>
+      <dd translate="no">{c.name}</dd>
     {/each}
     {#if book.identifiers.length}
       <dt>{messages.identifiers}</dt>
-      <dd>
+      <dd translate="no">
         <ul class="ids">
           {#each book.identifiers as id, i (i)}<li><span class="scheme">{id.scheme}</span> {id.value}</li>{/each}
         </ul>
       </dd>
     {/if}
     {#if book.rights.note}<dt>{messages.rightsNote}</dt>
-      <dd>{book.rights.note}</dd>{/if}
+      <dd translate="no">{book.rights.note}</dd>{/if}
     {#if book.importedFrom}
       <dt>{messages.bookImportedFrom}</dt>
       <dd>
@@ -146,7 +146,7 @@
     {/if}
     <dt>{messages.preflightProfile}</dt>
     <dd>{book.profile.label ?? messages.profileNone} · {policyName[book.profile.policy]}</dd>
-    <dt>AI</dt>
+    <dt>{messages.bookAi}</dt>
     <dd>{messages.bookCapability(book.capability.tier)}</dd>
   </dl>
 </section>

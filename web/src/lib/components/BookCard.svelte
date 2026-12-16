@@ -2,7 +2,7 @@
 <!-- A book on the shelf (WEB-13): cover, title, contributors, a private marker and, for public-domain books,
      the rights label, and the reader's own progress once they have started (M08). -->
 <script lang="ts">
-  import { authorLine, coverAt, rightsLine } from "#lib/format.ts";
+  import { authorLine, bookLang, coverAt, rightsLine } from "#lib/format.ts";
   import { messages } from "#lib/messages.ts";
   import type { Book } from "#lib/types.ts";
 
@@ -14,10 +14,12 @@
 <article class="card {layout}">
   <img src={coverAt(book.cover.url, layout === "grid" ? "medium" : "small")} alt="" loading="lazy" />
   <div class="text">
-    <h2><a href="/books/{book.id}">{book.title}</a></h2>
-    {#if authors}<p class="by">{authors}</p>{/if}
+    <h2 {...bookLang(book.language)}><a href="/books/{book.id}">{book.title}</a></h2>
+    {#if authors}<p class="by" translate="no">{authors}</p>{/if}
     {#if book.series}
-      <p class="meta">{book.series.name}{book.series.index !== null ? ` ${book.series.index}` : ""}</p>
+      <p class="meta" {...bookLang(book.language)}>
+        {book.series.name}{book.series.index !== null ? ` ${book.series.index}` : ""}
+      </p>
     {/if}
     {#if book.progress}
       <p class="meta">

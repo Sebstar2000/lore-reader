@@ -1,8 +1,26 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Every UI string, in one place (WEB-54, D07): Release 1 ships English only, and a later locale or the
-// pseudo-locale test replaces this table rather than strings scattered through components.
+// pseudo-locale build replaces this table rather than strings scattered through components. Counts go
+// through the locale's plural rules and numbers through its number format, never through `n === 1`.
+import { pseudoLocale } from "./pseudo.ts";
 
-export const messages = {
+/** The UI locale (R1: English). Dates, numbers and plurals all use it. */
+export const locale = "en";
+/** Dates are written day, month, year (R1: British English). */
+export const dateLocale = "en-GB";
+
+const pluralRules = new Intl.PluralRules(locale);
+const numbers = new Intl.NumberFormat(locale);
+
+/** A number in the UI locale ("1,234"). */
+export const num = (n: number): string => numbers.format(n);
+
+/** The form for a count under the UI locale's plural rules; `other` stands in for any form left out. */
+export function plural(n: number, forms: Partial<Record<Intl.LDMLPluralRule, string>> & { other: string }): string {
+  return (forms[pluralRules.select(n)] ?? forms.other).replaceAll("#", num(n));
+}
+
+const en = {
   appName: "Lore",
   skipToContent: "Skip to content",
   sourceCode: "Source code",
@@ -32,7 +50,7 @@ export const messages = {
   tierReadable: "Readable only",
   tierSearchable: "Searchable",
   continueReading: "Continue reading",
-  cardProgress: (percent: number) => `${Math.round(percent)}% read`,
+  cardProgress: (percent: number) => `${num(Math.round(percent))}% read`,
   sortAdded: "Recently added",
   filterVisibility: "Shelf",
   filterAny: "Any",
@@ -117,7 +135,7 @@ export const messages = {
   sectionMerge: "Join with the one before",
   sectionSplit: "Split at",
   sectionsHint: "Front and back matter and notes don't count as reading. Left-out sections stay in the stored file.",
-  sectionWords: (n: number) => `${n.toLocaleString("en")} words`,
+  sectionWords: (n: number) => plural(n, { one: "# word", other: "# words" }),
   roleNames: {
     front: "Front matter",
     body: "Body",
@@ -180,24 +198,22 @@ export const messages = {
   readerBackToWhere: "Back to where I was",
   readerShowChrome: "Show reading controls",
   readerScrubber: "Position in book",
-  readerLocation: (n: number, total: number) => `Location ${n} of ${total}`,
-  readerLocationShort: (n: number) => `Location ${n}`,
+  readerLocation: (n: number, total: number) => `Location ${num(n)} of ${num(total)}`,
+  readerLocationShort: (n: number) => `Location ${num(n)}`,
   readerOpenedAtStart: "That place is not in this version of the book, so it opened at the start.",
-  readerPercent: (p: number) => `${p}%`,
+  readerPercent: (p: number) => new Intl.NumberFormat(locale, { style: "percent" }).format(p / 100),
   readerPage: (label: string) => `Page ${label}`,
   readerTimeLeft: (min: number) =>
     min < 1
       ? "Less than a minute left in section"
-      : min === 1
-        ? "1 minute left in section"
-        : min < 60
-          ? `${min} minutes left in section`
-          : `${Math.round(min / 6) / 10} hours left in section`,
+      : min < 60
+        ? plural(min, { one: "# minute left in section", other: "# minutes left in section" })
+        : plural(Math.round(min / 6) / 10, { one: "# hour left in section", other: "# hours left in section" }),
   readerTimeLeftBook: (min: number) =>
-    min < 60 ? `${Math.max(1, min)} min left in book` : `${Math.round(min / 6) / 10} h left in book`,
+    min < 60 ? `${num(Math.max(1, min))} min left in book` : `${num(Math.round(min / 6) / 10)} h left in book`,
   readerLearningPace: "learning your pace",
-  readerSectionNumber: (n: number) => `Section ${n}`,
-  readerUntitled: (n: number) => `Section ${n}`,
+  readerSectionNumber: (n: number) => `Section ${num(n)}`,
+  readerUntitled: (n: number) => `Section ${num(n)}`,
   readerApparatus: (role: string) =>
     ({ front: "Front matter", back: "Back matter", notes: "Notes", part: "Part" })[role] ?? "",
   readerCurrentSection: "Current section",
@@ -224,7 +240,7 @@ export const messages = {
   readerSearchRunning: "Searching…",
   readerSearchNone: "No matches.",
   readerSearchCount: (n: number, truncated: boolean) =>
-    truncated ? `First ${n} matches` : n === 1 ? "1 match" : `${n} matches`,
+    truncated ? `First ${num(n)} matches` : plural(n, { one: "# match", other: "# matches" }),
   readerSearchLaterHidden: "Matches later in the book are hidden",
   readerSearchShowLater: "Show matches later in the book",
   readerSearchLater: "Later in the book",
@@ -241,9 +257,10 @@ export const messages = {
   readerBookmarked: "Bookmarked",
   readerBookmarkRemoved: "Bookmark removed",
   readerNotebook: "Notebook",
-  bookNotes: (n: number) => (n === 1 ? "1 highlight, note or bookmark" : `${n} highlights, notes and bookmarks`),
+  bookNotes: (n: number) =>
+    plural(n, { one: "# highlight, note or bookmark", other: "# highlights, notes and bookmarks" }),
   bookExportNotes: "Export as Markdown",
-  readerNotebookRepairCount: (n: number) => `${n} to repair`,
+  readerNotebookRepairCount: (n: number) => `${num(n)} to repair`,
   colourNames: { yellow: "yellow", green: "green", blue: "blue", pink: "pink", purple: "purple" } as Record<
     string,
     string
@@ -308,7 +325,7 @@ export const messages = {
   settingsSize: "Text size",
   settingsSmaller: "Smaller text",
   settingsLarger: "Larger text",
-  settingsSizeStep: (n: number, of: number) => `Size ${n} of ${of}`,
+  settingsSizeStep: (n: number, of: number) => `Size ${num(n)} of ${num(of)}`,
   settingsFont: "Font",
   settingsBolder: "Bolder text",
   settingsLineSpacing: "Line spacing",
@@ -393,7 +410,10 @@ export const messages = {
   bookDeleteOthers: (n: number) =>
     n === 0
       ? "Nobody else has notes or progress on this book."
-      : `${n} ${n === 1 ? "other reader has" : "other readers have"} notes or progress on this book. Theirs will be kept.`,
+      : plural(n, {
+          one: "# other reader has notes or progress on this book. Theirs will be kept.",
+          other: "# other readers have notes or progress on this book. Theirs will be kept.",
+        }),
   bookDeleteBackup: "A backup is taken first.",
   bookDeleteConfirm: "Delete the book",
   bookDeleteNotAllowed: "You can't delete this book.",
@@ -523,9 +543,16 @@ export const messages = {
   /** A refusal that lasts a while: the sign-in lock is up to 15 minutes, the request limit a minute. */
   tryAgainIn: (seconds: number | undefined) => {
     if (seconds === undefined) return "Too many attempts. Wait a few minutes, then try again.";
-    if (seconds < 60) return `Too many attempts. Try again in ${seconds} ${seconds === 1 ? "second" : "seconds"}.`;
-    const minutes = Math.ceil(seconds / 60);
-    return `Too many attempts. Try again in ${minutes} ${minutes === 1 ? "minute" : "minutes"}.`;
+    if (seconds < 60) {
+      return plural(seconds, {
+        one: "Too many attempts. Try again in # second.",
+        other: "Too many attempts. Try again in # seconds.",
+      });
+    }
+    return plural(Math.ceil(seconds / 60), {
+      one: "Too many attempts. Try again in # minute.",
+      other: "Too many attempts. Try again in # minutes.",
+    });
   },
 
   notFoundTitle: "Not found",
@@ -541,7 +568,10 @@ export const messages = {
   importerTerms: "The source's terms",
   importerTermsChecked: (date: string) => `checked ${date}`,
   importerCatalog: (entries: number, when: string) =>
-    `Catalogue: ${entries.toLocaleString("en")} books, downloaded ${when}.`,
+    plural(entries, {
+      one: `Catalogue: # book, downloaded ${when}.`,
+      other: `Catalogue: # books, downloaded ${when}.`,
+    }),
   importerNoCatalog: "The catalogue has not been downloaded yet. Download it to let readers search.",
   importerRefreshing: "Downloading the catalogue…",
   importerRefreshFailed: (why: string) => `The last download failed: ${why}`,
@@ -557,7 +587,7 @@ export const messages = {
   sourceSearchLabel: "Search titles, authors and subjects, or enter a book number",
   sourceNoMatch: "No books match.",
   sourceNoCatalog: "The catalogue isn't available yet. Ask an admin to download it.",
-  sourceResults: (n: number) => (n === 1 ? "1 book" : `${n.toLocaleString("en")} books`),
+  sourceResults: (n: number) => plural(n, { one: "# book", other: "# books" }),
   sourceAddLibrary: "Add to the library",
   sourceAddPrivate: "Add privately",
   sourceAlready: "Already here: open it",
@@ -577,21 +607,62 @@ export const messages = {
   bookSourceUnchanged: "Nothing: the file is kept as the source published it, with its licence.",
   setupImporters: "Let readers add free public-domain books from Project Gutenberg (you can change this later)",
   backToLibrary: "Back to the library",
-};
 
-/** What the reader sees for a field error code from the API. */
-export function fieldMessage(path: string, code: string): string {
-  const byCode: Record<string, string> = {
+  // Reader excellence (M25).
+  readerSkipToText: "Skip to the book text",
+  readerSettingsIcon: "Aa",
+  settingsFontNames: { "system-serif": "System serif", "system-sans": "System sans" } as Record<string, string>,
+  /** A language's name in the UI locale ("English (United Kingdom)"), or the tag if it has none. */
+  languageName: (tag: string) => {
+    try {
+      return new Intl.DisplayNames([locale], { type: "language" }).of(tag) ?? tag;
+    } catch {
+      return tag;
+    }
+  },
+  noticeText: {
+    "activity-log":
+      "Admins of this instance can see an activity log: which books were added, when you read and for how long, and how far. It never shows your notes, highlights, conversations or the text of private books.",
+  } as Record<string, string>,
+  settingsSmallerIcon: "A−",
+  settingsLargerIcon: "A+",
+  bookAi: "AI",
+  activityRange: (from: number, to: number) => `(${num(Math.round(from))}% to ${num(Math.round(to))}%)`,
+  preflightTxtSummary: (encoding: string, paragraphs: number, headings: number) =>
+    `${encoding} · ${plural(paragraphs, { one: "# paragraph", other: "# paragraphs" })} · ${plural(headings, { one: "# heading", other: "# headings" })}`,
+  preflightAnchorCount: (kind: string, n: number) => `notes ${kind}: ${num(n)}`,
+  readerTextLabel: "Book text",
+  readerTools: "Reading tools",
+  readerNote: "Note",
+  readerNoteNumbered: "Note {label}",
+  readerGoToNote: "Go to note",
+  readerImageUnavailable: "Image unavailable",
+  readerFigure: "Figure",
+  readerBoundary: "Book knowledge stops here",
+  readerNoMoreMarks: "No more highlights, notes or bookmarks this way",
+  readerMarkAnnounced: (label: string, text: string) => (text ? `${label}: ${text}` : label),
+  fieldErrors: {
     required: "Fill this in.",
     "too-short": "Use at least 12 characters.",
     "too-long": "That is too long.",
     "too-common": "That password is too common. Choose a less guessable one.",
-    taken: path === "email" ? "Another account uses this email." : "Another account uses this username.",
-  };
+    emailTaken: "Another account uses this email.",
+    usernameTaken: "Another account uses this username.",
+    emailInvalid: "Enter a valid email address, or leave it empty.",
+    invalid: "This isn't valid.",
+  } as Record<string, string>,
+};
+
+/** The table the app uses: English, or the pseudo-locale in a pseudo-locale build (WEB-54). */
+export const messages: typeof en = import.meta.env.VITE_LORE_PSEUDO === "1" ? pseudoLocale(en) : en;
+
+/** What the reader sees for a field error code from the API. */
+export function fieldMessage(path: string, code: string): string {
+  const e = messages.fieldErrors;
+  if (code === "taken") return (path === "email" ? e["emailTaken"] : e["usernameTaken"])!;
   if (code === "invalid") {
     if (path === "username") return messages.fieldUsernameHint;
-    if (path === "email") return "Enter a valid email address, or leave it empty.";
-    return "This isn't valid.";
+    if (path === "email") return e["emailInvalid"]!;
   }
-  return byCode[code] ?? "This isn't valid.";
+  return e[code] ?? e["invalid"]!;
 }

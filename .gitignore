@@ -2,6 +2,7 @@
 node_modules/
 dist/
 build/
+build-pseudo/
 .svelte-kit/
 coverage/
 *.tsbuildinfo

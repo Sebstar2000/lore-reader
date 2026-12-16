@@ -11,7 +11,7 @@ export type { SearchDone, SearchHit, SearchOptions, SearchSnippet } from "./sear
 export type { Block, Locator, TextRange };
 
 /** Major.minor of the Engine API. A new hint or event is a minor version; a breaking change is a major. */
-export const ENGINE_API_VERSION = "1.1";
+export const ENGINE_API_VERSION = "1.2";
 
 /** A section as the Canonical Text API's manifest lists it. */
 export interface ManifestSection {
@@ -86,6 +86,46 @@ export interface OpenOptions {
   hints?: Record<string, unknown>;
   readerContext?: ReaderContext;
   loaders: HostLoaders;
+  /** The host's words for what the engine shows or announces itself, in the reader's language (WEB-54). */
+  strings?: Partial<EngineStrings>;
+}
+
+/**
+ * Every word the engine puts on screen or gives to assistive technology itself (API 1.2). Hosts pass their
+ * own, translated; the English defaults stand in for any left out. `{label}` is replaced where it appears.
+ */
+export interface EngineStrings {
+  /** The frame's title, and the name of the text's landmark (ENG-39). */
+  frameTitle: string;
+  textLabel: string;
+  note: string;
+  /** A note with a label, such as "Note 3". */
+  noteNumbered: string;
+  goToNote: string;
+  close: string;
+  figure: string;
+  imageUnavailable: string;
+  boundary: string;
+}
+
+/** Where `nextDecoration` moved (ENG-45): the decoration, its label for announcing, and the report. */
+export interface DecorationVisit {
+  id: string;
+  group: DecorationGroup;
+  /** The decoration's `ariaLabel`, else its `label`, else its group. */
+  label: string;
+  range?: TextRange;
+  point?: Locator;
+  /** The text the decoration covers, at most 200 code units, for announcing. */
+  text: string;
+  position: PositionReport;
+}
+
+export interface NextDecorationOptions {
+  /** 1 (the default) for the next decoration after the last one visited or the page start; -1 for the one before. */
+  direction?: 1 | -1;
+  /** Groups to visit. Default: every group except read-along and search. */
+  groups?: DecorationGroup[];
 }
 
 export type Painter = "highlight-api" | "overlay";
@@ -306,5 +346,11 @@ export interface Engine {
   setPreferences(preferences: EnginePreferences): Promise<Required<EnginePreferences>>;
   setReaderContext(context: ReaderContext): Promise<void>;
   capabilities(): Promise<Capabilities>;
+  /**
+   * Moves to the next (or previous) decoration and returns it with its label, so keyboard and screen-reader
+   * users reach annotations without a pointer (ENG-45). A decoration on the page on screen does not move the
+   * page; one elsewhere is a jump with source `annotation`. Null when there is none in that direction.
+   */
+  nextDecoration(options?: NextDecorationOptions): Promise<DecorationVisit | null>;
   on<K extends EngineEventName>(event: K, handler: (payload: EngineEvents[K]) => void): () => void;
 }

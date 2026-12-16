@@ -78,7 +78,7 @@ describe.each(variants)("Engine API contract, %s (ENG-4)", { tags: ["unit"] }, (
     const ready = await open(e);
     expect(ready).toMatchObject({
       locations: expect.any(Number),
-      capabilities: { apiVersion: "1.1", painter: "overlay" },
+      capabilities: { apiVersion: "1.2", painter: "overlay" },
     });
     await vi.waitFor(() => expect(seen.map((s) => s.name)).toEqual(["ready", "position"]));
     expect(seen[1]!.payload).toMatchObject({
@@ -154,7 +154,7 @@ describe.each(variants)("Engine API contract, %s (ENG-4)", { tags: ["unit"] }, (
     const first = open(e);
     const second = open(e);
     await Promise.allSettled([first, second]);
-    await expect(second).resolves.toMatchObject({ capabilities: { apiVersion: "1.1" } });
+    await expect(second).resolves.toMatchObject({ capabilities: { apiVersion: "1.2" } });
     expect(document.querySelectorAll("iframe")).toHaveLength(1);
   });
 
@@ -353,10 +353,65 @@ describe.each(variants)("Engine API contract, %s (ENG-4)", { tags: ["unit"] }, (
     expect(hits.every((h) => !h.later)).toBe(true);
   });
 
+  it("visits decorations in reading order by command, with their labels (ENG-45)", async () => {
+    const e = make();
+    await open(e);
+    await e.decorate("highlight", [
+      {
+        id: "h2",
+        range: { start: { blockId: "b-p2", offset: 0 }, end: { blockId: "b-p2", offset: 5 } },
+        style: "yellow",
+        ariaLabel: "Yellow highlight",
+      },
+      {
+        id: "h1",
+        range: { start: { blockId: "b-p1", offset: 0 }, end: { blockId: "b-p1", offset: 3 } },
+        style: "green",
+      },
+    ]);
+    await e.decorate("bookmark", [{ id: "bm", point: { blockId: "b-l1", offset: 0 }, style: "blue", label: "⚑" }]);
+    await e.decorate("search", [
+      {
+        id: "s",
+        range: { start: { blockId: "b-p1", offset: 1 }, end: { blockId: "b-p1", offset: 2 } },
+        style: "search-hit",
+      },
+    ]);
+    const first = await e.nextDecoration();
+    expect(first).toMatchObject({ id: "h1", group: "highlight", label: "highlight" });
+    expect(first?.text).toHaveLength(3);
+    const second = await e.nextDecoration({ direction: 1 });
+    expect(second).toMatchObject({ id: "h2", label: "Yellow highlight", text: expect.any(String) });
+    expect(second?.position).toMatchObject({ movement: "jump", jumpSource: "annotation" });
+    expect(await e.nextDecoration()).toMatchObject({ id: "bm", group: "bookmark", label: "⚑" });
+    expect(await e.nextDecoration()).toBeNull();
+    expect(await e.nextDecoration({ direction: -1 })).toMatchObject({ id: "h2" });
+    // Search hits are left out by default and reached when asked for.
+    await e.goTo({ sectionId: edgeManifest.sections[0]!.id });
+    expect(await e.nextDecoration({ groups: ["search"] })).toMatchObject({ id: "s" });
+    await expect(e.nextDecoration({ direction: 2 as never })).rejects.toMatchObject({ code: "invalid-request" });
+    await expect(e.nextDecoration({ groups: ["glitter" as never] })).rejects.toMatchObject({ code: "invalid-request" });
+  });
+
+  it("names its frame and landmark, and labels what it shows, with the host's strings (ENG-39, WEB-54)", async () => {
+    const e = make();
+    await e.open({
+      manifest: edgeManifest,
+      loaders: loaders(),
+      strings: { frameTitle: "Texte du livre", textLabel: "Le texte", boundary: "Ici s'arrête le savoir" },
+    });
+    const frame = document.querySelector("iframe")!;
+    expect(frame.title).toBe("Texte du livre");
+    expect(frame.contentDocument!.querySelector("main")!.getAttribute("aria-label")).toBe("Le texte");
+    await e.setReaderContext({ policy: "progressive", boundary: { blockId: "b-l2", offset: 0 } });
+    const marker = frame.contentDocument!.querySelector('[data-group="boundary"] button')!;
+    expect(marker.getAttribute("aria-label")).toBe("Ici s'arrête le savoir");
+  });
+
   it("reports capabilities and closes", async () => {
     const e = make();
     await open(e);
-    expect(await e.capabilities()).toMatchObject({ apiVersion: "1.1", engineVersion: ENGINE_VERSION });
+    expect(await e.capabilities()).toMatchObject({ apiVersion: "1.2", engineVersion: ENGINE_VERSION });
     await e.close();
     await expect(e.getPosition()).resolves.toBeNull();
     expect(document.querySelector("iframe")).toBeNull();
@@ -422,7 +477,7 @@ describe("message bridge (§6.5)", { tags: ["unit"] }, () => {
     const client = connectEngine(hostPort, { platform: "test", handshakeTimeoutMs: 2000 });
     disposers.push(stop, () => client.disconnect());
     await expect(client.open({ manifest: edgeManifest, loaders: loaders() })).resolves.toMatchObject({
-      capabilities: { apiVersion: "1.1" },
+      capabilities: { apiVersion: "1.2" },
     });
   });
 

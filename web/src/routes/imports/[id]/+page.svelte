@@ -211,7 +211,7 @@
     {#if report.txt}
       <section aria-labelledby="txt">
         <h2 id="txt">{messages.preflightTxt}</h2>
-        <p>{report.txt.encoding} · {report.txt.paragraphs} paragraphs · {report.txt.headings.length} headings</p>
+        <p>{messages.preflightTxtSummary(report.txt.encoding, report.txt.paragraphs, report.txt.headings.length)}</p>
       </section>
     {/if}
 
@@ -220,7 +220,9 @@
         <h2 id="reimport">{messages.preflightReimport}</h2>
         <ul>
           {#each Object.entries(report.reimport.blocks) as [k, v] (k)}<li>{k}: {v}</li>{/each}
-          {#each Object.entries(report.reimport.anchors) as [k, v] (k)}<li>notes {k}: {v}</li>{/each}
+          {#each Object.entries(report.reimport.anchors) as [k, v] (k)}<li>
+              {messages.preflightAnchorCount(k, v)}
+            </li>{/each}
         </ul>
       </section>
     {/if}

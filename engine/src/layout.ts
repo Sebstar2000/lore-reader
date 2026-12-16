@@ -148,6 +148,14 @@ export class Layout {
     return Math.max(0, Math.floor((r.left + shift + 1) / this.width));
   }
 
+  /** Paged mode: moves by whole pages within the section. False when that changes nothing. */
+  turnBy(pages: number): boolean {
+    if (this.mode !== "paged") return false;
+    const before = this.page;
+    this.setPage(this.page + pages);
+    return this.page !== before;
+  }
+
   /** Turns one page (paged) or one viewport (scroll). False at the end of the book. */
   next(): boolean {
     if (this.mode === "scroll") return this.scrollBy(1);
