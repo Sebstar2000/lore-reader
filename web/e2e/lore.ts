@@ -9,6 +9,8 @@ import AxeBuilder from "@axe-core/playwright";
 import { test as base, expect, type Page } from "@playwright/test";
 import type { App } from "../../server/src/app.ts";
 import { completeTestSetup, seedUser, startTestApp, testEnv, testPassword } from "../../server/src/testing/harness.ts";
+import type { ChatRequest } from "../../server/src/ai/adapters/adapter.ts";
+import { chatModel, FakeAdapter, type Scripted } from "../../server/src/testing/ai.ts";
 import { fakeSource, importerEnv } from "../../server/src/testing/importers.ts";
 
 export { expect, testPassword };
@@ -33,6 +35,8 @@ export interface Lore {
   invite(role?: "member" | "admin"): Promise<string>;
   /** Import the bundled sample book into the library as the admin; returns its book id. */
   sampleBook(): Promise<string>;
+  /** Set up a stand-in chat provider that answers with `respond`; no request leaves the process. */
+  bindChat(respond: (req: ChatRequest) => Scripted): void;
 }
 
 interface Options {
@@ -50,6 +54,7 @@ export const test = base.extend<Options & { lore: Lore; axe: (page: Page) => Pro
   webBuild: ["build", { option: true }],
   lore: async ({ setupDone, publicHost, webBuild }, use) => {
     const port = await freePort();
+    const fake = new FakeAdapter();
     const origin = `http://${publicHost}:${port}`;
     const t = testEnv(
       // Public-domain importers reach a fake source in process, never the network.
@@ -60,6 +65,7 @@ export const test = base.extend<Options & { lore: Lore; axe: (page: Page) => Pro
       setup: "pending",
       importerTransport: fakeSource().transport,
       importerSleep: () => Promise.resolve(),
+      ai: { adapters: { "openai-compatible": fake }, sleep: async () => {} },
       webDir: path.resolve(import.meta.dirname, "..", webBuild),
       beforeServe: async (instance) => {
         if (!setupDone) return;
@@ -77,6 +83,13 @@ export const test = base.extend<Options & { lore: Lore; axe: (page: Page) => Pro
       app,
       origin,
       sampleBook: async () => (await app.samples.import("stevenson-jekyll-hyde", adminId())).bookId,
+      bindChat: (respond) => {
+        fake.respond = respond;
+        const p = app.ai.providers.create({ name: "fake", baseUrl: "http://127.0.0.1:9/v1" });
+        app.ai.providers.setSecret(p.id, "test-key");
+        app.ai.catalogue.put(chatModel("fake:chat-a"));
+        app.ai.providers.bind({ role: "chat", providerId: p.id, modelId: "fake:chat-a" }, null);
+      },
       invite: async (role = "member") => {
         const res = await fetch(`${origin}/api/v1/admin/invites`, {
           method: "POST",
