@@ -2883,6 +2883,7 @@ components:
           createdAt,
           updatedAt,
           revision,
+          progress,
           ownedByMe,
           private,
           shelves,
@@ -2949,6 +2950,16 @@ components:
         createdAt: { type: string, format: date-time }
         updatedAt: { type: [string, "null"] }
         revision: { type: integer, description: Pass to updateBookMetadata for compare-and-swap. }
+        progress:
+          type: [object, "null"]
+          description: >-
+            Your own progress in your current reading pass (M08), or null before your frontier first moves.
+            The same rule as the `reading` filter of listBooks.
+          required: [percent, lastReadAt]
+          additionalProperties: false
+          properties:
+            percent: { type: number, description: Frontier percentage of the counting text, 0 to 100. }
+            lastReadAt: { type: string, format: date-time }
         ownedByMe: { type: boolean }
         private: { type: boolean, description: Only on its owner's personal shelf. }
         shelves:

@@ -61,13 +61,15 @@ export interface BookView extends Omit<BookMetadata, "contributors"> {
     confidence: number;
     confirmed: boolean;
   };
-  /** Capability tier (data model §3): every book is `readable`; `searchable` and `full` arrive with M10 and M15. */
+  /** Capability tier (data model §3): every book is `readable`, `searchable` once its passages are embedded (M10); `full` arrives with M15. */
   capability: { tier: "readable" | "searchable" | "full"; facets: Record<string, string> };
   contentVersion: string | null;
   sourceFormat: string | null;
   createdAt: string;
   updatedAt: string | null;
   revision: number;
+  /** The caller's own progress in their current pass (M08); null until their frontier first moves. */
+  progress: { percent: number; lastReadAt: string } | null;
   ownedByMe: boolean;
   /** Only on its owner's personal shelf (LIB-36). */
   private: boolean;
@@ -111,6 +113,14 @@ export interface LibraryDeps {
   backups: BackupService;
   settings: Settings;
   events: LibraryEvents;
+  /**
+   * The searchable tier (M10): a book's capability, and the embedding space whose vectors count as
+   * searchable now. Left out, every book is `readable`.
+   */
+  search?: {
+    capability(bookId: string): { tier: "readable" | "searchable" | "full"; facets: Record<string, string> };
+    currentSpace(): string | null;
+  };
 }
 
 /** About 12 megapixels: any real cover, decoded in well under a second. */
@@ -211,12 +221,13 @@ export class LibraryService {
         confidence: prof?.confidence ?? 0,
         confirmed: !!prof?.confirmed_by,
       },
-      capability: { tier: "readable", facets: {} },
+      capability: this.d.search?.capability(bookId) ?? { tier: "readable", facets: {} },
       contentVersion: cv,
       sourceFormat: format,
       createdAt: b["created_at"] as string,
       updatedAt: (b["updated_at"] as string | null) ?? null,
       revision: b["revision"] as number,
+      progress: this.progress(bookId, p.userId),
       ownedByMe: owner,
       private: isPrivate,
       shelves: shelves.filter((s) => s.member === 1).map(({ id, kind, name }) => ({ id, kind, name })),
@@ -299,8 +310,18 @@ export class LibraryService {
       // LIKE wildcards in the filter are taken literally.
       params.push(f.language.toLowerCase(), `${f.language.toLowerCase().replace(/[\\%_]/g, "\\$&")}-%`);
     }
-    // Every book is readable; nothing is searchable or full until those tiers exist (M10, M15).
-    if (f.tier && f.tier !== "readable") where.push(`0`);
+    // The tier filter matches the book's own tier, as the book view reports it: `searchable` while its
+    // passages are ready for the current text in the current embedding space (M10), otherwise
+    // `readable`. Nothing is `full` until the facets exist (M15).
+    const space = this.d.search?.currentSpace() ?? null;
+    const searchable = `EXISTS (SELECT 1 FROM facet_status fs WHERE fs.book_id = b.id AND fs.facet = 'passages'
+      AND fs.state = 'ready' AND fs.active_version = b.current_content_version AND fs.active_space = ?)`;
+    if (f.tier === "full") where.push(`0`);
+    else if (f.tier && space === null) where.push(f.tier === "readable" ? `1` : `0`);
+    else if (f.tier) {
+      where.push(f.tier === "searchable" ? searchable : `NOT ${searchable}`);
+      params.push(space!);
+    }
     // Reading status from the reader's own reading state (M08): not started until the frontier moves;
     // finished from 99% of the counting text.
     const pct = `json_extract(rs.body, '$.frontierPercent')`;
@@ -364,6 +385,17 @@ export class LibraryService {
       items: slice.map((x) => this.view(x.id, p)),
       nextCursor: more && slice.length ? encodeCursor(slice[slice.length - 1]!.k) : null,
     };
+  }
+
+  /** The reader's progress, by the same rule as the `reading` filter in `list`. */
+  private progress(bookId: string, userId: string): BookView["progress"] {
+    const rs = this.d.db
+      .prepare(
+        `SELECT json_extract(body, '$.frontierPercent') AS pct, json_extract(body, '$.frontier') IS NOT NULL AS started,
+           updated_at FROM sync_records WHERE owner_id = ? AND type = 'readingState' AND book_id = ? AND deleted = 0`,
+      )
+      .get(userId, bookId) as { pct: number | null; started: number; updated_at: string } | undefined;
+    return rs?.started ? { percent: rs.pct ?? 0, lastReadAt: rs.updated_at } : null;
   }
 
   // ---- Edits ----

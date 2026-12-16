@@ -1,13 +1,23 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // The library (WEB-12 to WEB-14): the books the reader can open, with search, filters, sort and a grid or
-// list view remembered per user (in a cookie named for the user, so it follows them on this device). The
-// "continue reading" row and collections join with reading state (M08) and collections (M23).
+// list view remembered per user (in a cookie named for the user, so it follows them on this device), and a
+// "continue reading" row from the reader's own reading state (M08). Collections join with M23.
 import { fail } from "@sveltejs/kit";
 import { api } from "#lib/server/api.ts";
 import type { Book, Notice, Page } from "#lib/types.ts";
 import type { Actions, PageServerLoad } from "./$types";
 
-const filterNames = ["q", "sort", "visibility", "reading", "profile", "language", "contributorId", "cursor"] as const;
+const filterNames = [
+  "q",
+  "sort",
+  "visibility",
+  "reading",
+  "profile",
+  "language",
+  "contributorId",
+  "tier",
+  "cursor",
+] as const;
 
 interface Contributor {
   id: string;
@@ -29,11 +39,14 @@ export const load: PageServerLoad = async (event) => {
       if (name !== "cursor") filters[name] = v;
     }
   }
-  const [books, contributors, profiles, notices] = await Promise.all([
+  // The "continue reading" row (WEB-14): books in progress, last read first, on the unfiltered first page.
+  const unfiltered = [...params.keys()].length === 0;
+  const [books, contributors, profiles, notices, reading] = await Promise.all([
     api<Page<Book>>(event, "GET", `/api/v1/books?${params}`),
     api<{ items: Contributor[] }>(event, "GET", "/api/v1/contributors"),
     api<{ items: { id: string; label: string }[] }>(event, "GET", "/api/v1/profiles"),
     api<{ items: Notice[] }>(event, "GET", "/api/v1/me/notices"),
+    unfiltered ? api<Page<Book>>(event, "GET", "/api/v1/books?reading=reading&sort=read&limit=6") : null,
   ]);
   const view: "grid" | "list" = event.cookies.get(viewCookie(user.id)) === "list" ? "list" : "grid";
   const next = new URLSearchParams(params);
@@ -47,6 +60,7 @@ export const load: PageServerLoad = async (event) => {
     contributors: contributors.ok ? contributors.data.items : [],
     profiles: profiles.ok ? profiles.data.items : [],
     notices: notices.ok ? notices.data.items : [],
+    continueReading: reading?.ok ? reading.data.items : [],
     view,
   };
 };

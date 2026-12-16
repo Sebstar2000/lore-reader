@@ -1,0 +1,221 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Cross-milestone journey: the seams between the library (M05), the searchable tier (M10), the Gutenberg
+// importer (M20), reading state (M08) and annotations (M09), exercised through the API on one instance.
+// Each milestone tests its own area; this file checks that they act on each other as one system.
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import type { App } from "./app.ts";
+import { chatModel, FakeAdapter } from "./testing/ai.ts";
+import { cookieFor, seedUser, startTestApp, testEnv, type TestEnv } from "./testing/harness.ts";
+import { fakeSource, importerEnv } from "./testing/importers.ts";
+import { api, type Client, importBook, type Json, upload } from "./testing/library.ts";
+import { buildEpub } from "./testing/zip.ts";
+
+const WORDS = "amber basalt cinder drift ember flint garnet harrow ivory jasper kestrel lantern meadow nettle".split(
+  " ",
+);
+function para(ch: number, i: number): string {
+  const w = (k: number): string => WORDS[(ch * 31 + i * 7 + k * 3) % WORDS.length]!;
+  return `Part ${ch} line ${i} opens. ${Array.from({ length: 24 }, (_, k) => w(k)).join(" ")}. It closes at stone ${ch * 100 + i}.`;
+}
+type Chapters = string[][];
+const base = (): Chapters => [1, 2, 3].map((ch) => [1, 2, 3, 4, 5].map((i) => para(ch, i)));
+const epub = (c: Chapters): Buffer =>
+  buildEpub({
+    identifier: "urn:lore-test:journey",
+    title: "Journey Book",
+    chapters: c.map((ps, i) => ({
+      id: `c${i + 1}`,
+      title: `Part ${i + 1}`,
+      body: `<h1>Part ${i + 1}</h1>${ps.map((p) => `<p>${p}</p>`).join("")}`,
+    })),
+  });
+
+let t: TestEnv;
+let app: App;
+let admin: Client;
+let member: Client;
+let adminId: string;
+let memberId: string;
+let n = 0;
+const uid = (p: string): string => `${p}${String(++n).padStart(8, "0")}`;
+
+beforeAll(async () => {
+  t = testEnv({
+    ...importerEnv,
+    LORE_INGESTION__AUTO_TIER: "searchable",
+    LORE_RATE_LIMIT__PER_ADDRESS_PER_MINUTE: "100000",
+    LORE_RATE_LIMIT__PER_USER_PER_MINUTE: "100000",
+  });
+  const source = fakeSource();
+  app = await startTestApp(t, {
+    importerTransport: source.transport,
+    importerSleep: () => Promise.resolve(),
+    ai: { adapters: { "openai-compatible": new FakeAdapter() }, sleep: async () => {} },
+  });
+  const db = app.instance.db;
+  adminId = (db.prepare(`SELECT id FROM users WHERE username = 'admin'`).get() as { id: string }).id;
+  memberId = await seedUser(db, t, "member");
+  admin = { app, headers: cookieFor(app, adminId) };
+  member = { app, headers: cookieFor(app, memberId) };
+  // A free embedding binding, so books become searchable with no approval.
+  const p = app.ai.providers.create({ name: "fake", baseUrl: "http://127.0.0.1:9/v1" });
+  app.ai.catalogue.put(
+    chatModel("fake:embed-r1", {
+      roles: ["embed"],
+      prices: { input: 0, output: 0 },
+      embedding: { dimensions: 8, normalisation: "l2", revision: "r1", maxInputTokens: 512 },
+    }),
+  );
+  app.ai.providers.bind({ role: "embed", providerId: p.id, modelId: "fake:embed-r1" }, null);
+});
+afterAll(async () => {
+  await app.stop("test");
+  t.cleanup();
+});
+
+async function settle(): Promise<void> {
+  for (let i = 0; i < 3; i++) {
+    await app.importers.idle();
+    await app.imports.idle();
+    await new Promise((r) => setImmediate(r));
+    await app.passages.idle();
+  }
+}
+
+const blocks = (bookId: string, v: string): { id: string; text: string }[] => app.text.versionText(bookId, v).blocks;
+const tier = async (c: Client, bookId: string): Promise<string> =>
+  (await api(c, "GET", `/api/v1/books/${bookId}`)).json.capability.tier;
+const listed = async (c: Client, q: string): Promise<string[]> =>
+  ((await api(c, "GET", `/api/v1/books?${q}`)).json.items as Json[]).map((b) => b.id);
+
+describe("cross-milestone journey", { tags: ["integration"] }, () => {
+  let pgBook: string;
+  let book: string;
+  let v1: string;
+  let noteId: string;
+
+  it("M20 -> M05 -> M10: a Gutenberg import lands on the shelf with provenance and becomes searchable", async () => {
+    expect((await api(admin, "PUT", "/api/v1/admin/importers/gutenberg", { enabled: true })).status).toBe(200);
+    expect((await api(admin, "POST", "/api/v1/admin/importers/gutenberg/refresh")).status).toBe(202);
+    await settle();
+    const job = await api(member, "POST", "/api/v1/importers/gutenberg/jobs", {
+      sourceBookId: "43",
+      visibility: "library",
+    });
+    expect(job.status, JSON.stringify(job.json)).toBe(202);
+    await settle();
+    const j = (await api(member, "GET", `/api/v1/importer-jobs/${job.json.id}`)).json;
+    const rec = (await api(member, "GET", `/api/v1/imports/${j.importId}`)).json;
+    if (rec.status === "awaiting-confirmation") {
+      const c = await api(member, "POST", `/api/v1/imports/${rec.id}/confirm`, { revision: rec.report.revision });
+      expect(c.status, JSON.stringify(c.json)).toBe(200);
+    }
+    await settle();
+    pgBook = (await api(member, "GET", `/api/v1/imports/${j.importId}`)).json.result.bookId;
+    const view = (await api(member, "GET", `/api/v1/books/${pgBook}`)).json;
+    expect(view.rights).toMatchObject({ label: "public-domain" });
+    expect(JSON.stringify(view)).toContain("43");
+    expect(await listed(member, "")).toContain(pgBook);
+    // The searchable tier (M10) is reached...
+    expect(app.passages.capability(pgBook).tier).toBe("searchable");
+    expect((await api(member, "GET", `/api/v1/books/${pgBook}/capability`)).json.tier).toBe("searchable");
+  });
+
+  it("M05 x M10: the library view and its tier filter report the searchable tier", async () => {
+    expect(await tier(member, pgBook)).toBe("searchable");
+    expect(await listed(member, "tier=searchable")).toContain(pgBook);
+    expect(await listed(member, "tier=readable")).not.toContain(pgBook);
+  });
+
+  it("M08 on an imported book: reading moves the library's reading filter and the book's progress", async () => {
+    const r = await importBook(member, epub(base()), "journey.epub");
+    book = r.result!.bookId;
+    v1 = r.result!.contentVersion;
+    await settle();
+    const b = blocks(book, v1).filter((x) => x.text.startsWith("Part "));
+    expect(await listed(member, "reading=not-started")).toContain(book);
+    const m = await api(member, "POST", `/api/v1/books/${book}/reading/mark-read`, {
+      expectedOwner: memberId,
+      contentVersion: v1,
+      locator: { blockId: b[6]!.id, offset: 0 },
+    });
+    expect(m.status, JSON.stringify(m.json)).toBe(200);
+    expect(await listed(member, "reading=reading")).toContain(book);
+    // The book view carries the caller's own progress for cards and the "continue reading" row (WEB-13, WEB-14).
+    const mine = (await api(member, "GET", `/api/v1/books/${book}`)).json;
+    expect(mine.progress.percent).toBeGreaterThan(0);
+    expect((await api(admin, "GET", `/api/v1/books/${book}`)).json.progress).toBeNull();
+    expect((await listed(member, "sort=read"))[0]).toBe(book);
+    expect(await listed(admin, "reading=reading")).not.toContain(book);
+  });
+
+  it("M09 on the same book: a note is anchored, listed and exported", async () => {
+    const p = blocks(book, v1).find((x) => x.text.startsWith("Part 2 line 2"))!;
+    const i = p.text.indexOf("line 2 opens");
+    const r = await api(member, "POST", "/api/v1/sync/push", {
+      expectedOwner: memberId,
+      mutations: [
+        {
+          mutationId: uid("m"),
+          type: "annotation",
+          id: (noteId = uid("a")),
+          op: "create",
+          set: {
+            bookId: book,
+            kind: "highlight",
+            colour: "yellow",
+            noteText: "journey note",
+            anchor: {
+              contentVersion: v1,
+              range: { start: { blockId: p.id, offset: i }, end: { blockId: p.id, offset: i + 12 } },
+              quote: { exact: "" },
+            },
+          },
+        },
+      ],
+    });
+    expect(r.json.results[0].status, JSON.stringify(r.json)).toBe("applied");
+    const ex = await api(member, "GET", `/api/v1/annotations/export?format=json&bookId=${book}`);
+    expect(ex.status).toBe(200);
+    expect(JSON.stringify(ex.json)).toContain("journey note");
+    // Another reader's data blocks a member's delete of the book (LIB-38 counts M08 and M09 records).
+    const lib = (await api(member, "GET", `/api/v1/books/${book}`)).json;
+    expect(lib.permissions.delete).toBe(true);
+  });
+
+  it("re-import (M04/M05) re-anchors notes (M09), remaps reading state (M08) and re-indexes passages (M10)", async () => {
+    const c = base();
+    c[0]!.unshift("A new opening paragraph, added in this edition only.");
+    const up = await upload(member, epub(c), "journey-2.epub", { targetBookId: book });
+    expect(up.json.status).toBe("awaiting-confirmation");
+    const done = await api(member, "POST", `/api/v1/imports/${up.json.id}/confirm`, {
+      revision: up.json.report.revision,
+    });
+    expect(done.status, JSON.stringify(done.json)).toBe(200);
+    const v2 = done.json.result.contentVersion as string;
+    expect(v2).not.toBe(v1);
+    await settle();
+    const notes = (await api(member, "GET", `/api/v1/annotations?bookId=${book}`)).json;
+    const note = (notes.items as Json[]).find((x) => x.id === noteId);
+    expect(note.body.status).toBe("exact");
+    expect(note.body.anchor.contentVersion).toBe(v2);
+    const rs = (await api(member, "GET", `/api/v1/books/${book}/reading?expectedOwner=${memberId}`)).json;
+    expect(rs.body.contentVersion).toBe(v2);
+    expect(rs.body.frontier).not.toBeNull();
+    expect(app.passages.status(book)).toMatchObject({ state: "ready", active: { contentVersion: v2 } });
+    expect((await app.passages.search(book, "kestrel lantern")).status).toBe("ok");
+  });
+
+  it("deleting the book keeps notes listed and leaves no searchable text behind (M05 x M09 x M10)", async () => {
+    const del = await api(member, "DELETE", `/api/v1/books/${book}`);
+    expect(del.status, JSON.stringify(del.json)).toBeLessThan(300);
+    const notes = (await api(member, "GET", `/api/v1/annotations?bookId=${book}`)).json;
+    expect((notes.items as Json[]).map((x) => x.id)).toContain(noteId);
+    expect((await api(member, "GET", `/api/v1/books/${book}/reading?expectedOwner=${memberId}`)).status).toBe(404);
+    expect((await app.passages.search(book, "kestrel lantern")).status).not.toBe("ok");
+    const vectors = app.instance.db
+      .prepare(`SELECT COUNT(*) AS n FROM passage_vectors WHERE book_id = ?`)
+      .get(book) as { n: number };
+    expect(vectors.n).toBe(0);
+  });
+});

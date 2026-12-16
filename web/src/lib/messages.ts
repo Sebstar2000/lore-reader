@@ -28,6 +28,11 @@ export const messages = {
   readingNotStarted: "Not started",
   readingInProgress: "Reading",
   readingFinished: "Finished",
+  filterTier: "Processing",
+  tierReadable: "Readable only",
+  tierSearchable: "Searchable",
+  continueReading: "Continue reading",
+  cardProgress: (percent: number) => `${Math.round(percent)}% read`,
   sortAdded: "Recently added",
   filterVisibility: "Shelf",
   filterAny: "Any",
@@ -368,7 +373,10 @@ export const messages = {
     "contrast-dark": "High contrast dark",
     system: "Follow system",
   } as Record<string, string>,
-  bookCapability: "Readable. AI features, with their cost shown first, arrive in later versions.",
+  bookCapability: (tier: string) =>
+    tier === "readable"
+      ? "Readable. Search by meaning and AI features, with their cost shown first, arrive as the book is processed."
+      : "Readable and searchable by meaning. More AI features, with their cost shown first, arrive in later versions.",
   bookPrivateNote: "Only you can see this book.",
   bookMoveToLibrary: "Move to the library",
   bookMakePrivate: "Make private",

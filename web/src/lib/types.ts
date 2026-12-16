@@ -88,6 +88,7 @@ export interface Book extends BookMetadataFields {
   createdAt: string;
   updatedAt: string | null;
   revision: number;
+  progress: { percent: number; lastReadAt: string } | null;
   ownedByMe: boolean;
   private: boolean;
   shelves: { id: string; kind: "library" | "personal" | "shared"; name: string }[];

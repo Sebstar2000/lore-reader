@@ -1,6 +1,6 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- A book on the shelf (WEB-13): cover, title, contributors, a private marker and, for public-domain books,
-     the rights label. Progress joins at M08. -->
+     the rights label, and the reader's own progress once they have started (M08). -->
 <script lang="ts">
   import { authorLine, coverAt, rightsLine } from "#lib/format.ts";
   import { messages } from "#lib/messages.ts";
@@ -18,6 +18,12 @@
     {#if authors}<p class="by">{authors}</p>{/if}
     {#if book.series}
       <p class="meta">{book.series.name}{book.series.index !== null ? ` ${book.series.index}` : ""}</p>
+    {/if}
+    {#if book.progress}
+      <p class="meta">
+        <progress max="100" value={book.progress.percent} aria-hidden="true"></progress>
+        {messages.cardProgress(book.progress.percent)}
+      </p>
     {/if}
     <p class="tags">
       {#if book.private}<span class="tag">{messages.privateBook}</span>{/if}
@@ -69,6 +75,13 @@
   .meta {
     color: var(--muted);
     font-size: 0.9rem;
+  }
+  progress {
+    display: block;
+    inline-size: 100%;
+    block-size: 0.375rem;
+    margin-block-end: 0.125rem;
+    accent-color: var(--accent);
   }
   .tags {
     display: flex;

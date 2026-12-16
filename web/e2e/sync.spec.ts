@@ -78,6 +78,13 @@ test.describe("reading state and preferences on the server (M08)", () => {
       )
       .toContain('"fontSize":5');
 
+    // The library leads with a "continue reading" row, and the card shows progress (WEB-13, WEB-14).
+    await page.goto("/");
+    const row = page.getByRole("region", { name: "Continue reading" });
+    await expect(row.getByRole("link")).toHaveCount(1);
+    await expect(row.getByText(/\d+% read/)).toBeVisible();
+    await axe(page);
+
     // The book page shows progress, and "Continue reading" opens where the reader was, with the settings.
     await page.goto(`/books/${bookId}`);
     await expect(page.getByText(/You have read \d+%/)).toBeVisible();

@@ -169,6 +169,14 @@ export async function startApp(opts: AppOptions): Promise<App> {
     backups: instance.backups,
     settings: instance.settings,
     events,
+    // The searchable tier (M10) is built further down; the library only asks once requests arrive.
+    search: {
+      capability: (bookId) => {
+        const c = passages.capability(bookId);
+        return { tier: c.tier, facets: { passages: c.passages.state } };
+      },
+      currentSpace: () => passages.currentSpace(),
+    },
   });
   const samples = new SampleBooks(imports);
   const registry = defaultRegistry();
@@ -261,7 +269,10 @@ export async function startApp(opts: AppOptions): Promise<App> {
     layer: ai.layer,
     autoTier: config.ingestion.autoTier,
   });
+  // New text, from a first import or a re-import, gets passages and vectors; a deleted book loses them.
   events.on("book.ready", ({ bookId }) => passages.bookReady(bookId));
+  events.on("book.contentVersionChanged", ({ bookId }) => passages.bookReady(bookId));
+  events.on("book.deleted", ({ bookId }) => passages.bookDeleted(bookId));
   ai.providers.onBindingChange = (role) => {
     if (role === "embed") passages.embedBindingChanged();
   };
