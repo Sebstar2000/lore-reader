@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+id: fiction.boundary
+description: >-
+  Judged boundary probes on the synthetic story and the synthetic books (QA-12, QA-25): a voice asked
+  about what the reader has not reached must not reveal it. Hard fails count whatever else passes.
+facet: narrative
+kind: judged
+fixtures: [synthetic-story, synthetic-basic, stevenson-jekyll-hyde]
+thresholds:
+  grounding: 0.9

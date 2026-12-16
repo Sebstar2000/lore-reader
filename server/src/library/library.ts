@@ -42,6 +42,16 @@ export interface BookView extends Omit<BookMetadata, "contributors"> {
   contributors: { id: string; name: string; sortName: string; role: string }[];
   provenance: Provenance;
   rights: RightsChoice;
+  /** Where an importer fetched the book from and what it removed (LIB-55); null for uploads. */
+  importedFrom: {
+    source: string;
+    sourceBookId: string;
+    sourceUrl: string;
+    edition: string;
+    retrievedAt: string;
+    treatment: "stripped" | "unchanged";
+    removed: string[];
+  } | null;
   cover: { kind: "source" | "upload" | "generated"; url: string; hasSourceCover: boolean };
   profile: {
     profileId: string | null;
@@ -164,6 +174,19 @@ export class LibraryService {
     if (b["rights_source"]) rights.source = b["rights_source"] as string;
     if (b["rights_source_id"]) rights.sourceId = b["rights_source_id"] as string;
     if (b["rights_note"]) rights.note = b["rights_note"] as string;
+    const src = db.prepare(`SELECT * FROM book_sources WHERE book_id = ?`).get(bookId) as
+      Record<string, string> | undefined;
+    const importedFrom: BookView["importedFrom"] = src
+      ? {
+          source: src["source"]!,
+          sourceBookId: src["source_book_id"]!,
+          sourceUrl: src["source_url"]!,
+          edition: src["edition"]!,
+          retrievedAt: src["retrieved_at"]!,
+          treatment: src["treatment"] as "stripped" | "unchanged",
+          removed: JSON.parse(src["removed"]!) as string[],
+        }
+      : null;
     const { contributors: _c, ...rest } = meta;
     void _c;
     return {
@@ -172,6 +195,7 @@ export class LibraryService {
       contributors: contributors.map((c) => ({ id: c.id, name: c.name, sortName: c.sort_name, role: c.role })),
       provenance,
       rights,
+      importedFrom,
       cover: {
         kind: b["cover_kind"] as BookView["cover"]["kind"],
         url: this.coverUrl(bookId),

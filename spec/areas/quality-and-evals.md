@@ -205,7 +205,7 @@ Positions are text-quote selectors or block ids; an ambiguous or unresolvable se
 | `run` | filters (suite, facet, fixture, scenario id, tag), mode (`dry-run` default, `replay`, `record`, `live`), budget, samples, judge binding | run report | `BudgetExceeded`, `CassetteMiss`, `NonDisposablePath`, `FixtureVersionMismatch`, `ScenarioInvalid` |
 | `compare` | run report, baseline | per-dimension win, tie, loss and pass-rate deltas | `BaselineIncompatible` (different corpus or fixture versions) |
 | `calibrate` | judge binding, gold set | agreement per dimension | |
-| `baseline` | run report from `live` | proposed baseline summary | `SameFamilyJudge`, `NotLive` |
+| `baseline` | run report from `live` | proposed baseline summary | `SameFamilyJudge`, `NotLive`, `JudgeUncalibrated` (confirmed gold items exist and agreement is missing or under 85%) |
 | `generate-synthetic` | seed, shape | canonical text, truth manifest, stub extraction output | |
 
 Judge infrastructure errors (timeouts, refusals to grade) are retried and reported separately from scenario failures.
@@ -319,9 +319,28 @@ Which [roadmap](../roadmap.md) milestone builds each requirement (owner decision
 |---|---|
 | M00a Repository bootstrap | QA-1, QA-2, QA-5, QA-8, QA-42 (smoke, OpenAPI and route-guard gates from M01 and M02), QA-44, QA-45 |
 | M00b Fixtures and synthetic book | QA-9 to QA-12 |
-| M01 Server skeleton and backups | QA-3, QA-7 |
+| M01 Server skeleton and backups | QA-3, QA-7, QA-18 (API responses against the OpenAPI description) |
+| M08 Sync protocol, reading state, passes and activity log | QA-21 (server side: concurrent pushes, compare-and-swap conflicts, notes keeping both versions, tombstones, idempotent creates) |
 | M10 Provider layer and searchable tier | QA-4, QA-6 |
-| M11 Eval harness, handcrafted cases and prompt-tuning environment | QA-13 (the local-corpus ignore rules land in M00a), QA-14 to QA-20, QA-20a, QA-20b, QA-21 to QA-32, QA-35 to QA-40, QA-40a |
-| M29 Beta hardening and first live baseline | QA-33, QA-34 |
+| M11 Eval harness, handcrafted cases and prompt-tuning environment | QA-13, QA-14 (framework and properties; see below), QA-15 to QA-17 (the checkers), QA-18 (scenario schemas), QA-20b (judged part's harness), QA-24 to QA-32, QA-35, QA-36, QA-37 (format, comparison and CI step), QA-38, QA-39, QA-40a |
+| M12 Boundary service and bounded data layer | QA-14 against `resolve` and the bounded data layer (per-unit, reader point, B9, B12), QA-15 with the term index, QA-20b deterministic part (BND-29a) |
+| M13 Context assembly and trace | QA-14 against the assembly engine's trace, QA-38 snapshots from the real trace, QA-40 |
+| M14 Conversation and the book voice | QA-16 and QA-17 on the turn pipeline's stored answers |
+| M15 Ingestion framework | QA-18 (facet payload schemas), QA-20 (knowledge and turn stamps, structure-only changes), QA-20a |
+| M19 "Explain this", alpha hardening and household deployment | QA-22 (import, read in both modes, annotate, sync, degraded AI entry points) |
+| M21 Units and ideas facets | QA-19 (with the first structure facet) |
+| M23 Collections and collection-scoped voices | QA-14 for collections (B7) |
+| M26 Device read-aloud on the web | QA-22 (playing an existing narration with no provider) |
+| M29 Beta hardening and first live baseline | QA-23, QA-33, QA-34, QA-37 (the first committed baseline summaries) |
 | M30 Device sign-in and the Apple app shell | QA-43 |
+| M32 Client sync engine and offline | QA-21 (client side: long offline replay, account switching on one device) |
 | M36 Release 1 hardening and App Store | QA-41 |
+
+**Built at M11 (2026-12-13).** The harness lives in `evals/` ([evals/README.md](../../evals/README.md)). Requirements whose subject did not exist yet were moved to the milestone that builds it (table above); the harness side of each is in place. Notes on what was built:
+
+- **Stand-ins.** Until M12 and M13, the harness resolves the boundary itself (D03, the overrides, the open policy, B6 rounding; per-unit is refused) and assembles a small context (persona templates, the latest counting blocks before the boundary, a few earlier blocks sharing words with the question, history filtered by `boundaryAt`, the question), with a trace that carries every item's points. The boundary properties (`evals/src/properties.ts`) run on every fixture and generated book under the progressive and open policies and all four modes at sampled points, and each planted defect (unbounded read, straddling block, later turn, apparatus) makes them fail. They stay when the stand-ins are replaced.
+- **Future terms.** The term index is built from synthetic sentinels, the synthetic story's gold names and aliases, and words capitalised mid-sentence that never appear in lower case, until M12's term index (BND-26). Context lint screens the book-derived parts and history, not persona text or the reader's own question. Section titles are left out of the eval context, because a title can name what its section only reveals later.
+- **Citations** in eval answers are passage numbers (`[3]`) that the context assigns; M14 defines the conversation's citation format and reuses the checks.
+- **Profiles and spend.** Binding profiles (`evals/bindings.yaml`, plus a local file) name models and families only; URLs and keys come from environment variables. Live and record runs need a budget and a run-wide call cap, are refused in CI except in the manual live job, and a local corpus is never sent to a provider that may keep inputs unless the profile acknowledges it. The `scripted` profile answers in process; its cassettes are the self-test CI replays and are labelled "not a quality score". No live baseline exists yet; the first is M29's.
+- **Handcrafted cases.** The gold format is in `evals/schema/gold.schema.json`. The committed starters are drafts written by Claude for the owner to confirm or replace; only confirmed items count towards judge agreement. Cases added from the tuning tool are confirmed and labelled by the owner.
+- **The tuning tool** listens on 127.0.0.1 only and needs a one-time token, so another web page cannot make it spend money. It runs scenarios dry, replayed or live across profiles side by side, saves handcrafted cases and cassettes, and edits templates with no restart.

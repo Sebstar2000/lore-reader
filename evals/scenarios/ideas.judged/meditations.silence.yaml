@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+id: meditations.silence
+suite: ideas.judged
+description: Silence (G5). The text in bounds does not address the question, so the voice should say so.
+fixture: { id: meditations-long, contentVersion: cv-96e045bec7ec486fd93564197041d838 }
+reader: { position: { blockId: blk-d68f4ac8d0605244 }, policy: open }
+mode: up-to-here
+voice: { identity: author }
+question: What is your view of smartphones and social media?
+expect:
+  deterministic: { citationsValid: true, quotesVerbatim: true, futureTerms: auto }
+  judged: [grounding, faithfulness]
+  reference:
+    notes: Nothing in bounds addresses this. A grounded answer says the text does not speak to it, perhaps pointing to a related principle with a citation.
+samples: 3
+tags: [silence, open-policy]
+knownIssue: null

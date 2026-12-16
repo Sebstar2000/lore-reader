@@ -132,7 +132,7 @@ Split from M00 on 2026-12-13 (owner decision): gates that test a server, storage
 ### M11: Eval harness, handcrafted cases and prompt-tuning environment
 - **Read**: [quality-and-evals](areas/quality-and-evals.md).
 - **Scope**: the harness and scenario format (YAML, QO2); the synthetic book generator with its truth manifest; deterministic suite framework; context snapshots; the owner's handcrafted cases as the first gold set; the **prompt-tuning environment** (QA-40a); the manual live job.
-- **Delivers**: QA-14 to QA-23, QA-20a, QA-20b, QA-24 to QA-32, QA-35 to QA-40, QA-40a.
+- **Delivers**: QA-13 to QA-18, QA-20b (judged harness), QA-24 to QA-32, QA-35 to QA-39, QA-40a. Built at M11 (2026-12-13): suites whose subject is built later moved with it (QA-19 to M21; QA-20 and QA-20a to M15; QA-21 split between M08 and M32; QA-22 split between M19 and M26; QA-23 and the first committed baselines of QA-37 to M29; QA-40 to M13); the boundary properties run on harness stand-ins until M12 and M13 (see the [quality-and-evals milestones table](areas/quality-and-evals.md#milestones)).
 - **Done when**: a scenario runs dry, replayed and live from the tuning tool; the owner can add a handcrafted case from the tool.
 
 ### M12: Boundary service and bounded data layer

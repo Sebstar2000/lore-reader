@@ -21,9 +21,10 @@
   {#if form?.message}<Alert>{form.message}</Alert>{/if}
   {#if form?.saved}<Alert tone="info">{messages.settingsSaved}</Alert>{/if}
 
+  <!-- defaultValue, not value: a figure typed before scripts load survives hydration. -->
   <form method="POST" action="?/save">
     <label class="check">
-      <input type="checkbox" name="membersMayAdd" checked={s.membersMayAdd} />
+      <input type="checkbox" name="membersMayAdd" defaultChecked={s.membersMayAdd} />
       {messages.settingsMembersMayAdd}
     </label>
     <label>
@@ -33,7 +34,7 @@
         type="number"
         min="0"
         step="1"
-        value={s.uploadLimitMb}
+        defaultValue={s.uploadLimitMb}
         required
         aria-describedby="upload-hint"
       />
@@ -46,7 +47,7 @@
         type="number"
         min="0"
         step="1"
-        value={s.privateQuotaMb}
+        defaultValue={s.privateQuotaMb}
         required
         aria-describedby="quota-hint"
       />
@@ -54,7 +55,7 @@
     </label>
     <label>
       {messages.settingsWarn}
-      <input name="freeSpaceWarningGb" type="number" min="0" step="0.1" value={s.freeSpaceWarningGb} required />
+      <input name="freeSpaceWarningGb" type="number" min="0" step="0.1" defaultValue={s.freeSpaceWarningGb} required />
     </label>
     <Button>{messages.settingsSave}</Button>
   </form>

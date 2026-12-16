@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+id: ideas.judged
+description: >-
+  Judged scenarios on the Stoic fixtures (QA-25): open policy, the author voice, stances and silence
+  when the text does not address the question.
+facet: ideas
+kind: judged
+fixtures: [meditations-long, epictetus-long-short-works]
+thresholds:
+  grounding: 0.9
+  faithfulness: 0.9

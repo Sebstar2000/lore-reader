@@ -92,9 +92,26 @@
       autocomplete="new-password"
       error={form?.fields?.["password"]}
     />
+    {#if data.aiBudget}
+      <TextField
+        name="aiMonthlyBudget"
+        type="number"
+        min="0"
+        step="0.01"
+        inputmode="decimal"
+        label={messages.setupBudget(data.aiBudget.currency)}
+        hint={messages.setupBudgetHint}
+        value={form?.values?.["aiMonthlyBudget"] ?? String(data.aiBudget.limit)}
+        error={form?.fields?.["aiMonthlyBudget"]}
+      />
+    {/if}
     <label class="check">
       <input type="checkbox" name="sample" checked />
       {messages.setupSample}
+    </label>
+    <label class="check">
+      <input type="checkbox" name="importers" />
+      {messages.setupImporters}
     </label>
     <p class="help">{messages.setupLater}</p>
     <Button disabled={busy}>{messages.setupSubmit}</Button>

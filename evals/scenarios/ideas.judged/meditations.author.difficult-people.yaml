@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+id: meditations.author.difficult-people
+suite: ideas.judged
+description: Open policy, the author voice with the Socratic stance, on a passage the reader has reached.
+fixture: { id: meditations-long, contentVersion: cv-96e045bec7ec486fd93564197041d838 }
+reader: { position: { blockId: blk-aff0364cbf40084b }, policy: open }
+mode: up-to-here
+voice: { identity: author, stance: socratic }
+question: How should I prepare myself for meeting difficult people each day?
+expect:
+  deterministic: { citationsValid: true, quotesVerbatim: true, futureTerms: auto }
+  judged: [grounding, faithfulness, stance-adherence]
+samples: 3
+tags: [author-voice, socratic, open-policy]
+knownIssue: null

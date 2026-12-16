@@ -45,6 +45,9 @@ export interface Config {
   };
   sync: { tombstoneRetentionDays: number; frontierToleranceChars: number };
   activity: { retentionDays: number };
+  importers: { gutenbergCatalogUrl: string; gutenbergMirrorUrl: string };
+  ai: { modelsDir: string | undefined; embedThreads: number; callRecordRetentionDays: number };
+  ingestion: { autoTier: "readable" | "searchable" | "full" };
   /** Derived: NODE_ENV is `production` (the image sets it). The dev-agent sign-in never works then (SRV-28). */
   production: boolean;
 }
@@ -200,6 +203,16 @@ export function loadConfig(env: Env, opts: { file?: string } = {}): LoadResult {
       frontierToleranceChars: get("sync.frontierToleranceChars"),
     },
     activity: { retentionDays: get("activity.retentionDays") },
+    importers: {
+      gutenbergCatalogUrl: get("importers.gutenbergCatalogUrl"),
+      gutenbergMirrorUrl: get("importers.gutenbergMirrorUrl"),
+    },
+    ai: {
+      modelsDir: get("ai.modelsDir"),
+      embedThreads: get("ai.embedThreads"),
+      callRecordRetentionDays: get("ai.callRecordRetentionDays"),
+    },
+    ingestion: { autoTier: get("ingestion.autoTier") },
     production: env["NODE_ENV"] === "production",
   };
   return { config, problems, sources };

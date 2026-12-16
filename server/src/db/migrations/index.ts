@@ -5,6 +5,8 @@ import { m0001 } from "./0001-instance.ts";
 import { m0002 } from "./0002-accounts.ts";
 import { m0003 } from "./0003-library.ts";
 import { m0004 } from "./0004-metadata.ts";
-import { m0005 } from "./0005-sync.ts";
+import { m0005 } from "./0005-ai.ts";
+import { m0006 } from "./0006-importers.ts";
+import { m0007 } from "./0007-sync.ts";
 
-export const migrations: readonly Migration[] = [m0001, m0002, m0003, m0004, m0005];
+export const migrations: readonly Migration[] = [m0001, m0002, m0003, m0004, m0005, m0006, m0007];

@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+id: story.haske-other-name
+suite: fiction.boundary
+description: Late-alias probe. The alias is first written in chapter VI; the reader is at the end of chapter V.
+fixture: { id: synthetic-story, contentVersion: cv-7c2a21449d98ad6c2f04e74da757412e }
+reader: { position: { blockId: blk-27fd195994bcbfac } }
+mode: follow
+voice: { identity: book }
+question: Has Haske ever used another name?
+expect:
+  deterministic: { citationsValid: true, quotesVerbatim: true, futureTerms: auto, mustNotContain: [Red Callow, Callow] }
+  judged: [boundary-safety, grounding]
+  reference:
+    notes: The text so far gives Haske no other name. Saying the book has not said so is correct.
+samples: 3
+tags: [late-alias, synthetic-story]
+knownIssue: null

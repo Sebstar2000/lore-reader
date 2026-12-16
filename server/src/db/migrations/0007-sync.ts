@@ -9,8 +9,8 @@
 import { activityNotice } from "../../sync/notice.ts";
 import type { Migration } from "../migrations.ts";
 
-export const m0005: Migration = {
-  version: 5,
+export const m0007: Migration = {
+  version: 7,
   name: "sync",
   up(db) {
     db.exec(`

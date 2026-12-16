@@ -72,6 +72,18 @@ export function validateConfig(config: Config): ConfigProblem[] {
     }
   }
 
+  for (const key of ["gutenbergCatalogUrl", "gutenbergMirrorUrl"] as const) {
+    let u: URL | undefined;
+    try {
+      u = new URL(config.importers[key]);
+    } catch {
+      u = undefined;
+    }
+    if (!u || (u.protocol !== "https:" && u.protocol !== "http:") || u.username || u.password) {
+      problems.push(problem(`importers.${key}`, "must be an absolute http(s) URL with no user name or password"));
+    }
+  }
+
   if (config.setupToken !== undefined && config.setupToken.length < 16) {
     problems.push(problem("setupToken", "must be at least 16 characters"));
   }

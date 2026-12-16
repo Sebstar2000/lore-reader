@@ -9,6 +9,7 @@ import AxeBuilder from "@axe-core/playwright";
 import { test as base, expect, type Page } from "@playwright/test";
 import type { App } from "../../server/src/app.ts";
 import { completeTestSetup, seedUser, startTestApp, testEnv, testPassword } from "../../server/src/testing/harness.ts";
+import { fakeSource, importerEnv } from "../../server/src/testing/importers.ts";
 
 export { expect, testPassword };
 
@@ -48,11 +49,14 @@ export const test = base.extend<Options & { lore: Lore; axe: (page: Page) => Pro
     const port = await freePort();
     const origin = `http://${publicHost}:${port}`;
     const t = testEnv(
-      { LORE_PUBLIC_URL: origin, LORE_SERVER__PORT: String(port), LORE_SETUP_TOKEN: setupToken },
+      // Public-domain importers reach a fake source in process, never the network.
+      { LORE_PUBLIC_URL: origin, LORE_SERVER__PORT: String(port), LORE_SETUP_TOKEN: setupToken, ...importerEnv },
       new Date().toISOString(),
     );
     const app = await startTestApp(t, {
       setup: "pending",
+      importerTransport: fakeSource().transport,
+      importerSleep: () => Promise.resolve(),
       webDir: path.resolve(import.meta.dirname, "../build"),
       beforeServe: async (instance) => {
         if (!setupDone) return;
@@ -102,10 +106,13 @@ export const test = base.extend<Options & { lore: Lore; axe: (page: Page) => Pro
     // module it names really loads (checked after the test), so a missing or broken script still fails. Any
     // other failed request, and any failed response for a page's resources, is an error. Refused form posts
     // answer 4xx by design, and each test checks the status of the pages it opens.
+    // Firefox sometimes wraps the console text as [JavaScript Error: "TypeError: …" {file: …}].
     const importFailed =
-      /^(?:TypeError: Importing a module script failed\.|error loading dynamically imported module: (\S+))$/;
+      /^(?:TypeError: Importing a module script failed\.|(?:TypeError: )?error loading dynamically imported module: (\S+))$/;
+    const firefoxWrapped = /^\[JavaScript Error: "(.*)"(?: \{.*\})?\]$/s;
     const importsToCheck: (string | undefined)[] = [];
-    const report = (text: string): void => {
+    const report = (raw: string): void => {
+      const text = firefoxWrapped.exec(raw)?.[1] ?? raw;
       if (text.startsWith("Failed to load resource")) return;
       const m = importFailed.exec(text);
       if (m) importsToCheck.push(m[1]);

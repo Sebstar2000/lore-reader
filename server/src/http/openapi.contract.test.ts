@@ -13,6 +13,7 @@ import { libraryShelfId } from "../accounts/users.ts";
 import { buildEpub } from "../testing/zip.ts";
 import { importBook, type Json } from "../testing/library.ts";
 import { PNG } from "pngjs";
+import { fakeSource, importerEnv } from "../testing/importers.ts";
 
 const apiDir = path.resolve(import.meta.dirname, "../../../api");
 const srcDir = path.resolve(import.meta.dirname, "..");
@@ -36,8 +37,8 @@ const devToken = "d".repeat(40);
 
 beforeAll(async () => {
   // The dev-agent sign-in is on, so its operation is checked too (SRV-28; off by default).
-  t = testEnv({ LORE_DEV__AGENT_LOGIN: "true", LORE_DEV__AGENT_TOKEN: devToken });
-  app = await startTestApp(t);
+  t = testEnv({ LORE_DEV__AGENT_LOGIN: "true", LORE_DEV__AGENT_TOKEN: devToken, ...importerEnv });
+  app = await startTestApp(t, { importerTransport: fakeSource().transport, importerSleep: () => Promise.resolve() });
   const db = app.instance.db;
   const adminId = (db.prepare(`SELECT id FROM users WHERE username = 'admin'`).get() as { id: string }).id;
   memberId = await seedUser(db, t, "member", "member", "member@example.org");
@@ -557,6 +558,138 @@ describe("OpenAPI contract (SRV-59)", { tags: ["integration"] }, () => {
     await call("admin", "GET", "/api/v1/admin/activity", "/api/v1/admin/activity");
     await call("member", "GET", "/api/v1/admin/activity", "/api/v1/admin/activity");
     await call("admin", "PUT", "/api/v1/admin/activity/settings", "/api/v1/admin/activity/settings", { enabled: true });
+  });
+
+  it("importer responses validate against the described schemas (M20)", async () => {
+    const ajv = ajvFor();
+    const base = `http://127.0.0.1:${app.port()}`;
+    const call = async (who: string, method: string, p: string, specPath: string, body?: unknown): Promise<Json> => {
+      const res = await fetch(base + p, {
+        method,
+        headers: {
+          origin: "http://localhost:3000",
+          ...as[who]!(),
+          ...(body !== undefined ? { "content-type": "application/json" } : {}),
+        },
+        ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+      });
+      const copy = res.clone();
+      await expectValid(ajv, method, p, specPath, res);
+      return copy.json();
+    };
+    await call("member", "GET", "/api/v1/importers", "/api/v1/importers");
+    await call("member", "GET", "/api/v1/importers/gutenberg/catalog", "/api/v1/importers/{source}/catalog");
+    await call("admin", "GET", "/api/v1/admin/importers", "/api/v1/admin/importers");
+    await call("admin", "PUT", "/api/v1/admin/importers", "/api/v1/admin/importers", { autoConfirm: false });
+    await call("admin", "PUT", "/api/v1/admin/importers/gutenberg", "/api/v1/admin/importers/{source}", {
+      enabled: true,
+    });
+    await call("admin", "PUT", "/api/v1/admin/importers/nope", "/api/v1/admin/importers/{source}", { enabled: true });
+    await call("member", "GET", "/api/v1/importers/gutenberg/catalog", "/api/v1/importers/{source}/catalog");
+    await call(
+      "admin",
+      "POST",
+      "/api/v1/admin/importers/gutenberg/refresh",
+      "/api/v1/admin/importers/{source}/refresh",
+    );
+    await app.importers.idle();
+    await call("member", "GET", "/api/v1/importers", "/api/v1/importers");
+    await call("member", "GET", "/api/v1/importers/gutenberg/catalog?q=bacon", "/api/v1/importers/{source}/catalog");
+    const job = await call("admin", "POST", "/api/v1/importers/gutenberg/jobs", "/api/v1/importers/{source}/jobs", {
+      sourceBookId: "575",
+    });
+    await call("member", "POST", "/api/v1/importers/gutenberg/jobs", "/api/v1/importers/{source}/jobs", {
+      sourceBookId: "1",
+    });
+    await app.importers.idle();
+    await app.imports.idle();
+    const done = await call("admin", "GET", `/api/v1/importer-jobs/${job.id}`, "/api/v1/importer-jobs/{jobId}");
+    await call("member", "GET", `/api/v1/importer-jobs/${job.id}`, "/api/v1/importer-jobs/{jobId}");
+    const rec = await call("admin", "GET", `/api/v1/imports/${done.importId}`, "/api/v1/imports/{importId}");
+    const confirmed = await call(
+      "admin",
+      "POST",
+      `/api/v1/imports/${rec.id}/confirm`,
+      "/api/v1/imports/{importId}/confirm",
+      { revision: rec.report.revision },
+    );
+    const book = await call("member", "GET", `/api/v1/books/${confirmed.result.bookId}`, "/api/v1/books/{bookId}");
+    expect(book.importedFrom.sourceBookId).toBe("575");
+    await call("admin", "PUT", "/api/v1/admin/importers/gutenberg", "/api/v1/admin/importers/{source}", {
+      enabled: false,
+    });
+  });
+
+  it("provider admin and capability responses validate against the described schemas (M10)", async () => {
+    const ajv = ajvFor();
+    const base = `http://127.0.0.1:${app.port()}`;
+    const call = async (method: string, p: string, specPath: string, who: string, body?: unknown): Promise<Json> => {
+      const res = await fetch(base + p, {
+        method,
+        headers: {
+          origin: "http://localhost:3000",
+          ...as[who]!(),
+          ...(body !== undefined ? { "content-type": "application/json" } : {}),
+        },
+        ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+      });
+      const copy = res.clone();
+      await expectValid(ajv, method, p, specPath, res);
+      return (copy.headers.get("content-type") ?? "").includes("json") ? copy.json() : undefined;
+    };
+    await call("GET", `/api/v1/books/${bookId}/capability`, "/api/v1/books/{bookId}/capability", "member");
+    await call("GET", "/api/v1/admin/ai", "/api/v1/admin/ai", "admin");
+    await call("GET", "/api/v1/admin/ai", "/api/v1/admin/ai", "member");
+    const provider = await call("POST", "/api/v1/admin/ai/providers", "/api/v1/admin/ai/providers", "admin", {
+      name: "Local",
+      baseUrl: "http://127.0.0.1:9/v1",
+      apiKey: "contract-key",
+    });
+    await call("POST", "/api/v1/admin/ai/providers", "/api/v1/admin/ai/providers", "admin", {
+      name: "x",
+      baseUrl: "ftp://x",
+    });
+    const pp = "/api/v1/admin/ai/providers/{providerId}";
+    await call("PATCH", `/api/v1/admin/ai/providers/${provider.id}`, pp, "admin", { noStore: true });
+    await call("PATCH", "/api/v1/admin/ai/providers/nope", pp, "admin", { noStore: true });
+    const sp = "/api/v1/admin/ai/providers/{providerId}/secret";
+    await call("PUT", `/api/v1/admin/ai/providers/${provider.id}/secret`, sp, "admin", { value: "k2" });
+    await call("DELETE", `/api/v1/admin/ai/providers/${provider.id}/secret`, sp, "admin");
+    await call("GET", "/api/v1/admin/ai/models", "/api/v1/admin/ai/models", "admin");
+    const mp = "/api/v1/admin/ai/models/{modelId}";
+    const entry = {
+      adapter: "openai-compatible",
+      model: "local-chat",
+      roles: ["chat"],
+      contextWindow: 8192,
+      maxOutput: 1024,
+      prices: { input: 0, output: 0 },
+      data: { trainsOnInputs: "no" },
+    };
+    await call("PUT", "/api/v1/admin/ai/models/local:chat", mp, "admin", entry);
+    await call("PUT", "/api/v1/admin/ai/models/local:chat", mp, "admin", entry);
+    await call("PUT", "/api/v1/admin/ai/models/in-process:bge-small-en-v1.5", mp, "admin", entry);
+    const bp = "/api/v1/admin/ai/bindings/{role}";
+    await call("PUT", "/api/v1/admin/ai/bindings/chat", bp, "admin", {
+      providerId: provider.id,
+      modelId: "local:chat",
+    });
+    await call("PUT", "/api/v1/admin/ai/bindings/extract", bp, "admin", {
+      providerId: provider.id,
+      modelId: "openai-compatible:gemini-3.1-flash-lite",
+    });
+    await call("POST", "/api/v1/admin/ai/bindings/embed/test", "/api/v1/admin/ai/bindings/{role}/test", "admin");
+    await call("POST", "/api/v1/admin/ai/bindings/tts/test", "/api/v1/admin/ai/bindings/{role}/test", "admin");
+    await call("DELETE", "/api/v1/admin/ai/bindings/chat", bp, "admin");
+    await call("DELETE", "/api/v1/admin/ai/bindings/nope", bp, "admin");
+    await call("GET", "/api/v1/admin/ai/budget", "/api/v1/admin/ai/budget", "admin");
+    await call("PATCH", "/api/v1/admin/ai/budget", "/api/v1/admin/ai/budget", "admin", { limit: 7.5 });
+    await call("PATCH", "/api/v1/admin/ai/budget", "/api/v1/admin/ai/budget", "admin", { currency: "usd" });
+    await call("GET", "/api/v1/admin/ai/calls?limit=2", "/api/v1/admin/ai/calls", "admin");
+    await call("GET", "/api/v1/admin/ai/calls/summary?by=role", "/api/v1/admin/ai/calls/summary", "admin");
+    await call("GET", "/api/v1/admin/ai/calls/export", "/api/v1/admin/ai/calls/export", "admin");
+    await call("GET", "/api/v1/admin/ai/passages", "/api/v1/admin/ai/passages", "admin");
+    await call("POST", "/api/v1/admin/ai/passages/approve", "/api/v1/admin/ai/passages/approve", "admin", {});
   });
 
   it("uses camelCase for every described property (SRV-65)", () => {

@@ -6,7 +6,14 @@
   "license": "AGPL-3.0-only",
   "type": "module",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./src/ai/*": "./src/ai/*",
+    "./src/library/*": "./src/library/*",
+    "./src/config/load.ts": "./src/config/load.ts",
+    "./src/determinism.ts": "./src/determinism.ts",
+    "./src/instance.ts": "./src/instance.ts",
+    "./src/log/logger.ts": "./src/log/logger.ts",
+    "./src/testing/zip.ts": "./src/testing/zip.ts"
   },
   "scripts": {
     "typecheck": "tsc -p tsconfig.json",
@@ -19,6 +26,7 @@
     "htmlparser2": "^12.0.0",
     "jpeg-js": "^0.4.4",
     "omggif": "^1.0.10",
+    "onnxruntime-web": "1.31.1",
     "pngjs": "^7.0.0",
     "smol-toml": "^1.9.1"
   },

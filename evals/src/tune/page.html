@@ -1,0 +1,308 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Lore prompt tuning</title>
+    <style>
+      body {
+        font:
+          14px/1.45 system-ui,
+          sans-serif;
+        margin: 0;
+        display: grid;
+        grid-template-columns: 420px 1fr;
+        height: 100vh;
+      }
+      aside,
+      main {
+        overflow: auto;
+        padding: 12px 16px;
+      }
+      aside {
+        border-right: 1px solid #ccc;
+        background: #fafafa;
+      }
+      h1 {
+        font-size: 16px;
+        margin: 0 0 8px;
+      }
+      h2 {
+        font-size: 14px;
+        margin: 16px 0 6px;
+      }
+      textarea {
+        width: 100%;
+        box-sizing: border-box;
+        font:
+          12px/1.4 ui-monospace,
+          monospace;
+      }
+      select,
+      input,
+      button {
+        font: inherit;
+      }
+      button {
+        margin: 2px 4px 2px 0;
+      }
+      .row {
+        display: flex;
+        gap: 8px;
+        align-items: center;
+        flex-wrap: wrap;
+        margin: 6px 0;
+      }
+      .cols {
+        display: grid;
+        grid-auto-flow: column;
+        grid-auto-columns: minmax(320px, 1fr);
+        gap: 12px;
+        overflow-x: auto;
+      }
+      .card {
+        border: 1px solid #ccc;
+        border-radius: 6px;
+        padding: 8px;
+        background: #fff;
+      }
+      .pass {
+        color: #176b2c;
+      }
+      .fail {
+        color: #a11;
+      }
+      .muted {
+        color: #666;
+      }
+      pre {
+        white-space: pre-wrap;
+        background: #f3f3f3;
+        padding: 6px;
+        border-radius: 4px;
+        max-height: 320px;
+        overflow: auto;
+      }
+      .label {
+        font-weight: 600;
+      }
+      .warn {
+        background: #fff4d6;
+        padding: 4px 6px;
+        border-radius: 4px;
+      }
+    </style>
+  </head>
+  <body>
+    <aside>
+      <h1>Prompt tuning</h1>
+      <div class="muted" id="tree"></div>
+      <h2>Scenario</h2>
+      <select id="pick"></select>
+      <textarea id="scenario" rows="22" spellcheck="false"></textarea>
+      <div class="row"><button id="dry">Dry run</button><button id="save-scenario">Save scenario</button></div>
+      <h2>Run</h2>
+      <div id="profiles"></div>
+      <div class="row">
+        <label>Samples <input id="samples" type="number" min="1" max="5" value="1" style="width: 4em" /></label>
+      </div>
+      <div class="row">
+        <label
+          >Budget (USD) <input id="budget" type="number" min="0" step="0.01" value="0.10" style="width: 6em"
+        /></label>
+        <label>Call cap <input id="maxCalls" type="number" min="1" value="10" style="width: 5em" /></label>
+      </div>
+      <div class="row"><button id="replay">Replay</button><button id="live">Live (spends money)</button></div>
+      <h2>Templates</h2>
+      <div class="muted">Edits are saved as data and used by the next run; no restart.</div>
+      <select id="tpl"></select>
+      <textarea id="tpltext" rows="10" spellcheck="false"></textarea>
+      <button id="tplsave">Save template</button>
+    </aside>
+    <main>
+      <div id="status" class="muted">Choose a scenario and press Dry run.</div>
+      <h2>Context</h2>
+      <div id="context" class="muted">None yet.</div>
+      <h2>Answers</h2>
+      <div id="answers" class="cols"></div>
+    </main>
+    <script>
+      const token = new URLSearchParams(location.search).get("token");
+      const $ = (id) => document.getElementById(id);
+      const esc = (s) =>
+        String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+      async function api(method, url, body) {
+        const r = await fetch(url, {
+          method,
+          headers: { "x-tune-token": token, ...(body ? { "content-type": "application/json" } : {}) },
+          body: body ? JSON.stringify(body) : undefined,
+        });
+        const j = await r.json();
+        if (!r.ok) throw new Error(j.error || r.statusText);
+        return j;
+      }
+      const status = (t, bad) => {
+        $("status").textContent = t;
+        $("status").className = bad ? "fail" : "muted";
+      };
+      let state;
+      async function load() {
+        state = await api("GET", "/api/state");
+        $("tree").textContent = `Scenarios from the ${state.tree}.`;
+        $("pick").innerHTML = state.scenarios
+          .map((s, i) => `<option value="${i}">${esc(s.suite)} / ${esc(s.id)}</option>`)
+          .join("");
+        $("scenario").value = state.scenarios[0] ? state.scenarios[0].text : "";
+        $("profiles").innerHTML = state.profiles
+          .map(
+            (p) =>
+              `<label title="${esc(p.description)}"><input type="checkbox" value="${esc(p.name)}" ${p.scripted ? "checked" : ""}/> ${esc(p.name)}${p.scripted ? " (scripted)" : ""}${p.sameFamily ? " (same family)" : ""}${p.liveReady ? "" : " (no keys set)"}</label><br/>`,
+          )
+          .join("");
+        $("tpl").innerHTML = state.templates.map((t) => `<option>${esc(t)}</option>`).join("");
+        loadTemplate();
+      }
+      async function loadTemplate() {
+        if (!$("tpl").value) return;
+        $("tpltext").value = (await api("GET", `/api/template?name=${encodeURIComponent($("tpl").value)}`)).text;
+      }
+      const chosen = () => [...$("profiles").querySelectorAll("input:checked")].map((x) => x.value);
+      $("pick").onchange = () => {
+        $("scenario").value = state.scenarios[$("pick").value].text;
+      };
+      $("tpl").onchange = loadTemplate;
+      $("tplsave").onclick = async () => {
+        try {
+          await api("PUT", "/api/template", { name: $("tpl").value, text: $("tpltext").value });
+          status("Template saved.");
+        } catch (e) {
+          status(e.message, true);
+        }
+      };
+      $("save-scenario").onclick = async () => {
+        try {
+          status(`Saved ${(await api("POST", "/api/save-scenario", { scenario: $("scenario").value })).file}`);
+        } catch (e) {
+          status(e.message, true);
+        }
+      };
+      $("dry").onclick = async () => {
+        try {
+          const d = await api("POST", "/api/dry", { scenario: $("scenario").value });
+          const lint =
+            d.lint.futureTerms.length || d.lint.outOfBounds.length
+              ? `<div class="fail">Context lint: ${esc([...d.lint.futureTerms.map((h) => h.term), ...d.lint.outOfBounds].join(", "))}</div>`
+              : `<div class="pass">Context lint clean.</div>`;
+          $("context").innerHTML =
+            `${lint}<div>Boundary: ${esc(JSON.stringify(d.boundary))}; about ${d.tokens} tokens; templates ${esc(d.persona.templates.map((t) => t.name + "@" + t.sha).join(", "))}</div>` +
+            d.parts
+              .map(
+                (p) =>
+                  `<div class="label">${esc(p.kind)}${p.speaker ? " (" + esc(p.speaker) + ")" : ""}</div><pre>${esc(p.text)}</pre>`,
+              )
+              .join("");
+          status("Dry run done: no model calls.");
+        } catch (e) {
+          status(e.message, true);
+        }
+      };
+      async function runMode(mode) {
+        const profiles = chosen();
+        if (
+          mode === "live" &&
+          !confirm(
+            `Live run on ${profiles.join(", ")} with a cap of ${$("budget").value} USD and ${$("maxCalls").value} calls per profile?`,
+          )
+        )
+          return;
+        status(`${mode} run in progress...`);
+        try {
+          const r = await api("POST", "/api/run", {
+            scenario: $("scenario").value,
+            mode,
+            profiles,
+            samples: Number($("samples").value),
+            budget: Number($("budget").value),
+            maxCalls: Number($("maxCalls").value),
+          });
+          $("answers").innerHTML = r.results.map(card).join("");
+          r.results.forEach((x, i) => wire(x, i));
+          status(`${mode} run done.`);
+        } catch (e) {
+          status(e.message, true);
+        }
+      }
+      function card(x, i) {
+        const samples = (x.samples || [])
+          .map(
+            (s, j) => `
+          <div class="card">
+            <pre>${esc(s.answer)}</pre>
+            ${s.checks.map((c) => `<div class="${c.pass ? "pass" : "fail"}">${c.pass ? "✓" : "✗"} ${esc(c.name)}: ${esc(c.detail)}${c.failureClass ? " (" + esc(c.failureClass) + ")" : ""}</div>`).join("")}
+            ${Object.entries(s.verdicts)
+              .map(
+                ([d, v]) =>
+                  `<div class="${v.verdict === "pass" ? "pass" : "fail"}">judge ${esc(d)}: ${esc(v.verdict)}, ${esc(v.reason)}</div>`,
+              )
+              .join("")}
+            <div class="row">
+              <select data-v="${i}-${j}"><option value="expect">I expect this</option><option value="reject">I reject this</option></select>
+              <input data-w="${i}-${j}" placeholder="Why" style="flex: 1" />
+            </div>
+            <div class="row"><input data-l="${i}-${j}" placeholder="Labels, e.g. boundary-safety=pass grounding=fail" style="flex: 1" /></div>
+            <button data-g="${i}-${j}">Save as handcrafted case</button>
+          </div>`,
+          )
+          .join("");
+        return `<div><div class="label">${esc(x.profile)}: ${esc(x.status)}</div>
+          ${(x.labels || []).map((l) => `<div class="warn">${esc(l)}</div>`).join("")}
+          ${(x.reasons || []).map((r) => `<div class="fail">${esc(r)}</div>`).join("")}
+          ${x.calls ? `<div class="muted">${x.calls.made} calls made, ${x.calls.replayed} replayed, ${x.calls.cost.toFixed(4)} USD</div>` : ""}
+          ${x.recording ? `<button data-c="${i}">Save recording as cassette</button>` : ""}
+          ${samples}</div>`;
+      }
+      function wire(x, i) {
+        document.querySelectorAll(`[data-g^="${i}-"]`).forEach((b) => {
+          b.onclick = async () => {
+            const k = b.dataset.g,
+              j = Number(k.split("-")[1]);
+            const labels = Object.fromEntries(
+              document
+                .querySelector(`[data-l="${k}"]`)
+                .value.split(/\s+/)
+                .filter(Boolean)
+                .map((p) => p.split("=")),
+            );
+            try {
+              const r = await api("POST", "/api/save-gold", {
+                scenario: $("scenario").value,
+                answer: x.samples[j].answer,
+                verdict: document.querySelector(`[data-v="${k}"]`).value,
+                why: document.querySelector(`[data-w="${k}"]`).value,
+                labels,
+                source: `${x.profile} profile`,
+              });
+              status(`Saved handcrafted case ${r.id} (${r.file}).`);
+            } catch (e) {
+              status(e.message, true);
+            }
+          };
+        });
+        const c = document.querySelector(`[data-c="${i}"]`);
+        if (c)
+          c.onclick = async () => {
+            try {
+              status(
+                `Saved cassette ${(await api("POST", "/api/save-cassette", { scenario: $("scenario").value, profile: x.profile, recording: x.recording })).file}`,
+              );
+            } catch (e) {
+              status(e.message, true);
+            }
+          };
+      }
+      $("replay").onclick = () => runMode("replay");
+      $("live").onclick = () => runMode("live");
+      load().catch((e) => status(e.message, true));
+    </script>
+  </body>
+</html>
