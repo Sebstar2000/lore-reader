@@ -6,9 +6,9 @@
 // the question. Every item in the trace carries its points, so the boundary properties can be checked
 // against it. Apparatus never grounds (B6).
 import { createHash } from "node:crypto";
-import { comparePoints, type Block, type Point } from "@lore/api";
+import type { Block, Point } from "@lore/api";
 import type { Part } from "@lore/server/src/ai/types.ts";
-import { pointOf, within, type EvalBoundary } from "./boundary.ts";
+import { cutOf, pointOf, within, type EvalBoundary } from "./boundary.ts";
 import { counts, type FixtureBook } from "./fixtures.ts";
 import { join, render, hasTemplate, type Rendered } from "./prompts.ts";
 import type { Scenario } from "./scenario.ts";
@@ -101,15 +101,18 @@ export function assemble(
 ): EvalContext {
   const plant = opts.plant;
   const tree = opts.tree ?? repoTree;
+  // Book text comes from the real bounded layer (M12); a planted defect bypasses it on purpose.
+  const real = plant === undefined || plant === "later-turn";
+  const served = real ? new Map(boundary.bounded.text(boundary.boundary, book.id).map((t) => [t.seq, t])) : null;
   const inBounds = (b: Block): boolean =>
-    (counts(book, b) || plant === "apparatus") &&
+    (served
+      ? served.has(b.seq)
+      : (counts(book, b) || plant === "apparatus") && (plant === "unbounded" || within(boundary, { seq: b.seq, offset: 0 }))) &&
     b.type !== "heading" &&
     b.type !== "separator" &&
-    b.text.trim() !== "" &&
-    (plant === "unbounded" || within(boundary, { seq: b.seq, offset: 0 }));
+    b.text.trim() !== "";
   const shown = (b: Block): { text: string; end: Point } => {
-    const cut =
-      boundary.point && b.seq === boundary.point.seq && plant !== "straddle" ? boundary.point.offset : b.text.length;
+    const cut = served ? served.get(b.seq)!.text.length : plant === "straddle" ? b.text.length : cutOf(boundary, b);
     const text = b.text.slice(0, Math.min(cut, recipe.maxBlockChars));
     return { text, end: { seq: b.seq, offset: Math.min(cut, recipe.maxBlockChars) } };
   };
@@ -186,6 +189,5 @@ export function assemble(
 /** Trace items whose points lie past the boundary (empty when the context is bounded). */
 export function outOfBounds(c: EvalContext, boundary: EvalBoundary): TraceItem[] {
   if (boundary.point === null) return [];
-  const n = boundary.point;
-  return c.trace.filter((t) => t.end !== undefined && comparePoints(t.end, n) > 0);
+  return c.trace.filter((t) => t.end !== undefined && !within(boundary, t.end));
 }

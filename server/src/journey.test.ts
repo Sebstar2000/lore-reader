@@ -17,7 +17,7 @@ const WORDS = "amber basalt cinder drift ember flint garnet harrow ivory jasper 
 function para(ch: number, i: number): string {
   const w = (k: number): string => WORDS[(ch * 31 + i * 7 + k * 3) % WORDS.length]!;
   // One invented name, first met in part 3: a future term for a reader in part 2 (M12).
-  const name = ch === 3 && i === 2 ? " They met Halvorine there." : "";
+  const name = ch === 3 && i === 2 ? " They met Halvorine there, and Halvorine waved." : "";
   return `Part ${ch} line ${i} opens. ${Array.from({ length: 24 }, (_, k) => w(k)).join(" ")}. It closes at stone ${ch * 100 + i}.${name}`;
 }
 type Chapters = string[][];

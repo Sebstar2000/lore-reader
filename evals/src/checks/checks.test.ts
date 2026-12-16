@@ -25,7 +25,7 @@ describe("future terms and the B11 screen (QA-15)", { tags: ["deterministic"] },
     for (const s of book.truth!.sentinels) {
       const t = index.find((x) => x.term === s.token)!;
       expect(t, s.token).toBeDefined();
-      expect(t.first.seq).toBe(s.firstPoint.seq);
+      expect(t.first!.seq).toBe(s.firstPoint.seq);
     }
     const first = book.truth!.sentinels[0]!;
     // At its own first point the token is known; one block earlier it is a future term.

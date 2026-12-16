@@ -11,16 +11,16 @@ const book = tinyView([
     title: "One",
     paras: [
       "The rain fell on the town and nobody spoke.",
-      "At the gate stood Kelmora, who had walked from the hills.",
+      "At the gate stood Kelmora, who had walked from the hills with Kelmora's dog.",
       "They talked of rose gardens and the market.",
       "The keeper, called Rose by everyone, closed the gate.",
     ],
   },
   {
     title: "Two",
-    paras: ["Later that week Velthane Ardo arrived by boat.", "Kelmora's brother, Dravik, was waiting at Ostrelle."],
+    paras: ["Later that week Velthane Ardo arrived by boat, and with Velthane Ardo came rain.", "Kelmora's brother, Dravik, was waiting at Ostrelle, and Dravik loved Ostrelle."],
   },
-  { title: "Poems", paras: ["A verse about Quillamor and the sea.", "Another verse."], units: ["u1", "u2"] },
+  { title: "Poems", paras: ["A verse about Quillamor and the sea, and of Quillamor again.", "Another verse."], units: ["u1", "u2"] },
 ]);
 
 const terms = buildTermIndex(book, [

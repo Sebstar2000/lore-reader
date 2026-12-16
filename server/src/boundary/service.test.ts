@@ -24,7 +24,7 @@ function epub(n = 1): Buffer {
     chapters: names.map((n, i) => ({
       id: `c${i + 1}`,
       title: `Chapter ${i + 1}`,
-      body: [0, 1, 2].map((p) => `<p>${p === 1 ? `That morning they met ${n} on the road. ` : ""}${filler.repeat(3)}</p>`).join(""),
+      body: [0, 1, 2].map((p) => `<p>${p === 1 ? `That morning they met ${n} on the road, and ${n} smiled. ` : ""}${filler.repeat(3)}</p>`).join(""),
     })),
   });
 }
@@ -118,7 +118,7 @@ describe("the Boundary service (BND-1 to BND-9)", { tags: ["integration", "deter
 
   it("bounds server-side text search (BND-17)", () => {
     const b = app.boundary.resolve(aliceId, { bookIds: [bookId] }, "follow");
-    expect(app.bounded.searchText(b, names[0]!).length).toBe(1);
+    expect(app.bounded.searchText(b, names[0]!).length).toBe(2);
     expect(app.bounded.searchText(b, names[4]!)).toEqual([]);
   });
 

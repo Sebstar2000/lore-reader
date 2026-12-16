@@ -187,6 +187,15 @@ export class BoundedData {
     return kept;
   }
 
+  /**
+   * Under per-unit, a book-scoped summary as of a point may draw on every unit before it, so it is served
+   * only when all of those units are reached (serve less, never more; BND-I3).
+   */
+  private noUnreachedUnitBefore(e: BookBoundary, v: TextView, p: Point): boolean {
+    if (e.kind !== "units") return true;
+    return v.units.every((u) => u.startSeq > p.seq || e.unitIds.includes(u.id));
+  }
+
   /** Per-unit: any first point in a reached unit, else the book-level stamp. */
   private unitStamp(e: BookBoundary, v: TextView, stamp: Point, perUnit?: Record<string, Point>): Point | null {
     if (this.placeIn(e, v, stamp)) return stamp;
@@ -198,6 +207,21 @@ export class BoundedData {
   private *books(b: Boundary, bookIds?: readonly string[]): Generator<BookBoundary> {
     assertBoundary(b);
     for (const e of b.books) if (!bookIds || bookIds.includes(e.bookId)) yield e;
+  }
+
+  /**
+   * Whether a place in a book is inside the boundary: for history stamps (BND-33), citation checks (G1)
+   * and anything else that compares a stored point with the boundary.
+   */
+  contains(b: Boundary, bookId: string, p: Point): boolean {
+    for (const e of this.books(b, [bookId])) return this.placeIn(e, this.viewOf(e), p);
+    return false;
+  }
+
+  /** Whether a range lies wholly inside the boundary. */
+  containsRange(b: Boundary, bookId: string, r: Citation): boolean {
+    for (const e of this.books(b, [bookId])) return this.rangeIn(e, this.viewOf(e), r);
+    return false;
   }
 
   // ---- knowledge (BND-11 to BND-16) ---------------------------------------------------------------
@@ -288,7 +312,7 @@ export class BoundedData {
         const ok =
           s.scopeKind === "unit"
             ? e.kind === "whole" || (e.kind === "units" && !!s.unitId && e.unitIds.includes(s.unitId))
-            : e.kind === "whole" || comparePoints(s.asOf, e.point!) <= 0;
+            : e.kind === "whole" || (this.placeIn(e, v, s.asOf) && this.noUnreachedUnitBefore(e, v, s.asOf));
         if (!ok) continue;
         const slot = s.scopeKind === "unit" ? `unit:${s.unitId ?? ""}` : "book";
         const cur = best.get(slot);
@@ -354,9 +378,14 @@ export class BoundedData {
           const p = e.point!;
           if (s > p.seq) continue;
           if (s === p.seq) {
-            if (p.offset === 0) continue;
-            if (p.offset < text.length) {
-              text = text.slice(0, p.offset);
+            // A point inside a word clips before that word: a word cut short could read as another
+            // word, even a future term ("Turk" from a longer word).
+            let cut = p.offset;
+            if (cut < text.length && cut > 0 && /[\p{L}\p{N}'’]/u.test(text[cut]!))
+              while (cut > 0 && /[\p{L}\p{N}'’]/u.test(text[cut - 1]!)) cut--;
+            if (cut === 0) continue;
+            if (cut < text.length) {
+              text = text.slice(0, cut);
               clipped = true;
             }
           }

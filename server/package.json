@@ -9,6 +9,7 @@
     ".": "./src/index.ts",
     "./src/ai/*": "./src/ai/*",
     "./src/library/*": "./src/library/*",
+    "./src/boundary/*": "./src/boundary/*",
     "./src/config/load.ts": "./src/config/load.ts",
     "./src/determinism.ts": "./src/determinism.ts",
     "./src/instance.ts": "./src/instance.ts",

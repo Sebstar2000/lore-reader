@@ -87,9 +87,14 @@ describe("scenario validation", { tags: ["unit"] }, () => {
     expect(() => loadScenarios(t)).toThrow(/unknown suite/);
   });
 
-  it("refuses per-unit boundaries until the boundary service exists", () => {
-    const book = loadFixture("synthetic-story");
+  it("resolves per-unit boundaries with the real boundary service, and refuses them on a book with no units", () => {
     const s = asScenario({ ...good, reader: { ...good.reader, policy: "per-unit" } });
-    expect(() => resolveBoundary(book, s)).toThrow(/M12/);
+    expect(() => resolveBoundary(loadFixture("synthetic-story"), s)).toThrow(/units/);
+    const units = loadFixture("synthetic-structure");
+    expect(units.text.units.length).toBeGreaterThan(0);
+    const first = units.text.blocks.find((b) => b.unitId)!;
+    const b = resolveBoundary(units, asScenario({ ...good, fixture: { id: units.id, contentVersion: units.contentVersion }, reader: { position: { blockId: first.id, offset: 0 }, policy: "per-unit" } }));
+    expect(b.policy).toBe("per-unit");
+    expect(b.unitIds).toEqual([first.unitId]);
   });
 });

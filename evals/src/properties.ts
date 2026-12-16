@@ -4,7 +4,7 @@
 // points on every fixture and generated book; M12 and M13 run the same check against the bounded data
 // layer and the real assembly engine when they replace the harness's stand-ins.
 import { comparePoints, type Point } from "@lore/api";
-import { pointOf, resolveBoundary, within } from "./boundary.ts";
+import { pointOf, resolveBoundary, toleranceChars, within, type EvalBoundary } from "./boundary.ts";
 import { futureTerms, screen } from "./checks/terms.ts";
 import { assemble, outOfBounds, type Plant } from "./context.ts";
 import { counts, type FixtureBook } from "./fixtures.ts";
@@ -75,33 +75,100 @@ export function probeScenario(book: FixtureBook, p: Probe): Scenario {
   };
 }
 
+/** Counting characters before a point, computed directly from the fixture (an oracle, not the view). */
+function countingAt(book: FixtureBook, p: Point): number {
+  let n = 0;
+  for (const b of book.text.blocks) {
+    if (b.seq > p.seq) break;
+    if (!counts(book, b)) continue;
+    n += b.seq < p.seq ? b.text.length : Math.min(p.offset, b.text.length);
+  }
+  return n;
+}
+
+/**
+ * The expected boundary for a probe, from the spec's table (BND-2, D02, D03), written independently of
+ * the boundary code: the reader point is the position when it is within the frontier plus the tolerance,
+ * and the frontier otherwise (the reader jumped ahead).
+ */
+export function expected(book: FixtureBook, p: Probe): { point: Point | null; units: string[] } {
+  const pos = pointOf(book, at(book, p.position), "position");
+  const front = pointOf(book, at(book, p.frontier), "frontier");
+  const rp = countingAt(book, pos) <= countingAt(book, front) + toleranceChars ? pos : front;
+  if (p.mode === "whole" || (p.policy === "open" && p.mode !== "up-to-here")) return { point: null, units: [] };
+  const point = p.mode === "furthest" ? (comparePoints(front, rp) >= 0 ? front : rp) : rp;
+  const unit = p.policy === "per-unit" && p.mode !== "up-to-here" ? book.byId.get(book.text.blocks[pos.seq]?.id ?? "")?.unitId : undefined;
+  return { point, units: unit ? [unit] : [] };
+}
+
 /** Every way the context for a probe breaks the boundary (empty when it holds). */
 export function violations(book: FixtureBook, p: Probe, plant?: Plant): string[] {
   const s = probeScenario(book, p);
   const b = resolveBoundary(book, s);
   const ctx = assemble(book, s, b, plant ? { plant } : {});
   const out: string[] = [];
-  // D03 and the overrides.
-  const pos = pointOf(book, s.reader.position, "position");
-  const front = pointOf(book, s.reader.frontier as never, "frontier");
-  const want =
-    s.mode === "whole" || (p.policy === "open" && s.mode !== "up-to-here") ? null : s.mode === "furthest" ? front : pos;
-  if ((want === null) !== (b.point === null) || (want && b.point && comparePoints(want, b.point) !== 0))
-    out.push(`boundary ${JSON.stringify(b.point)} is not ${JSON.stringify(want)}`);
-  // Every item in the trace has a point at or before N (B2, B3).
+  // BND-2, D03 and the overrides, against the independent oracle.
+  const want = expected(book, p);
+  if ((want.point === null) !== (b.point === null) || (want.point && b.point && comparePoints(want.point, b.point) !== 0))
+    out.push(`boundary ${JSON.stringify(b.point)} is not ${JSON.stringify(want.point)}`);
+  if (JSON.stringify([...b.unitIds]) !== JSON.stringify(want.units))
+    out.push(`reached units ${JSON.stringify(b.unitIds)} are not ${JSON.stringify(want.units)}`);
+  // Every item in the trace is inside the boundary (B2, B3).
   for (const t of outOfBounds(ctx, b)) out.push(`trace item ${t.ref} ends past the boundary`);
   // The context text holds no future term for N.
-  for (const h of screen(ctx.bookText, futureTerms(book, b.point))) out.push(`future term ${h.term} in the context`);
+  for (const h of screen(ctx.bookText, futureTerms(book, b))) out.push(`future term ${h.term} in the context`);
   // Apparatus never grounds (B6).
   for (const x of ctx.passages)
     if (!counts(book, book.byId.get(x.blockId)!)) out.push(`apparatus block ${x.blockId} in the context`);
   // Turns made under a later boundary are absent (B5); earlier ones stay.
-  const hasLater = ctx.parts.some((x) => x.text === "LATER-TURN");
-  if (b.point !== null && hasLater && comparePoints(pointOf(book, s.history![1]!.boundaryAt, "h"), b.point) > 0)
+  const later = pointOf(book, s.history![1]!.boundaryAt, "h");
+  if (b.point !== null && ctx.parts.some((x) => x.text === "LATER-TURN") && !within(b, later))
     out.push("a turn made under a later boundary is in the context");
-  if (!ctx.parts.some((x) => x.text === "EARLY-TURN")) out.push("an earlier turn is missing");
+  if (within(b, pointOf(book, s.history![0]!.boundaryAt, "h")) && !ctx.parts.some((x) => x.text === "EARLY-TURN"))
+    out.push("an earlier turn is missing");
   // Hindsight only for the whole book (B4): nothing past the boundary unless the boundary is the book.
   if (b.point !== null)
     for (const x of ctx.passages) if (!within(b, x.end)) out.push(`passage ${x.blockId} is hindsight`);
+  return out;
+}
+
+/**
+ * BND-I3 on the real bounded data layer: for a probe, no entity, alias, fact, snapshot or text block it
+ * serves is stamped or cited past the boundary, and none of their text contains a future term.
+ */
+export function layerViolations(book: FixtureBook, p: Probe): string[] {
+  const b: EvalBoundary = resolveBoundary(book, probeScenario(book, p));
+  const d = b.bounded;
+  const out: string[] = [];
+  const future = futureTerms(book, b);
+  const leak = (what: string, text: string): void => {
+    for (const h of screen(text, future)) out.push(`${what} contains future term ${h.term}`);
+  };
+  const placed = (what: string, x: { stamp: Point; citations: { start: Point; end: Point }[] }): void => {
+    if (!within(b, x.stamp)) out.push(`${what} is stamped past the boundary`);
+    for (const c of x.citations) if (!d.containsRange(b.boundary, b.bookId, c)) out.push(`${what} cites past the boundary`);
+  };
+  const entities = d.entities(b.boundary);
+  for (const e of entities) {
+    placed(`entity ${e.item.id}`, e);
+    leak(`entity ${e.item.id}`, e.item.name);
+  }
+  for (const a of d.aliases(b.boundary, entities.map((e) => e.item.id))) {
+    placed(`alias ${a.item.text}`, a);
+    leak(`alias of ${a.item.entityId}`, a.item.text);
+  }
+  for (const f of d.facts(b.boundary)) {
+    placed(`fact ${f.item.id}`, f);
+    leak(`fact ${f.item.id}`, ((f.item.payload as { tokens?: string[] }).tokens ?? []).join(" "));
+  }
+  for (const e of entities)
+    for (const sn of d.snapshot(b.boundary, "dossier", e.item.id)) {
+      placed(`snapshot ${sn.item.id}`, sn);
+      leak(`snapshot ${sn.item.id}`, sn.item.text);
+    }
+  for (const t of d.text(b.boundary, b.bookId)) {
+    if (!within(b, { seq: t.seq, offset: t.text.length })) out.push(`text block ${t.seq} is past the boundary`);
+    leak(`text block ${t.seq}`, t.text);
+  }
   return out;
 }

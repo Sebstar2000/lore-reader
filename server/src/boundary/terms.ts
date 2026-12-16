@@ -161,6 +161,13 @@ export class Matcher {
   /** The term matched at token i, if any (longest first). */
   matchAt(tokens: readonly Token[], i: number): TermMatch | undefined {
     let best: TermMatch | undefined;
+    for (const m of this.allAt(tokens, i)) if (!best || m.to - m.from > best.to - best.from) best = m;
+    return best;
+  }
+
+  /** Every term matched at token i, including terms inside longer ones ("Ann" in "Ann Lee"). */
+  allAt(tokens: readonly Token[], i: number): TermMatch[] {
+    const out: TermMatch[] = [];
     for (const t of this.candidates(tokens[i]!)) {
       const n = t.tokens.length;
       if (i + n > tokens.length) continue;
@@ -174,10 +181,17 @@ export class Matcher {
         for (let k = 0; k < n && caps; k++) if (t.caps[k] && !tokens[i + k]!.upper) caps = false;
         if (!caps || !t.caps.some(Boolean)) continue;
       }
-      if (!best || n > best.to - best.from)
-        best = { term: t, from: i, to: i + n, start: tokens[i]!.start, end: tokens[i + n - 1]!.end };
+      out.push({ term: t, from: i, to: i + n, start: tokens[i]!.start, end: tokens[i + n - 1]!.end });
     }
-    return best;
+    return out;
+  }
+
+  /** Every match of every term in a text, overlapping ones included (for building the index). */
+  scanAll(text: string): TermMatch[] {
+    const tokens = tokenize(text);
+    const out: TermMatch[] = [];
+    for (let i = 0; i < tokens.length; i++) out.push(...this.allAt(tokens, i));
+    return out;
   }
 
   /** Whether tokens from i form a strict prefix of some multi-word term (so a stream must wait). */
@@ -208,12 +222,19 @@ export class Matcher {
 }
 
 // Words that are capitalised by convention, not names: days, months, titles and forms of address,
-// pronoun "I", and section words. Admins exempt anything else per book (BND-26).
+// section words, languages and peoples, and common English words a short book may only ever capitalise.
+// The per-language reference list of ING-35 replaces the last group at M15. Admins exempt anything else
+// per book (BND-26).
 const conventional = new Set(
   (
     "monday tuesday wednesday thursday friday saturday sunday january february march april may june july august " +
-    "september october november december mr mrs ms miss sir madam dr st lord lady chapter book part volume act scene " +
-    "canto i ii iii iv v vi vii viii ix x xi xii god heaven christmas easter english french german latin greek"
+    "september october november december mr mrs ms miss sir madam dr st lord lady master chapter book part volume " +
+    "act scene canto letter essay poem i ii iii iv v vi vii viii ix x xi xii god gods heaven christmas easter " +
+    "english french german latin greek italian spanish roman romans christian christians " +
+    "read write see look note let come go take give make know think say tell ask hear one two three first last " +
+    "now then here there yes no oh ah alas well what who why how when where which this that these those all " +
+    "every each some any many much more most such only also even still yet again ever never always good great " +
+    "old new man men woman women world nature life death love time day night truth reason virtue fortune"
   ).split(" "),
 );
 
@@ -221,6 +242,7 @@ const conventional = new Set(
 export function deterministicNames(view: TextView): TermContribution[] {
   const lower = new Set<string>();
   const capital = new Map<string, string>();
+  const seen = new Map<string, number>();
   for (const b of view.blocks) {
     if (!view.counts(b.seq) || b.type === "heading") continue;
     const tokens = tokenize(b.text);
@@ -232,10 +254,13 @@ export function deterministicNames(view: TextView): TermContribution[] {
       }
       if (t.initial || t.norm.length < 3 || !/\p{L}/u.test(t.norm) || conventional.has(t.norm)) continue;
       if (!capital.has(t.norm)) capital.set(t.norm, b.text.slice(t.start, t.end).replace(/['’]s?$/u, ""));
+      seen.set(t.norm, (seen.get(t.norm) ?? 0) + 1);
     }
   }
+  // A name recurs: one capitalised word mid-sentence is as often a quoted title or an emphasis.
   const out: TermContribution[] = [];
-  for (const [norm, form] of capital) if (!lower.has(norm)) out.push({ term: form, kind: "name", source: "text" });
+  for (const [norm, form] of capital)
+    if (!lower.has(norm) && (seen.get(norm) ?? 0) >= 2) out.push({ term: form, kind: "name", source: "text" });
   return out;
 }
 
@@ -272,7 +297,7 @@ export function buildTermIndex(view: TextView, contributions: readonly TermContr
   const matcher = new Matcher(list.map(matchTerm));
   for (const b of view.blocks) {
     if (!view.counts(b.seq)) continue;
-    for (const m of matcher.scan(b.text)) {
+    for (const m of matcher.scanAll(b.text)) {
       const e = byId.get(m.term.id)!;
       const at = { seq: b.seq, offset: m.end };
       e.frequency++;

@@ -4,6 +4,9 @@
 // with their stamps and citations already resolved to points in that version (ING-44); an item whose
 // stamp does not resolve is not returned (BND-15). Until then the source is empty, and the layer's
 // filters are proven on the synthetic books' truth manifests (evals) and in unit tests.
+//
+// A stamp is the point where the reader has read what establishes the item: the end of an entity's first
+// mention, not its start, so a boundary that falls inside a name never serves the name (BND-I3).
 import type { Point } from "@lore/api";
 
 export interface Citation {

@@ -66,7 +66,10 @@ const knowledge: KnowledgeSource = {
 const reveals: RevealPair[] = [
   { id: "pair-1", facet: "narrative", a: { entityId: "m" }, b: { role: "ferryman" }, links: ["is"], roleWords: ["ferryman"], established: P(5, 30) },
 ];
-const terms = buildTermIndex(view, [{ term: "the ferryman", kind: "alias", source: "m", entityId: "m" }]);
+const terms = buildTermIndex(view, [
+  { term: "Morvane", kind: "name", source: "m", entityId: "m" },
+  { term: "the ferryman", kind: "alias", source: "m", entityId: "m" },
+]);
 
 function layer(passages?: ConstructorParameters<typeof BoundedData>[0]["passages"], exempt: string[] = []): BoundedData {
   return new BoundedData({
