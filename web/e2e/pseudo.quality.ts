@@ -43,7 +43,7 @@ async function audit(page: Page): Promise<{ bare: string[]; overflow: string[] }
     for (const el of document.querySelectorAll<HTMLElement>("button, a, label, h1, h2, th, td, dt, dd, legend")) {
       const style = getComputedStyle(el);
       if (style.textOverflow === "ellipsis" || !el.getClientRects().length) continue;
-      if (el.scrollWidth > el.clientWidth + 1 && el.clientWidth > 0 && style.overflowX !== "visible") {
+      if (el.scrollWidth > el.clientWidth + 1 && el.clientWidth > 0) {
         overflow.push(`${el.tagName.toLowerCase()}: ${el.textContent?.trim().slice(0, 40)}`);
       }
     }

@@ -25,10 +25,10 @@
   <img class="cover" src={coverAt(book.cover.url, "large")} alt="" />
   <div class="head">
     <h1 {...bookLang(book.language)}>{book.title}</h1>
-    {#if book.subtitle}<p class="subtitle">{book.subtitle}</p>{/if}
+    {#if book.subtitle}<p class="subtitle" {...bookLang(book.language)}>{book.subtitle}</p>{/if}
     {#if book.contributors.length}<p class="by">{messages.byContributors(authorLine(book.contributors))}</p>{/if}
     {#if book.series}
-      <p>{book.series.name}{book.series.index !== null ? ` ${book.series.index}` : ""}</p>
+      <p {...bookLang(book.language)}>{book.series.name}{book.series.index !== null ? ` ${book.series.index}` : ""}</p>
     {/if}
     <p class="tags">
       {#if book.private}<span class="tag">{messages.privateBook}</span>{/if}

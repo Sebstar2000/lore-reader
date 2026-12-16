@@ -699,7 +699,8 @@ export class InProcessEngine implements Engine {
   private guardPagedScroll(s: OpenState): void {
     if (this.state !== s || !this.scrolledPaged(s)) return;
     const W = s.doc.documentElement.clientWidth || 1;
-    const dx = this.scrollers(s).reduce((sum, e) => sum + e.scrollLeft, 0);
+    // The scroller that moved furthest (several can report the same scroll; right-to-left scrolls are negative).
+    const dx = this.scrollers(s).reduce((d, e) => (Math.abs(e.scrollLeft) > Math.abs(d) ? e.scrollLeft : d), 0);
     const active = s.doc.activeElement;
     this.unscroll(s);
     // Focus moved: follow it exactly. Otherwise turn by the pages the browser scrolled, so a nudge of a few

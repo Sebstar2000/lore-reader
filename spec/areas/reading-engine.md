@@ -107,7 +107,7 @@ Foundation: [product](../foundation/product.md), [architecture](../foundation/ar
 
 ### Accessibility (a release gate)
 - **ENG-39** Content MUST stay in reading order in the DOM with semantic elements (headings, block quotes, figures with captions, tables), `lang` from language marks and block attrs, and landmarks the host can label.
-- **ENG-40** When assistive technology moves into text on another page, the engine MUST turn to it (movement `assistive`). Section changes MUST be announced through a live region.
+- **ENG-40** When assistive technology moves into text on another page, the engine MUST turn to it (movement `assistive`). In paged mode this covers the section on screen; reaching another section takes a page turn (see Built at M25). Section changes MUST be announced through a live region.
 - **ENG-41** Everything MUST be keyboard operable: page turns (arrows, Page Up and Down, Space), start and end of section, footnote popovers, figures, links, decorations. Key handling MUST never fire while focus is in an editable field, and MUST NOT hijack browser zoom.
 - **ENG-42** MUST honour reduced motion (no slide or curl; instant or fade turns; no animated follow-scroll), `prefers-contrast` and `prefers-color-scheme`, and on iOS the host's Dynamic Type mapping.
 - **ENG-43** Text MUST scale to 200 percent with no clipping, overlap or lost function, in both modes.

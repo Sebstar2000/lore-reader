@@ -17,7 +17,9 @@
     <h2 {...bookLang(book.language)}><a href="/books/{book.id}">{book.title}</a></h2>
     {#if authors}<p class="by" translate="no">{authors}</p>{/if}
     {#if book.series}
-      <p class="meta">{book.series.name}{book.series.index !== null ? ` ${book.series.index}` : ""}</p>
+      <p class="meta" {...bookLang(book.language)}>
+        {book.series.name}{book.series.index !== null ? ` ${book.series.index}` : ""}
+      </p>
     {/if}
     {#if book.progress}
       <p class="meta">

@@ -37,8 +37,8 @@ async function throttle(page: Page): Promise<void> {
 /** Starts collecting paint, layout shift and interaction timings before the page's own scripts run. */
 async function observe(page: Page): Promise<void> {
   await page.addInitScript(() => {
-    const w = window as unknown as { __perf: { lcp: number; cls: number; inp: number } };
-    w.__perf = { lcp: 0, cls: 0, inp: 0 };
+    const w = window as unknown as { __perf: { lcp: number; cls: number; inp: number; inputs: number } };
+    w.__perf = { lcp: 0, cls: 0, inp: 0, inputs: 0 };
     new PerformanceObserver((l) => {
       for (const e of l.getEntries()) w.__perf.lcp = Math.max(w.__perf.lcp, e.startTime);
     }).observe({ type: "largest-contentful-paint", buffered: true });
@@ -52,11 +52,21 @@ async function observe(page: Page): Promise<void> {
         if (e.interactionId) w.__perf.inp = Math.max(w.__perf.inp, e.duration);
       }
     }).observe({ type: "event", buffered: true, durationThreshold: 16 } as PerformanceObserverInit);
+    // Fast interactions fall under the event threshold; the first input is always reported, which proves the
+    // test really interacted (an INP of 0 would otherwise pass without measuring anything).
+    new PerformanceObserver((l) => {
+      for (const e of l.getEntries()) {
+        w.__perf.inputs++;
+        w.__perf.inp = Math.max(w.__perf.inp, e.duration);
+      }
+    }).observe({ type: "first-input", buffered: true });
   });
 }
 
 const perf = (page: Page) =>
-  page.evaluate(() => (window as unknown as { __perf: { lcp: number; cls: number; inp: number } }).__perf);
+  page.evaluate(
+    () => (window as unknown as { __perf: { lcp: number; cls: number; inp: number; inputs: number } }).__perf,
+  );
 
 test.describe("performance budgets (WEB-53)", () => {
   test.skip(({ browserName }) => browserName !== "chromium", "Throttling needs Chromium's DevTools protocol.");
@@ -68,21 +78,24 @@ test.describe("performance budgets (WEB-53)", () => {
     await lore.sampleBook();
     await signIn(page);
     await observe(page);
-    const scripts: Buffer[] = [];
+    const bodies: Promise<Buffer>[] = [];
     const urls: string[] = [];
-    page.on("response", async (r) => {
+    page.on("response", (r) => {
       if (r.request().resourceType() === "script") {
         urls.push(r.url());
-        scripts.push(await r.body());
+        bodies.push(r.body());
       }
     });
     await throttle(page);
     await page.goto("/", { waitUntil: "networkidle" });
     await expect(page.getByRole("heading", { level: 1, name: "Library" })).toBeVisible();
-    // Interactions: changing the view and typing in the search field.
-    await page.locator("#q").fill("strange");
+    // Interactions: clicking into the search field and typing in it, key by key.
+    await page.locator("#q").click();
+    await page.locator("#q").pressSequentially("strange");
     await page.waitForTimeout(500);
     const m = await perf(page);
+    expect(m.inputs, "no interaction was measured").toBeGreaterThan(0);
+    const scripts = await Promise.all(bodies);
     const compressed = scripts.reduce((n, b) => n + gzipSync(b).length, 0);
     console.log(
       `library: LCP ${Math.round(m.lcp)} ms, CLS ${m.cls.toFixed(3)}, INP ${Math.round(m.inp)} ms, JS ${compressed} B gz`,
