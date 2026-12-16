@@ -19,6 +19,9 @@ instance.key
 .env.*
 !.env.example
 
+# The bundled embedding model, installed by tools/models/fetch.ts (AI-10)
+/models/
+
 # Local corpora and eval output (C5, QA-13)
 local-corpus/
 evals/runs/
@@ -37,3 +40,6 @@ apple/**/DerivedData/
 # Playwright output
 test-results/
 playwright-report/
+
+# Engine browser-test build and generated canonical fixtures
+engine/e2e/.generated/

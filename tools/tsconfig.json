@@ -1,5 +1,5 @@
 {
   "extends": "../tsconfig.base.json",
-  "include": ["checks", "smoke", "passwords", "../vitest.config.ts", "../eslint.config.js"],
+  "include": ["checks", "smoke", "passwords", "engine", "../vitest.config.ts", "../eslint.config.js"],
   "compilerOptions": { "allowJs": true }
 }

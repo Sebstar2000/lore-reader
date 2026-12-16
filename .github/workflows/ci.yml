@@ -36,8 +36,18 @@ jobs:
         run: pnpm lint
       - name: Type check
         run: pnpm typecheck
+      # The bundled embedding model (AI-10), pinned by revision and checksums, so the searchable-tier test
+      # runs on the real model. It is cached by its manifest; nothing downloads at test time.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: models
+          key: embed-model-${{ hashFiles('server/src/ai/embed/model.json') }}
+      - name: Bundled embedding model
+        run: node tools/models/fetch.ts
       - name: Tests
         run: pnpm test
+        env:
+          LORE_REQUIRE_EMBED_MODEL: "1"
       - name: Dependency licences
         run: pnpm check:licences
       - name: Copyright and personal-data hygiene
@@ -64,6 +74,25 @@ jobs:
       # Every test starts its own Lore server from the build, with axe-core checks and a network assertion
       # that fails on any request to another origin (WEB-5, WEB-57).
       - run: pnpm --filter @lore/web e2e
+
+  engine-e2e:
+    name: Engine in browsers (Chromium, Firefox, WebKit; phone and desktop)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      # Fixture books through the server's own importer, then the engine and its test harness (M06).
+      - run: node tools/engine/canonical.ts
+      - run: pnpm --filter @lore/engine build:test
+      - run: pnpm --filter @lore/engine exec playwright install --with-deps chromium firefox webkit
+      # Every test fails on any network request beyond the harness page and script (ENG-2).
+      - run: pnpm --filter @lore/engine e2e
 
   smoke:
     name: Container smoke test

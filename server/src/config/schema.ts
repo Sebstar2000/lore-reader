@@ -216,6 +216,38 @@ export const configSchema = [
       "The Project Gutenberg mirror the importer fetches books and their catalogue records from (`cache/epub/<id>/`). Use an official mirror from the source's mirror list; the default is the source's own high-speed mirror.",
   },
   {
+    key: "ai.modelsDir",
+    type: "string",
+    description:
+      "Where the bundled embedding model is installed (`node tools/models/fetch.ts` puts it there). Defaults to the `models` directory beside the server; the image ships it at `/app/models`.",
+  },
+  {
+    key: "ai.embedThreads",
+    type: "integer",
+    default: 0,
+    min: 0,
+    max: 64,
+    description:
+      "Threads the bundled embedding model uses. 0 picks one less than the processor count, at most 4, so reading stays responsive while books are indexed.",
+  },
+  {
+    key: "ai.callRecordRetentionDays",
+    type: "integer",
+    default: 90,
+    min: 1,
+    max: 3650,
+    description:
+      "Provider call records older than this are folded into daily totals and deleted (AI-25). Records never hold prompts or answers.",
+  },
+  {
+    key: "ingestion.autoTier",
+    type: "string",
+    default: "searchable",
+    oneOf: ["readable", "searchable", "full"],
+    description:
+      "The highest tier a book reaches without an admin starting it (ING-11): `readable` (text only), `searchable` (passages embedded, free with the bundled model) or `full` (knowledge extraction, from M15). Runs that cost money still wait for approval.",
+  },
+  {
     key: "dev.agentLogin",
     type: "boolean",
     default: false,

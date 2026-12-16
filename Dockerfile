@@ -31,10 +31,23 @@ RUN --mount=type=secret,id=ca,required=false \
 FROM deps AS web
 RUN --mount=type=secret,id=ca,required=false \
   if [ -f /run/secrets/ca ]; then export NODE_EXTRA_CA_CERTS=/run/secrets/ca; fi \
-  && pnpm install --frozen-lockfile --filter @lore/web
+  && pnpm install --frozen-lockfile --filter "@lore/web..."
 COPY tsconfig.base.json ./
+# The reader bundles the engine (and its API types) and the reading fonts into the web build.
+COPY api ./api
+COPY engine ./engine
 COPY web ./web
 RUN pnpm --filter @lore/web build
+
+# The bundled embedding model (AI-10), downloaded at its pinned revision and checked against its pinned
+# checksums. Nothing downloads a model at runtime.
+FROM --platform=$BUILDPLATFORM ${NODE_IMAGE} AS models
+WORKDIR /src
+COPY tools/models/fetch.ts tools/models/
+COPY server/src/ai/embed/model.json server/src/ai/embed/
+RUN --mount=type=secret,id=ca,required=false \
+  if [ -f /run/secrets/ca ]; then export NODE_EXTRA_CA_CERTS=/run/secrets/ca; fi \
+  && node tools/models/fetch.ts
 
 FROM ${NODE_IMAGE}
 # The source revision this image is built from, for the source code link on every page (WEB-4).
@@ -48,6 +61,10 @@ WORKDIR /app
 COPY LICENSE LICENSING.md ./
 COPY --from=deps /src/node_modules ./node_modules
 COPY --from=deps /src/server/node_modules ./server/node_modules
+# ONNX Runtime's WebAssembly build ships every browser variant; Node needs only its own three files.
+RUN find /app/node_modules/.pnpm -path '*/onnxruntime-web/dist/*' -type f \
+    ! -name 'ort.node.min.mjs' ! -name 'ort-wasm-simd-threaded.mjs' ! -name 'ort-wasm-simd-threaded.wasm' -delete
+COPY --from=models /src/models ./models
 COPY server/package.json server/LICENSE ./server/
 COPY server/src ./server/src
 COPY --from=web /src/web/build ./web/build

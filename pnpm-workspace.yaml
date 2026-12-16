@@ -4,3 +4,7 @@ packages:
   - engine
   - api
   - evals
+
+# Dependency install scripts stay off. protobufjs's only checks its optional CLI's version.
+allowBuilds:
+  protobufjs: false

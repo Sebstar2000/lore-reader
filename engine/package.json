@@ -9,6 +9,21 @@
     ".": "./src/index.ts"
   },
   "scripts": {
-    "typecheck": "tsc -p tsconfig.json"
+    "typecheck": "tsc -p tsconfig.json",
+    "build:test": "vite build --config e2e/vite.config.ts",
+    "e2e": "playwright test --config e2e/playwright.config.ts"
+  },
+  "dependencies": {
+    "@fontsource-variable/atkinson-hyperlegible-next": "5.3.1",
+    "@fontsource-variable/lexend": "5.3.1",
+    "@fontsource-variable/literata": "5.3.1",
+    "@fontsource-variable/source-serif-4": "5.3.2",
+    "@fontsource/opendyslexic": "5.3.1",
+    "@lore/api": "workspace:*"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.66.0",
+    "jsdom": "^31.2.0",
+    "vite": "^8.4.2"
   }
 }

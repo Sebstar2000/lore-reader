@@ -31,6 +31,8 @@ export interface Lore {
   origin: string;
   /** Create a live invite as the admin and return its link. */
   invite(role?: "member" | "admin"): Promise<string>;
+  /** Import the bundled sample book into the library as the admin; returns its book id. */
+  sampleBook(): Promise<string>;
 }
 
 interface Options {
@@ -66,9 +68,12 @@ export const test = base.extend<Options & { lore: Lore; axe: (page: Page) => Pro
       const id = (app.instance.db.prepare(`SELECT id FROM users WHERE username = 'admin'`).get() as { id: string }).id;
       return app.accounts.sessions.create(id, "cookie").token;
     };
+    const adminId = () =>
+      (app.instance.db.prepare(`SELECT id FROM users WHERE username = 'admin'`).get() as { id: string }).id;
     const lore: Lore = {
       app,
       origin,
+      sampleBook: async () => (await app.samples.import("stevenson-jekyll-hyde", adminId())).bookId,
       invite: async (role = "member") => {
         const res = await fetch(`${origin}/api/v1/admin/invites`, {
           method: "POST",

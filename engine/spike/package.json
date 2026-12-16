@@ -1,0 +1,13 @@
+{
+  "name": "@lore/engine-spike",
+  "version": "0.0.0",
+  "private": true,
+  "description": "D13 reading-engine spike (M06). Not part of the workspace; see README.md.",
+  "license": "MPL-2.0",
+  "type": "module",
+  "dependencies": {
+    "@readium/navigator": "2.19.1",
+    "@readium/shared": "2.11.0",
+    "foliate-js": "1.0.1"
+  }
+}
