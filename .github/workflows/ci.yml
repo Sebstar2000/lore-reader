@@ -58,9 +58,15 @@ jobs:
       # The route guard test (SRV-35) runs in `pnpm test` (server/src/http/route-guard.test.ts), blocking from M02.
 
   web-e2e:
-    name: Web end-to-end (Chromium, Firefox, WebKit; phone and desktop; scripts on and off)
+    # One job per browser, run side by side: a private repository's runner has two cores, so one job ran
+    # every test on a single worker.
+    name: Web end-to-end (${{ matrix.browser }}; phone and desktop; scripts on and off)
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chromium, firefox, webkit]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
@@ -70,10 +76,10 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter @lore/web build
-      - run: pnpm --filter @lore/web exec playwright install --with-deps chromium firefox webkit
+      - run: pnpm --filter @lore/web exec playwright install --with-deps ${{ matrix.browser }}
       # Every test starts its own Lore server from the build, with axe-core checks and a network assertion
       # that fails on any request to another origin (WEB-5, WEB-57).
-      - run: pnpm --filter @lore/web e2e
+      - run: pnpm --filter @lore/web e2e --project '${{ matrix.browser }}-*' --workers 2
 
   engine-e2e:
     name: Engine in browsers (Chromium, Firefox, WebKit; phone and desktop)
