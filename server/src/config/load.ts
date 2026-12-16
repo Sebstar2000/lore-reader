@@ -47,7 +47,15 @@ export interface Config {
   activity: { retentionDays: number };
   importers: { gutenbergCatalogUrl: string; gutenbergMirrorUrl: string };
   ai: { modelsDir: string | undefined; embedThreads: number; callRecordRetentionDays: number };
-  ingestion: { autoTier: "readable" | "searchable" | "full" };
+  ingestion: {
+    autoTier: "readable" | "searchable" | "full";
+    leaseSeconds: number;
+    maxStepAttempts: number;
+    /** Money in the budget currency (the setting is in cents). */
+    autoApproveMax: number;
+    runner: boolean;
+    supersededRetentionDays: number;
+  };
   /** Derived: NODE_ENV is `production` (the image sets it). The dev-agent sign-in never works then (SRV-28). */
   production: boolean;
 }
@@ -212,7 +220,14 @@ export function loadConfig(env: Env, opts: { file?: string } = {}): LoadResult {
       embedThreads: get("ai.embedThreads"),
       callRecordRetentionDays: get("ai.callRecordRetentionDays"),
     },
-    ingestion: { autoTier: get("ingestion.autoTier") },
+    ingestion: {
+      autoTier: get("ingestion.autoTier"),
+      leaseSeconds: get("ingestion.leaseSeconds"),
+      maxStepAttempts: get("ingestion.maxStepAttempts"),
+      autoApproveMax: get<number>("ingestion.autoApproveMaxCents") / 100,
+      runner: get("ingestion.runner"),
+      supersededRetentionDays: get("ingestion.supersededRetentionDays"),
+    },
     production: env["NODE_ENV"] === "production",
   };
   return { config, problems, sources };

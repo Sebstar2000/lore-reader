@@ -264,7 +264,7 @@ function filterOf(q: URLSearchParams): RecordFilter {
   return f;
 }
 
-export function aiRoutes(d: { ai: Ai; passages: PassageIndex }): RouteDef[] {
+export function aiRoutes(d: { ai: Ai; passages: PassageIndex; capability: (bookId: string) => unknown }): RouteDef[] {
   const { ai, passages } = d;
   const providerOr404 = (ctx: RequestContext): string => {
     const id = ctx.params["providerId"]!;
@@ -279,7 +279,7 @@ export function aiRoutes(d: { ai: Ai; passages: PassageIndex }): RouteDef[] {
       path: "/api/v1/books/{bookId}/capability",
       access: "user",
       operationId: "getBookCapability",
-      handler: (ctx) => ({ status: 200, json: passages.capability(ctx.params["bookId"]!) }),
+      handler: (ctx) => ({ status: 200, json: d.capability(ctx.params["bookId"]!) }),
     },
     {
       method: "GET",

@@ -8,6 +8,7 @@ import { comparePoints, type Block, type Locator, type Point } from "@lore/api";
 import { computeBoundary, type Boundary, type BoundaryPolicy } from "@lore/server/src/boundary/core.ts";
 import { emptyKnowledge, type KnowledgeSource } from "@lore/server/src/boundary/knowledge.ts";
 import { BoundedData } from "@lore/server/src/boundary/layer.ts";
+import { wordReference } from "@lore/server/src/boundary/reference.ts";
 import { buildTermIndex, type TermContribution, type TermEntry } from "@lore/server/src/boundary/terms.ts";
 import { notStarted as viewNotStarted, TextView } from "@lore/server/src/boundary/view.ts";
 import { HarnessError } from "./errors.ts";
@@ -89,7 +90,7 @@ const indexes = new WeakMap<FixtureBook, TermEntry[]>();
 /** The real term index for a fixture (BND-26), built with the harness's contributions. */
 export function termIndexOf(book: FixtureBook): TermEntry[] {
   let t = indexes.get(book);
-  if (!t) indexes.set(book, (t = buildTermIndex(viewOf(book), contributions(book))));
+  if (!t) indexes.set(book, (t = buildTermIndex(viewOf(book), contributions(book), wordReference("en"))));
   return t;
 }
 

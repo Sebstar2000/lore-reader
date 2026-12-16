@@ -51,8 +51,10 @@ import { PassageIndex } from "./search/indexer.ts";
 import { BoundaryService } from "./boundary/service.ts";
 import { BoundedData } from "./boundary/layer.ts";
 import { TermStore } from "./boundary/unbounded.ts";
-import { emptyKnowledge } from "./boundary/knowledge.ts";
+import { IngestionService } from "./ingestion/service.ts";
+import type { FacetModule } from "./ingestion/registry.ts";
 import { boundaryRoutes } from "./routes/boundary.ts";
+import { ingestionRoutes } from "./routes/ingestion.ts";
 
 export interface AppOptions {
   config: Config;
@@ -83,6 +85,8 @@ export interface AppOptions {
   webDir?: string | null;
   /** Provider layer options (tests: fake adapters, a cassette). A serving instance passes none. */
   ai?: AiOptions;
+  /** Knowledge facet modules (the R1 modules register at their milestones; tests pass their own). */
+  facets?: readonly FacetModule[];
 }
 
 export interface App {
@@ -103,6 +107,8 @@ export interface App {
   annotations: Annotations;
   ai: Ai;
   passages: PassageIndex;
+  /** The ingestion framework (M15): jobs, the runner, extraction and stored knowledge. */
+  ingestion: IngestionService;
   /** The Boundary service (M12): the only way to get a Boundary. */
   boundary: BoundaryService;
   /** The bounded data layer (M12): the only reader-facing read path to book knowledge (B3). */
@@ -183,8 +189,14 @@ export async function startApp(opts: AppOptions): Promise<App> {
     // The searchable tier (M10) is built further down; the library only asks once requests arrive.
     search: {
       capability: (bookId) => {
-        const c = passages.capability(bookId);
-        return { tier: c.tier, facets: { passages: c.passages.state } };
+        const c = ingestion.capability(bookId);
+        return {
+          tier: c.tier,
+          facets: {
+            passages: c.passages.state,
+            ...Object.fromEntries(Object.entries(c.facets).map(([f, x]) => [f, x.state])),
+          },
+        };
       },
       currentSpace: () => passages.currentSpace(),
     },
@@ -272,6 +284,21 @@ export async function startApp(opts: AppOptions): Promise<App> {
     // The serving instance has no process cap; its jobs and turns carry their own (AI-20).
     { processCap: null, ...opts.ai },
   );
+  // The ingestion framework (M15): every heavy background task is a job on one protocol, run by the
+  // in-process runner (ING-1, ING-7). The term index (M12) and passages (M10) are job kinds on it.
+  const terms = new TermStore({ db: instance.db, clock });
+  const ingestion = new IngestionService({
+    db: instance.db,
+    clock,
+    ids,
+    log,
+    text,
+    ai,
+    terms,
+    config: config.ingestion,
+    ...(opts.facets ? { facets: opts.facets } : {}),
+    backup: (reason) => instance.backups.backupNow("pre-destructive", reason),
+  });
   const passages = new PassageIndex({
     db: instance.db,
     clock,
@@ -279,13 +306,29 @@ export async function startApp(opts: AppOptions): Promise<App> {
     text,
     layer: ai.layer,
     autoTier: config.ingestion.autoTier,
+    jobs: ingestion.jobs,
+    idle: () => ingestion.runner.idle(),
   });
-  // New text, from a first import or a re-import, gets passages and vectors; a deleted book loses them.
-  events.on("book.ready", ({ bookId }) => passages.bookReady(bookId));
-  events.on("book.contentVersionChanged", ({ bookId }) => passages.bookReady(bookId));
-  events.on("book.deleted", ({ bookId }) => passages.bookDeleted(bookId));
+  ingestion.passages = passages;
+  // New text, from a first import or a re-import, gets passages, a term index and knowledge; a deleted
+  // book loses them all (LibraryEvents: every derived thing handles all four events).
+  events.on("book.ready", ({ bookId }) => {
+    passages.bookReady(bookId);
+    ingestion.bookReady(bookId);
+  });
+  events.on("book.contentVersionChanged", ({ bookId }) => {
+    passages.bookReady(bookId);
+    ingestion.contentVersionChanged(bookId);
+  });
+  events.on("book.profileChanged", ({ bookId }) => ingestion.profileChanged(bookId));
+  events.on("book.deleted", ({ bookId }) => {
+    passages.bookDeleted(bookId);
+    ingestion.bookDeleted(bookId);
+    terms.bookDeleted(bookId);
+  });
   ai.providers.onBindingChange = (role) => {
     if (role === "embed") passages.embedBindingChanged();
+    else ingestion.bindingChanged(role);
   };
   health.register("ai", () =>
     ai.bundled.available()
@@ -293,13 +336,18 @@ export async function startApp(opts: AppOptions): Promise<App> {
       : { status: "warn", detail: "the bundled embedding model is not installed: books stay readable, not searchable" },
   );
   passages.resume();
+  ingestion.resume();
 
-  // The boundary (M12). The term index is rebuilt from canonical text for every new content version and
-  // dropped with a deleted book; cached future-term sets are dropped whenever terms or exemptions change.
-  const terms = new TermStore({ db: instance.db, clock });
+  // The boundary (M12). The term index is rebuilt from canonical text for every new content version (a
+  // `terms` job) and dropped with a deleted book; cached future-term sets are dropped whenever terms or
+  // exemptions change. Knowledge comes from ingestion's store (M15).
+  const voiceKinds = ingestion.facets.voiceKinds();
   const bounded = new BoundedData({
     view: (bookId, version) => text.view(bookId, version),
-    knowledge: emptyKnowledge,
+    knowledge: ingestion.knowledge.source(),
+    ...(voiceKinds.size
+      ? { voiceKinds: new Set(["narrative.character", "lives.person", "case.person", ...voiceKinds]) }
+      : {}),
     terms: (bookId, version) => terms.terms(text.view(bookId, version)),
     exemptions: (bookId) => terms.exemptions(bookId),
     reveals: (bookId, version) => terms.reveals(bookId, version),
@@ -308,19 +356,10 @@ export async function startApp(opts: AppOptions): Promise<App> {
       return r.status === "ok" ? { status: "ok", contentVersion: r.contentVersion, hits: r.hits } : r;
     },
   });
-  terms.onChange = () => bounded.invalidate();
-  const indexTerms = (bookId: string): void => {
-    setImmediate(() => {
-      try {
-        terms.terms(text.view(bookId));
-      } catch (e) {
-        log.error("term indexing failed", { bookId, error: (e as Error).message });
-      }
-    });
+  terms.onChange = (bookId) => {
+    bounded.invalidate();
+    ingestion.knowledge.invalidate(bookId);
   };
-  events.on("book.ready", ({ bookId }) => indexTerms(bookId));
-  events.on("book.contentVersionChanged", ({ bookId }) => indexTerms(bookId));
-  events.on("book.deleted", ({ bookId }) => terms.bookDeleted(bookId));
   const boundary = new BoundaryService({
     db: instance.db,
     text,
@@ -335,7 +374,8 @@ export async function startApp(opts: AppOptions): Promise<App> {
   const routes = [
     ...systemRoutes({ instance, config, clock, health, idempotency, startedAt, warnings }),
     ...accountRoutes({ accounts, config, warnings, budgets: ai.budgets }),
-    ...aiRoutes({ ai, passages }),
+    ...aiRoutes({ ai, passages, capability: (bookId) => ingestion.capability(bookId) }),
+    ...ingestionRoutes({ ingestion, db: instance.db }),
     ...bookRoutes({
       db: instance.db,
       clock,
@@ -395,6 +435,9 @@ export async function startApp(opts: AppOptions): Promise<App> {
       accounts.throttle.purge();
       ai.records.prune(config.ai.callRecordRetentionDays);
       passages.pruneCache();
+      void ingestion
+        .purgeSuperseded()
+        .catch((e: unknown) => log.warn("superseded run purge failed", { error: (e as Error).message }));
       void imports.expire().catch((e: unknown) => log.warn("import expiry failed", { error: (e as Error).message }));
       void collectBookFiles({
         db: instance.db,
@@ -450,6 +493,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
       await importers.close();
       await imports.close();
       await passages.close();
+      await ingestion.close();
       await ai.bundled.close();
       await instance.backups.idle();
       try {
@@ -479,6 +523,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     annotations,
     ai,
     passages,
+    ingestion,
     boundary,
     bounded,
     terms,
