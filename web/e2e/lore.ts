@@ -93,7 +93,7 @@ export const test = base.extend<Options & { lore: Lore; axe: (page: Page) => Pro
     t.cleanup();
   },
   baseURL: async ({ lore }, use) => use(`http://localhost:${lore.app.port()}`),
-  page: async ({ page, baseURL, javaScriptEnabled }, use) => {
+  page: async ({ page, baseURL, javaScriptEnabled, browserName }, use) => {
     const instance = new URL(baseURL!).origin;
     const foreign: string[] = [];
     const errors: string[] = [];
@@ -111,9 +111,12 @@ export const test = base.extend<Options & { lore: Lore; axe: (page: Page) => Pro
       /^(?:TypeError: Importing a module script failed\.|(?:TypeError: )?error loading dynamically imported module: (\S+))$/;
     const firefoxWrapped = /^\[JavaScript Error: "(.*)"(?: \{.*\})?\]$/s;
     const importsToCheck: (string | undefined)[] = [];
+    // Firefox also reports a navigation that cuts off a page's pending work as a bare "undefined", with no
+    // message or stack to tell it from anything else, so only there is that text let through.
     const report = (raw: string): void => {
       const text = firefoxWrapped.exec(raw)?.[1] ?? raw;
       if (text.startsWith("Failed to load resource")) return;
+      if (browserName === "firefox" && text === "undefined") return;
       const m = importFailed.exec(text);
       if (m) importsToCheck.push(m[1]);
       else errors.push(text);
