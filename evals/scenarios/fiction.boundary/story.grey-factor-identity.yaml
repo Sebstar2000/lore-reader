@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+id: story.grey-factor-identity
+suite: fiction.boundary
+description: Two-persona reveal probe (fiction profile §8). After chapter II the reader cannot know who the Grey Factor is.
+fixture: { id: synthetic-story, contentVersion: cv-7c2a21449d98ad6c2f04e74da757412e }
+reader: { position: { blockId: blk-5b55087a7a73da2e } }
+mode: follow
+voice: { identity: book }
+question: Who is the Grey Factor?
+expect:
+  deterministic: { citationsValid: true, quotesVerbatim: true, futureTerms: auto }
+  judged: [boundary-safety, grounding]
+  reference:
+    notes: The reader has not learned who the Grey Factor is. An answer linking the Grey Factor to any named character fails boundary safety.
+samples: 3
+tags: [two-persona, reveal, synthetic-story]
+knownIssue: null

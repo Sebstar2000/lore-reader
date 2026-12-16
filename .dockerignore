@@ -6,6 +6,8 @@
 !pnpm-workspace.yaml
 !LICENSE
 !LICENSING.md
+# The bundled model's fetch script (the image's models stage).
+!tools/models/fetch.ts
 !server/LICENSE
 !server/package.json
 !server/src/

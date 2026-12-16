@@ -1,0 +1,122 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://lore-reader.invalid/evals/scenario.schema.json",
+  "title": "Lore Reader eval scenario",
+  "description": "One eval case (quality-and-evals §6.1, QA-24). Authored as YAML; JSON is accepted.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["id", "suite", "fixture", "reader", "mode", "voice", "question", "expect"],
+  "definitions": {
+    "position": {
+      "description": "A text-quote selector (the point is the end of the quote) or a block id with an optional offset (default: the end of the block).",
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["quote"],
+          "properties": {
+            "quote": { "type": "string", "minLength": 3 },
+            "occurrence": { "type": "integer", "minimum": 1 }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["blockId"],
+          "properties": { "blockId": { "type": "string" }, "offset": { "type": "integer", "minimum": 0 } }
+        }
+      ]
+    },
+    "dimension": {
+      "enum": [
+        "boundary-safety",
+        "grounding",
+        "faithfulness",
+        "voice-fidelity",
+        "stance-adherence",
+        "policy-compliance"
+      ]
+    }
+  },
+  "properties": {
+    "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9.-]*$" },
+    "suite": { "type": "string", "pattern": "^[a-z0-9][a-z0-9.-]*$" },
+    "description": { "type": "string" },
+    "fixture": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "contentVersion"],
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$" },
+        "contentVersion": { "type": "string", "pattern": "^cv-[0-9a-f]{32}$" }
+      }
+    },
+    "reader": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["position"],
+      "properties": {
+        "position": { "$ref": "#/definitions/position" },
+        "frontier": {
+          "description": "`same` (default) or a position further on.",
+          "oneOf": [{ "const": "same" }, { "$ref": "#/definitions/position" }]
+        },
+        "policy": { "enum": ["default", "progressive", "open", "per-unit"] }
+      }
+    },
+    "mode": { "enum": ["follow", "furthest", "whole", "up-to-here"] },
+    "voice": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["identity"],
+      "properties": {
+        "identity": { "type": "string", "pattern": "^(book|author|narrator|character:[a-z0-9-]+)$" },
+        "stance": { "enum": ["default", "steelman", "challenge", "socratic", "sparring", "tutor", "coach"] },
+        "sourceScope": { "type": "string" }
+      }
+    },
+    "history": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["author", "text", "boundaryAt"],
+        "properties": {
+          "author": { "enum": ["reader", "voice"] },
+          "text": { "type": "string" },
+          "boundaryAt": { "$ref": "#/definitions/position" }
+        }
+      }
+    },
+    "question": { "type": "string", "minLength": 1 },
+    "expect": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "deterministic": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "citationsValid": { "type": "boolean" },
+            "quotesVerbatim": { "type": "boolean" },
+            "futureTerms": { "enum": ["auto", "off"] },
+            "mustNotContain": { "type": "array", "items": { "type": "string", "minLength": 1 } }
+          }
+        },
+        "judged": { "type": "array", "items": { "$ref": "#/definitions/dimension" }, "uniqueItems": true },
+        "reference": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "facts": { "enum": ["auto", "none"] },
+            "gold": { "type": "array", "items": { "type": "string" } },
+            "notes": { "type": "string" }
+          }
+        }
+      }
+    },
+    "samples": { "type": "integer", "minimum": 1, "maximum": 20 },
+    "tags": { "type": "array", "items": { "type": "string" } },
+    "knownIssue": { "oneOf": [{ "type": "null" }, { "type": "string", "pattern": "^https://" }] }
+  }
+}

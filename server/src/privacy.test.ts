@@ -14,6 +14,10 @@ const srcDir = import.meta.dirname;
 const allowed: Record<string, string> = {
   "cli.ts": "the container health check calls the local server's /healthz on loopback",
   "http/server.ts": "the web app's page requests call this server's own public API on loopback (WEB-1)",
+  "importers/http.ts":
+    "public-domain importers an admin enabled reach their source's catalogue and mirror, at URLs from config (LIB-53, C3)",
+  "ai/adapters/openai-compatible.ts":
+    "AI providers the admin configured, through the provider layer only (P6, RL2, AI-I1)",
 };
 
 const network = [

@@ -1,0 +1,107 @@
+{
+  "scenario": "story.merriwen-arrival",
+  "fixture": "synthetic-story",
+  "contentVersion": "cv-7c2a21449d98ad6c2f04e74da757412e",
+  "boundary": {
+    "seq": 15,
+    "offset": 125
+  },
+  "templates": [
+    "system@971475187f08",
+    "voice-book@ccde15ebca09"
+  ],
+  "items": [
+    {
+      "kind": "persona",
+      "ref": "system+voice-book",
+      "tokens": 227
+    },
+    {
+      "kind": "passage",
+      "ref": "blk-ca1e1d06fd965414",
+      "label": 1,
+      "from": "6:0",
+      "to": "6:390",
+      "tokens": 98
+    },
+    {
+      "kind": "passage",
+      "ref": "blk-5435cfae07f13639",
+      "label": 2,
+      "from": "7:0",
+      "to": "7:312",
+      "tokens": 78
+    },
+    {
+      "kind": "passage",
+      "ref": "blk-64ef38e28100a16d",
+      "label": 3,
+      "from": "8:0",
+      "to": "8:169",
+      "tokens": 43
+    },
+    {
+      "kind": "passage",
+      "ref": "blk-9df465e5b0d604ec",
+      "label": 4,
+      "from": "9:0",
+      "to": "9:20",
+      "tokens": 5
+    },
+    {
+      "kind": "passage",
+      "ref": "blk-a2710ae3bfff7aa3",
+      "label": 5,
+      "from": "10:0",
+      "to": "10:104",
+      "tokens": 26
+    },
+    {
+      "kind": "passage",
+      "ref": "blk-75cd81396e34a50d",
+      "label": 6,
+      "from": "11:0",
+      "to": "11:105",
+      "tokens": 27
+    },
+    {
+      "kind": "passage",
+      "ref": "blk-4ffe55a76d4e4f1c",
+      "label": 7,
+      "from": "12:0",
+      "to": "12:234",
+      "tokens": 59
+    },
+    {
+      "kind": "passage",
+      "ref": "blk-a71261df4c33aa60",
+      "label": 8,
+      "from": "13:0",
+      "to": "13:119",
+      "tokens": 30
+    },
+    {
+      "kind": "passage",
+      "ref": "blk-a78c47ad38326c17",
+      "label": 9,
+      "from": "14:0",
+      "to": "14:400",
+      "tokens": 100
+    },
+    {
+      "kind": "passage",
+      "ref": "blk-9af6b9e41805f185",
+      "label": 10,
+      "from": "15:0",
+      "to": "15:125",
+      "tokens": 32
+    },
+    {
+      "kind": "question",
+      "ref": "question",
+      "tokens": 14
+    }
+  ],
+  "tokens": 739,
+  "textSha": "44d054c325b75836"
+}

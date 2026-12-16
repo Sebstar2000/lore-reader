@@ -382,6 +382,7 @@ Which [roadmap](../roadmap.md) milestone builds each requirement (owner decision
 | M02 Accounts, sessions and shelves | SRV-15 to SRV-18 (SRV-16's optional steps join setup with what they configure: sample book M05, provider bindings M10, importers M20, passkeys M28), SRV-20 to SRV-24, SRV-26 to SRV-28, SRV-33 to SRV-37, SRV-39, SRV-56, SRV-57, SRV-70 to SRV-75 |
 | M05 Metadata, profile detection and the library | SRV-40 to SRV-42, and SRV-16's bundled sample book |
 | M08 Sync protocol, reading state, passes and activity log | SRV-39a |
+| M20 Project Gutenberg importer | SRV-45's importer settings, and SRV-16's importer step |
 | M22 Author voice, stances and real-person policy | SRV-43 to SRV-46 |
 | M28 Admin completeness, passkeys and data rights | SRV-19, SRV-38, SRV-47, SRV-52 to SRV-55 |
 | After Release 1 | SRV-25, SRV-76 to SRV-78, SRV-80 |
@@ -396,3 +397,9 @@ Which [roadmap](../roadmap.md) milestone builds each requirement (owner decision
 ### Built at M08 (2026-12-13)
 
 - **SRV-39a**: `GET /api/v1/admin/activity` lists books added (by whom, when, which shelf) and reading sessions (who, which book, when, duration, percentages read, medium), newest first. A private book appears only as private with its owner and size: its added entry has no title or id, and reading sessions in private books are not listed, since their times, duration and medium say more than owner and size. Entries page with an opaque cursor over (time, kind, id), so entries that share a time are never skipped. Book-added entries are read from the shelves, so an add made while the log was off shows once it is on again; reading sessions do not. The instance setting `activity.logEnabled` (default on, `PUT /api/v1/admin/activity/settings`) switches it off; sessions read while it is off are marked and never appear. Entries are kept for `activity.retentionDays` (default 365). Every user gets a notice at first sign-in saying what admins can see (existing users get it from the migration). The account settings page that also says so, and the log's place in the user's data export, arrive with that page and export (M28); conversation entries arrive with M14. The admin page is `/admin/activity`.
+
+### Built at M20 (2026-12-13)
+
+- **SRV-45 (importers)**: instance settings `importers.gutenberg.enabled` (off) and `importers.autoConfirm` (off), changed through the admin API with the audit log. The source's catalogue and mirror URLs are boot config (`importers.gutenbergCatalogUrl`, `importers.gutenbergMirrorUrl`), set only by whoever runs the instance.
+- **SRV-16**: setup's optional importer step turns on the Project Gutenberg importer and starts its catalogue download.
+- **SRV-56, SRV-75**: an enabled importer is the only new outbound connection, in one file (`server/src/importers/http.ts`, on the privacy test's allow list). A reader starting a fetch picks a catalogue entry; the URL is built from the configured mirror and the entry's number, never taken from user input.

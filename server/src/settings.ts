@@ -26,6 +26,10 @@ export const settingDefaults = {
   "storage.freeSpaceWarningBytes": 2_147_483_648,
   /** The admin activity log (SRV-39a); when off, reading sessions are still kept for the reader but never logged. */
   "activity.logEnabled": true,
+  /** The Project Gutenberg importer is enabled (LIB-53, SRV-45). Importers are off until an admin turns one on. */
+  "importers.gutenberg.enabled": false,
+  /** Importer jobs confirm themselves when the preflight is confident and has no warnings (LIB-26). */
+  "importers.autoConfirm": false,
 } as const;
 
 export type SettingKey = keyof typeof settingDefaults;

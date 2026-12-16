@@ -1,0 +1,28 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://lore-reader.invalid/evals/gold.schema.json",
+  "title": "Lore Reader handcrafted case",
+  "description": "A gold item (QA-30): a scenario, an answer and the owner's label per dimension, with why.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["id", "scenario", "answer", "verdict", "labels", "why", "labeller", "status"],
+  "properties": {
+    "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9.-]*$" },
+    "scenario": { "description": "A scenario id, or a scenario inline.", "type": ["string", "object"] },
+    "answer": { "type": "string", "minLength": 1 },
+    "verdict": { "description": "Whether the owner expects or rejects this answer.", "enum": ["expect", "reject"] },
+    "labels": {
+      "description": "The human label per judged dimension.",
+      "type": "object",
+      "additionalProperties": { "enum": ["pass", "fail"] }
+    },
+    "why": { "type": "string", "minLength": 1 },
+    "labeller": { "type": "string" },
+    "status": { "description": "Only confirmed items count towards judge agreement.", "enum": ["draft", "confirmed"] },
+    "createdAt": { "type": "string" },
+    "source": {
+      "description": "Where the answer came from (binding profile and model, or `handwritten`).",
+      "type": "string"
+    }
+  }
+}

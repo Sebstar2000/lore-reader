@@ -5,7 +5,7 @@
   import Button from "#lib/components/Button.svelte";
   import MetadataFields from "#lib/components/MetadataFields.svelte";
   import TextField from "#lib/components/TextField.svelte";
-  import { authorLine, coverAt, rightsLine } from "#lib/format.ts";
+  import { authorLine, coverAt, formatDate, rightsLine } from "#lib/format.ts";
   import { messages } from "#lib/messages.ts";
 
   let { data, form: result } = $props();
@@ -123,6 +123,27 @@
     {/if}
     {#if book.rights.note}<dt>{messages.rightsNote}</dt>
       <dd>{book.rights.note}</dd>{/if}
+    {#if book.importedFrom}
+      <dt>{messages.bookImportedFrom}</dt>
+      <dd>
+        {messages.bookImportedFromLine(
+          book.rights.source ?? book.importedFrom.source,
+          book.importedFrom.sourceBookId,
+          book.importedFrom.edition,
+          formatDate(book.importedFrom.retrievedAt),
+        )}
+      </dd>
+      <dt>{messages.bookSourceRemoved}</dt>
+      <dd>
+        {#if book.importedFrom.treatment === "unchanged"}
+          {messages.bookSourceUnchanged}
+        {:else}
+          <ul class="ids">
+            {#each book.importedFrom.removed as r, i (i)}<li>{r}</li>{/each}
+          </ul>
+        {/if}
+      </dd>
+    {/if}
     <dt>{messages.preflightProfile}</dt>
     <dd>{book.profile.label ?? messages.profileNone} · {policyName[book.profile.policy]}</dd>
     <dt>AI</dt>

@@ -136,6 +136,19 @@ services:
       - traefik.http.services.lore.loadbalancer.responseforwarding.flushinterval=-1
 ```
 
+## AI providers and search
+
+Reading never needs AI. Search does not need a provider either: the image includes a small embedding model (bge-small-en-v1.5, MIT) that runs inside Lore, and every book you import becomes searchable on its own, with no outbound connection.
+
+Lore talks to AI providers through one OpenAI-compatible adapter, which covers Ollama, llama.cpp server, vLLM, LM Studio, OpenRouter and hosted APIs with a compatible endpoint. Until the admin pages arrive, an admin configures providers with the admin API (`/api/v1/admin/ai`, described in `api/openapi.yaml`):
+
+1. Add a provider with its base URL and key (`POST /api/v1/admin/ai/providers`). The key is stored encrypted under the instance key and never shown again.
+2. Check the model in the catalogue (`GET /api/v1/admin/ai/models`), or add it with its prices (`PUT /api/v1/admin/ai/models/<id>`). Prices are in the instance currency per million tokens; set 0 for a free local model. A model with unknown prices is refused while the budget is on.
+3. Bind a role (`PUT /api/v1/admin/ai/bindings/chat`, and `extract`, `judge` or `embed`). If the catalogue says the provider may use inputs for training, the binding needs `acknowledgeDataPolicy: true`.
+4. Test it (`POST /api/v1/admin/ai/bindings/chat/test`): one tiny call with no book text, reporting latency, model and cost.
+
+Spending has a hard monthly limit (5 USD by default, set at setup or with `PATCH /api/v1/admin/ai/budget`). A call that could take spending past it is refused before anything is sent. Every call is recorded without its content (`GET /api/v1/admin/ai/calls`, with totals and a CSV export); records older than `ai.callRecordRetentionDays` are folded into daily totals.
+
 ## Upgrades
 
 Pull the new image and restart the container. On start, if the database schema is older, Lore takes a backup, then migrates, then serves. If a migration fails, the database is left exactly as it was (which is also the state of that backup) and Lore exits with the reason. If the database is newer than the image (you went back a version), Lore refuses to start: run the newer image, or restore a backup taken by this version. Release notes say when a migration may take long or needs you to do something.

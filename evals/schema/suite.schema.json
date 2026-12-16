@@ -1,0 +1,22 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://lore-reader.invalid/evals/suite.schema.json",
+  "title": "Lore Reader eval suite",
+  "description": "A suite descriptor (quality-and-evals §7): its scenarios live in evals/scenarios/<id>/.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["id", "kind", "description"],
+  "properties": {
+    "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9.-]*$" },
+    "description": { "type": "string" },
+    "facet": { "type": ["string", "null"] },
+    "kind": { "enum": ["deterministic", "judged"] },
+    "fixtures": { "type": "array", "items": { "type": "string" } },
+    "thresholds": {
+      "description": "Minimum pass rate (0 to 1) per dimension or deterministic check.",
+      "type": "object",
+      "additionalProperties": { "type": "number", "minimum": 0, "maximum": 1 }
+    },
+    "manual": { "description": "Never run in CI; the reason.", "type": "string" }
+  }
+}

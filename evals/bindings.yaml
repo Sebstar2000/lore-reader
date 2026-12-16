@@ -1,0 +1,32 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Binding profiles for eval runs (QA-26, QA-39). A profile names a model and family for the `chat` role
+# (the system under test) and the `judge` role. Base URLs and keys are never written here: a profile
+# names the environment variables that hold them, and live runs refuse to start without them, without a
+# budget and without a call cap. Keep your own profiles in a file outside the repository and point
+# LORE_EVAL_BINDINGS at it.
+profiles:
+  scripted:
+    description: >-
+      In-process scripted answers and verdicts, no network. Records the harness self-test cassettes that
+      CI replays. Never a quality score.
+    scripted: true
+    chat: { model: scripted-chat, family: scripted }
+    judge: { model: scripted-judge, family: scripted-judge }
+  # An example live profile, for the manual live job and local runs. Prices are USD per million tokens;
+  # check them against the provider's page before a run. The judge must be from another family.
+  example-live:
+    description: Example only. Copy to your own bindings file and fill in real models and prices.
+    chat:
+      model: chat-model-id
+      family: family-a
+      prices: { input: 1.0, output: 4.0 }
+      baseUrlEnv: LORE_EVAL_CHAT_BASE_URL
+      keyEnv: LORE_EVAL_CHAT_KEY
+      trainsOnInputs: unknown
+    judge:
+      model: judge-model-id
+      family: family-b
+      prices: { input: 1.0, output: 4.0 }
+      baseUrlEnv: LORE_EVAL_JUDGE_BASE_URL
+      keyEnv: LORE_EVAL_JUDGE_KEY
+      trainsOnInputs: unknown

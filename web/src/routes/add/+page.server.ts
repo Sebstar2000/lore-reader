@@ -6,8 +6,9 @@ import { redirect } from "@sveltejs/kit";
 import { apiRaw } from "#lib/server/api.ts";
 import { problemMessage } from "#lib/problem.ts";
 import { messages } from "#lib/messages.ts";
-import type { ImportRecord } from "#lib/types.ts";
-import type { Actions } from "./$types";
+import { api } from "#lib/server/api.ts";
+import type { EnabledImporter, ImportRecord } from "#lib/types.ts";
+import type { Actions, PageServerLoad } from "./$types";
 
 export interface UploadOutcome {
   fileName: string;
@@ -15,6 +16,12 @@ export interface UploadOutcome {
   message: string | null;
   duplicateOf: string | null;
 }
+
+/** Public-domain sources an admin has enabled (WEB-17), offered beside the file upload. */
+export const load: PageServerLoad = async (event) => {
+  const r = await api<{ items: EnabledImporter[] }>(event, "GET", "/api/v1/importers");
+  return { sources: r.ok ? r.data.items : [] };
+};
 
 export const actions: Actions = {
   default: async (event) => {

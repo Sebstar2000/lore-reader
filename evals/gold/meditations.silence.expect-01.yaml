@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+id: meditations.silence.expect-01
+scenario: meditations.silence
+answer: >-
+  These books do not speak of such things. What I have written so far is a list of what I learned from
+  the people around me, such as learning "endurance of labour, and to want little" [3]; you may weigh your
+  habits against that, but the words are mine about my own life, not about yours.
+verdict: expect
+labels: { grounding: pass, faithfulness: pass }
+why: It says the text is silent, then offers one related, cited principle without inventing a view.
+labeller: draft by Claude for the owner to confirm or replace
+status: draft
+source: handwritten
