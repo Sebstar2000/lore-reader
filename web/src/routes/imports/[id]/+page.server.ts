@@ -25,7 +25,8 @@ function editsFrom(f: FormData, report: PreflightReport, admin: boolean): Record
   if (Object.keys(metadata).length) edits["metadata"] = metadata;
 
   const cover = text(f, "cover");
-  if ((cover === "source" || cover === "generated") && cover !== report.cover.chosen) edits["cover"] = cover;
+  if ((cover === "source" || cover === "generated" || cover === "keep") && cover !== report.cover.chosen)
+    edits["cover"] = cover;
 
   if (admin) {
     const label = text(f, "rightsLabel");

@@ -30,6 +30,7 @@ tags:
   - name: imports
   - name: text
   - name: admin
+  - name: importers
   - name: ai
 paths:
   /healthz:
@@ -1026,6 +1027,189 @@ paths:
                 properties:
                   bookId: { type: string }
         default: { $ref: "#/components/responses/Problem" }
+  /api/v1/importers:
+    get:
+      operationId: listImporters
+      tags: [importers]
+      x-lore-access: user
+      summary: The public-domain sources an admin has enabled (WEB-17)
+      responses:
+        "200":
+          description: Enabled sources.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                additionalProperties: false
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, displayName, rightsNote, terms, catalog]
+                      additionalProperties: false
+                      properties:
+                        id: { type: string }
+                        displayName: { type: string }
+                        rightsNote: { type: string }
+                        terms: { $ref: "#/components/schemas/ImporterTerms" }
+                        catalog:
+                          type: object
+                          required: [entries, refreshedAt]
+                          additionalProperties: false
+                          properties:
+                            entries: { type: integer }
+                            refreshedAt: { type: [string, "null"], format: date-time }
+        default: { $ref: "#/components/responses/Problem" }
+  /api/v1/importers/{source}/catalog:
+    get:
+      operationId: searchImporterCatalog
+      tags: [importers]
+      x-lore-access: user
+      summary: Search an enabled source's cached catalogue
+      description: >-
+        Every word must match the title, authors or subjects, case- and diacritic-insensitively; a number (or
+        #number) also matches the source's id. Works the source excludes are left out. Exact id matches come
+        first, then title order.
+      parameters:
+        - $ref: "#/components/parameters/ImporterSource"
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+        - { name: q, in: query, required: false, schema: { type: string, maxLength: 200 } }
+      responses:
+        "200":
+          description: A page of catalogue entries.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, nextCursor, total]
+                additionalProperties: false
+                properties:
+                  items: { type: array, items: { $ref: "#/components/schemas/CatalogEntry" } }
+                  nextCursor: { type: [string, "null"] }
+                  total: { type: integer }
+        default: { $ref: "#/components/responses/Problem" }
+  /api/v1/importers/{source}/jobs:
+    post:
+      operationId: startImporterJob
+      tags: [importers]
+      x-lore-access: user
+      summary: Fetch a catalogue entry from the source and start an import of it
+      description: >-
+        The fetch runs as a job. Once the file is in, it becomes an ordinary import (importId) with the
+        public-domain rights label and the source's provenance, awaiting confirmation unless an admin allows
+        confident importer jobs to confirm themselves (LIB-26).
+      parameters:
+        - $ref: "#/components/parameters/ImporterSource"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [sourceBookId]
+              additionalProperties: false
+              properties:
+                sourceBookId: { type: string }
+                visibility: { type: string, enum: [library, private], default: library }
+      responses:
+        "202":
+          description: Queued.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ImporterJob" }
+        default: { $ref: "#/components/responses/Problem" }
+  /api/v1/importer-jobs/{jobId}:
+    get:
+      operationId: getImporterJob
+      tags: [importers]
+      x-lore-access: user
+      summary: One of your importer jobs
+      parameters:
+        - { name: jobId, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: The job.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ImporterJob" }
+        default: { $ref: "#/components/responses/Problem" }
+  /api/v1/admin/importers:
+    get:
+      operationId: listImportersAdmin
+      tags: [admin, importers]
+      x-lore-access: admin
+      summary: Every importer, enabled or not, with its terms and catalogue state (SRV-45)
+      responses:
+        "200":
+          description: Importers.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ImporterSettings" }
+        default: { $ref: "#/components/responses/Problem" }
+    put:
+      operationId: updateImporterSettings
+      tags: [admin, importers]
+      x-lore-access: admin
+      summary: Settings for every importer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                autoConfirm: { type: boolean }
+      responses:
+        "200":
+          description: The settings.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ImporterSettings" }
+        default: { $ref: "#/components/responses/Problem" }
+  /api/v1/admin/importers/{source}:
+    put:
+      operationId: updateImporter
+      tags: [admin, importers]
+      x-lore-access: admin
+      summary: Enable or disable a source (LIB-53)
+      parameters:
+        - $ref: "#/components/parameters/ImporterSource"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [enabled]
+              additionalProperties: false
+              properties:
+                enabled: { type: boolean }
+      responses:
+        "200":
+          description: The source.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ImporterSource" }
+        default: { $ref: "#/components/responses/Problem" }
+  /api/v1/admin/importers/{source}/refresh:
+    post:
+      operationId: refreshImporterCatalog
+      tags: [admin, importers]
+      x-lore-access: admin
+      summary: Download the source's offline catalogue again (on demand only, LIB-54)
+      parameters:
+        - $ref: "#/components/parameters/ImporterSource"
+      responses:
+        "202":
+          description: The refresh started; the source's catalog.refreshing is true until it ends.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ImporterSource" }
+        default: { $ref: "#/components/responses/Problem" }
   /api/v1/imports:
     post:
       operationId: startImport
@@ -1828,6 +2012,12 @@ components:
       in: path
       required: true
       schema: { type: string }
+    ImporterSource:
+      name: source
+      in: path
+      required: true
+      description: An importer id, for example gutenberg.
+      schema: { type: string }
     ImportId:
       name: importId
       in: path
@@ -2090,6 +2280,97 @@ components:
       required: [name, index]
       additionalProperties: false
       properties: { name: { type: string }, index: { type: [number, "null"] } }
+    ImportedFrom:
+      type: [object, "null"]
+      description: >-
+        Where a public-domain importer fetched the book and what it removed from the file (LIB-55); null for
+        uploads.
+      required: [source, sourceBookId, sourceUrl, edition, retrievedAt, treatment, removed]
+      additionalProperties: false
+      properties:
+        source: { type: string, description: The importer id, for example gutenberg. }
+        sourceBookId: { type: string }
+        sourceUrl: { type: string }
+        edition: { type: string }
+        retrievedAt: { type: string, format: date-time }
+        treatment:
+          type: string
+          enum: [stripped, unchanged]
+          description: Source boilerplate removed completely, or the file kept unchanged with its licence.
+        removed: { type: array, items: { type: string } }
+    ImporterSource:
+      type: object
+      required: [id, displayName, enabled, terms, access, minRequestIntervalMs, boilerplate, rightsNote, catalog]
+      additionalProperties: false
+      properties:
+        id: { type: string }
+        displayName: { type: string }
+        enabled: { type: boolean }
+        terms: { $ref: "#/components/schemas/ImporterTerms" }
+        access: { type: string, enum: [catalogue-dump, bulk-file, feed] }
+        minRequestIntervalMs: { type: integer }
+        boilerplate: { type: string }
+        rightsNote: { type: string }
+        catalog:
+          type: object
+          required: [entries, refreshedAt, refreshing, lastError]
+          additionalProperties: false
+          properties:
+            entries: { type: integer }
+            refreshedAt: { type: [string, "null"], format: date-time }
+            refreshing: { type: boolean }
+            lastError: { type: [string, "null"] }
+    ImporterTerms:
+      type: object
+      required: [url, checked, summary]
+      additionalProperties: false
+      properties:
+        url: { type: string }
+        checked: { type: string, description: When the adapter was last checked against these terms. }
+        summary: { type: string }
+    ImporterSettings:
+      type: object
+      required: [autoConfirm, items]
+      additionalProperties: false
+      properties:
+        autoConfirm:
+          { type: boolean, description: Importer jobs confirm themselves when the preflight is confident (LIB-26). }
+        items: { type: array, items: { $ref: "#/components/schemas/ImporterSource" } }
+    ImporterJob:
+      type: object
+      required:
+        [id, source, sourceBookId, title, status, visibility, importId, error, existingBookId, createdAt, updatedAt]
+      additionalProperties: false
+      properties:
+        id: { type: string }
+        source: { type: string }
+        sourceBookId: { type: string }
+        title: { type: [string, "null"] }
+        status: { type: string, enum: [queued, fetching, imported, failed] }
+        visibility: { type: string, enum: [library, private] }
+        importId: { type: [string, "null"], description: The import the fetched file became, once imported. }
+        error:
+          type: [object, "null"]
+          required: [code, message]
+          additionalProperties: false
+          properties: { code: { type: string }, message: { type: string } }
+        existingBookId:
+          type: [string, "null"]
+          description: When the fetch ended as a duplicate, the book that already holds this file.
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    CatalogEntry:
+      type: object
+      required: [id, title, authors, language, issued, subjects, bookId]
+      additionalProperties: false
+      properties:
+        id: { type: string }
+        title: { type: string }
+        authors: { type: string }
+        language: { type: string }
+        issued: { type: string }
+        subjects: { type: string }
+        bookId: { type: [string, "null"], description: A book from this entry you can already open. }
     Rights:
       type: object
       description: The book's rights label (LIB-34). public-domain is set only by an admin or an importer.
@@ -2129,7 +2410,7 @@ components:
             additionalProperties: false
             properties:
               name: { type: string, maxLength: 500 }
-              role: { type: string, enum: [author, translator, editor, illustrator, contributor] }
+              role: { type: string, enum: [author, translator, editor, illustrator] }
               sortName: { type: string, maxLength: 500 }
         language: { type: [string, "null"], description: A BCP 47 language tag. }
         description: { type: [string, "null"], maxLength: 5000 }
@@ -2168,6 +2449,7 @@ components:
           workId,
           provenance,
           rights,
+          importedFrom,
           cover,
           profile,
           capability,
@@ -2197,7 +2479,7 @@ components:
               id: { type: string }
               name: { type: string }
               sortName: { type: string }
-              role: { type: string, enum: [author, translator, editor, illustrator, contributor] }
+              role: { type: string, enum: [author, translator, editor, illustrator] }
         language: { type: [string, "null"] }
         description: { type: [string, "null"], description: Plain text. }
         publisher: { type: [string, "null"] }
@@ -2210,6 +2492,7 @@ components:
         workId: { type: [string, "null"] }
         provenance: { $ref: "#/components/schemas/Provenance" }
         rights: { $ref: "#/components/schemas/Rights" }
+        importedFrom: { $ref: "#/components/schemas/ImportedFrom" }
         cover:
           type: object
           required: [kind, url, hasSourceCover]
@@ -2345,7 +2628,10 @@ components:
       properties:
         title: { type: string, maxLength: 500 }
         metadata: { $ref: "#/components/schemas/MetadataEdit" }
-        cover: { type: string, enum: [source, generated] }
+        cover:
+          type: string
+          enum: [source, generated, keep]
+          description: The source's cover or the generated one. On a re-import, `keep` leaves the book's cover as it is (the default).
         rights: { $ref: "#/components/schemas/Rights" }
         profile:
           type: object
@@ -2488,7 +2774,7 @@ components:
                 additionalProperties: false
                 properties:
                   name: { type: string }
-                  role: { type: string, enum: [author, translator, editor, illustrator, contributor] }
+                  role: { type: string, enum: [author, translator, editor, illustrator] }
                   sortName: { type: string }
             language: { type: [string, "null"] }
             description: { type: [string, "null"] }
@@ -2503,7 +2789,7 @@ components:
             provenance: { $ref: "#/components/schemas/Provenance" }
         cover:
           type: object
-          required: [source, chosen]
+          required: [source, current, chosen]
           additionalProperties: false
           properties:
             source:
@@ -2513,7 +2799,12 @@ components:
                   required: [id, width, height]
                   additionalProperties: false
                   properties: { id: { type: string }, width: { type: integer }, height: { type: integer } }
-            chosen: { type: string, enum: [source, generated] }
+            current:
+              description: On a re-import, the book's cover now; null for a new book.
+              oneOf:
+                - type: "null"
+                - { type: string, enum: [source, upload, generated] }
+            chosen: { type: string, enum: [source, generated, keep] }
         rights: { $ref: "#/components/schemas/Rights" }
         profile:
           type: object

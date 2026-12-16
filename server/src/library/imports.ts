@@ -53,6 +53,7 @@ import {
   getProfile,
   listProfiles,
   type ProfileProposal,
+  PROFILE_THRESHOLD,
   proposeProfile,
   resolveProfile,
   type StructureResult,
@@ -73,8 +74,47 @@ export type ImportStatus =
 export interface ImportOptions {
   visibility: "library" | "private";
   allowDuplicate: boolean;
-  /** Set by the server for its own imports (bundled samples, importers at M20): the rights label. */
-  preset?: { rights: RightsChoice };
+  /**
+   * Set by the server for its own imports (bundled samples, importers): the rights label, and for an
+   * importer the identifiers that replace the file's own and the provenance to record (LIB-55).
+   */
+  preset?: {
+    rights: RightsChoice;
+    identifiers?: { scheme: string; value: string }[];
+    provenance?: SourceProvenance;
+  };
+  /** Confirm without a person when the preflight is confident and has no warnings (importer jobs, LIB-26). */
+  autoConfirm?: boolean;
+  /** The importer job this import comes from: it records the import in the same transaction (RL4). */
+  importerJobId?: string;
+}
+
+/** Where an importer's book came from and what was removed from it (LIB-55). */
+export interface SourceProvenance {
+  source: string;
+  sourceBookId: string;
+  sourceUrl: string;
+  edition: string;
+  retrievedAt: string;
+  treatment: "stripped" | "unchanged";
+  removed: string[];
+}
+
+/**
+ * Every confidence an importer job must reach to confirm itself (LIB-26): the same bar as a profile
+ * proposal (LIB-21), for the profile and for each section's role.
+ */
+export const AUTO_CONFIRM_THRESHOLD = PROFILE_THRESHOLD;
+
+/** Whether a preflight report may be confirmed without a person (LIB-26). */
+export function confidentReport(r: PreflightReport): boolean {
+  return (
+    r.warnings.length === 0 &&
+    r.source.duplicates.length === 0 &&
+    r.profile.profileId !== null &&
+    r.profile.confidence >= AUTO_CONFIRM_THRESHOLD &&
+    r.sections.every((s) => s.confidence >= AUTO_CONFIRM_THRESHOLD)
+  );
 }
 
 /** Library events (LIB §2). Consumers arrive with later milestones. */
@@ -124,7 +164,9 @@ export interface PreflightReport {
   cover: {
     /** The source's declared cover, if it had a usable one. */
     source: { id: string; width: number; height: number } | null;
-    chosen: "source" | "generated";
+    /** On a re-import, the book's cover now; `keep` leaves it as it is. */
+    current: "source" | "upload" | "generated" | null;
+    chosen: "source" | "generated" | "keep";
   };
   rights: RightsChoice;
   profile: ProfileProposal & {
@@ -304,28 +346,7 @@ export class ImportService {
         throw refused(403, "import.forbidden", "Not allowed", "Supervised readers cannot add books yet.");
       }
       if (opts.targetBookId !== undefined) this.checkCanReimport(opts.targetBookId, opts.userId, opts.role);
-      else if (
-        opts.options.visibility === "library" &&
-        opts.role !== "admin" &&
-        !this.d.settings.get("library.membersMayAdd")
-      ) {
-        throw refused(
-          403,
-          "import.library-admins-only",
-          "Only admins add books to the library here",
-          "Add it as a private book instead; an admin can move it to the library.",
-        );
-      } else if (opts.options.visibility === "private") {
-        const quota = this.d.settings.get("library.privateQuotaBytes");
-        if (quota > 0 && privateBytes(this.d.db, this.d.config.paths.data, opts.userId) + staged.size > quota) {
-          throw refused(
-            413,
-            "import.quota-exceeded",
-            "Your private shelf is full",
-            "Adding this book would go over your storage quota for private books. Ask an admin, or remove a private book.",
-          );
-        }
-      }
+      else this.checkShelf(opts.options.visibility, opts.userId, opts.role, staged.size);
       const bytes = await readFile(path.join(this.dir(staged.id), "source"));
       const format = this.sniff(bytes, opts.fileName);
       if (!opts.options.allowDuplicate) {
@@ -356,6 +377,33 @@ export class ImportService {
     } catch (e) {
       await rm(this.dir(staged.id), { recursive: true, force: true });
       throw e;
+    }
+  }
+
+  /**
+   * The library settings a new book must meet (SRV-41): checked when the upload starts and again at
+   * confirm, since an import can wait in preflight while an admin changes the settings or other private
+   * books fill the quota. Admins are exempt from the library rule, as with moving a book.
+   */
+  private checkShelf(visibility: ImportOptions["visibility"], userId: string, role: string, bytes: number): void {
+    if (visibility === "library" && role !== "admin" && !this.d.settings.get("library.membersMayAdd")) {
+      throw refused(
+        403,
+        "import.library-admins-only",
+        "Only admins add books to the library here",
+        "Add it as a private book instead; an admin can move it to the library.",
+      );
+    }
+    if (visibility === "private") {
+      const quota = this.d.settings.get("library.privateQuotaBytes");
+      if (quota > 0 && privateBytes(this.d.db, this.d.config.paths.data, userId) + bytes > quota) {
+        throw refused(
+          413,
+          "import.quota-exceeded",
+          "Your private shelf is full",
+          "Adding this book would go over your storage quota for private books. Ask an admin, or remove a private book.",
+        );
+      }
     }
   }
 
@@ -468,27 +516,35 @@ export class ImportService {
     const now = this.d.clock.now();
     const expires = new Date(now.getTime() + this.d.config.library.importExpiryDays * 86_400_000);
     try {
-      this.d.db
-        .prepare(
-          `INSERT INTO imports (id, requested_by, kind, target_book_id, file_name, format, source_hash, size, status,
+      transaction(this.d.db, () => {
+        this.d.db
+          .prepare(
+            `INSERT INTO imports (id, requested_by, kind, target_book_id, file_name, format, source_hash, size, status,
              choices, options, created_at, updated_at, expires_at)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'received', ?, ?, ?, ?, ?)`,
-        )
-        .run(
-          r.id,
-          r.userId,
-          r.kind,
-          r.targetBookId,
-          r.fileName.slice(0, 255),
-          r.format,
-          r.sha256,
-          r.size,
-          JSON.stringify(r.choices),
-          JSON.stringify(r.options),
-          now.toISOString(),
-          now.toISOString(),
-          expires.toISOString(),
-        );
+          )
+          .run(
+            r.id,
+            r.userId,
+            r.kind,
+            r.targetBookId,
+            r.fileName.slice(0, 255),
+            r.format,
+            r.sha256,
+            r.size,
+            JSON.stringify(r.choices),
+            JSON.stringify(r.options),
+            now.toISOString(),
+            now.toISOString(),
+            expires.toISOString(),
+          );
+        // A fetch job and its import are recorded together, so a restart never starts the import twice.
+        if (r.options.importerJobId) {
+          this.d.db
+            .prepare(`UPDATE importer_jobs SET status = 'imported', import_id = ?, updated_at = ? WHERE id = ?`)
+            .run(r.id, now.toISOString(), r.options.importerJobId);
+        }
+      });
     } catch (e) {
       if (/UNIQUE constraint failed: imports.target_book_id/.test((e as Error).message)) {
         throw refused(
@@ -541,6 +597,12 @@ export class ImportService {
           `UPDATE imports SET status = 'awaiting-confirmation', report = ?, report_revision = 1, updated_at = ? WHERE id = ? AND status = 'converting'`,
         )
         .run(JSON.stringify(report), this.d.clock.now().toISOString(), id);
+      if ((JSON.parse(now.options) as ImportOptions).autoConfirm && confidentReport(report)) {
+        // LIB-26: an importer job confirms itself; if that fails it simply waits for a person.
+        await this.confirm(id, now.requested_by, 1).catch((e: unknown) =>
+          this.d.log.warn("automatic confirmation failed", { importId: id, error: (e as Error).message }),
+        );
+      }
     } catch (e) {
       if (e instanceof InvalidChoiceError) await this.fail(id, "invalid-choices", e.message);
       else throw e;
@@ -608,8 +670,11 @@ export class ImportService {
     return JSON.parse(await readFile(path.join(this.dir(id), "raw.json"), "utf8")) as RawBook;
   }
 
-  private sourceIdentity(raw: RawBook, sha256: string): string {
-    return `${raw.metadata.strongestIdentifier ?? "none"}|sha256:${sha256}`;
+  /** LD1: the strongest identifier (an importer's source id replaces the file's own) and the file hash. */
+  private sourceIdentity(raw: RawBook, row: ImportRow): string {
+    const preset = (JSON.parse(row.options) as ImportOptions).preset?.identifiers?.[0];
+    const strongest = preset ? `${preset.scheme}:${preset.value}` : raw.metadata.strongestIdentifier;
+    return `${strongest ?? "none"}|sha256:${row.source_hash}`;
   }
 
   private previous(bookId: string): { version: string; sections: PreviousSections } {
@@ -643,7 +708,7 @@ export class ImportService {
     const built = buildCanonical({
       raw,
       choices,
-      sourceIdentity: this.sourceIdentity(raw, row.source_hash),
+      sourceIdentity: this.sourceIdentity(raw, row),
       ...(prev ? { previous: prev.sections } : {}),
     });
     return prev ? { built, prev: { version: prev.version } } : { built };
@@ -691,6 +756,7 @@ export class ImportService {
               height: raw.cover.sizes.at(-1)!.height,
             }
           : null,
+        current: book.currentCover,
         chosen: book.cover,
       },
       rights: book.rights,
@@ -747,7 +813,8 @@ export class ImportService {
   ): {
     meta: BookMetadata;
     provenance: Provenance;
-    cover: "source" | "generated";
+    cover: "source" | "generated" | "keep";
+    currentCover: "source" | "upload" | "generated" | null;
     rights: RightsChoice;
     structure: StructureResult[];
     proposal: ProfileProposal;
@@ -785,7 +852,9 @@ export class ImportService {
       if (cur.rights_note) rights.note = cur.rights_note;
       return {
         ...md,
-        cover: b.cover ?? (cur.cover_kind === "source" && raw.cover ? "source" : "generated"),
+        // The cover stays as it is (an upload included) unless the preflight picks one.
+        cover: b.cover ?? "keep",
+        currentCover: cur.cover_kind as "source" | "upload" | "generated",
         rights: b.rights ?? rights,
         structure,
         proposal,
@@ -801,6 +870,10 @@ export class ImportService {
       for (const f of Object.keys(md.provenance) as (keyof Provenance)[]) {
         if (md.provenance[f]?.kind === "source") md.provenance[f] = { kind: "importer" };
       }
+      if (options.preset.identifiers) {
+        md.meta.identifiers = options.preset.identifiers.map((i) => ({ ...i }));
+        md.provenance.identifiers = { kind: "importer" };
+      }
     }
     if (b.metadata) md = applyEdit(md, parseMetadataEdit(b.metadata), row.requested_by, at);
     if (choices.title !== undefined) md = applyEdit(md, { title: choices.title }, row.requested_by, at);
@@ -810,6 +883,7 @@ export class ImportService {
     return {
       ...md,
       cover: b.cover ?? (raw.cover ? "source" : "generated"),
+      currentCover: null,
       rights: b.rights ?? options.preset?.rights ?? { label: "user-supplied" },
       structure,
       proposal,
@@ -889,9 +963,14 @@ export class ImportService {
       );
     if (revision !== row.report_revision)
       throw refused(409, "import.stale-revision", "The report has changed", "Reload the report and try again.");
+    const options = JSON.parse(row.options) as ImportOptions;
+    if (!row.target_book_id) {
+      // Confirms run one at a time, so the quota here counts every book confirmed before this one.
+      const role = (this.d.db.prepare(`SELECT role FROM users WHERE id = ?`).get(userId) as { role: string }).role;
+      this.checkShelf(options.visibility, userId, role, row.size);
+    }
     const raw = await this.raw(id);
     const choices = JSON.parse(row.choices) as PreflightChoices;
-    const options = JSON.parse(row.options) as ImportOptions;
     const { built, prev } = this.build(row, raw, choices);
     const book = this.bookChoices(row, raw, choices);
     const { db, clock } = this.d;
@@ -899,7 +978,7 @@ export class ImportService {
     const bookId = row.target_book_id ?? uuid7(this.d.ids, clock.now());
     const cv = built.contentVersion;
     // The cover is written for a new book, or when the preflight chose one for a re-import.
-    const writeCover = !prev || choices.book?.cover !== undefined;
+    const writeCover = book.cover !== "keep";
     const sourceCover = writeCover && book.cover === "source" ? raw.cover : undefined;
 
     if (prev) {
@@ -1067,6 +1146,23 @@ export class ImportService {
             now,
           );
         }
+        const source = options.preset?.provenance;
+        if (source && !prev) {
+          db.prepare(
+            `INSERT OR REPLACE INTO book_sources (book_id, source, source_book_id, source_url, edition, retrieved_at,
+               treatment, removed, imported_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          ).run(
+            bookId,
+            source.source,
+            source.sourceBookId,
+            source.sourceUrl,
+            source.edition,
+            source.retrievedAt,
+            source.treatment,
+            JSON.stringify(source.removed),
+            userId,
+          );
+        }
         db.prepare(
           `UPDATE imports SET status = 'confirmed', result_book_id = ?, result_content_version = ?, updated_at = ? WHERE id = ?`,
         ).run(bookId, cv, now, id);
@@ -1120,7 +1216,7 @@ export class ImportService {
       built.normalisationVersion,
       row.format,
       row.source_hash,
-      this.sourceIdentity(raw, row.source_hash),
+      this.sourceIdentity(raw, row),
       sourceRel,
       JSON.stringify(textChoices(choices)),
       JSON.stringify(built.stats),
@@ -1319,12 +1415,15 @@ export function mergeChoices(
     book.metadata = { ...(book.metadata ?? {}), ...edit };
   }
   if (e["cover"] !== undefined) {
-    if (e["cover"] !== "source" && e["cover"] !== "generated") throw bad("edits.cover");
-    book.cover = e["cover"];
+    // `keep` drops an earlier choice, so a re-import leaves the book's cover as it is.
+    if (e["cover"] === "keep") delete book.cover;
+    else if (e["cover"] === "source" || e["cover"] === "generated") book.cover = e["cover"];
+    else throw bad("edits.cover");
   }
   if (e["rights"] !== undefined) book.rights = parseRights(e["rights"], role, "edits.rights");
   if (e["profile"] !== undefined) book.profile = parseProfileChoice(e["profile"], "edits.profile");
   if (Object.keys(book).length) out.book = book;
+  else delete out.book;
   if (e["title"] !== undefined) {
     if (typeof e["title"] !== "string" || !e["title"].trim() || e["title"].length > 500) throw bad("edits.title");
     out.title = e["title"].trim();

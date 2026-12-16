@@ -215,7 +215,36 @@ importers:
 
   api: {}
 
-  engine: {}
+  engine:
+    dependencies:
+      '@fontsource-variable/atkinson-hyperlegible-next':
+        specifier: 5.3.1
+        version: 5.3.1
+      '@fontsource-variable/lexend':
+        specifier: 5.3.1
+        version: 5.3.1
+      '@fontsource-variable/literata':
+        specifier: 5.3.1
+        version: 5.3.1
+      '@fontsource-variable/source-serif-4':
+        specifier: 5.3.2
+        version: 5.3.2
+      '@fontsource/opendyslexic':
+        specifier: 5.3.1
+        version: 5.3.1
+      '@lore/api':
+        specifier: workspace:*
+        version: link:../api
+    devDependencies:
+      '@playwright/test':
+        specifier: 1.66.0
+        version: 1.66.0
+      jsdom:
+        specifier: ^31.2.0
+        version: 31.2.0
+      vite:
+        specifier: ^8.4.2
+        version: 8.4.2(@types/node@26.6.12)(yaml@2.9.1)
 
   evals:
     dependencies:
@@ -273,6 +302,25 @@ importers:
         version: 2.9.1
 
   web:
+    dependencies:
+      '@fontsource-variable/atkinson-hyperlegible-next':
+        specifier: 5.3.1
+        version: 5.3.1
+      '@fontsource-variable/lexend':
+        specifier: 5.3.1
+        version: 5.3.1
+      '@fontsource-variable/literata':
+        specifier: 5.3.1
+        version: 5.3.1
+      '@fontsource-variable/source-serif-4':
+        specifier: 5.3.2
+        version: 5.3.2
+      '@fontsource/opendyslexic':
+        specifier: 5.3.1
+        version: 5.3.1
+      '@lore/engine':
+        specifier: workspace:*
+        version: link:../engine
     devDependencies:
       '@axe-core/playwright':
         specifier: ^4.14.1
@@ -363,6 +411,21 @@ packages:
     peerDependenciesMeta:
       '@noble/hashes':
         optional: true
+
+  '@fontsource-variable/atkinson-hyperlegible-next@5.3.1':
+    resolution: {integrity: sha512-5WrRLGrLfPmNgLWayN2e5PF7VUk6UE9D1FhQ0QVWZJ4vvCyet5+4n0egqBYTtituEr6JGl/L3DUk2Rd11sl3uA==}
+
+  '@fontsource-variable/lexend@5.3.1':
+    resolution: {integrity: sha512-kBjVMJ9fHCEq4eItFfuujkrSMOeW/tfCWcbKtjtTG9W1QsVV12r6vRPHmhebJXAPfrJeviZL1AuaZHwoDk09BQ==}
+
+  '@fontsource-variable/literata@5.3.1':
+    resolution: {integrity: sha512-7RoXGs8zRVm1XR8YIkRrc07hTm+63elDGzMLqBpxI4k99USlITpRBhAYUK7gpl/rNY1ZrMGAdHbi9yg7omPthA==}
+
+  '@fontsource-variable/source-serif-4@5.3.2':
+    resolution: {integrity: sha512-Ln8jJcT7PsLnzDs2t3VdebJxi6VLGaRdHSpeuKq5rAj3i4hBLloJtC66t087eMi3SolETmmXKEh8XsmdmLopAg==}
+
+  '@fontsource/opendyslexic@5.3.1':
+    resolution: {integrity: sha512-KcduLYZgUi+sBsaf363MTpjrgT6tv8D9IFosji6rSDBgt4s33fCcEErNqM3VPeBLkEnxigRjlG2doMDmqnpibw==}
 
   '@humanfs/core@0.19.2':
     resolution: {integrity: sha512-UhXNm+CFMWcbChXywFwkmhqjs3PRCmcSa/hfBgLIb7oQ5HNb1wS0icWsGtSAUNgefHeI+eBrA8I1fxmbHsGdvA==}
@@ -1554,6 +1617,16 @@ snapshots:
       levn: 0.4.1
 
   '@exodus/bytes@1.16.0': {}
+
+  '@fontsource-variable/atkinson-hyperlegible-next@5.3.1': {}
+
+  '@fontsource-variable/lexend@5.3.1': {}
+
+  '@fontsource-variable/literata@5.3.1': {}
+
+  '@fontsource-variable/source-serif-4@5.3.2': {}
+
+  '@fontsource/opendyslexic@5.3.1': {}
 
   '@humanfs/core@0.19.2':
     dependencies:

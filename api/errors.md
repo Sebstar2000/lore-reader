@@ -156,6 +156,42 @@ Status rules: 401 when there is no valid session; 403 for a known resource the c
 
 `sample.failed` (500): the bundled sample book could not be imported. The server log has the reason.
 
+## importer-not-found
+
+`importer.not-found` (404): there is no importer with this id. As a job error: the source's mirror has no such book or file.
+
+## importer-disabled
+
+`importer.disabled` (409): an admin has not enabled this public-domain source.
+
+## importer-no-catalogue
+
+`importer.no-catalogue` (409): the source's catalogue has not been downloaded yet. An admin can refresh it.
+
+## importer-refreshing
+
+`importer.refreshing` (409): the source's catalogue is already being refreshed.
+
+## importer-book-not-found
+
+`importer.book-not-found` (404): the source's cached catalogue has no book with this id.
+
+## importer-excluded
+
+`importer.excluded` (422): the source does not mark this book as public domain in the US (for example, it is copyrighted and distributed by permission), so it is not imported. Also a job error.
+
+## importer-job-not-found
+
+`importer.job-not-found` (404): there is no importer job with this id among yours.
+
+## importer-source-failed
+
+`importer.source-failed` (job error only): the source could not be reached, answered with an error, or sent a file that could not be read. Try again later.
+
+## importer-failed
+
+`importer.failed` (job error only): the fetch failed for another reason. The server log has it.
+
 ## import-not-found
 
 `import.not-found` (404): there is no import with this id that you can see. Imports are visible only to the account that started them.
@@ -166,11 +202,11 @@ Status rules: 401 when there is no valid session; 403 for a known resource the c
 
 ## import-library-admins-only
 
-`import.library-admins-only` (403): on this instance only admins add books to the library (the "members may add books to the library" setting is off). Add the book as a private book instead; an admin can move it to the library.
+`import.library-admins-only` (403): on this instance only admins add books to the library (the "members may add books to the library" setting is off). Add the book as a private book instead; an admin can move it to the library. Checked when the upload starts and again at confirm.
 
 ## import-quota-exceeded
 
-`import.quota-exceeded` (413): adding this private book would go over your storage quota for private books.
+`import.quota-exceeded` (413): adding this private book would go over your storage quota for private books. Checked when the upload starts and again at confirm.
 
 ## import-unsupported-format
 

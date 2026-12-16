@@ -109,6 +109,10 @@
       <input type="checkbox" name="sample" checked />
       {messages.setupSample}
     </label>
+    <label class="check">
+      <input type="checkbox" name="importers" />
+      {messages.setupImporters}
+    </label>
     <p class="help">{messages.setupLater}</p>
     <Button disabled={busy}>{messages.setupSubmit}</Button>
   </form>

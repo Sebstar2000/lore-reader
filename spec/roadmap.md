@@ -96,12 +96,12 @@ Split from M00 on 2026-12-13 (owner decision): gates that test a server, storage
 ### M05: Metadata, profile detection and the library
 - **Read**: [library-and-import](areas/library-and-import.md), [web-app](areas/web-app.md) (library and import).
 - **Scope**: metadata, standard identifiers and light `workId`; contributors; covers; rights labels; profile detection; upload open to all users; library list and search; deleting a book and downloading its source; admin library storage view; the bundled sample book in setup; a small **"Invite a reader"** admin page (create, copy and revoke invite links), brought forward from M28 (owner decision 2026-12-13).
-- **Delivers**: LIB-18 to LIB-22, LIB-28, LIB-28a, LIB-29 to LIB-35, LIB-39, LIB-40, LIB-61, LIB-62, WEB-12 to WEB-17, the invite part of WEB-43, SRV-40 to SRV-42, and SRV-16's sample-book step.
+- **Delivers**: LIB-18 to LIB-22, LIB-28, LIB-28a, LIB-29 to LIB-35, LIB-39, LIB-40, LIB-61, LIB-62, WEB-12, WEB-13, WEB-15, the invite part of WEB-43, SRV-40 to SRV-42, and SRV-16's sample-book step. WEB-14 finishes with M08 ("continue reading") and M23 (collections), WEB-16 with M10 and WEB-17 with M20; until then they are not delivered.
 - **Done when**: a member uploads a book from the web, sees the preflight, and it appears on the library shelf with its identifiers.
 
 ### M06: Reading engine spike and engine API
 - **Read**: [reading-engine](areas/reading-engine.md), [D13](decisions/D13-reading-engine-base.md).
-- **Scope**: spike Readium ts-toolkit and foliate-js in desktop and mobile browsers (the WKWebView half of the spike moves to M31); decision record; engine API, generated DOM from canonical blocks, decorations and selection.
+- **Scope**: spike Readium ts-toolkit and foliate-js in desktop and mobile browsers (the WKWebView half of the spike moves to M31); decision record (decided: Lore's own engine, D13); engine API, generated DOM from canonical blocks, decorations and selection.
 - **Delivers**: ENG-1 to ENG-14, ENG-29 to ENG-32.
 - **Done when**: the decision record exists with evidence; a fixture renders and highlights through the API.
 

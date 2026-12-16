@@ -42,6 +42,16 @@ export interface BookView extends Omit<BookMetadata, "contributors"> {
   contributors: { id: string; name: string; sortName: string; role: string }[];
   provenance: Provenance;
   rights: RightsChoice;
+  /** Where an importer fetched the book from and what it removed (LIB-55); null for uploads. */
+  importedFrom: {
+    source: string;
+    sourceBookId: string;
+    sourceUrl: string;
+    edition: string;
+    retrievedAt: string;
+    treatment: "stripped" | "unchanged";
+    removed: string[];
+  } | null;
   cover: { kind: "source" | "upload" | "generated"; url: string; hasSourceCover: boolean };
   profile: {
     profileId: string | null;
@@ -162,6 +172,19 @@ export class LibraryService {
     if (b["rights_source"]) rights.source = b["rights_source"] as string;
     if (b["rights_source_id"]) rights.sourceId = b["rights_source_id"] as string;
     if (b["rights_note"]) rights.note = b["rights_note"] as string;
+    const src = db.prepare(`SELECT * FROM book_sources WHERE book_id = ?`).get(bookId) as
+      Record<string, string> | undefined;
+    const importedFrom: BookView["importedFrom"] = src
+      ? {
+          source: src["source"]!,
+          sourceBookId: src["source_book_id"]!,
+          sourceUrl: src["source_url"]!,
+          edition: src["edition"]!,
+          retrievedAt: src["retrieved_at"]!,
+          treatment: src["treatment"] as "stripped" | "unchanged",
+          removed: JSON.parse(src["removed"]!) as string[],
+        }
+      : null;
     const { contributors: _c, ...rest } = meta;
     void _c;
     return {
@@ -170,6 +193,7 @@ export class LibraryService {
       contributors: contributors.map((c) => ({ id: c.id, name: c.name, sortName: c.sort_name, role: c.role })),
       provenance,
       rights,
+      importedFrom,
       cover: {
         kind: b["cover_kind"] as BookView["cover"]["kind"],
         url: this.coverUrl(bookId),
@@ -269,8 +293,9 @@ export class LibraryService {
       params.push(f.profile);
     }
     if (f.language) {
-      where.push(`(lower(b.language) = ? OR lower(b.language) LIKE ?)`);
-      params.push(f.language.toLowerCase(), `${f.language.toLowerCase()}-%`);
+      where.push(`(lower(b.language) = ? OR lower(b.language) LIKE ? ESCAPE '\\')`);
+      // LIKE wildcards in the filter are taken literally.
+      params.push(f.language.toLowerCase(), `${f.language.toLowerCase().replace(/[\\%_]/g, "\\$&")}-%`);
     }
     // Every book is readable; nothing is searchable or full until those tiers exist (M10, M15).
     if (f.tier && f.tier !== "readable") where.push(`0`);
@@ -499,13 +524,17 @@ export class LibraryService {
 
   deletionPreview(bookId: string, p: Principal): { usersWithData: number; private: boolean; allowed: boolean } {
     const v = this.view(bookId, p);
-    return { usersWithData: this.othersWithData(bookId, null), private: v.private, allowed: v.permissions.delete };
+    const { owner_user_id: owner } = this.d.db.prepare(`SELECT owner_user_id FROM books WHERE id = ?`).get(bookId) as {
+      owner_user_id: string | null;
+    };
+    return { usersWithData: this.othersWithData(bookId, owner), private: v.private, allowed: v.permissions.delete };
   }
 
   /**
-   * Delete a book: a backup first (RL6), then the book leaves every shelf. Its text, assets, covers and
-   * files are removed later by collectBookFiles, once no retained backup names them. The book record stays as a tombstone so user data on it is kept as `orphaned` with
-   * its quote selectors and stays in user export (P3, P4).
+   * Delete a book: a backup first (RL6), then the book leaves every shelf and its text, asset and cover
+   * rows go in the same transaction. The files wait for collectBookFiles, which removes them once no
+   * retained backup names them. The book record stays as a tombstone so user data on it is kept as
+   * `orphaned` with its quote selectors and stays in user export (P3, P4).
    */
   async deleteBook(bookId: string, p: Principal): Promise<{ usersWithData: number }> {
     const v = this.view(bookId, p);
@@ -536,7 +565,7 @@ export class LibraryService {
       for (const t of ["blocks", "sections", "units", "assets", "book_covers"]) {
         db.prepare(`DELETE FROM ${t} WHERE book_id = ?`).run(bookId);
       }
-      // The content version records stay (user data names them), marked pruned: their files are gone.
+      // The content version records stay (user data names them), marked pruned: their text is gone.
       db.prepare(`UPDATE content_versions SET status = 'pruned' WHERE book_id = ?`).run(bookId);
       db.prepare(`UPDATE books SET cover_kind = 'generated', cover_id = NULL WHERE id = ?`).run(bookId);
       // SRV-42: an admin deleting someone's private book tells them.

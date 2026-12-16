@@ -5,7 +5,7 @@
   import Button from "#lib/components/Button.svelte";
   import MetadataFields from "#lib/components/MetadataFields.svelte";
   import TextField from "#lib/components/TextField.svelte";
-  import { authorLine, coverAt, rightsLine } from "#lib/format.ts";
+  import { authorLine, coverAt, formatDate, rightsLine } from "#lib/format.ts";
   import { messages } from "#lib/messages.ts";
 
   let { data, form: result } = $props();
@@ -34,7 +34,11 @@
       {#if book.private}<span class="tag">{messages.privateBook}</span>{/if}
       {#if rights}<span class="tag">{rights}</span>{/if}
     </p>
-    <p class="hint">{messages.bookRead}</p>
+    {#if book.contentVersion}
+      <p><a class="read" href="/read/{book.id}">{messages.bookRead}</a></p>
+    {:else}
+      <p class="hint">{messages.bookNotReadable}</p>
+    {/if}
   </div>
 </article>
 
@@ -86,6 +90,27 @@
     {/if}
     {#if book.rights.note}<dt>{messages.rightsNote}</dt>
       <dd>{book.rights.note}</dd>{/if}
+    {#if book.importedFrom}
+      <dt>{messages.bookImportedFrom}</dt>
+      <dd>
+        {messages.bookImportedFromLine(
+          book.rights.source ?? book.importedFrom.source,
+          book.importedFrom.sourceBookId,
+          book.importedFrom.edition,
+          formatDate(book.importedFrom.retrievedAt),
+        )}
+      </dd>
+      <dt>{messages.bookSourceRemoved}</dt>
+      <dd>
+        {#if book.importedFrom.treatment === "unchanged"}
+          {messages.bookSourceUnchanged}
+        {:else}
+          <ul class="ids">
+            {#each book.importedFrom.removed as r, i (i)}<li>{r}</li>{/each}
+          </ul>
+        {/if}
+      </dd>
+    {/if}
     <dt>{messages.preflightProfile}</dt>
     <dd>{book.profile.label ?? messages.profileNone} · {policyName[book.profile.policy]}</dd>
     <dt>AI</dt>
@@ -222,6 +247,17 @@
     margin-block-start: -0.5rem;
   }
   .by,
+  .read {
+    display: inline-flex;
+    align-items: center;
+    min-block-size: 2.75rem;
+    padding-inline: 1.5rem;
+    border-radius: 0.375rem;
+    background: var(--accent);
+    color: var(--on-accent);
+    font-weight: 600;
+    text-decoration: none;
+  }
   .hint {
     color: var(--muted);
   }

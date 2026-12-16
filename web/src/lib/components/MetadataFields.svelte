@@ -14,7 +14,7 @@
     m: BookMetadataFields & { contributors: { name: string; role: string }[] };
     fields?: Record<string, string>;
   } = $props();
-  const contributorRoles = ["author", "translator", "editor", "illustrator", "contributor"];
+  const contributorRoles = ["author", "translator", "editor", "illustrator"];
   const prov = (k: string): string | undefined => provenanceLabel(m.provenance[k]) || undefined;
 </script>
 
