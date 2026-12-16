@@ -130,7 +130,11 @@ export class IngestionService {
       },
       bindingOf: (role: Role) => {
         const b = d.ai.providers.binding(role);
-        return b && b.enabled ? { modelId: b.modelId, providerId: b.providerId } : null;
+        if (b) return b.enabled ? { modelId: b.modelId, providerId: b.providerId } : null;
+        // An unbound embed role uses the bundled model (AI-10): that is the binding a run pins.
+        return role === "embed" && d.ai.layer.available("embed").ok
+          ? { modelId: d.ai.layer.capabilities("embed").id, providerId: null }
+          : null;
       },
     });
     this.extraction = new ExtractionKind({

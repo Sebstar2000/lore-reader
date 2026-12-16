@@ -105,6 +105,37 @@ describe("passages (ING-38, ING-39)", { tags: ["unit"] }, () => {
   });
 });
 
+describe("the default embed binding (AI-10, ING-12)", { tags: ["integration"] }, () => {
+  it("runs a passage job on the bundled model when no embed role is bound", async () => {
+    // A stand-in for the bundled model, so this runs where the model files are not installed: with no
+    // binding the embed role falls back to it, and approval must pin that fallback.
+    const fake = new FakeAdapter("in-process");
+    fake.dims = 384;
+    const bundled = Object.assign(fake, {
+      countTokens: (text: string) => Math.ceil(text.length / 4),
+      available: () => true,
+      close: async () => {},
+    });
+    const t = testEnv({ LORE_INGESTION__AUTO_TIER: "searchable", LORE_RATE_LIMIT__PER_ADDRESS_PER_MINUTE: "10000" });
+    const app = await startTestApp(t, { ai: { bundled, sleep: async () => {} } });
+    try {
+      const adminId = (app.instance.db.prepare(`SELECT id FROM users WHERE username = 'admin'`).get() as { id: string })
+        .id;
+      const rec = await importBook({ app, headers: cookieFor(app, adminId) }, fixtureEpub("bacon-essays"), "b.epub");
+      const bookId = rec.result!.bookId;
+      await app.passages.idle();
+      expect(app.passages.capability(bookId)).toMatchObject({
+        tier: "searchable",
+        passages: { state: "ready", active: { spaceId: expect.stringMatching(/^in-process:bge-small-en-v1\.5@/) } },
+      });
+      expect(fake.embedCalls.length).toBeGreaterThan(0);
+    } finally {
+      await app.stop("test");
+      t.cleanup();
+    }
+  });
+});
+
 describe("searchable tier with a fake embedding provider (acceptance 7)", { tags: ["integration"] }, () => {
   let t: TestEnv;
   let app: App;
