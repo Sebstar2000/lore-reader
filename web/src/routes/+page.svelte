@@ -1,6 +1,6 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- The library (WEB-12 to WEB-14). Search and filters are a GET form, so they work before scripts load.
-     Reading progress, "continue reading" and collections arrive with M08 and M23. -->
+     Books in progress lead in a "continue reading" row (M08); collections arrive with M23. -->
 <script lang="ts">
   import { enhance } from "$app/forms";
   import Alert from "#lib/components/Alert.svelte";
@@ -30,6 +30,17 @@
     </Alert>
   </div>
 {/each}
+
+{#if data.continueReading.length}
+  <section class="continue" aria-labelledby="continue-reading">
+    <h2 id="continue-reading">{messages.continueReading}</h2>
+    <ul class="books grid">
+      {#each data.continueReading as book (book.id)}
+        <li><BookCard {book} layout="grid" /></li>
+      {/each}
+    </ul>
+  </section>
+{/if}
 
 <form method="GET" class="filters" role="search">
   <div class="search">
@@ -68,6 +79,14 @@
         <option value="not-started" selected={f["reading"] === "not-started"}>{messages.readingNotStarted}</option>
         <option value="reading" selected={f["reading"] === "reading"}>{messages.readingInProgress}</option>
         <option value="finished" selected={f["reading"] === "finished"}>{messages.readingFinished}</option>
+      </select>
+    </label>
+    <label>
+      {messages.filterTier}
+      <select name="tier">
+        <option value="">{messages.filterAny}</option>
+        <option value="readable" selected={f["tier"] === "readable"}>{messages.tierReadable}</option>
+        <option value="searchable" selected={f["tier"] === "searchable"}>{messages.tierSearchable}</option>
       </select>
     </label>
     <label>
@@ -137,6 +156,12 @@
   }
   .notice {
     margin-block-end: 0.75rem;
+  }
+  .continue {
+    margin-block-end: 1.5rem;
+  }
+  .continue h2 {
+    font-size: 1.1rem;
   }
   .notice form {
     display: inline;

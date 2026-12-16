@@ -147,7 +147,7 @@
     <dt>{messages.preflightProfile}</dt>
     <dd>{book.profile.label ?? messages.profileNone} · {policyName[book.profile.policy]}</dd>
     <dt>AI</dt>
-    <dd>{messages.bookCapability}</dd>
+    <dd>{messages.bookCapability(book.capability.tier)}</dd>
   </dl>
 </section>
 

@@ -204,19 +204,22 @@ export class PassageIndex {
     return s;
   }
 
+  /** The embedding space searches use now, or null when no `embed` binding resolves. */
+  currentSpace(): string | null {
+    try {
+      return this.layer.embedSpace().id;
+    } catch {
+      return null;
+    }
+  }
+
   /** The book's capability (ingestion §6.4). `full` arrives with the facets (M15 onwards). */
   capability(bookId: string): Capability {
     const book = this.db.prepare(`SELECT current_content_version AS v FROM books WHERE id = ?`).get(bookId) as
       { v: string | null } | undefined;
     const cv = book?.v ?? null;
     const passages = this.status(bookId);
-    const current = (() => {
-      try {
-        return this.layer.embedSpace().id;
-      } catch {
-        return null;
-      }
-    })();
+    const current = this.currentSpace();
     const searchable =
       cv !== null &&
       passages.active?.contentVersion === cv &&
@@ -256,6 +259,21 @@ export class PassageIndex {
     }
     if (s && s.state !== "pending") this.write(bookId, { state: "stale", staleReasons: ["content-version-changed"] });
     this.enqueue(bookId);
+  }
+
+  /**
+   * The book was deleted (LIB-39): its passages and vectors go with its text, and a run in progress
+   * stops at its next batch. Cached embeddings are keyed by text hash, not book, and age out with
+   * `pruneCache`.
+   */
+  bookDeleted(bookId: string): void {
+    const at = this.queue.indexOf(bookId);
+    if (at !== -1) this.queue.splice(at, 1);
+    transaction(this.db, () => {
+      this.db.prepare(`DELETE FROM passages WHERE book_id = ?`).run(bookId);
+      this.db.prepare(`DELETE FROM facet_status WHERE book_id = ? AND facet = 'passages'`).run(bookId);
+    });
+    for (const k of [...this.cache.keys()]) if (k.startsWith(`${bookId}\n`)) this.cache.delete(k);
   }
 
   /**
@@ -452,8 +470,13 @@ export class PassageIndex {
     this.write(bookId, { readyThrough: firstMissing() });
     // The run's hard call cap (AI-20), sized from its planned calls.
     const cap = new CallCap("job", capSizes.job(Math.ceil(todo.length / batchSize)));
+    const stillCurrent = this.db.prepare(
+      `SELECT 1 FROM books WHERE id = ? AND status = 'ready' AND current_content_version = ?`,
+    );
     while (todo.length > 0) {
       if (this.closed) return;
+      // The book was deleted or its text changed while this run waited: that event queued what comes next.
+      if (!stillCurrent.get(bookId, version)) return;
       const batch = todo.slice(0, batchSize);
       const r = await this.layer.embed(
         {
@@ -465,6 +488,7 @@ export class PassageIndex {
         },
         { texts: batch.map((p) => p.embedText), inputType: "document", spaceId: space.id },
       );
+      if (!stillCurrent.get(bookId, version)) return;
       transaction(this.db, () => {
         batch.forEach((p, i) => {
           const blob = toBlob(r.vectors[i]!);
@@ -477,6 +501,7 @@ export class PassageIndex {
     }
 
     // Swap atomically to the complete set, then drop what no search can use any more.
+    if (!stillCurrent.get(bookId, version)) return;
     transaction(this.db, () => {
       this.db
         .prepare(
