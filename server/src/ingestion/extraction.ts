@@ -68,6 +68,13 @@ import { toStepBlocks, windows } from "./text.ts";
 
 export const EXTRACT = "extract";
 
+/** Verification is sent in calls of at most this many candidates, so one call's size is bounded. */
+const verifyChunk = 20;
+/** The text before a candidate the verifier sees (characters). */
+const verifyBeforeChars = 4000;
+/** Tokens a call may carry beyond its text: rules, instructions, registry, snapshots, facts. */
+const callAllowanceTokens = 8000;
+
 interface StepInfo {
   key: string;
   kind: "reg" | "loc" | "prog" | "ver" | "qd" | "spk";
@@ -330,6 +337,15 @@ export class ExtractionKind implements KindHandler {
         c = { pass: name, role: s.kind === "ver" ? o.verifyRole : "extract", steps: 0, words: 0, model };
         passCost.set(name, c);
       }
+      // The step's largest call, as the provider layer will price its worst case: the text plus room
+      // for rules, the registry, snapshots and a regeneration's previous answer, and the output limit.
+      const out = s.kind === "loc" || s.kind === "prog" ? (s.pass!.maxOutputTokens ?? 4000) : 4000;
+      const chars = s.blocks.reduce((n, b) => n + b.text.length + 8, 0);
+      const input =
+        s.kind === "ver"
+          ? Math.ceil((verifyChunk * (verifyBeforeChars + 1200)) / 3) + 1000
+          : Math.ceil(chars / 3) * (s.kind === "spk" ? 2 : 1) + callAllowanceTokens + 2 * out;
+      if (!c.maxCall || input > c.maxCall.inputTokens) c.maxCall = { inputTokens: input, outputTokens: out };
       return c;
     };
     for (const s of layout.steps) {
@@ -602,7 +618,7 @@ export class ExtractionKind implements KindHandler {
                   const blk = v.blocks.find((x) => x.id === c.start.blockId)!;
                   return blk.text.slice(c.start.offset, c.end.blockId === c.start.blockId ? c.end.offset : undefined);
                 }),
-                before: prior.slice(-4000),
+                before: prior.slice(-verifyBeforeChars),
               };
             }),
         };
@@ -1049,6 +1065,19 @@ export const extractionExecutor: Executor = {
   kind: EXTRACT,
   async run(bundle: unknown, ctx: ExecContext): Promise<ExecResult> {
     let b = bundle as Bundle;
+    if (b.kind === "verify" && b.candidates.length > verifyChunk) {
+      // In bounded calls (see verifyChunk); the verdicts are joined into one answer.
+      const verdicts: unknown[] = [];
+      const out: ExecResult = { raw: null, calls: 0, tokensIn: 0, tokensOut: 0 };
+      for (let i = 0; i < b.candidates.length; i += verifyChunk) {
+        const r = await extractionExecutor.run({ ...b, candidates: b.candidates.slice(i, i + verifyChunk) }, ctx);
+        verdicts.push(...((r.raw as { verdicts?: unknown[] })?.verdicts ?? []));
+        out.calls += r.calls;
+        out.tokensIn += r.tokensIn;
+        out.tokensOut += r.tokensOut;
+      }
+      return { ...out, raw: { verdicts } };
+    }
     if (b.kind === "speakers" && ctx.hint?.length) b = { ...b, again: ctx.hint };
     const r = await ctx.layer.structured(
       { ...ctx.call, role: b.role },

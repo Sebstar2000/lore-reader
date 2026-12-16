@@ -26,6 +26,8 @@ export interface JobEstimate {
   unknownPrices: Role[];
   notConfigured: Role[];
   perPass: { pass: string; role: Role; calls: Range; money: Range }[];
+  /** The worst case of the largest single call (in money), the headroom the spending cap adds. */
+  maxCallMoney: number;
 }
 
 /** A pass's cost model, per 100,000 words of the text it covers (facet contract §3). */
@@ -50,6 +52,11 @@ export interface PassCost {
   /** Words covered by those steps. */
   words: number;
   model: CostModel;
+  /**
+   * The largest single call of this pass, in tokens: what the provider layer will count as that call's
+   * worst case. The lease's spending cap leaves room for one such call (ING-13, RL3).
+   */
+  maxCall?: { inputTokens: number; outputTokens: number };
 }
 
 /** Seconds a call may take, low and high, for the duration range (a provider call or a local model). */
@@ -68,6 +75,7 @@ export function estimateRun(
   let low = 0;
   let high = 0;
   let currency = layer.estimate([]).currency;
+  let maxCall = 0;
   const perPass: JobEstimate["perPass"] = [];
   for (const it of items) {
     if (it.steps === 0) continue;
@@ -87,6 +95,7 @@ export function estimateRun(
     currency = e.currency;
     for (const r of e.unknownPrices) unknown.add(r);
     for (const r of e.notConfigured) notConfigured.add(r);
+    if (it.maxCall) maxCall = Math.max(maxCall, layer.estimate([{ role: it.role, calls: 1, ...it.maxCall }]).high);
     callsLow += calls;
     inMid += tokensIn;
     outMid += tokensOut;
@@ -116,6 +125,7 @@ export function estimateRun(
     unknownPrices: [...unknown],
     notConfigured: [...notConfigured],
     perPass,
+    maxCallMoney: round(maxCall),
   };
 }
 

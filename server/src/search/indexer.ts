@@ -448,6 +448,12 @@ export class PassageIndex implements KindHandler {
     for (let i = 0; i * batchSize < todo.length; i++) steps.push({ key: `batch:${i}`, deps: [], model: true });
     const byId = new Map(passages.map((p) => [p.id, p]));
     const chars = todo.reduce((n, id) => n + byId.get(id)!.embedText.length, 0);
+    let maxBatchChars = 0;
+    for (let i = 0; i < todo.length; i += batchSize)
+      maxBatchChars = Math.max(
+        maxBatchChars,
+        todo.slice(i, i + batchSize).reduce((n, id) => n + byId.get(id)!.embedText.length, 0),
+      );
     // Embedding prices are per input token. Three characters a token overcounts English, on purpose.
     const words = Math.ceil(chars / 6);
     const estimate = estimateRun(
@@ -462,7 +468,9 @@ export class PassageIndex implements KindHandler {
             callsPer100k: 0,
             inputTokensPer100k: Math.ceil((chars / 3) * (100_000 / Math.max(1, words))),
             outputTokensPer100k: 0,
+            perCall: { inputTokens: 0, outputTokens: 0 },
           },
+          maxCall: { inputTokens: Math.ceil(maxBatchChars / 3), outputTokens: 0 },
         },
       ],
       { steps: steps.length, modelSteps: steps.length, cachedSteps: 0 },

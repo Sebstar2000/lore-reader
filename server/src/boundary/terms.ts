@@ -15,6 +15,7 @@
 // Apparatus never counts (B6, BND-26); a structure facet may declare reference apparatus later.
 import { createHash } from "node:crypto";
 import { comparePoints, type Point } from "@lore/api";
+import type { WordReference } from "./reference.ts";
 import type { TextView } from "./view.ts";
 
 export type TermKind = "name" | "alias" | "rare" | "facet";
@@ -46,7 +47,7 @@ export interface TermEntry {
 }
 
 /** Bumped when the builder or matcher changes, so stored indexes are rebuilt. */
-export const termIndexVersion = 2;
+export const termIndexVersion = 3;
 
 /** Accent- and case-folded form of one word, without a possessive. */
 export function foldWord(w: string): string {
@@ -297,8 +298,52 @@ export function deterministicNames(view: TextView): TermContribution[] {
   return out;
 }
 
-/** Builds the index entries for a version: deterministic names plus contributions, with occurrences. */
-export function buildTermIndex(view: TextView, contributions: readonly TermContribution[]): TermEntry[] {
+/** Shortest rare term, and the most times it may occur in the book's counting text (ING-35). */
+export const rareRules = { minLength: 6, maxInBook: 2 } as const;
+const rareEndings = ["s", "es", "ed", "d", "ing", "ly", "er", "ers", "est", "ness"];
+
+/**
+ * Rare terms (ING-35): words written in lower case that occur at most twice in the book's counting text
+ * and are not ordinary in its language, nor an inflection of an ordinary word. A word of such rarity
+ * first met late in a book ("the lantern-salt") is as telling as a name.
+ */
+export function rareWords(view: TextView, reference: WordReference): TermContribution[] {
+  const count = new Map<string, number>();
+  const lowerSeen = new Map<string, string>();
+  for (const b of view.blocks) {
+    if (!view.counts(b.seq) || b.type === "heading") continue;
+    for (const t of tokenize(b.text)) {
+      count.set(t.norm, (count.get(t.norm) ?? 0) + 1);
+      if (!t.upper && !lowerSeen.has(t.norm)) lowerSeen.set(t.norm, b.text.slice(t.start, t.end));
+    }
+  }
+  const ordinary = (w: string): boolean => {
+    if (reference.common(w)) return true;
+    for (const x of rareEndings)
+      if (w.length - x.length >= 3 && w.endsWith(x)) {
+        const stem = w.slice(0, -x.length);
+        if (reference.common(stem) || reference.common(`${stem}e`)) return true;
+      }
+    return false;
+  };
+  const out: TermContribution[] = [];
+  for (const [norm, form] of lowerSeen) {
+    if (norm.length < rareRules.minLength || !/^\p{L}+$/u.test(norm)) continue;
+    if ((count.get(norm) ?? 0) > rareRules.maxInBook || ordinary(norm)) continue;
+    out.push({ term: form, kind: "rare", source: "text" });
+  }
+  return out;
+}
+
+/**
+ * Builds the index entries for a version: deterministic names plus contributions, with occurrences.
+ * With a language reference list, rare words too (ING-35).
+ */
+export function buildTermIndex(
+  view: TextView,
+  contributions: readonly TermContribution[],
+  reference?: WordReference | null,
+): TermEntry[] {
   // Words that appear in lower case anywhere in counting text are common in this book.
   const lower = new Set<string>();
   for (const b of view.blocks) {
@@ -306,7 +351,8 @@ export function buildTermIndex(view: TextView, contributions: readonly TermContr
     for (const t of tokenize(b.text)) if (!t.upper) lower.add(t.norm);
   }
   const entries = new Map<string, TermEntry>();
-  for (const c of [...deterministicNames(view), ...contributions]) {
+  const rare = reference ? rareWords(view, reference) : [];
+  for (const c of [...deterministicNames(view), ...contributions, ...rare]) {
     const normalised = normaliseTerm(c.term);
     if (!normalised || entries.has(normalised)) continue;
     const words = normalised.split(" ");
@@ -321,7 +367,8 @@ export function buildTermIndex(view: TextView, contributions: readonly TermContr
       firstOutside: null,
       units: [],
       frequency: 0,
-      common: words.every((w) => lower.has(w)),
+      // A rare term is a lower-case word by definition: it matches in any case.
+      common: c.kind !== "rare" && words.every((w) => lower.has(w)),
     });
   }
   const list = [...entries.values()];

@@ -300,10 +300,9 @@ export class ProviderLayer {
     }
     for (const s of ctx.spend ?? []) {
       if (worst === null) refuse("CapReached", "the job's spending cap cannot bound a model with unknown prices");
-      // The cap is the run's high estimate, so a single call's worst case (every input at its token
-      // limit) would refuse calls the estimate expects. A call is refused once the cap is spent; the
-      // overshoot is at most one call's actual cost.
-      else if (worst > 0 && s.spentMicros >= s.limitMicros) refuse("CapReached", "the job's spending cap is reached");
+      // Refused before it is sent if its worst case would take the job past its cap (RL3, ING-13).
+      else if (s.spentMicros + worst > s.limitMicros)
+        refuse("CapReached", "the call would take the job past its spending cap");
     }
     let reservation: string;
     try {

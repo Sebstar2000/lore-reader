@@ -12,6 +12,7 @@
     "./src/boundary/core.ts": "./src/boundary/core.ts",
     "./src/boundary/knowledge.ts": "./src/boundary/knowledge.ts",
     "./src/boundary/layer.ts": "./src/boundary/layer.ts",
+    "./src/boundary/reference.ts": "./src/boundary/reference.ts",
     "./src/boundary/terms.ts": "./src/boundary/terms.ts",
     "./src/boundary/view.ts": "./src/boundary/view.ts",
     "./src/config/load.ts": "./src/config/load.ts",

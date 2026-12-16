@@ -4113,6 +4113,7 @@ components:
           unknownPrices,
           notConfigured,
           perPass,
+          maxCallMoney,
         ]
       additionalProperties: false
       properties:
@@ -4144,6 +4145,9 @@ components:
               role: { $ref: "#/components/schemas/AiRole" }
               calls: { $ref: "#/components/schemas/IntRange" }
               money: { $ref: "#/components/schemas/IntRange" }
+        maxCallMoney:
+          type: number
+          description: The worst case of the largest single call; the job's spending cap adds this much room.
     IngestionJob:
       type: object
       required:

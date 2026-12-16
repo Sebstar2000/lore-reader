@@ -414,9 +414,12 @@ export class JobProtocol {
     const job = this.view(r);
     const e = job.estimate!;
     if (e.notConfigured.length) throw new JobError("no_binding", `no binding for ${e.notConfigured.join(", ")}`);
-    const cap = o.ceiling !== undefined ? Math.min(o.ceiling, e.money.high) : e.money.high;
+    // The spending cap: the high estimate plus room for one worst-case call, because the provider layer
+    // refuses any call whose worst case would cross it (ING-13, RL3). An admin's ceiling is a hard limit.
+    const room = e.money.high + (e.maxCallMoney ?? 0);
+    const cap = o.ceiling !== undefined ? Math.min(o.ceiling, room) : room;
     const b = this.budgetRemaining();
-    if (b.enabled && e.unknownPrices.length === 0 && cap > b.remaining + 1e-9)
+    if (b.enabled && e.unknownPrices.length === 0 && Math.min(cap, e.money.high) > b.remaining + 1e-9)
       throw new JobError(
         "budget_exceeded",
         `the estimate (up to ${e.money.high.toFixed(2)} ${b.currency}) does not fit the ${b.remaining.toFixed(2)} ${b.currency} left in the budget`,

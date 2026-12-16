@@ -5,7 +5,7 @@
 // every piece of knowledge forward with no model call, the hindsight lint, budget refusal, cancel, and
 // the deterministic-only run with no extract binding. No live model calls.
 import { afterEach, describe, expect, it } from "vitest";
-import type { Locator } from "@lore/api";
+import { comparePoints, type Locator } from "@lore/api";
 import type { App } from "../app.ts";
 import { chatModel, FakeAdapter } from "../testing/ai.ts";
 import { cookieFor, seedUser, startTestApp, testEnv, type TestEnv } from "../testing/harness.ts";
@@ -298,6 +298,47 @@ describe("structure-only change (M15 done-when 3, ING-44)", { tags: ["integratio
       tier: "full",
       facets: { narrative: { state: "ready" } },
     });
+  });
+});
+
+describe("an edited block (ING-44, QA-20)", { tags: ["integration"] }, () => {
+  it("drops knowledge stamped or cited in the changed block and never moves a stamp earlier", async () => {
+    const w = await world();
+    const { bookId } = await importDemo(w);
+    await extract(w, bookId);
+    const alice = await seedUser(w.app.instance.db, w.t, "alice");
+    const served = () =>
+      new Map(
+        w.app.bounded
+          .facts(w.app.boundary.resolve(alice, { bookIds: [bookId] }, "whole"))
+          .map((f) => [f.item.id, f.item]),
+      );
+    const before = served();
+    const old = w.app.text.view(bookId);
+    const target = old.blocks.find((b) => b.text.startsWith("On the quay he met Mira Sallow"))!;
+    // A typo fix in one paragraph of the first chapter: that block changes, every other stays.
+    const edited = [
+      {
+        ...demoChapters[0]!,
+        paras: demoChapters[0]!.paras.map((p) => (p.startsWith("On the quay") ? p.replace("carried", "held") : p)),
+      },
+      ...demoChapters.slice(1),
+    ];
+    const rec = await importBook(w.admin, demoEpub(edited), "voyage.epub", { targetBookId: bookId });
+    await w.app.ingestion.runner.idle();
+    const view = w.app.text.view(bookId);
+    expect(rec.result!.contentVersion).not.toBe(old.contentVersion);
+    expect(view.blocks.some((b) => b.id === target.id)).toBe(false);
+    const after = served();
+    expect(after.size).toBeGreaterThan(0);
+    expect(after.size).toBeLessThan(before.size);
+    for (const [id, f] of after) {
+      // Nothing served cites the changed block, and nothing moved earlier.
+      expect(f.citations.every((c) => c.start.seq !== target.seq && c.end.seq !== target.seq)).toBe(true);
+      const was = before.get(id);
+      expect(was, id).toBeDefined();
+      expect(comparePoints(f.learnedAt, was!.learnedAt)).toBeGreaterThanOrEqual(0);
+    }
   });
 });
 
