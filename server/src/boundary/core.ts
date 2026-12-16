@@ -278,6 +278,8 @@ export function computeBoundary(input: ComputeInput): Boundary {
     let furthest = -Infinity;
     if (input.scope === "series" && input.mode !== "whole")
       for (const { input: i } of ok) if (started(i)) furthest = Math.max(furthest, i.order ?? 0);
+    // With nothing started yet, the first member still counts: a reader opening book one is in it.
+    if (furthest === -Infinity && ok.length) furthest = Math.min(...ok.map(({ input: i }) => i.order ?? 0));
     books = ok.flatMap(({ input: i, entry }): BookBoundary[] => {
       const unstarted = i.policy === "open" && !started(i);
       if (input.scope === "series" && input.mode !== "whole" && (i.order ?? 0) > furthest && !started(i)) {

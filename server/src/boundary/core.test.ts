@@ -204,6 +204,16 @@ describe("collections (BND-6, B7)", { tags: ["unit", "deterministic"] }, () => {
     const w = computeBoundary({ userId: "u", mode: "whole", now: new Date(0), scope: "series", members });
     expect(w.books.every((x) => x.kind === "whole")).toBe(true);
   });
+  it("counts the first member of a series nobody has started", () => {
+    const b = computeBoundary({
+      userId: "u",
+      mode: "follow",
+      now: new Date(0),
+      scope: "series",
+      members: [m("s1", 1), m("s2", 2)],
+    });
+    expect(b.books.map((x) => x.kind)).toEqual(["point", "none"]);
+  });
   it("opening is not starting (B6): a frontier at the first block's start has not started", () => {
     const b = computeBoundary({
       userId: "u",

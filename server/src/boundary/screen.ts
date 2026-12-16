@@ -153,7 +153,7 @@ export class StreamScreen {
     if (this.reveals.length) {
       const all = tokenize(this.text);
       const closed = open ? all.length - 1 : all.length;
-      const r = this.revealStep(all, closed, final, co);
+      const r = this.revealStep(all, final, co);
       if (r) return this.stop(r);
       if (!final) safe = Math.min(safe, this.revealHold(all, closed));
     }
@@ -176,7 +176,7 @@ export class StreamScreen {
     return out;
   }
 
-  private revealStep(tokens: readonly Token[], closed: number, final: boolean, co: string[]): ScreenHit | null {
+  private revealStep(tokens: readonly Token[], final: boolean, co: string[]): ScreenHit | null {
     for (const s of this.sentences(final)) {
       if (!s.complete || this.checkedSentences.has(s.start)) continue;
       this.checkedSentences.add(s.start);
