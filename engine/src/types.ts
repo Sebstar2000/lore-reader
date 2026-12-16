@@ -1,17 +1,17 @@
 // SPDX-License-Identifier: MPL-2.0
 // The Engine API's shapes (spec/areas/reading-engine.md §6). Locators, ranges and blocks are the
 // foundation's (data model §2); DOM positions never leave the engine (ENG-I1).
-import type { Block, Locator, SectionRole, TextRange } from "@lore/api";
+import type { Block, Locator, SectionRole, TextRange, TimingEntry } from "@lore/api";
 import type { EnginePreferences } from "./preferences.ts";
 import type { SearchDone, SearchHit, SearchOptions } from "./search.ts";
 
 export type { EnginePreferences } from "./preferences.ts";
 export type { SearchDone, SearchHit, SearchOptions, SearchSnippet } from "./search.ts";
 
-export type { Block, Locator, TextRange };
+export type { Block, Locator, TextRange, TimingEntry };
 
 /** Major.minor of the Engine API. A new hint or event is a minor version; a breaking change is a major. */
-export const ENGINE_API_VERSION = "1.2";
+export const ENGINE_API_VERSION = "1.3";
 
 /** A section as the Canonical Text API's manifest lists it. */
 export interface ManifestSection {
@@ -126,6 +126,34 @@ export interface NextDecorationOptions {
   direction?: 1 | -1;
   /** Groups to visit. Default: every group except read-along and search. */
   groups?: DecorationGroup[];
+}
+
+/** What read-along paints (ENG-34): the host caps it by timing quality and the reader's choice. */
+export type ReadAlongGranularity = "word+sentence" | "sentence" | "word" | "off";
+
+export interface ReadAlongMode {
+  granularity: ReadAlongGranularity;
+  /** Turn pages or scroll to keep the spoken word visible (ENG-35). */
+  follow: boolean;
+}
+
+/**
+ * The host's audio clock (ENG-33): where playback is, how fast it runs and whether it is playing. The engine
+ * interpolates between updates, so a few a second are enough; it takes the time of receipt as the moment.
+ */
+export interface ReadAlongClock {
+  positionMs: number;
+  rate: number;
+  playing: boolean;
+}
+
+/**
+ * What a speech engine without a clock is saying now (device read-aloud, audio AUD-42; API 1.3): the word
+ * from its boundary callback and the sentence around it. Either may be null.
+ */
+export interface ReadAlongSpoken {
+  word?: TextRange | null;
+  sentence?: TextRange | null;
 }
 
 export type Painter = "highlight-api" | "overlay";
@@ -292,6 +320,10 @@ export interface EngineEvents {
   searchHit: SearchHit;
   searchDone: SearchDone;
   key: KeyEvent;
+  /** A word tapped during read-along, at the word's start, so the host can play from it (ENG-36). */
+  readAlongWord: { locator: Locator };
+  /** Following stopped because the reader moved by hand, or started again (ENG-35; API 1.3). */
+  followChanged: { following: boolean };
   error: { code: EngineErrorCode; message: string };
 }
 
@@ -352,5 +384,15 @@ export interface Engine {
    * page; one elsewhere is a jump with source `annotation`. Null when there is none in that direction.
    */
   nextDecoration(options?: NextDecorationOptions): Promise<DecorationVisit | null>;
+  /** Timings for one section's audio (ENG-33), replacing any loaded before; read-along starts. */
+  readAlongLoad(sectionId: string, entries: TimingEntry[]): Promise<void>;
+  /** The audio clock (ENG-33); the highlight moves on its own between updates while playing. */
+  readAlongClock(clock: ReadAlongClock): Promise<void>;
+  /** Granularity and follow (ENG-34, ENG-35). Turning follow on resumes following after a manual move. */
+  readAlongMode(mode: Partial<ReadAlongMode>): Promise<ReadAlongMode>;
+  /** The word and sentence being spoken now, from a speech engine with no clock (API 1.3); read-along starts. */
+  readAlongSpeak(spoken: ReadAlongSpoken): Promise<void>;
+  /** Ends read-along: the highlight goes, taps are taps again. */
+  readAlongStop(): Promise<void>;
   on<K extends EngineEventName>(event: K, handler: (payload: EngineEvents[K]) => void): () => void;
 }

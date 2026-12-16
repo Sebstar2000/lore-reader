@@ -64,6 +64,11 @@ export const BRIDGE_OPERATIONS = [
   "progressModel",
   "capabilities",
   "nextDecoration",
+  "readAlongLoad",
+  "readAlongClock",
+  "readAlongMode",
+  "readAlongSpeak",
+  "readAlongStop",
 ] as const;
 
 export const BRIDGE_EVENTS: readonly EngineEventName[] = [
@@ -81,6 +86,8 @@ export const BRIDGE_EVENTS: readonly EngineEventName[] = [
   "searchHit",
   "searchDone",
   "key",
+  "readAlongWord",
+  "followChanged",
   "error",
 ];
 
@@ -333,6 +340,11 @@ export function connectEngine(port: BridgePort, host: HostInfo): Engine & { disc
     setReaderContext: (c: unknown) => call("setReaderContext", c),
     capabilities: () => call("capabilities"),
     nextDecoration: (o: unknown) => call("nextDecoration", o ?? {}),
+    readAlongLoad: (sectionId: unknown, entries: unknown) => call("readAlongLoad", sectionId, entries),
+    readAlongClock: (c: unknown) => call("readAlongClock", c),
+    readAlongMode: (m: unknown) => call("readAlongMode", m ?? {}),
+    readAlongSpeak: (sp: unknown) => call("readAlongSpeak", sp ?? {}),
+    readAlongStop: () => call("readAlongStop"),
     on<K extends EngineEventName>(event: K, handler: (payload: EngineEvents[K]) => void): () => void {
       let set = handlers.get(event);
       if (!set) handlers.set(event, (set = new Set()));

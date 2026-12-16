@@ -1,0 +1,48 @@
+{
+  "description": "Audio position <-> locator vectors (audio AUD-30, AUD-I6). Every client and the server must produce these results. Block order: b1 < b2 < b3 < b4.",
+  "seq": { "b1": 1, "b2": 2, "b3": 3, "b4": 4 },
+  "entries": [
+    {
+      "blockId": "b1",
+      "startMs": 0,
+      "endMs": 1500,
+      "sentences": [{ "offset": 0, "length": 15, "startMs": 0, "endMs": 1500 }],
+      "words": [
+        { "offset": 0, "length": 3, "startMs": 100, "endMs": 400, "status": "aligned" },
+        { "offset": 4, "length": 5, "startMs": 400, "endMs": 900, "status": "aligned" },
+        { "offset": 10, "length": 5, "startMs": 1000, "endMs": 1400, "status": "estimated" }
+      ]
+    },
+    {
+      "blockId": "b3",
+      "startMs": 2000,
+      "endMs": 3000,
+      "words": [
+        { "offset": 0, "length": 4, "startMs": 2100, "endMs": 2500, "status": "aligned" },
+        { "offset": 5, "length": 4, "startMs": 2500, "endMs": 2900, "status": "aligned" }
+      ]
+    }
+  ],
+  "audioToLocator": [
+    { "ms": 0, "locator": { "blockId": "b1", "offset": 0 }, "why": "before the first word: start of the block" },
+    { "ms": 150, "locator": { "blockId": "b1", "offset": 0 }, "why": "inside the first word" },
+    { "ms": 400, "locator": { "blockId": "b1", "offset": 4 }, "why": "a word starts exactly here" },
+    { "ms": 950, "locator": { "blockId": "b1", "offset": 4 }, "why": "between words: the last word started" },
+    { "ms": 1700, "locator": { "blockId": "b1", "offset": 10 }, "why": "between blocks: the last word started" },
+    { "ms": 2050, "locator": { "blockId": "b3", "offset": 0 }, "why": "start of a block before its first word" },
+    { "ms": 2600, "locator": { "blockId": "b3", "offset": 5 } },
+    { "ms": 9000, "locator": { "blockId": "b3", "offset": 5 }, "why": "past the end: the last word started" }
+  ],
+  "locatorToAudio": [
+    { "locator": { "blockId": "b1", "offset": 0 }, "ms": 100 },
+    { "locator": { "blockId": "b1", "offset": 6 }, "ms": 400, "why": "inside a word: its start" },
+    { "locator": { "blockId": "b1", "offset": 9 }, "ms": 400, "why": "between words: the word before" },
+    {
+      "locator": { "blockId": "b2", "offset": 3 },
+      "ms": 2000,
+      "why": "a block with no timings: the next narrated block"
+    },
+    { "locator": { "blockId": "b3", "offset": 20 }, "ms": 2500 },
+    { "locator": { "blockId": "b4", "offset": 0 }, "ms": null, "why": "past the last narrated block" }
+  ]
+}

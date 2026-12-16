@@ -16,17 +16,15 @@ export interface ReportResponse {
   position: "applied" | "conflict" | "none" | "kept";
 }
 
-/** Turns position reports into reading reports; pure, so it is tested without a server. */
+/**
+ * Turns position reports into reading reports; pure, so it is tested without a server. Pages turned to follow
+ * read-aloud send nothing themselves: the player reports what it spoke, block by block (AUD-44), so listening
+ * is counted once and only for words actually spoken.
+ */
 export function toReport(r: PositionReport, previous: Locator | null, id: () => string): ReadingReport | null {
-  if (r.movement === "read" || r.movement === "follow-audio") {
+  if (r.movement === "read") {
     if (!r.readingSpan) return null;
-    return {
-      reportId: id(),
-      kind: "span",
-      from: r.readingSpan.start,
-      to: r.readingSpan.end,
-      via: r.movement === "follow-audio" ? "listening" : "reading",
-    };
+    return { reportId: id(), kind: "span", from: r.readingSpan.start, to: r.readingSpan.end, via: "reading" };
   }
   if (r.movement === "jump" || r.movement === "assistive") {
     return { reportId: id(), kind: "jump", from: previous ?? r.locator, to: r.locator, via: "reading" };
@@ -52,7 +50,7 @@ export class ReadingProgress {
   private readonly onHide = (): void => {
     if (document.visibilityState === "hidden") void this.flush(true);
   };
-  /** Flush this long after the latest movement (SYNC-19). */
+  /** Flush this long after the first movement not yet sent (SYNC-19). */
   static readonly delayMs = 3000;
   /** Retry a failed flush after this long, while the reader is still open. */
   static readonly retryMs = 30_000;
@@ -90,12 +88,26 @@ export class ReadingProgress {
   /** Record one engine position report. */
   record(r: PositionReport): void {
     const rep = toReport(r, this.last, () => SyncClient.id("r"));
-    if (!rep) return;
-    this.queue.push(rep);
+    // Following the audio moves the position (the page the reader sees) without a report of its own.
+    if (!rep && r.movement !== "follow-audio") return;
+    if (rep) this.queue.push(rep);
     this.position = { locator: r.locator, visibleRange: r.visibleRange };
     this.last = r.locator;
-    if (this.timer) clearTimeout(this.timer);
-    this.timer = setTimeout(() => void this.flush(), ReadingProgress.delayMs);
+    this.schedule();
+  }
+
+  /**
+   * Record what read-aloud spoke (AUD-44, SYNC-27): a span for each block or sentence spoken in order, a jump
+   * for a skip or a new starting point.
+   */
+  recordListening(kind: "span" | "jump", from: Locator, to: Locator): void {
+    this.queue.push({ reportId: SyncClient.id("r"), kind, from, to, via: "listening" });
+    this.schedule();
+  }
+
+  /** Flush a few seconds after the first unsent report, so steady reading or listening still saves (SYNC-19). */
+  private schedule(): void {
+    this.timer ??= setTimeout(() => void this.flush(), ReadingProgress.delayMs);
   }
 
   /** Send what is queued. Single-flight: a call during a flush runs once more after it (SYNC-15). */

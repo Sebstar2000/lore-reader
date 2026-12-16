@@ -155,9 +155,11 @@ Area invariants:
 | `setPreferences` | partial preferences | applied preferences; `layout` event after reflow | `invalid-preferences` |
 | `setReaderContext` | policy, frontier point, boundary point (the last the server gave, or offline the host's local reader point (BND-2) for progressive books) | updates the boundary marker and search filtering | |
 | `search`, `cancelSearch` | query, options | streamed `searchHit` events, then `searchDone` | |
-| `readAlong.load` | section id, TimingTrack entries | | `unknown-block` |
-| `readAlong.clock` | position ms, rate, playing, host timestamp | | |
-| `readAlong.mode` | granularity (`word+sentence`, `sentence`, `word`, `off`), follow | | |
+| `readAlongLoad` | section id, TimingTrack entries | read-along starts | `unknown-section`, `unknown-block` |
+| `readAlongClock` | position ms, rate, playing (the engine takes the time of receipt) | | `invalid-request` |
+| `readAlongMode` | granularity (`word+sentence`, `sentence`, `word`, `off`), follow | applied mode; follow on resumes following | `invalid-request` |
+| `readAlongSpeak` | word range or none, sentence range or none, from a speech engine with no clock (device read-aloud, audio AUD-42; API 1.3) | read-along starts | `unknown-block`, `offset-out-of-range` |
+| `readAlongStop` | | read-along ends; taps are taps again (API 1.3) | |
 | `progressModel` | | sections with location spans, roles, counting flag; frontier; total locations | |
 | `nextDecoration` | direction (next or previous), groups (default: all but read-along and search) | the decoration's id, group, label, range or point, covered text (at most 200 code units) and the position report; a decoration on the page on screen does not move the page, one elsewhere is a jump with source `annotation`; none when there is no more that way (ENG-45; API 1.2) | `invalid-request` |
 | `capabilities` | | API version, painter in use, spread available, fonts available | |
@@ -168,7 +170,7 @@ Decoration groups: `highlight`, `note`, `bookmark`, `read-along-word`, `read-alo
 
 ### 6.2 Events
 
-`ready`, `position` (§6.3), `layout` (page counts, spread on or off), `selection`, `selectionCleared`, `tap` (zone `left`, `center`, `right`, with locator if on text), `decorationActivated` (id, group), `noteRef` (note block id; the engine shows the popover unless the footnote preference is "jump"), `linkActivated` (external URL), `figureActivated`, `readAlongWord` (locator), `searchHit`, `searchDone`, `sectionAnnounced`, `error` (code, message).
+`ready`, `position` (§6.3), `layout` (page counts, spread on or off), `selection`, `selectionCleared`, `tap` (zone `left`, `center`, `right`, with locator if on text), `decorationActivated` (id, group), `noteRef` (note block id; the engine shows the popover unless the footnote preference is "jump"), `linkActivated` (external URL), `figureActivated`, `readAlongWord` (locator of the tapped word's start), `followChanged` (following true or false; API 1.3), `searchHit`, `searchDone`, `sectionAnnounced`, `error` (code, message).
 
 ### 6.3 Position report
 
@@ -349,3 +351,13 @@ Engine 0.8, API 1.2. Code in `engine/src/` (`engine.ts`, `render.ts`, `styles.ts
 - **ENG-45:** line numbers and page labels stay hidden from screen readers; speaker labels are paragraphs, so they are read. `nextDecoration` visits decorations in reading order (ties by group and id), from the one visited last while the reader has not moved, else from the page start; a margin marker visited takes focus. The web reader binds it to `]` and `[` and announces the label and text.
 - **`verse.keepStanzas`:** stanzas of up to that many lines are kept on one page (`break-inside: avoid`); longer ones break between lines.
 - **Not built here:** screen-reader passes with VoiceOver and NVDA (manual, before Release 1, §10 item 5); visual regression baselines (§10 item 3); the real-device checklist (M31).
+
+### Built at M26 (2026-12-16)
+
+Engine 0.9, API 1.3. Code in `engine/src/engine.ts` (read-along section) with the lookups in `api/src/timing.ts`; contract tests in `engine/src/contract.test.ts`; browser tests at the end of `engine/e2e/engine.e2e.ts`.
+
+- **ENG-33:** `readAlongLoad` takes one section's timing entries and `readAlongClock` the host's clock. The engine finds the word and sentence at the clock's time with the shared `spokenAt` (the same timing definition as AUD-30) and, while playing, sets one timer for the next moment the highlight can change, so the host sends clock updates only when playback starts, stops, seeks or changes speed. The engine uses the time it received a clock update rather than a host timestamp: the two clocks are not comparable across the bridge. Device read-aloud has no clock: `readAlongSpeak` paints the word and sentence the speech engine reports (API 1.3). Painting uses the `read-along-word` and `read-along-sentence` groups, through the normal decoration painters.
+- **ENG-34:** `readAlongMode` sets the granularity; `sentence` drops the word, `word` drops the sentence, `off` paints nothing. Estimated words highlight like aligned ones. Entries without sentences highlight words only; with no timings nothing is painted.
+- **ENG-35:** with follow on, a spoken word off screen brings its page or scroll position on screen (in another section too), reported as `follow-audio`. Any page turn, jump, scroll or assistive move by the reader pauses following and emits `followChanged` false; the host's `readAlongMode({ follow: true })` ("back to the voice") resumes it at once and emits `followChanged` true.
+- **ENG-36:** while read-along is active, a tap or click on text emits `readAlongWord` with the start of the word under it and no `tap`, so the host can play from there without turning a page. `readAlongStop` ends read-along; taps are taps again.
+- `follow-audio` reports still carry a reading span when forward (§6.3); the web host does not forward them, because the player reports what it spoke itself (audio AUD-44).
