@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Cross-milestone journey: the seams between the library (M05), the searchable tier (M10), the Gutenberg
-// importer (M20), reading state (M08), annotations (M09), the boundary (M12), context assembly (M13) and
-// ingestion (M15), exercised through the API on one instance.
+// importer (M20), reading state (M08), annotations (M09), the boundary (M12), context assembly (M13),
+// conversations (M14) and ingestion (M15), exercised through the API on one instance.
 // Each milestone tests its own area; this file checks that they act on each other as one system.
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { App } from "./app.ts";
@@ -118,6 +118,7 @@ describe("cross-milestone journey", { tags: ["integration"] }, () => {
   let book: string;
   let v1: string;
   let noteId: string;
+  let convId: string;
 
   it("M20 -> M05 -> M10: a Gutenberg import lands on the shelf with provenance and becomes searchable", async () => {
     expect((await api(admin, "PUT", "/api/v1/admin/importers/gutenberg", { enabled: true })).status).toBe(200);
@@ -250,6 +251,51 @@ describe("cross-milestone journey", { tags: ["integration"] }, () => {
     );
   });
 
+  it("M14 x M13 x M12: the book voice answers with citations inside the boundary", async () => {
+    // A chat model for conversations; the scripted model quotes the first passage it is given.
+    const p = app.ai.providers.list()[0]!;
+    app.ai.providers.bind({ role: "chat", providerId: p.id, modelId: "fake:chat-a" }, null);
+    const prev = fake.respond!;
+    fake.respond = (req) => {
+      if (!req.parts.some((x) => x.kind === "system" && x.text.includes("AI simulation"))) return prev(req);
+      const ctx = req.parts
+        .filter((x) => x.kind === "context")
+        .map((x) => x.text)
+        .join("\n");
+      const m = /^\[(\d+)\](?: \([^)]*\))? (.*)$/m.exec(ctx);
+      return { text: m ? `It says "${m[2]!.split(" ").slice(0, 5).join(" ")}" [${m[1]}].` : "Not yet." };
+    };
+    convId = uid("conv");
+    const c = await api(member, "POST", "/api/v1/conversations", {
+      id: convId,
+      bookIds: [book],
+      participants: [{ voiceId: `book:${book}` }],
+    });
+    expect(c.status, JSON.stringify(c.json)).toBe(201);
+    const res = await fetch(`http://127.0.0.1:${app.port()}/api/v1/conversations/${convId}/turns`, {
+      method: "POST",
+      headers: { ...member.headers, "content-type": "application/json" },
+      body: JSON.stringify({
+        clientTurnId: uid("turn"),
+        text: "What happened at the kestrel stone?",
+      }),
+    });
+    const stream = await res.text();
+    expect(res.status).toBe(200);
+    expect(stream).toContain("event: citation");
+    expect(stream).not.toContain("Halvorine");
+    const tr = (await api(member, "GET", `/api/v1/conversations/${convId}`)).json;
+    const reply = tr.turns[1];
+    expect(reply).toMatchObject({ status: "complete", collapsed: false });
+    expect(reply.labels[0].kind).toBe("quotation-verified");
+    const point = app.boundary.resolve(memberId, { bookIds: [book] }, "follow").books[0]!.point!;
+    for (const ct of app.conversationStore.turn(reply.id)!.citations) {
+      expect(ct.contentVersion).toBe(v1);
+      expect(ct.end.seq).toBeLessThanOrEqual(point.seq);
+    }
+    fake.respond = prev;
+  });
+
   it("M09 on the same book: a note is anchored, listed and exported", async () => {
     const p = blocks(book, v1).find((x) => x.text.startsWith("Part 2 line 2"))!;
     const i = p.text.indexOf("line 2 opens");
@@ -320,6 +366,15 @@ describe("cross-milestone journey", { tags: ["integration"] }, () => {
     for (const c of a.citationMap) expect(c.contentVersion).toBe(v2);
     expect(a.parts.map((p) => p.text).join("\n")).not.toContain("Halvorine");
     expect(a.trace.layers[3]!.items.flatMap((i) => i.sources ?? [])).toContain("vector");
+    // M14: stored turns follow the new version (stamps round up), so they stay in history and in view.
+    await new Promise((r) => setImmediate(r));
+    for (const turn of app.conversationStore.turns(convId)) {
+      expect(turn.boundaryAt[0]!.contentVersion).toBe(v2);
+      for (const ct of turn.citations) expect(ct.contentVersion).toBe(v2);
+    }
+    const tr = (await api(member, "GET", `/api/v1/conversations/${convId}`)).json;
+    expect(tr.turns.map((x: Json) => x.collapsed)).toEqual([false, false]);
+    expect(tr.turns[1].citations[0].range).not.toBeNull();
   });
 
   it("deleting the book keeps notes listed and leaves no searchable text behind (M05 x M09 x M10)", async () => {
@@ -339,6 +394,9 @@ describe("cross-milestone journey", { tags: ["integration"] }, () => {
       n: number;
     };
     expect(terms.n).toBe(0);
+    // M14: its conversations go with it.
+    expect((await api(member, "GET", `/api/v1/conversations/${convId}`)).status).toBe(404);
+    expect(app.conversationStore.turns(convId)).toEqual([]);
     // M13: no context for a deleted book, and its traces (which may hold its text) are gone.
     await expect(assembleFor(book, "anything")).rejects.toThrow();
     const traces = app.instance.db

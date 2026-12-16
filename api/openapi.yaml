@@ -1427,6 +1427,16 @@ paths:
       parameters:
         - { name: conversationId, in: path, required: true, schema: { type: string } }
         - { name: includeLater, in: query, schema: { type: string, enum: ["true", "false"] } }
+        - {
+            name: bookId,
+            in: query,
+            description: "With `range`: the book of the page on screen.",
+            schema: { type: string },
+          }
+        - name: range
+          in: query
+          description: "The page on screen (`<blockId>.<offset>,<blockId>.<offset>`), so turns about it stay in view (BND-1)."
+          schema: { type: string }
       responses:
         "200":
           description: The transcript.

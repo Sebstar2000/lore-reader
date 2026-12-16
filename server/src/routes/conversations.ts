@@ -104,6 +104,24 @@ function positionOf(v: unknown): PositionHint | undefined {
   return r ? { bookId: r.bookId, range: { start: r.start, end: r.end } } : undefined;
 }
 
+/** `?bookId=&range=<blockId>.<offset>,<blockId>.<offset>`: the page on screen, as the reader route writes it. */
+function visibleOf(q: URLSearchParams): { position?: PositionHint } {
+  const bookId = q.get("bookId");
+  const range = q.get("range");
+  if (!bookId || !range) return {};
+  const at = (v: string | undefined): Locator | null => {
+    if (!v) return null;
+    const dot = v.lastIndexOf(".");
+    const offset = Number(v.slice(dot + 1));
+    return dot > 0 && Number.isInteger(offset) && offset >= 0 ? { blockId: v.slice(0, dot), offset } : null;
+  };
+  const [a, b] = range.split(",");
+  const start = at(a);
+  const end = at(b);
+  if (!start || !end) throw problems.validation([{ path: "range", code: "invalid" }]);
+  return { position: { bookId, range: { start, end } } };
+}
+
 function modeOf(v: unknown, path = "boundaryMode"): BoundaryMode {
   if (typeof v !== "string" || !(boundaryModes as readonly string[]).includes(v))
     throw problems.validation([{ path, code: "invalid" }]);
@@ -244,6 +262,7 @@ export function conversationRoutes(d: { engine: ConversationEngine }): RouteDef[
             status: 200,
             json: e.transcript(me(ctx).userId, ctx.params["conversationId"]!, {
               includeLater: ctx.url.searchParams.get("includeLater") === "true",
+              ...visibleOf(ctx.url.searchParams),
             }),
           };
         } catch (err) {

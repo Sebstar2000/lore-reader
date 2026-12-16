@@ -257,6 +257,12 @@ describe("conversation (M14)", { tags: ["integration"] }, () => {
     });
     expect(r.status).toBe(200);
     expect(r.events[0]!.data.header.books[0].label).toBe("Grounded to Part 2");
+    // The turn is stamped at the page on screen: the transcript shows it while that page is on screen.
+    const range = encodeURIComponent(`${here.id}.0,${here.id}.40`);
+    const seen = (await api(member, "GET", `/api/v1/conversations/${id}?bookId=${book}&range=${range}`)).json;
+    expect(seen.turns.map((x: Json) => x.collapsed)).toEqual([false, false]);
+    const stored = (await api(member, "GET", `/api/v1/conversations/${id}`)).json;
+    expect(stored.turns.map((x: Json) => x.collapsed)).toEqual([true, true]);
   });
 
   it("collapses later turns after going back and restores them on reading on (B5, CONV-29 to CONV-31)", async () => {
