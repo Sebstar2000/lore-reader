@@ -49,11 +49,32 @@ const b: Boundary = computeBoundary({
   ],
 });
 const map: CitationEntry[] = [
-  { handle: 1, bookId: "book-1", contentVersion: "cv-1", start: P(1), end: view.blockEnd(1), kind: "block", ids: [], text: "" },
-  { handle: 2, bookId: "book-1", contentVersion: "cv-1", start: P(2), end: view.blockEnd(2), kind: "block", ids: [], text: "" },
+  {
+    handle: 1,
+    bookId: "book-1",
+    contentVersion: "cv-1",
+    start: P(1),
+    end: view.blockEnd(1),
+    kind: "block",
+    ids: [],
+    text: "",
+  },
+  {
+    handle: 2,
+    bookId: "book-1",
+    contentVersion: "cv-1",
+    start: P(2),
+    end: view.blockEnd(2),
+    kind: "block",
+    ids: [],
+    text: "",
+  },
 ];
 
-function run(chunks: string[], outsideAllowed = false): { text: string; events: ReleaseEvent[]; hit: ReleaseHit | null } {
+function run(
+  chunks: string[],
+  outsideAllowed = false,
+): { text: string; events: ReleaseEvent[]; hit: ReleaseHit | null } {
   const screen = bounded.screen(b)!;
   const r = new Release({ bounded, boundary: b, citationMap: map, outsideAllowed, screen: screen() });
   const events: ReleaseEvent[] = [];
@@ -89,7 +110,10 @@ describe("screened release (CONV-27, §6.4)", { tags: ["unit"] }, () => {
     for (const r of both('It says "came down from the mountains with a lantern" [1].')) {
       expect(r.text).toBe("It says came down from the mountains with a lantern [1].");
       expect(kinds(r.events, "label")[0]).toMatchObject({ label: { kind: "paraphrase" } });
-      expect(r.events).toContainEqual({ type: "check", check: { kind: "quote-relabelled", reason: "not-found", handle: 1 } });
+      expect(r.events).toContainEqual({
+        type: "check",
+        check: { kind: "quote-relabelled", reason: "not-found", handle: 1 },
+      });
     }
   });
 

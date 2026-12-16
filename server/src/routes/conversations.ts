@@ -20,7 +20,7 @@ export function conversationProblem(e: unknown): ProblemError | null {
   if (!(e instanceof ConversationError)) return null;
   const p = (status: number, code: string, title: string, detail: string, headers: Record<string, string> = {}) => {
     const x = new ProblemError(status, `conversation.${code}`, title, detail, undefined, headers);
-    const { cause: _cause, ...data } = e.data;
+    const data = Object.fromEntries(Object.entries(e.data).filter(([k]) => k !== "cause"));
     if (Object.keys(data).length) x.extensions = data;
     return x;
   };
@@ -30,13 +30,25 @@ export function conversationProblem(e: unknown): ProblemError | null {
     case "voice-unavailable":
       return p(409, "voice-unavailable", "That voice isn't available here", "Choose another voice.");
     case "no-provider":
-      return p(409, "no-provider", "AI isn't set up", "No AI model is set up for conversations yet. Reading and notes still work.");
+      return p(
+        409,
+        "no-provider",
+        "AI isn't set up",
+        "No AI model is set up for conversations yet. Reading and notes still work.",
+      );
     case "budget-exhausted":
-      return p(409, "budget-exhausted", "The AI budget is used up", "This instance's AI budget for the month is used up. An admin can raise it; it resets at the start of next month.");
+      return p(
+        409,
+        "budget-exhausted",
+        "The AI budget is used up",
+        "This instance's AI budget for the month is used up. An admin can raise it; it resets at the start of next month.",
+      );
     case "rate-limited": {
       const at = typeof e.data["retryAt"] === "string" ? new Date(e.data["retryAt"]) : null;
       const secs = at ? Math.max(1, Math.ceil((at.getTime() - Date.now()) / 1000)) : 60;
-      return p(429, "rate-limited", "Slow down a little", "You've sent a lot of messages. Try again shortly.", { "retry-after": String(secs) });
+      return p(429, "rate-limited", "Slow down a little", "You've sent a lot of messages. Try again shortly.", {
+        "retry-after": String(secs),
+      });
     }
     case "turn-in-progress":
       return p(409, "turn-in-progress", "Still answering", "Wait for the current reply to finish, or stop it.");
@@ -93,7 +105,8 @@ function positionOf(v: unknown): PositionHint | undefined {
 }
 
 function modeOf(v: unknown, path = "boundaryMode"): BoundaryMode {
-  if (typeof v !== "string" || !(boundaryModes as readonly string[]).includes(v)) throw problems.validation([{ path, code: "invalid" }]);
+  if (typeof v !== "string" || !(boundaryModes as readonly string[]).includes(v))
+    throw problems.validation([{ path, code: "invalid" }]);
   return v as BoundaryMode;
 }
 
@@ -112,7 +125,14 @@ async function stream(ctx: RequestContext, events: AsyncIterable<TurnEvent>): Pr
     }
   } catch (err) {
     const p = conversationProblem(err);
-    if (p) sse.error({ type: "about:blank", status: p.status, code: p.code, title: p.title, ...(p.detail ? { detail: p.detail } : {}) });
+    if (p)
+      sse.error({
+        type: "about:blank",
+        status: p.status,
+        code: p.code,
+        title: p.title,
+        ...(p.detail ? { detail: p.detail } : {}),
+      });
     else ctx.log.error("turn stream failed", { error: (err as Error).message });
   }
   sse.end();
@@ -146,7 +166,12 @@ export function conversationRoutes(d: { engine: ConversationEngine }): RouteDef[
         const id = b["id"];
         if (typeof id !== "string" || !idPattern.test(id)) throw problems.validation([{ path: "id", code: "invalid" }]);
         const bookIds = b["bookIds"];
-        if (!Array.isArray(bookIds) || bookIds.length === 0 || bookIds.length > 8 || bookIds.some((x) => typeof x !== "string"))
+        if (
+          !Array.isArray(bookIds) ||
+          bookIds.length === 0 ||
+          bookIds.length > 8 ||
+          bookIds.some((x) => typeof x !== "string")
+        )
           throw problems.validation([{ path: "bookIds", code: "invalid" }]);
         const participants = b["participants"];
         if (
@@ -155,7 +180,8 @@ export function conversationRoutes(d: { engine: ConversationEngine }): RouteDef[
             (p) =>
               !p ||
               typeof (p as { voiceId?: unknown }).voiceId !== "string" ||
-              ((p as { stance?: unknown }).stance !== undefined && typeof (p as { stance?: unknown }).stance !== "string"),
+              ((p as { stance?: unknown }).stance !== undefined &&
+                typeof (p as { stance?: unknown }).stance !== "string"),
           )
         )
           throw problems.validation([{ path: "participants", code: "invalid" }]);
@@ -200,7 +226,9 @@ export function conversationRoutes(d: { engine: ConversationEngine }): RouteDef[
           json: {
             items: page.map((x) => ({ ...x.conversation, preview: x.preview })),
             nextCursor:
-              items.length > limit && last ? Buffer.from(`${last.lastActivityAt}|${last.id}`).toString("base64url") : null,
+              items.length > limit && last
+                ? Buffer.from(`${last.lastActivityAt}|${last.id}`).toString("base64url")
+                : null,
           },
         };
       },
@@ -373,7 +401,8 @@ export function conversationRoutes(d: { engine: ConversationEngine }): RouteDef[
       operationId: "exportConversation",
       handler: (ctx) => {
         const format = ctx.url.searchParams.get("format") ?? "markdown";
-        if (format !== "markdown" && format !== "json") throw problems.validation([{ path: "format", code: "invalid" }]);
+        if (format !== "markdown" && format !== "json")
+          throw problems.validation([{ path: "format", code: "invalid" }]);
         try {
           const text = e.exportOne(me(ctx).userId, ctx.params["conversationId"]!, format);
           const id = ctx.params["conversationId"]!;

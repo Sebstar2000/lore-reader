@@ -329,7 +329,9 @@ export class ConversationStore {
       args.push(f.before.at, f.before.at, f.before.id);
     }
     const rows = this.db
-      .prepare(`SELECT c.* FROM conversations c WHERE ${where.join(" AND ")} ORDER BY c.last_activity_at DESC, c.id DESC`)
+      .prepare(
+        `SELECT c.* FROM conversations c WHERE ${where.join(" AND ")} ORDER BY c.last_activity_at DESC, c.id DESC`,
+      )
       .all(...args) as unknown as ConversationRow[];
     let out = rows.map(conversationOf);
     if (f.voiceId) out = out.filter((c) => c.participants.some((p) => p.voiceId === f.voiceId));
@@ -367,7 +369,9 @@ export class ConversationStore {
     const now = this.clock.now().toISOString();
     return transaction(this.db, () => {
       const r = this.db
-        .prepare(`UPDATE conversations SET deleted_at = ?, revision = revision + 1 WHERE id = ? AND owner_user_id = ? AND deleted_at IS NULL`)
+        .prepare(
+          `UPDATE conversations SET deleted_at = ?, revision = revision + 1 WHERE id = ? AND owner_user_id = ? AND deleted_at IS NULL`,
+        )
         .run(now, id, ownerUserId);
       if (r.changes === 0) return false;
       this.db.prepare(`DELETE FROM turns WHERE conversation_id = ?`).run(id);
@@ -391,9 +395,11 @@ export class ConversationStore {
     const now = this.clock.now().toISOString();
     transaction(this.db, () => {
       const seq =
-        (this.db.prepare(`SELECT MAX(seq) AS m FROM turns WHERE conversation_id = ?`).get(conversationId) as {
-          m: number | null;
-        }).m ?? 0;
+        (
+          this.db.prepare(`SELECT MAX(seq) AS m FROM turns WHERE conversation_id = ?`).get(conversationId) as {
+            m: number | null;
+          }
+        ).m ?? 0;
       if (t.replyTo && (t.variantIndex ?? 0) > 0)
         this.db.prepare(`UPDATE turns SET selected = 0 WHERE reply_to = ? AND author = ?`).run(t.replyTo, t.author);
       this.db
@@ -478,9 +484,16 @@ export class ConversationStore {
    */
   history(conversationId: string, limit: number): HistoryTurn[] {
     return this.turns(conversationId)
-      .filter((t) => t.selected && t.author !== "lore" && t.text && (t.author === "reader" || historyStatuses.has(t.status)))
+      .filter(
+        (t) => t.selected && t.author !== "lore" && t.text && (t.author === "reader" || historyStatuses.has(t.status)),
+      )
       .slice(-limit)
-      .map((t) => ({ id: t.id, speaker: t.author === "reader" ? "user" : "assistant", text: t.text, stamp: t.boundaryAt }));
+      .map((t) => ({
+        id: t.id,
+        speaker: t.author === "reader" ? "user" : "assistant",
+        text: t.text,
+        stamp: t.boundaryAt,
+      }));
   }
 
   /** A turn still streaming in this conversation (CONV-11: one at a time). */
@@ -538,9 +551,11 @@ export class ConversationStore {
   // ---- rate limits (CONV-43) ----------------------------------------------------------------------
 
   hits(userId: string, sinceIso: string): number {
-    return (this.db
-      .prepare(`SELECT COUNT(*) AS n FROM conversation_rate_hits WHERE user_id = ? AND at >= ?`)
-      .get(userId, sinceIso) as { n: number }).n;
+    return (
+      this.db
+        .prepare(`SELECT COUNT(*) AS n FROM conversation_rate_hits WHERE user_id = ? AND at >= ?`)
+        .get(userId, sinceIso) as { n: number }
+    ).n;
   }
 
   oldestHitSince(userId: string, sinceIso: string): string | null {
@@ -568,9 +583,9 @@ export class ConversationStore {
     const hour = new Date(now.getTime() - 3_600_000).toISOString();
     this.db.prepare(`DELETE FROM turn_events WHERE created_at < ?`).run(day);
     this.db.prepare(`DELETE FROM conversation_rate_hits WHERE at < ?`).run(hour);
-    this.db.prepare(`DELETE FROM conversations WHERE deleted_at IS NOT NULL AND deleted_at < ?`).run(
-      new Date(now.getTime() - 30 * 86_400_000).toISOString(),
-    );
+    this.db
+      .prepare(`DELETE FROM conversations WHERE deleted_at IS NOT NULL AND deleted_at < ?`)
+      .run(new Date(now.getTime() - 30 * 86_400_000).toISOString());
   }
 
   /** At start-up, turns left streaming by a crash end as failed with their released text (CONV-46). */
@@ -602,9 +617,17 @@ export class ConversationStore {
   }
 
   /** Writes remapped stamps, selection and citations for one turn. */
-  rewriteAnchors(id: string, a: { boundaryAt: BoundaryStamp[]; selection: Selection | null; citations: TurnCitation[] }): void {
+  rewriteAnchors(
+    id: string,
+    a: { boundaryAt: BoundaryStamp[]; selection: Selection | null; citations: TurnCitation[] },
+  ): void {
     this.db
       .prepare(`UPDATE turns SET boundary_at = ?, selection = ?, citations = ? WHERE id = ?`)
-      .run(JSON.stringify(a.boundaryAt), a.selection ? JSON.stringify(a.selection) : null, JSON.stringify(a.citations), id);
+      .run(
+        JSON.stringify(a.boundaryAt),
+        a.selection ? JSON.stringify(a.selection) : null,
+        JSON.stringify(a.citations),
+        id,
+      );
   }
 }

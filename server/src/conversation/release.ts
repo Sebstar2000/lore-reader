@@ -87,7 +87,10 @@ export class Release {
     if (!co?.length) return step;
     return {
       ...step,
-      events: [...co.map((p) => ({ type: "check", check: { kind: "reveal-pair-co-mention", pairId: p } }) as const), ...step.events],
+      events: [
+        ...co.map((p) => ({ type: "check", check: { kind: "reveal-pair-co-mention", pairId: p } }) as const),
+        ...step.events,
+      ],
     };
   }
 
@@ -163,7 +166,10 @@ export class Release {
           this.buf = "";
           return "done";
         }
-        const body = s.slice(open[0].length, close).replace(/\s*\[\d{1,4}\]/g, "").trim();
+        const body = s
+          .slice(open[0].length, close)
+          .replace(/\s*\[\d{1,4}\]/g, "")
+          .trim();
         this.buf = s.slice(close + "</outside>".length);
         if (!this.d.outsideAllowed) {
           out.push({ type: "check", check: { kind: "outside-removed", reason: "not-allowed" } });
@@ -235,7 +241,10 @@ export class Release {
   }
 
   private paraphrase(inner: string, handle: number | undefined, out: ReleaseEvent[], reason: string): void {
-    out.push({ type: "check", check: { kind: "quote-relabelled", reason, ...(handle !== undefined ? { handle } : {}) } });
+    out.push({
+      type: "check",
+      check: { kind: "quote-relabelled", reason, ...(handle !== undefined ? { handle } : {}) },
+    });
     const from = this.shown;
     this.emit(out, inner);
     out.push({ type: "label", label: { kind: "paraphrase", from, to: this.shown } });

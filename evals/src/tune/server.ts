@@ -252,7 +252,10 @@ export async function startTuner(o: TunerOptions): Promise<Tuner> {
       const b = await body(req);
       const name = safeName(String(b["name"]));
       // A corpus overrides in its own prompts directory; in the repository the template is edited where it lives.
-      const home = o.tree.root === repoTree.root ? personaDirs(o.tree).find((d) => existsSync(path.join(d, `${name}.md`))) : undefined;
+      const home =
+        o.tree.root === repoTree.root
+          ? personaDirs(o.tree).find((d) => existsSync(path.join(d, `${name}.md`)))
+          : undefined;
       const file = path.join(home ?? dirs(o.tree).prompts, `${name}.md`);
       assertWritable(o.tree, file);
       mkdirSync(path.dirname(file), { recursive: true });

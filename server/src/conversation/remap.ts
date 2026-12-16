@@ -12,7 +12,13 @@ export interface Remapper {
   remapPoint(bookId: string, from: string, to: string, point: Point, direction: "down" | "up"): Point | undefined;
 }
 
-export function remapConversations(d: { store: ConversationStore; text: Remapper; bookId: string; from: string; to: string }): number {
+export function remapConversations(d: {
+  store: ConversationStore;
+  text: Remapper;
+  bookId: string;
+  from: string;
+  to: string;
+}): number {
   const { store, text, bookId, from, to } = d;
   const carry = (p: Point, dir: "down" | "up"): Point | undefined => {
     try {

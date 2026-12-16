@@ -8,12 +8,12 @@
 // The engine has no genre, book or character branches (CONV-I6). M14 ships the book voice; character
 // voices (M18) and the author voice (M22) join through `voiceDeclarations`.
 import { comparePoints, type Locator, type Point } from "@lore/api";
-import type { BoundaryStamp, BoundedData, Voice } from "../boundary/layer.ts";
+import type { BoundedData, Voice } from "../boundary/layer.ts";
 import { stampOf } from "../boundary/layer.ts";
 import { withholdMessage, regenerateInstruction } from "../boundary/screen.ts";
 import type { Boundary, BoundaryMode, BoundaryService, PositionHint } from "../boundary/service.ts";
 import { boundaryModes } from "../boundary/service.ts";
-import type { Assembler, Assembly, HistoryTurn, Rules } from "../context/assemble.ts";
+import type { Assembler, Assembly, Rules } from "../context/assemble.ts";
 import { ContextError } from "../context/assemble.ts";
 import { recipes } from "../context/recipes.ts";
 import type { TraceStore } from "../context/traces.ts";
@@ -27,7 +27,6 @@ import { composePersona, templateVersion, type Templates } from "./persona.ts";
 import { exportJson, exportMarkdown } from "./export.ts";
 import { Release, type ReleaseEvent, type ReleaseHit } from "./release.ts";
 import {
-  historyStatuses,
   type CheckEvent,
   type Conversation,
   type ConversationStore,
@@ -216,7 +215,13 @@ export interface EngineDeps {
   budget: () => BudgetView;
   voiceDeclarations?: (v: Voice) => VoiceDeclaration | null;
   /** The activity log (SRV-39a): metadata only. */
-  onTurn?: (e: { userId: string; bookIds: string[]; voiceId: string; conversationId: string; cost: number | null }) => void;
+  onTurn?: (e: {
+    userId: string;
+    bookIds: string[];
+    voiceId: string;
+    conversationId: string;
+    cost: number | null;
+  }) => void;
 }
 
 interface ActiveTurn {
@@ -249,9 +254,19 @@ export class ConversationEngine {
     return (this.d.voiceDeclarations ?? bookVoiceDeclaration)(v);
   }
 
-  private resolve(userId: string, c: Pick<Conversation, "scope" | "boundaryMode" | "unstartedMembers">, hint?: PositionHint): Boundary {
+  private resolve(
+    userId: string,
+    c: Pick<Conversation, "scope" | "boundaryMode" | "unstartedMembers">,
+    hint?: PositionHint,
+  ): Boundary {
     try {
-      return this.d.boundary.resolve(userId, { bookIds: c.scope.bookIds }, c.boundaryMode, { unstartedMembers: c.unstartedMembers }, hint);
+      return this.d.boundary.resolve(
+        userId,
+        { bookIds: c.scope.bookIds },
+        c.boundaryMode,
+        { unstartedMembers: c.unstartedMembers },
+        hint,
+      );
     } catch (e) {
       throw new ConversationError("boundary-unavailable", (e as Error).message, { cause: e });
     }
@@ -265,7 +280,12 @@ export class ConversationEngine {
   // ---- voices (CONV-7 to CONV-9) ----------------------------------------------------------------------
 
   /** The voices available under the resolved boundary, and the header (CONV-7, CONV-I4). */
-  listVoices(userId: string, bookIds: string[], mode: BoundaryMode, hint?: PositionHint): { header: Header; voices: VoiceListing[] } {
+  listVoices(
+    userId: string,
+    bookIds: string[],
+    mode: BoundaryMode,
+    hint?: PositionHint,
+  ): { header: Header; voices: VoiceListing[] } {
     const b = this.resolve(userId, { scope: { bookIds }, boundaryMode: mode, unstartedMembers: "signpost" }, hint);
     const reason = this.providerReason();
     const voices: VoiceListing[] = [];
@@ -293,7 +313,12 @@ export class ConversationEngine {
 
   create(
     userId: string,
-    input: { id: string; participants: { voiceId: string; stance?: string }[]; bookIds: string[]; boundaryMode: BoundaryMode },
+    input: {
+      id: string;
+      participants: { voiceId: string; stance?: string }[];
+      bookIds: string[];
+      boundaryMode: BoundaryMode;
+    },
   ): { conversation: Conversation; header: Header } {
     const existing = this.d.store.exists(input.id);
     if (existing) {
@@ -307,9 +332,15 @@ export class ConversationEngine {
         max: this.d.limits.maxParticipants,
       });
     if (input.participants.length > 1)
-      throw new ConversationError("too-many-participants", "compare and ensembles come after the first release", { max: 1 });
+      throw new ConversationError("too-many-participants", "compare and ensembles come after the first release", {
+        max: 1,
+      });
     if (!boundaryModes.includes(input.boundaryMode)) throw new ConversationError("conflict", "unknown boundary mode");
-    const c = { scope: { bookIds: [...new Set(input.bookIds)] }, boundaryMode: input.boundaryMode, unstartedMembers: "signpost" as const };
+    const c = {
+      scope: { bookIds: [...new Set(input.bookIds)] },
+      boundaryMode: input.boundaryMode,
+      unstartedMembers: "signpost" as const,
+    };
     const b = this.resolve(userId, c);
     const voices = this.d.bounded.voices(b);
     const participants: Participant[] = input.participants.map((p, i) => {
@@ -317,7 +348,8 @@ export class ConversationEngine {
       const decl = v ? this.declare(v) : null;
       if (!v || !decl) throw new ConversationError("voice-unavailable", "that voice is not available here");
       const stance = p.stance ?? decl.defaultStance;
-      if (!decl.stances.includes(stance)) throw new ConversationError("voice-unavailable", "that stance is not offered for this voice");
+      if (!decl.stances.includes(stance))
+        throw new ConversationError("voice-unavailable", "that stance is not offered for this voice");
       return { id: `p${i + 1}`, voiceId: v.id, identity: { kind: decl.identity, ref: v.entityId ?? v.bookId }, stance };
     });
     const conversation = this.d.store.create(userId, { id: input.id, kind: "single", participants, ...c });
@@ -347,7 +379,13 @@ export class ConversationEngine {
     if (hidden > 0) banners.push({ kind: "gone-back", label: b.books[0]?.label ?? "", hidden });
     const last = turns.filter((t) => this.d.bounded.containsStamp(b, t.boundaryAt)).at(-1);
     if (last && this.movedOn(b, last)) banners.push({ kind: "read-on", label: b.books[0]?.label ?? "" });
-    return { conversation: c, header: headerOf(b), turns: view, banners, active: this.d.store.inProgress(c.id)?.id ?? null };
+    return {
+      conversation: c,
+      header: headerOf(b),
+      turns: view,
+      banners,
+      active: this.d.store.inProgress(c.id)?.id ?? null,
+    };
   }
 
   /** Whether the reader has read on since a turn: it is still in bounds and the boundary label changed (CONV-30). */
@@ -358,7 +396,12 @@ export class ConversationEngine {
     });
   }
 
-  private locatorRange(bookId: string, version: string, start: Point, end: Point): { start: Locator; end: Locator } | null {
+  private locatorRange(
+    bookId: string,
+    version: string,
+    start: Point,
+    end: Point,
+  ): { start: Locator; end: Locator } | null {
     const s = this.d.toLocator(bookId, start, version);
     const e = this.d.toLocator(bookId, end, version);
     return s && e ? { start: s, end: e } : null;
@@ -380,7 +423,12 @@ export class ConversationEngine {
           ? null
           : {
               bookId: t.selection.bookId,
-              range: this.locatorRange(t.selection.bookId, t.selection.contentVersion, t.selection.start, t.selection.end),
+              range: this.locatorRange(
+                t.selection.bookId,
+                t.selection.contentVersion,
+                t.selection.start,
+                t.selection.end,
+              ),
               exact: t.selection.exact,
               orphaned: t.selection.orphaned === true,
             },
@@ -414,7 +462,8 @@ export class ConversationEngine {
     if (patch.boundaryMode !== undefined && !boundaryModes.includes(patch.boundaryMode))
       throw new ConversationError("conflict", "unknown boundary mode");
     const c = this.d.store.update(userId, id, expectedRevision, patch);
-    if (!c) throw new ConversationError("conflict", "the conversation changed; reload it", { current: this.get(userId, id) });
+    if (!c)
+      throw new ConversationError("conflict", "the conversation changed; reload it", { current: this.get(userId, id) });
     return { conversation: c, header: headerOf(this.resolve(userId, c)) };
   }
 
@@ -463,7 +512,10 @@ export class ConversationEngine {
 
   /** The B5-safe preview line for the list (CONV-15). */
   preview(userId: string, c: Conversation): { text: string | null; later: boolean } {
-    const last = this.d.store.turns(c.id).filter((t) => t.selected).at(-1);
+    const last = this.d.store
+      .turns(c.id)
+      .filter((t) => t.selected)
+      .at(-1);
     if (!last) return { text: null, later: false };
     let b: Boundary;
     try {
@@ -520,7 +572,8 @@ export class ConversationEngine {
 
   private selectionOf(b: Boundary, s: SendInput["selection"]): Selection | null {
     if (!s) return null;
-    if (!b.books.some((e) => e.bookId === s.bookId)) throw new ConversationError("selection-invalid", "that passage is not in this conversation's books");
+    if (!b.books.some((e) => e.bookId === s.bookId))
+      throw new ConversationError("selection-invalid", "that passage is not in this conversation's books");
     let start: Point;
     let end: Point;
     try {
@@ -542,8 +595,11 @@ export class ConversationEngine {
   private async prepare(userId: string, c: Conversation, input: SendInput, opts: { regenerate?: boolean }) {
     // 2. Input cap, one turn at a time, rate limit and budget pre-check (CONV-43 to CONV-45, RL3).
     if (!opts.regenerate && (input.text.length > this.d.limits.maxInputChars || !input.text.trim()))
-      throw new ConversationError("input-too-long", "that message is empty or too long", { max: this.d.limits.maxInputChars });
-    if (this.d.store.inProgress(c.id)) throw new ConversationError("turn-in-progress", "a reply is still being written");
+      throw new ConversationError("input-too-long", "that message is empty or too long", {
+        max: this.d.limits.maxInputChars,
+      });
+    if (this.d.store.inProgress(c.id))
+      throw new ConversationError("turn-in-progress", "a reply is still being written");
     this.rateCheck(userId);
     // 3. The input safety screen comes before any model call (S4).
     const crisis = crisisMatch(input.text);
@@ -587,7 +643,17 @@ export class ConversationEngine {
     }
     // Outside-knowledge blocks are never spoken by a character, person or author identity (CONV-41).
     const keepOutside = outsideAllowed && decl.identity === "book";
-    return { crisis: false as const, b, p, voice, decl, selection, assembly, version: templateVersion(rules), keepOutside };
+    return {
+      crisis: false as const,
+      b,
+      p,
+      voice,
+      decl,
+      selection,
+      assembly,
+      version: templateVersion(rules),
+      keepOutside,
+    };
   }
 
   /**
@@ -596,7 +662,11 @@ export class ConversationEngine {
    * reply before its first text) and the reply streams through screened release. The generation goes on
    * if the client disconnects (CONV-16); listeners receive events as they are released.
    */
-  async send(userId: string, conversationId: string, input: SendInput): Promise<{ turnId: string; events: AsyncIterable<TurnEvent> }> {
+  async send(
+    userId: string,
+    conversationId: string,
+    input: SendInput,
+  ): Promise<{ turnId: string; events: AsyncIterable<TurnEvent> }> {
     const c = this.get(userId, conversationId);
     const again = this.d.store.byClientId(c.id, input.clientTurnId);
     if (again) {
@@ -632,7 +702,8 @@ export class ConversationEngine {
     const c = this.get(userId, conversationId);
     const ex = this.d.store.latestExchange(c.id);
     const target = ex?.replies.find((r) => r.id === replyTurnId);
-    if (!ex || !target || target.author !== "voice") throw new ConversationError("not-latest", "only the latest reply can be regenerated");
+    if (!ex || !target || target.author !== "voice")
+      throw new ConversationError("not-latest", "only the latest reply can be regenerated");
     const input: SendInput = {
       clientTurnId: "",
       text: ex.reader.text,
@@ -705,7 +776,12 @@ export class ConversationEngine {
     }
   }
 
-  private crisisReply(userId: string, c: Conversation, reader: Turn, b: Boundary): { turnId: string; events: AsyncIterable<TurnEvent> } {
+  private crisisReply(
+    userId: string,
+    c: Conversation,
+    reader: Turn,
+    b: Boundary,
+  ): { turnId: string; events: AsyncIterable<TurnEvent> } {
     const resources = this.d.crisisResources();
     const msg = crisisMessage(resources);
     const t = this.d.store.addTurn(c.id, {
@@ -717,7 +793,10 @@ export class ConversationEngine {
       status: "crisis",
       boundaryLabels: labelsOf(b),
     });
-    this.d.store.updateTurn(t.id, { safetyEvents: [{ kind: "crisis" }], completedAt: this.d.clock.now().toISOString() });
+    this.d.store.updateTurn(t.id, {
+      safetyEvents: [{ kind: "crisis" }],
+      completedAt: this.d.clock.now().toISOString(),
+    });
     let seq = 0;
     const put = (event: TurnEvent["event"], data: Record<string, unknown>): void => {
       seq++;
@@ -725,7 +804,12 @@ export class ConversationEngine {
     };
     put("boundary", { header: headerOf(b), readerTurnId: reader.id });
     put("safety", { kind: "crisis", turnId: t.id, message: msg, resources, from: "lore" });
-    put("done", { turns: [{ id: reader.id, status: "complete" }, { id: t.id, status: "crisis" }] });
+    put("done", {
+      turns: [
+        { id: reader.id, status: "complete" },
+        { id: t.id, status: "crisis" },
+      ],
+    });
     return { turnId: t.id, events: this.resume(userId, t.id, 0) };
   }
 
@@ -838,7 +922,11 @@ export class ConversationEngine {
             ? "future-term-withheld"
             : "future-term-regenerated";
       checks.push(
-        hit.kind === "term" ? { kind, termId: hit.termId } : hit.kind === "reveal" ? { kind, pairId: hit.pairId } : { kind, reason: "quote-beyond" },
+        hit.kind === "term"
+          ? { kind, termId: hit.termId }
+          : hit.kind === "reveal"
+            ? { kind, pairId: hit.pairId }
+            : { kind, reason: "quote-beyond" },
       );
       this.d.log.info("screen hit", { turnId: reply.id, kind, ...(hit.kind === "term" ? { termId: hit.termId } : {}) });
       if (released) emit("reset", { ...base, reason: "screen" });
@@ -857,15 +945,23 @@ export class ConversationEngine {
       citations: status === "withheld" ? [] : citations,
       labels: status === "withheld" ? [] : labels,
       checkEvents: checks,
-      safetyEvents: checks.filter((x) => x.kind.endsWith("withheld") || x.kind.endsWith("regenerated")).map((x: CheckEvent) => ({ kind: x.kind })),
+      safetyEvents: checks
+        .filter((x) => x.kind.endsWith("withheld") || x.kind.endsWith("regenerated"))
+        .map((x: CheckEvent) => ({ kind: x.kind })),
       usage: { ...usage, cost, finishReason: r.finishReason },
       model,
     });
     this.d.traces.finish(traceId, { screening: checks, turnId: reply.id });
     if (r.error) emit("error", { ...base, code: r.error.code, message: r.error.message, retry: status === "failed" });
-    if (status === "blocked") emit("safety", { ...base, kind: "blocked", message: "The AI provider declined to answer this." });
+    if (status === "blocked")
+      emit("safety", { ...base, kind: "blocked", message: "The AI provider declined to answer this." });
     emit("voice", { ...base, phase: "end", status, finishReason: r.finishReason, usage });
-    emit("done", { turns: [{ id: reader.id, status: "complete" }, { id: reply.id, status }] });
+    emit("done", {
+      turns: [
+        { id: reader.id, status: "complete" },
+        { id: reply.id, status },
+      ],
+    });
     this.d.onTurn?.({ userId, bookIds: c.scope.bookIds, voiceId: prep.voice.id, conversationId: c.id, cost });
   }
 
@@ -899,7 +995,15 @@ export class ConversationEngine {
         return recipes.chat.budget.maxOutputTokens;
       }
     })();
-    const ctx = { role: "chat" as const, purpose: "conversation", purposeRef: c.id, payerUserId: userId, turnId: reply.id, bookId: c.scope.bookIds[0]!, signal };
+    const ctx = {
+      role: "chat" as const,
+      purpose: "conversation",
+      purposeRef: c.id,
+      payerUserId: userId,
+      turnId: reply.id,
+      bookId: c.scope.bookIds[0]!,
+      signal,
+    };
     const flush = (status: TurnStatus, error: AttemptResult["error"]): AttemptResult => {
       const end = rel.end();
       onEvents(end.events);
@@ -929,9 +1033,12 @@ export class ConversationEngine {
           finishReason = "length";
           return flush("truncated", null);
         }
-        if (e.code === "Refused" || e.code === "PolicyBlocked") return flush("blocked", { code: "provider-blocked", message: "The AI provider declined to answer." });
-        if (e.code === "BudgetExceeded") return flush("failed", { code: "budget-exhausted", message: "The AI budget is used up." });
-        if (e.code === "NotConfigured") return flush("failed", { code: "no-provider", message: "No chat model is set up." });
+        if (e.code === "Refused" || e.code === "PolicyBlocked")
+          return flush("blocked", { code: "provider-blocked", message: "The AI provider declined to answer." });
+        if (e.code === "BudgetExceeded")
+          return flush("failed", { code: "budget-exhausted", message: "The AI budget is used up." });
+        if (e.code === "NotConfigured")
+          return flush("failed", { code: "no-provider", message: "No chat model is set up." });
       }
       return flush("failed", { code: "provider-error", message: "The AI provider failed; try again." });
     }

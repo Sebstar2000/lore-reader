@@ -47,7 +47,11 @@ export function exportMarkdown(x: ExportInput): string {
           : `${x.voiceNames[t.participantId ?? ""] ?? "Voice"} (${x.simulationLabel})`;
     const where = Object.values(t.boundaryLabels).join("; ");
     out.push(`## ${who}`, "");
-    const meta = [where && `Boundary: ${where}`, `Mode: ${t.boundaryMode}`, t.status !== "complete" && `Status: ${t.status}`];
+    const meta = [
+      where && `Boundary: ${where}`,
+      `Mode: ${t.boundaryMode}`,
+      t.status !== "complete" && `Status: ${t.status}`,
+    ];
     if (collapsed) meta.push("From later in the book than where you are now");
     if (t.author === "voice" && !t.selected) meta.push(`Variant ${t.variantIndex + 1}, not selected`);
     out.push(`_${meta.filter(Boolean).join(" · ")}_`, "");
@@ -65,5 +69,10 @@ export function exportMarkdown(x: ExportInput): string {
       if (ct.text) out.push(quote(ct.text), "");
     }
   }
-  return out.join("\n").replace(/\n{3,}/g, "\n\n").trimEnd() + "\n";
+  return (
+    out
+      .join("\n")
+      .replace(/\n{3,}/g, "\n\n")
+      .trimEnd() + "\n"
+  );
 }

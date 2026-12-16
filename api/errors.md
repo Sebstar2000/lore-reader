@@ -347,3 +347,51 @@ Status rules: 401 when there is no valid session; 403 for a known resource the c
 ## ingestion-not-waiting
 
 `ingestion.not-waiting` (409): the job is not in a state that allows this, for example approving a job that already finished or was cancelled.
+
+## conversation-not-found
+
+`conversation.not-found` (404): no such conversation for the caller (another user's conversation reads the same, P1).
+
+## conversation-voice-unavailable
+
+`conversation.voice-unavailable` (409): the voice is not available under the reader's boundary, or the stance is not offered for it (B9, CONV-10). Nothing is said about voices beyond the boundary.
+
+## conversation-no-provider
+
+`conversation.no-provider` (409): no chat model is set up (RL1, CONV-46). Reading and notes still work; an admin can bind a chat model.
+
+## conversation-budget-exhausted
+
+`conversation.budget-exhausted` (409): the turn's cost estimate does not fit what is left in the budget (RL3, CONV-44). `budget` names it, `resetsAt` says when it resets and `raisedBy` who can raise it. Nothing was sent; Lore never switches to another model.
+
+## conversation-rate-limited
+
+`conversation.rate-limited` (429): the reader sent more turns than the per-minute or per-hour limit allows (CONV-43). `Retry-After` and `retryAt` say when to try again. The limit survives restarts.
+
+## conversation-turn-in-progress
+
+`conversation.turn-in-progress` (409): a reply in this conversation is still being written (CONV-11). Wait for it or stop it.
+
+## conversation-input-too-long
+
+`conversation.input-too-long` (400): the message is empty or longer than the instance allows (`max`, CONV-45).
+
+## conversation-too-many-participants
+
+`conversation.too-many-participants` (400): more voices than a conversation may have (`max`, CONV-45). Until compare and ensembles, a conversation has one voice.
+
+## conversation-selection-invalid
+
+`conversation.selection-invalid` (400): the selected passage does not resolve in the book's current text, or is not in this conversation's books (CONV-17).
+
+## conversation-not-latest
+
+`conversation.not-latest` (409): only the latest reply can be regenerated, and only the latest exchange deleted once its reply has ended (CONV-13, CONV-14).
+
+## conversation-conflict
+
+`conversation.conflict` (409): the conversation changed since the revision the client sent, or a create reused an id that is taken. Reload and try again.
+
+## conversation-boundary-unavailable
+
+`conversation.boundary-unavailable` (409): the boundary could not be computed for a reason the boundary service did not name (B12). Usually `boundary.unavailable` is sent instead.

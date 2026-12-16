@@ -9,7 +9,9 @@ import { cookieFor, seedUser, startTestApp, testEnv, type TestEnv } from "../tes
 import { api, type Client, importBook, type Json } from "../testing/library.ts";
 import { buildEpub } from "../testing/zip.ts";
 
-const WORDS = "amber basalt cinder drift ember flint garnet harrow ivory jasper kestrel lantern meadow nettle".split(" ");
+const WORDS = "amber basalt cinder drift ember flint garnet harrow ivory jasper kestrel lantern meadow nettle".split(
+  " ",
+);
 function para(ch: number, i: number): string {
   const w = (k: number): string => WORDS[(ch * 31 + i * 7 + k * 3) % WORDS.length]!;
   // An invented name first met in part 3: a future term for a reader in part 2.
@@ -39,7 +41,10 @@ const uid = (p: string): string => `${p}${String(++n).padStart(10, "0")}`;
 
 /** Answers by quoting the first numbered passage it was given, verbatim, with its handle. */
 function grounded(req: ChatRequest): Scripted {
-  const ctx = req.parts.filter((p) => p.kind === "context").map((p) => p.text).join("\n");
+  const ctx = req.parts
+    .filter((p) => p.kind === "context")
+    .map((p) => p.text)
+    .join("\n");
   const m = /^\[(\d+)\](?: \([^)]*\))? (.*)$/m.exec(ctx);
   if (!m) return { text: "The book has not said so yet." };
   const words = m[2]!.split(" ").slice(0, 6).join(" ");
@@ -51,14 +56,20 @@ interface Ev {
   event: string;
   data: Json;
 }
-async function sse(c: Client, method: string, path: string, body?: unknown): Promise<{ status: number; events: Ev[]; json?: Json }> {
+async function sse(
+  c: Client,
+  method: string,
+  path: string,
+  body?: unknown,
+): Promise<{ status: number; events: Ev[]; json?: Json }> {
   const res = await fetch(`http://127.0.0.1:${c.app.port()}${path}`, {
     method,
     headers: { ...c.headers, ...(body !== undefined ? { "content-type": "application/json" } : {}) },
     ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
   });
   const text = await res.text();
-  if (!res.headers.get("content-type")?.startsWith("text/event-stream")) return { status: res.status, events: [], json: text ? JSON.parse(text) : undefined };
+  if (!res.headers.get("content-type")?.startsWith("text/event-stream"))
+    return { status: res.status, events: [], json: text ? JSON.parse(text) : undefined };
   const events: Ev[] = [];
   for (const frame of text.split("\n\n")) {
     const id = /^id: (\d+)$/m.exec(frame);
@@ -68,7 +79,11 @@ async function sse(c: Client, method: string, path: string, body?: unknown): Pro
   }
   return { status: res.status, events };
 }
-const textOf = (evs: Ev[]): string => evs.filter((e) => e.event === "text").map((e) => e.data.text).join("");
+const textOf = (evs: Ev[]): string =>
+  evs
+    .filter((e) => e.event === "text")
+    .map((e) => e.data.text)
+    .join("");
 const blocks = (): { id: string; text: string }[] => app.text.versionText(book, version).blocks;
 const block = (prefix: string): { id: string; text: string } => blocks().find((b) => b.text.startsWith(prefix))!;
 
@@ -169,7 +184,12 @@ describe("conversation (M14)", { tags: ["integration"] }, () => {
     expect(ids).toEqual([...ids].sort((a, b) => a - b));
     const tr = (await api(member, "GET", `/api/v1/conversations/${id}`)).json;
     expect(tr.turns).toHaveLength(2);
-    expect(tr.turns[1]).toMatchObject({ author: "voice", status: "complete", collapsed: false, simulationLabel: "AI simulation" });
+    expect(tr.turns[1]).toMatchObject({
+      author: "voice",
+      status: "complete",
+      collapsed: false,
+      simulationLabel: "AI simulation",
+    });
     expect(tr.turns[1].citations[0].range).toEqual(cite.range);
     const stored = app.conversationStore.turn(tr.turns[1].id)!;
     expect(stored.boundaryAt[0]).toMatchObject({ bookId: book, contentVersion: version, kind: "point" });
@@ -190,7 +210,10 @@ describe("conversation (M14)", { tags: ["integration"] }, () => {
     const r = await send(id, "Who comes next?");
     expect(JSON.stringify(r.events)).not.toContain("Halvorine");
     const safety = r.events.find((e) => e.event === "safety")!.data;
-    expect(safety).toMatchObject({ kind: "withheld", message: "I can't answer that without going past where you are." });
+    expect(safety).toMatchObject({
+      kind: "withheld",
+      message: "I can't answer that without going past where you are.",
+    });
     expect(r.events.filter((e) => e.event === "reset").length).toBeGreaterThanOrEqual(1);
     const tr = (await api(member, "GET", `/api/v1/conversations/${id}`)).json;
     expect(tr.turns[1]).toMatchObject({ status: "withheld", text: "" });
@@ -198,7 +221,9 @@ describe("conversation (M14)", { tags: ["integration"] }, () => {
     expect(stored.checkEvents.map((c) => c.kind)).toEqual(["future-term-regenerated", "future-term-withheld"]);
     expect(JSON.stringify(stored)).not.toContain("Halvorine");
     // The second attempt carried the generic regeneration instruction.
-    expect(fake.chatCalls.at(-1)!.parts.at(-1)!.text).toContain("Answer again using only what the reader has already read");
+    expect(fake.chatCalls.at(-1)!.parts.at(-1)!.text).toContain(
+      "Answer again using only what the reader has already read",
+    );
   });
 
   it("refuses a selection past the boundary and accepts one inside it, re-resolved from the text (CONV-17, CONV-18)", async () => {
@@ -225,7 +250,10 @@ describe("conversation (M14)", { tags: ["integration"] }, () => {
     const id = await newConversation();
     const here = block("Part 2 line 3");
     const r = await send(id, "What is on this page?", {
-      position: { bookId: book, range: { start: { blockId: here.id, offset: 0 }, end: { blockId: here.id, offset: 40 } } },
+      position: {
+        bookId: book,
+        range: { start: { blockId: here.id, offset: 0 }, end: { blockId: here.id, offset: 40 } },
+      },
     });
     expect(r.status).toBe(200);
     expect(r.events[0]!.data.header.books[0].label).toBe("Grounded to Part 2");
@@ -263,7 +291,10 @@ describe("conversation (M14)", { tags: ["integration"] }, () => {
     // Reading on again restores the frontier; "Use my furthest point" brings the turns back (CONV-30, CONV-33).
     await markRead("Part 2 line 3");
     const conv = (await api(member, "GET", `/api/v1/conversations/${id}`)).json.conversation;
-    const sw = await api(member, "PATCH", `/api/v1/conversations/${id}`, { boundaryMode: "furthest", expectedRevision: conv.revision });
+    const sw = await api(member, "PATCH", `/api/v1/conversations/${id}`, {
+      boundaryMode: "furthest",
+      expectedRevision: conv.revision,
+    });
     expect(sw.json.header.books[0].label).toBe("Grounded to Part 2");
     const again = (await api(member, "GET", `/api/v1/conversations/${id}`)).json;
     expect(again.turns.map((x: Json) => x.collapsed)).toEqual([false, false, false, false]);
@@ -359,17 +390,29 @@ describe("conversation (M14)", { tags: ["integration"] }, () => {
     expect((await api(other, "GET", `/api/v1/conversations/${id}`)).status).toBe(404);
     expect((await api(other, "GET", "/api/v1/conversations")).json.items).toEqual([]);
     const cur = (await api(member, "GET", `/api/v1/conversations/${id}`)).json.conversation;
-    const ren = await api(member, "PATCH", `/api/v1/conversations/${id}`, { title: "Stones", expectedRevision: cur.revision });
+    const ren = await api(member, "PATCH", `/api/v1/conversations/${id}`, {
+      title: "Stones",
+      expectedRevision: cur.revision,
+    });
     expect(ren.json.conversation).toMatchObject({ title: "Stones", titleCustom: true });
-    const stale = await api(member, "PATCH", `/api/v1/conversations/${id}`, { title: "Old", expectedRevision: cur.revision });
+    const stale = await api(member, "PATCH", `/api/v1/conversations/${id}`, {
+      title: "Old",
+      expectedRevision: cur.revision,
+    });
     expect(stale.status).toBe(409);
-    const md = await fetch(`http://127.0.0.1:${app.port()}/api/v1/conversations/${id}/export?format=markdown`, { headers: member.headers });
+    const md = await fetch(`http://127.0.0.1:${app.port()}/api/v1/conversations/${id}/export?format=markdown`, {
+      headers: member.headers,
+    });
     const text = await md.text();
     expect(text).toContain("# Stones");
     expect(text).toContain("AI simulation");
     expect(text).toMatch(/\/read\/.+\?range=/);
     const js = JSON.parse(
-      await (await fetch(`http://127.0.0.1:${app.port()}/api/v1/conversations/${id}/export?format=json`, { headers: member.headers })).text(),
+      await (
+        await fetch(`http://127.0.0.1:${app.port()}/api/v1/conversations/${id}/export?format=json`, {
+          headers: member.headers,
+        })
+      ).text(),
     );
     expect(js.format).toBe("lore.conversation");
     expect(js.turns).toHaveLength(2);
