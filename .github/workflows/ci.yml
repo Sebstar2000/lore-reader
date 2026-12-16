@@ -36,8 +36,18 @@ jobs:
         run: pnpm lint
       - name: Type check
         run: pnpm typecheck
+      # The bundled embedding model (AI-10), pinned by revision and checksums, so the searchable-tier test
+      # runs on the real model. It is cached by its manifest; nothing downloads at test time.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: models
+          key: embed-model-${{ hashFiles('server/src/ai/embed/model.json') }}
+      - name: Bundled embedding model
+        run: node tools/models/fetch.ts
       - name: Tests
         run: pnpm test
+        env:
+          LORE_REQUIRE_EMBED_MODEL: "1"
       - name: Dependency licences
         run: pnpm check:licences
       - name: Copyright and personal-data hygiene

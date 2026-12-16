@@ -135,9 +135,9 @@ Area spec. It turns canonical text into book knowledge: passages and embeddings,
 
 ### Passages and embeddings
 
-- **ING-38** MUST: passages are built deterministically as contiguous block runs inside one section. They are sized to the embedding model's input limit. They never split a verse line, a speech or a short unit, and they prefer separator and scene breaks. A passage's id derives from its first and last block ids.
+- **ING-38** MUST: passages are built deterministically as contiguous block runs inside one section. They are sized to the embedding model's input limit (built at M10 by characters, so passages do not depend on the model: at most 1,800, aiming for 600 to 1,200, about 400 tokens at most for a 512-token model; only counting sections give passages, B6). They never split a verse line, a speech or a short unit, and they prefer separator and scene breaks. A passage's id derives from its first and last block ids.
 - **ING-39** MUST: the text that gets embedded may add metadata (section and unit titles). It never adds knowledge stamped after the passage's `endSeq`.
-- **ING-40** MUST: the default `embed` binding is a small bundled in-process model (bge-small-en-v1.5 or gte-small class, MIT, licence: verify), recorded with model id and revision on every vector. Vectors are stored in sqlite-vec. Embeddings are cached by (model id, embedded-text hash). Changing the `embed` binding marks passages `stale`.
+- **ING-40** MUST: the default `embed` binding is a small bundled in-process model (bge-small-en-v1.5 or gte-small class, MIT, licence: verify), recorded with model id and revision on every vector. Vectors are stored as float32 blobs in SQLite and searched in process, by exact cosine similarity over one book's passages (changed at M10 from sqlite-vec: a book has hundreds to a few thousand passages, which a scan covers in milliseconds with no native extension; sqlite-vec stays the option if collections need more). Embeddings are cached by (embedding space, embedded-text hash). Changing the `embed` binding marks passages `stale`.
 
 ### Materialisation and staleness
 

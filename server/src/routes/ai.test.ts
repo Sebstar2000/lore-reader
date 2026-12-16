@@ -1,0 +1,135 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Provider admin routes: setup confirms the budget (AI-23), binding needs a data-policy acknowledgement
+// where the catalogue says so (AI-36), embed has no fallbacks (AI-32), and members cannot reach any of it.
+import { afterEach, describe, expect, it } from "vitest";
+import type { App } from "../app.ts";
+import { cookieFor, seedUser, startTestApp, testEnv, testOrigin, type TestEnv } from "../testing/harness.ts";
+import { api, type Client } from "../testing/library.ts";
+
+let t: TestEnv;
+let app: App;
+afterEach(async () => {
+  await app.stop("test");
+  t.cleanup();
+});
+
+describe("provider admin routes", { tags: ["integration"] }, () => {
+  it("shows the default budget during setup and takes the admin's limit (AI-23)", async () => {
+    t = testEnv({ LORE_SETUP_TOKEN: "s".repeat(32) });
+    app = await startTestApp(t, { setup: "pending" });
+    const c: Client = { app, headers: { origin: testOrigin } };
+    const state = await api(c, "GET", "/api/v1/setup");
+    expect(state.json.aiBudget).toEqual({ limit: 5, currency: "USD", period: "month" });
+    const bad = await api(c, "POST", "/api/v1/setup", {
+      setupToken: "s".repeat(32),
+      username: "boss",
+      password: "correct horse battery staple",
+      aiMonthlyBudget: "lots",
+    });
+    expect(bad.status).toBe(400);
+    const ok = await api(c, "POST", "/api/v1/setup", {
+      setupToken: "s".repeat(32),
+      username: "boss",
+      password: "correct horse battery staple",
+      aiMonthlyBudget: 2.5,
+    });
+    expect(ok.status).toBe(201);
+    expect(app.ai.budgets.instance()).toMatchObject({ limit: 2.5, enabled: true });
+  });
+
+  it("requires an acknowledgement to bind a provider whose data notes need one, refuses embed fallbacks, and is admin-only", async () => {
+    t = testEnv();
+    app = await startTestApp(t);
+    const adminId = (app.instance.db.prepare(`SELECT id FROM users WHERE username = 'admin'`).get() as { id: string })
+      .id;
+    const memberId = await seedUser(app.instance.db, t, "member");
+    const admin: Client = { app, headers: cookieFor(app, adminId) };
+    const member: Client = { app, headers: cookieFor(app, memberId) };
+
+    expect((await api(member, "GET", "/api/v1/admin/ai")).status).toBe(403);
+    const p = await api(admin, "POST", "/api/v1/admin/ai/providers", {
+      name: "Hosted",
+      baseUrl: "https://api.example.com/v1/",
+      apiKey: "secret-value",
+    });
+    expect(p.status).toBe(201);
+    expect(p.json.baseUrl).toBe("https://api.example.com/v1");
+    expect(JSON.stringify(p.json)).not.toContain("secret-value");
+    expect(
+      (await api(admin, "POST", "/api/v1/admin/ai/providers", { name: "x", baseUrl: "https://user:pw@example.com" }))
+        .status,
+    ).toBe(400);
+
+    // The seed's hosted entries are "opt-out": binding needs an explicit acknowledgement.
+    const modelId = "openai-compatible:gemini-3.1-flash-lite";
+    const refused = await api(admin, "PUT", "/api/v1/admin/ai/bindings/chat", { providerId: p.json.id, modelId });
+    expect(refused.status).toBe(409);
+    expect(refused.json).toMatchObject({ code: "ai.data-ack-required", data: { trainsOnInputs: "opt-out" } });
+    expect(app.ai.providers.binding("chat")).toBeUndefined();
+    const bound = await api(admin, "PUT", "/api/v1/admin/ai/bindings/chat", {
+      providerId: p.json.id,
+      modelId,
+      acknowledgeDataPolicy: true,
+    });
+    expect(bound.status).toBe(200);
+    expect(app.ai.providers.get(p.json.id)!.dataAck).toMatchObject({ by: adminId });
+
+    // A model must serve the role it is bound to; embed never has fallbacks (AI-32).
+    expect(
+      (await api(admin, "PUT", "/api/v1/admin/ai/bindings/embed", { providerId: p.json.id, modelId })).status,
+    ).toBe(400);
+    const embedFallback = await api(admin, "PUT", "/api/v1/admin/ai/bindings/embed", {
+      providerId: null,
+      modelId: "in-process:bge-small-en-v1.5",
+      fallbacks: [{ providerId: null, modelId: "in-process:bge-small-en-v1.5" }],
+    });
+    expect(embedFallback.status).toBe(400);
+    expect(
+      (
+        await api(admin, "PUT", "/api/v1/admin/ai/bindings/embed", {
+          providerId: null,
+          modelId: "in-process:bge-small-en-v1.5",
+        })
+      ).status,
+    ).toBe(200);
+    expect((await api(admin, "PUT", "/api/v1/admin/ai/models/in-process:bge-small-en-v1.5", {})).status).toBe(403);
+
+    // A new endpoint needs a new acknowledgement.
+    expect(
+      (
+        await api(admin, "PATCH", `/api/v1/admin/ai/providers/${p.json.id}`, {
+          baseUrl: "https://other.example.com/v1",
+        })
+      ).status,
+    ).toBe(200);
+    expect(app.ai.providers.get(p.json.id)!.dataAck).toBeNull();
+
+    // Catalogue entries: an embedding model must give its dimensions, and a model is listed once.
+    const entry = {
+      adapter: "openai-compatible",
+      model: "gemini-3.1-flash-lite",
+      roles: ["chat"],
+      contextWindow: 1000,
+      maxOutput: 100,
+      prices: { input: 1, output: 1 },
+    };
+    const dup = await api(admin, "PUT", "/api/v1/admin/ai/models/my-copy", entry);
+    expect(dup.status).toBe(400);
+    expect(JSON.stringify(dup.json)).toContain("duplicate");
+    const noDims = await api(admin, "PUT", "/api/v1/admin/ai/models/my-embed", {
+      ...entry,
+      model: "my-embed",
+      roles: ["embed"],
+    });
+    expect(noDims.status).toBe(400);
+
+    // A key sent over plain HTTP to another machine is flagged.
+    await api(admin, "POST", "/api/v1/admin/ai/providers", {
+      name: "Plain",
+      baseUrl: "http://192.0.2.10:8080/v1",
+      apiKey: "k",
+    });
+    const overview = await api(admin, "GET", "/api/v1/admin/ai");
+    expect(JSON.stringify(overview.json.warnings)).toContain("plain HTTP");
+  });
+});

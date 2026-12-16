@@ -18,7 +18,9 @@ test.describe("first-run setup (WEB-9)", () => {
     await page.goto("/sign-in");
     await expect(page).toHaveURL(/\/setup$/);
     await expect(page.getByRole("heading", { level: 1, name: "Set up Lore" })).toBeVisible();
-    await expect(page.getByText("Reading works without AI.")).toBeVisible();
+    await expect(page.getByText(/Reading works without AI/)).toBeVisible();
+    // The monthly AI spending limit is on by default and shown for the admin to confirm (AI-23).
+    await expect(page.getByLabel("Monthly AI spending limit (USD)")).toHaveValue("5");
     await axe(page);
 
     await page.getByLabel("Setup token").fill("not the token");
