@@ -99,6 +99,7 @@ describe("device read-aloud (AUD-40 to AUD-44)", { tags: ["unit"] }, () => {
   it("speaks sentence by sentence, highlights words through the offset map, and reports what it spoke", async () => {
     const t = setup();
     await t.ra.play(loc("p1", 0), "s1");
+    await vi.advanceTimersByTimeAsync(0);
     expect(t.spoken.map((u) => u.text)).toEqual(["It was eighteen forty-six."]);
     expect(t.spoken[0]).toMatchObject({ lang: "en", rate: 1 });
     expect(t.spoken[0]!.voice).toMatchObject({ voiceURI: "en-b" });
@@ -130,6 +131,7 @@ describe("device read-aloud (AUD-40 to AUD-44)", { tags: ["unit"] }, () => {
   it("without word callbacks highlights sentences and moves the frontier by block (AUD-42, AUD-44)", async () => {
     const t = setup();
     await t.ra.play(loc("p1", 0), "s1");
+    await vi.advanceTimersByTimeAsync(0);
     t.say(t.spoken[0]!, false);
     expect(t.ra.words).toBe(false);
     expect(t.reports).toEqual([]);
@@ -142,6 +144,7 @@ describe("device read-aloud (AUD-40 to AUD-44)", { tags: ["unit"] }, () => {
   it("goes on into the next section, leaves out notes, and stops at the end of the book", async () => {
     const t = setup();
     await t.ra.play(loc("p2", 0), "s1");
+    await vi.advanceTimersByTimeAsync(0);
     t.say(t.spoken[0]!, true);
     await vi.advanceTimersByTimeAsync(PAUSES.short);
     expect(t.ra.sectionId).toBe("s2");
@@ -156,6 +159,7 @@ describe("device read-aloud (AUD-40 to AUD-44)", { tags: ["unit"] }, () => {
   it("starts at the word under a locator, and a new starting point is a jump", async () => {
     const t = setup();
     await t.ra.play(loc("p1", 15), "s1", loc("h", 0));
+    await vi.advanceTimersByTimeAsync(0);
     expect(t.spoken[0]!.text).toBe("Dark night.");
     expect(t.reports).toEqual([["jump", loc("h", 0), loc("p1", 13)]]);
   });
@@ -163,21 +167,49 @@ describe("device read-aloud (AUD-40 to AUD-44)", { tags: ["unit"] }, () => {
   it("skips by sentence and paragraph as jumps (AUD-43)", async () => {
     const t = setup();
     await t.ra.play(loc("h", 0), "s1");
+    await vi.advanceTimersByTimeAsync(0);
     await t.ra.skip("sentence", 1);
+    await vi.advanceTimersByTimeAsync(0);
     expect(t.spoken.at(-1)!.text).toBe("It was eighteen forty-six.");
     expect(t.reports.at(-1)).toEqual(["jump", loc("h", 0), loc("p1", 0)]);
     await t.ra.skip("paragraph", 1);
+    await vi.advanceTimersByTimeAsync(0);
     expect(t.spoken.at(-1)!.text).toBe("Then morning.");
     await t.ra.skip("paragraph", -1);
+    await vi.advanceTimersByTimeAsync(0);
     expect(t.spoken.at(-1)!.text).toBe("It was eighteen forty-six.");
     // A late end from a cancelled utterance changes nothing.
     t.spoken[0]!.onend?.();
     expect(t.reports.filter((r) => r[0] === "span")).toEqual([]);
   });
 
+  it("stops when skipping on past the last sentence of the book (AUD-43)", async () => {
+    const t = setup();
+    await t.ra.play(loc("q", 0), "s2");
+    await vi.advanceTimersByTimeAsync(0);
+    await t.ra.skip("sentence", 1);
+    expect(t.ra.status).toBe("stopped");
+    expect(t.calls).toContain("stopHighlight");
+    const u = setup();
+    await u.ra.play(loc("q", 0), "s2");
+    await u.ra.skip("paragraph", 1);
+    expect(u.ra.status).toBe("stopped");
+  });
+
+  it("starts spans again in a new section, so none covers the notes skipped on the way (SYNC-27)", async () => {
+    const t = setup();
+    await t.ra.play(loc("p2", 0), "s1");
+    await vi.advanceTimersByTimeAsync(0);
+    t.say(t.spoken[0]!, true);
+    await vi.advanceTimersByTimeAsync(PAUSES.short);
+    t.say(t.spoken.at(-1)!, true);
+    expect(t.reports.at(-1)).toEqual(["span", loc("q", 0), loc("q", 7)]);
+  });
+
   it("pauses and resumes from the last word spoken, and changes speed at once", async () => {
     const t = setup();
     await t.ra.play(loc("p1", 0), "s1");
+    await vi.advanceTimersByTimeAsync(0);
     const first = t.spoken[0]!;
     first.onstart?.();
     first.onboundary?.({ name: "word", charIndex: 0 });
@@ -186,10 +218,12 @@ describe("device read-aloud (AUD-40 to AUD-44)", { tags: ["unit"] }, () => {
     expect(t.ra.status).toBe("paused");
     expect(t.saved.at(-1)).toEqual(loc("p1", 3));
     t.ra.resume();
+    await vi.advanceTimersByTimeAsync(0);
     expect(t.spoken.at(-1)!.text).toBe("was eighteen forty-six.");
     t.spoken.at(-1)!.onboundary?.({ name: "word", charIndex: 4 });
     expect(t.painted.at(-1)!.word!.start).toEqual(loc("p1", 7));
     t.ra.configure({ rate: 1.5 });
+    await vi.advanceTimersByTimeAsync(0);
     expect(t.spoken.at(-1)).toMatchObject({ text: "eighteen forty-six.", rate: 1.5 });
     t.ra.configure({ rate: 9 });
     expect(t.ra.rate).toBe(3);
@@ -198,6 +232,7 @@ describe("device read-aloud (AUD-40 to AUD-44)", { tags: ["unit"] }, () => {
   it("sleeps at the end of a sentence after the minutes chosen, or at the end of the section", async () => {
     const t = setup();
     await t.ra.play(loc("p1", 0), "s1");
+    await vi.advanceTimersByTimeAsync(0);
     t.ra.setSleep(1);
     await vi.advanceTimersByTimeAsync(60_000);
     expect(t.ra.status).toBe("playing");
@@ -205,6 +240,7 @@ describe("device read-aloud (AUD-40 to AUD-44)", { tags: ["unit"] }, () => {
     expect(t.ra.status).toBe("stopped");
     const u = setup();
     await u.ra.play(loc("p2", 0), "s1");
+    await vi.advanceTimersByTimeAsync(0);
     u.ra.setSleep("section");
     u.say(u.spoken[0]!, true);
     await vi.advanceTimersByTimeAsync(PAUSES.short);

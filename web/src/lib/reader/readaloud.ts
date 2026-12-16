@@ -26,6 +26,8 @@ import type { ListeningPoint } from "./listening.ts";
 export interface SpeechSynthLike {
   speak(u: SpeechSynthesisUtterance): void;
   cancel(): void;
+  /** Chromium can be left paused after a cancel; resuming before speaking clears that. */
+  resume?(): void;
   getVoices(): SpeechSynthesisVoice[];
 }
 
@@ -183,7 +185,7 @@ export class ReadAloud {
     this.status = "playing";
     this.d.onChange();
     if (index >= s.utts.length) await this.nextSection();
-    else this.speakCurrent();
+    else this.speakSoon();
   }
 
   pause(): void {
@@ -198,7 +200,7 @@ export class ReadAloud {
     if (this.status !== "paused" || !this.section) return;
     this.status = "playing";
     this.d.onChange();
-    this.speakCurrent();
+    this.speakSoon();
   }
 
   stop(): void {
@@ -220,7 +222,7 @@ export class ReadAloud {
     if (o.voiceURI !== undefined) this.voiceURI = o.voiceURI;
     if (this.status === "playing" && this.section) {
       this.halt();
-      this.speakCurrent();
+      this.speakSoon();
     }
   }
 
@@ -263,13 +265,20 @@ export class ReadAloud {
       // Back from inside a sentence goes to its start first.
       to = this.index;
     }
-    this.halt();
     if (to >= s.utts.length) {
+      // Past the last sentence of the book: nothing to skip to, so reading aloud ends.
       const next = this.followingSection(s.id);
-      if (!next) return;
-      this.section = await this.load(next);
+      if (!next) {
+        this.stop();
+        return;
+      }
+      this.halt();
+      const token = this.token;
+      const loaded = await this.load(next);
+      if (token !== this.token) return;
+      this.section = loaded;
       to = 0;
-    }
+    } else this.halt();
     this.index = Math.max(0, to);
     this.char = 0;
     const u = this.section!.utts[this.index];
@@ -280,7 +289,7 @@ export class ReadAloud {
       this.here = start;
     }
     this.saveHere();
-    if (this.status === "playing") this.speakCurrent();
+    if (this.status === "playing") this.speakSoon();
     else if (u) this.d.speak({ word: null, sentence: this.uttRange(this.section!, u) });
     this.d.onChange();
   }
@@ -291,6 +300,18 @@ export class ReadAloud {
     if (this.pauseTimer) clearTimeout(this.pauseTimer);
     this.pauseTimer = null;
     this.d.synth.cancel();
+  }
+
+  /**
+   * Speak the current utterance on the next turn: browsers can drop an utterance queued in the same turn as
+   * the cancel before it.
+   */
+  private speakSoon(): void {
+    const token = this.token;
+    this.pauseTimer = setTimeout(() => {
+      this.pauseTimer = null;
+      if (token === this.token && this.status === "playing") this.speakCurrent();
+    }, 0);
   }
 
   private saveHere(): void {
@@ -315,6 +336,7 @@ export class ReadAloud {
     u.rate = this.rate;
     const voice = this.voice();
     if (voice) u.voice = voice;
+    this.d.synth.resume?.();
     u.onstart = () => {
       if (token === this.token) this.d.speak({ word: null, sentence });
     };
@@ -397,6 +419,13 @@ export class ReadAloud {
     this.section = loaded;
     this.index = 0;
     this.char = 0;
+    // Spans start again in the new section, so none covers the sections skipped on the way (SYNC-27).
+    const first = loaded.utts[0];
+    const start = first ? this.uttRange(loaded, first)?.start : undefined;
+    if (start) {
+      this.spanFrom = start;
+      this.here = start;
+    }
     this.d.onChange();
     this.speakCurrent();
   }

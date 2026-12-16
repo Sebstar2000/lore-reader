@@ -493,7 +493,9 @@
       stopHighlight: () => void engine?.readAlongStop().catch(() => {}),
       report: (kind, from, to) => {
         progress?.recordListening(kind, from, to);
-        if (kind === "span" && point?.advanceSpan(from, to)) {
+        // Apparatus never moves the frontier (B6): the local point follows the server's rule.
+        const counts = sections.find((x) => x.id === blockSection.get(to.blockId))?.counts ?? false;
+        if (kind === "span" && counts && point?.advanceSpan(from, to)) {
           frontierSection = blockSection.get(point.frontier.blockId) ?? frontierSection;
           sendContext(point.context(policy, position?.visibleRange));
         }
@@ -526,19 +528,14 @@
   }
 
   /**
-   * Play from here (AUD-31): where listening stopped if that is on the page on screen, else the start of the
-   * page. A tapped word is a new starting point the reader chose: a jump (AUD-44).
+   * Play from here (AUD-31): the current reading position, the start of the page on screen. A tapped word is a
+   * new starting point the reader chose: a jump (AUD-44).
    */
   async function playFrom(at: Locator | null, chosen = false): Promise<void> {
     const ra = makeReadAloud();
     if (!ra || !position) return;
     if (!listenOpen) await openPlayer();
-    let start = at;
-    if (!start) {
-      const saved = listening?.point()?.locator;
-      const v = position.visibleRange;
-      start = saved && order(saved) >= order(v.start) && order(saved) < order(v.end) ? saved : v.start;
-    }
+    const start = at ?? position.locator;
     const sectionId = blockSection.get(start.blockId) ?? position.sectionId;
     await readAlongMode();
     await ra.play(start, sectionId, chosen ? (ra.position ?? position.locator) : undefined);
