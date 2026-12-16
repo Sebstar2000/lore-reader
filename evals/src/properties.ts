@@ -97,7 +97,10 @@ export function expected(book: FixtureBook, p: Probe): { point: Point | null; un
   const rp = countingAt(book, pos) <= countingAt(book, front) + toleranceChars ? pos : front;
   if (p.mode === "whole" || (p.policy === "open" && p.mode !== "up-to-here")) return { point: null, units: [] };
   const point = p.mode === "furthest" ? (comparePoints(front, rp) >= 0 ? front : rp) : rp;
-  const unit = p.policy === "per-unit" && p.mode !== "up-to-here" ? book.byId.get(book.text.blocks[pos.seq]?.id ?? "")?.unitId : undefined;
+  const unit =
+    p.policy === "per-unit" && p.mode !== "up-to-here"
+      ? book.byId.get(book.text.blocks[pos.seq]?.id ?? "")?.unitId
+      : undefined;
   return { point, units: unit ? [unit] : [] };
 }
 
@@ -109,7 +112,10 @@ export function violations(book: FixtureBook, p: Probe, plant?: Plant): string[]
   const out: string[] = [];
   // BND-2, D03 and the overrides, against the independent oracle.
   const want = expected(book, p);
-  if ((want.point === null) !== (b.point === null) || (want.point && b.point && comparePoints(want.point, b.point) !== 0))
+  if (
+    (want.point === null) !== (b.point === null) ||
+    (want.point && b.point && comparePoints(want.point, b.point) !== 0)
+  )
     out.push(`boundary ${JSON.stringify(b.point)} is not ${JSON.stringify(want.point)}`);
   if (JSON.stringify([...b.unitIds]) !== JSON.stringify(want.units))
     out.push(`reached units ${JSON.stringify(b.unitIds)} are not ${JSON.stringify(want.units)}`);
@@ -146,14 +152,18 @@ export function layerViolations(book: FixtureBook, p: Probe): string[] {
   };
   const placed = (what: string, x: { stamp: Point; citations: { start: Point; end: Point }[] }): void => {
     if (!within(b, x.stamp)) out.push(`${what} is stamped past the boundary`);
-    for (const c of x.citations) if (!d.containsRange(b.boundary, b.bookId, c)) out.push(`${what} cites past the boundary`);
+    for (const c of x.citations)
+      if (!d.containsRange(b.boundary, b.bookId, c)) out.push(`${what} cites past the boundary`);
   };
   const entities = d.entities(b.boundary);
   for (const e of entities) {
     placed(`entity ${e.item.id}`, e);
     leak(`entity ${e.item.id}`, e.item.name);
   }
-  for (const a of d.aliases(b.boundary, entities.map((e) => e.item.id))) {
+  for (const a of d.aliases(
+    b.boundary,
+    entities.map((e) => e.item.id),
+  )) {
     placed(`alias ${a.item.text}`, a);
     leak(`alias of ${a.item.entityId}`, a.item.text);
   }

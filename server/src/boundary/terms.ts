@@ -68,20 +68,26 @@ export interface Token {
 }
 
 const wordRe = /[\p{L}\p{N}]+(?:['’][\p{L}\p{N}]+)*['’]?/gu;
-const initialBefore = /[.!?:;"“”‘(\[—–]$/u;
+const initialMarks = new Set([".", "!", "?", ":", ";", '"', "“", "”", "‘", "(", "[", "—", "–"]);
+const asciiWord = /^[a-z]+$/;
 
 export function tokenize(text: string): Token[] {
   const out: Token[] = [];
   for (const m of text.matchAll(wordRe)) {
     const start = m.index;
-    const before = text.slice(Math.max(0, start - 4), start).trimEnd();
+    // The nearest non-space character before the word decides whether it starts a sentence.
+    let k = start - 1;
+    while (k >= 0 && start - k <= 4 && (text[k] === " " || text[k] === "\n" || text[k] === "\t")) k--;
+    const prev = k >= 0 && start - k <= 4 ? text[k]! : "";
     const first = m[0][0]!;
+    const lower = m[0].toLowerCase();
     out.push({
-      norm: foldWord(m[0]),
+      // Plain lower-case ASCII words need no folding.
+      norm: asciiWord.test(lower) ? lower : foldWord(m[0]),
       start,
       end: start + m[0].length,
       upper: first !== first.toLowerCase(),
-      initial: before.length === 0 || initialBefore.test(before),
+      initial: prev === "" || initialMarks.has(prev),
     });
   }
   return out;
@@ -109,7 +115,13 @@ export interface MatchTerm {
 
 export function matchTerm(e: Pick<TermEntry, "id" | "term" | "common">): MatchTerm {
   const t = tokenize(e.term);
-  return { id: e.id, tokens: t.map((x) => x.norm), caps: t.map((x) => x.upper), common: e.common, chars: e.term.length };
+  return {
+    id: e.id,
+    tokens: t.map((x) => x.norm),
+    caps: t.map((x) => x.upper),
+    common: e.common,
+    chars: e.term.length,
+  };
 }
 
 export interface TermMatch {

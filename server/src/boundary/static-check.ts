@@ -40,7 +40,10 @@ const rules: { rule: Finding["rule"]; re: RegExp }[] = [
   // The unbounded passage search, and whole-text matches other than screenQuote (BND-17a).
   { rule: "unbounded-call", re: /\b(searchUnbounded|findQuote|versionText|computeBoundary)\s*\(/ },
   // Direct reads of knowledge tables.
-  { rule: "knowledge-sql", re: new RegExp(`\\b(FROM|JOIN|INTO|UPDATE|TABLE)\\s+(${knowledgeTables.join("|")})\\b`, "i") },
+  {
+    rule: "knowledge-sql",
+    re: new RegExp(`\\b(FROM|JOIN|INTO|UPDATE|TABLE)\\s+(${knowledgeTables.join("|")})\\b`, "i"),
+  },
 ];
 
 /** Findings in one source text. */

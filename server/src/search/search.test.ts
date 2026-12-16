@@ -280,9 +280,13 @@ describe.runIf(haveModel || requireModel)(
             active: { spaceId: "in-process:bge-small-en-v1.5@ea104dacec62c0de699686887e3f920caeb4f3e3" },
           },
         });
-        const r = await app.passages.searchUnbounded(bookId, "the lawyer reads the will that leaves everything to Hyde", {
-          limit: 5,
-        });
+        const r = await app.passages.searchUnbounded(
+          bookId,
+          "the lawyer reads the will that leaves everything to Hyde",
+          {
+            limit: 5,
+          },
+        );
         expect(r.status).toBe("ok");
         if (r.status !== "ok") return;
         const texts = r.hits.map((h) =>

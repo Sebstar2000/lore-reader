@@ -165,7 +165,11 @@ describe("cross-milestone journey", { tags: ["integration"] }, () => {
     const hits = await app.bounded.searchPassages(b, "stone kestrel lantern", 20);
     expect(hits.length).toBeGreaterThan(0);
     for (const h of hits) expect(h.endSeq).toBeLessThan(point.seq + (point.offset > 0 ? 1 : 0));
-    const all = await app.bounded.searchPassages(app.boundary.resolve(memberId, { bookIds: [book] }, "whole"), "stone kestrel lantern", 20);
+    const all = await app.bounded.searchPassages(
+      app.boundary.resolve(memberId, { bookIds: [book] }, "whole"),
+      "stone kestrel lantern",
+      20,
+    );
     expect(all.length).toBeGreaterThan(hits.length);
     // Someone who has not read it is not started, and the admin cannot see a reader's boundary.
     expect((await api(admin, "GET", `/api/v1/books/${book}/boundary`)).json.books[0].label).toBe("Not started yet");
@@ -232,9 +236,9 @@ describe("cross-milestone journey", { tags: ["integration"] }, () => {
       .prepare(`SELECT COUNT(*) AS n FROM term_index_builds WHERE book_id = ? AND content_version = ?`)
       .get(book, v2) as { n: number };
     expect(built.n).toBe(1);
-    expect(app.bounded.futureTerms(app.boundary.resolve(memberId, { bookIds: [book] }, "follow")).terms.map((x) => x.term)).toContain(
-      "Halvorine",
-    );
+    expect(
+      app.bounded.futureTerms(app.boundary.resolve(memberId, { bookIds: [book] }, "follow")).terms.map((x) => x.term),
+    ).toContain("Halvorine");
   });
 
   it("deleting the book keeps notes listed and leaves no searchable text behind (M05 x M09 x M10)", async () => {
@@ -250,7 +254,9 @@ describe("cross-milestone journey", { tags: ["integration"] }, () => {
     expect(vectors.n).toBe(0);
     // M12: no boundary for a deleted book, and its term index is gone.
     expect((await api(member, "GET", `/api/v1/books/${book}/boundary`)).status).toBe(404);
-    const terms = app.instance.db.prepare(`SELECT COUNT(*) AS n FROM term_index WHERE book_id = ?`).get(book) as { n: number };
+    const terms = app.instance.db.prepare(`SELECT COUNT(*) AS n FROM term_index WHERE book_id = ?`).get(book) as {
+      n: number;
+    };
     expect(terms.n).toBe(0);
   });
 });

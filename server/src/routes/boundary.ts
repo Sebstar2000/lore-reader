@@ -5,6 +5,7 @@
 // text, and the exemption list holds only what admins typed.
 import type { BoundaryMode, BoundaryService } from "../boundary/service.ts";
 import { boundaryModes, boundaryProblem } from "../boundary/service.ts";
+import { bookNotFound } from "../access/books.ts";
 import { problems } from "../http/problem.ts";
 import type { RouteDef } from "../http/router.ts";
 import { me } from "./accounts.ts";
@@ -13,11 +14,16 @@ const maxExemptions = 500;
 
 /** The admin exemption list (BND-26): only what admins typed, never the term index itself. */
 export interface ExemptionList {
-  exemptions(bookId: string): ReadonlySet<string>;
+  /** Every book with exemptions that the user can open. */
+  allExemptions(userId: string): { bookId: string; terms: string[] }[];
   setExemptions(bookId: string, terms: readonly string[], by: string | null): string[];
 }
 
-export function boundaryRoutes(d: { boundary: BoundaryService; terms: ExemptionList }): RouteDef[] {
+export function boundaryRoutes(d: {
+  boundary: BoundaryService;
+  terms: ExemptionList;
+  canAccess: (userId: string, bookId: string) => boolean;
+}): RouteDef[] {
   return [
     {
       method: "GET",
@@ -51,22 +57,32 @@ export function boundaryRoutes(d: { boundary: BoundaryService; terms: ExemptionL
     },
     {
       method: "GET",
-      path: "/api/v1/admin/books/{bookId}/term-exemptions",
+      path: "/api/v1/admin/term-exemptions",
       access: "admin",
-      operationId: "getTermExemptions",
-      handler: (ctx) => ({ status: 200, json: { terms: [...d.terms.exemptions(ctx.params["bookId"]!)].sort() } }),
+      operationId: "listTermExemptions",
+      handler: (ctx) => ({ status: 200, json: { books: d.terms.allExemptions(me(ctx).userId) } }),
     },
     {
       method: "PUT",
-      path: "/api/v1/admin/books/{bookId}/term-exemptions",
+      path: "/api/v1/admin/term-exemptions/{exemptBookId}",
       access: "admin",
       operationId: "setTermExemptions",
       handler: async (ctx) => {
+        const bookId = ctx.params["exemptBookId"]!;
+        // Only books the admin can open: a private book is not theirs to tune (P2).
+        if (!d.canAccess(me(ctx).userId, bookId)) throw bookNotFound();
         const body = (await ctx.body()) as { terms?: unknown } | null;
         const terms = body?.terms;
-        if (!Array.isArray(terms) || terms.length > maxExemptions || terms.some((t) => typeof t !== "string" || t.length === 0 || t.length > 120))
+        if (
+          !Array.isArray(terms) ||
+          terms.length > maxExemptions ||
+          terms.some((t) => typeof t !== "string" || t.trim().length === 0 || t.length > 120)
+        )
           throw problems.validation([{ path: "terms", code: "invalid" }]);
-        return { status: 200, json: { terms: d.terms.setExemptions(ctx.params["bookId"]!, terms as string[], me(ctx).userId) } };
+        return {
+          status: 200,
+          json: { bookId, terms: d.terms.setExemptions(bookId, terms as string[], me(ctx).userId) },
+        };
       },
     },
   ];

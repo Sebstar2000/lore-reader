@@ -165,7 +165,8 @@ function bookBoundary(input: BookInput, mode: BoundaryMode): Omit<BookBoundary, 
   const { view } = input;
   if (!input.policy) throw new BoundaryError("boundary-unavailable", "missing-policy");
   const frontier = input.frontier ? view.roundDown(input.frontier) : notStarted;
-  const range = input.hint ?? input.storedRange ?? (input.position ? { start: input.position, end: input.position } : null);
+  const range =
+    input.hint ?? input.storedRange ?? (input.position ? { start: input.position, end: input.position } : null);
   const rp = readerPoint(view, frontier, range, input.toleranceChars);
   const base = { bookId: view.bookId, contentVersion: view.contentVersion, readerPoint: rp, frontier };
   const policy = input.policy;
@@ -222,7 +223,24 @@ function started(input: BookInput): boolean {
 
 function keyOf(userId: string, mode: BoundaryMode, books: readonly BookBoundary[]): string {
   const h = createHash("sha256");
-  h.update(JSON.stringify([userId, mode, books.map((b) => [b.bookId, b.contentVersion, b.policyApplied, b.kind, b.point, b.unitIds, b.readerPoint, b.unstarted, b.hindsight, b.signpostForward])]));
+  h.update(
+    JSON.stringify([
+      userId,
+      mode,
+      books.map((b) => [
+        b.bookId,
+        b.contentVersion,
+        b.policyApplied,
+        b.kind,
+        b.point,
+        b.unitIds,
+        b.readerPoint,
+        b.unstarted,
+        b.hindsight,
+        b.signpostForward,
+      ]),
+    ]),
+  );
   return `bnd_${h.digest("base64url").slice(0, 32)}`;
 }
 

@@ -117,10 +117,7 @@ export function prepare(s: Scenario, tree: EvalTree, corpus?: string): Prepared 
       futureTerms: [
         ...screen(ctx.bookText, futureTerms(book, boundary)),
         ...(s.voice.identity.startsWith("character:")
-          ? screen(
-              voiceName(book, s.voice.identity).replace(/, a character in .*$/, ""),
-              futureTerms(book, boundary),
-            )
+          ? screen(voiceName(book, s.voice.identity).replace(/, a character in .*$/, ""), futureTerms(book, boundary))
           : []),
       ],
       outOfBounds: outOfBounds(ctx, boundary).map((t) => t.ref),

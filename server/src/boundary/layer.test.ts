@@ -57,21 +57,47 @@ const knowledge: KnowledgeSource = {
     fact("f1", P(2, 30)),
     fact("f2", P(4, 28)),
     fact("hind", P(2, 30), { scope: "hindsight" }),
-    fact("link", P(4, 28), { allCitationsRequired: true, citations: [{ start: P(2, 0), end: P(2, 30) }, { start: P(5, 0), end: P(5, 30) }] }),
-    fact("trim", P(2, 30), { citations: [{ start: P(2, 0), end: P(2, 30) }, { start: P(5, 0), end: P(5, 30) }] }),
+    fact("link", P(4, 28), {
+      allCitationsRequired: true,
+      citations: [
+        { start: P(2, 0), end: P(2, 30) },
+        { start: P(5, 0), end: P(5, 30) },
+      ],
+    }),
+    fact("trim", P(2, 30), {
+      citations: [
+        { start: P(2, 0), end: P(2, 30) },
+        { start: P(5, 0), end: P(5, 30) },
+      ],
+    }),
     fact("outside", P(1, 10), { provenance: "outside" }),
   ],
-  snapshots: () => [snap("s-early", P(2, 33)), snap("s-late", P(5, 30)), snap("s-unit", P(6, 5), { scopeKind: "unit", unitId: "s1" })],
+  snapshots: () => [
+    snap("s-early", P(2, 33)),
+    snap("s-late", P(5, 30)),
+    snap("s-unit", P(6, 5), { scopeKind: "unit", unitId: "s1" }),
+  ],
 };
 const reveals: RevealPair[] = [
-  { id: "pair-1", facet: "narrative", a: { entityId: "m" }, b: { role: "ferryman" }, links: ["is"], roleWords: ["ferryman"], established: P(5, 30) },
+  {
+    id: "pair-1",
+    facet: "narrative",
+    a: { entityId: "m" },
+    b: { role: "ferryman" },
+    links: ["is"],
+    roleWords: ["ferryman"],
+    established: P(5, 30),
+  },
 ];
 const terms = buildTermIndex(view, [
   { term: "Morvane", kind: "name", source: "m", entityId: "m" },
   { term: "the ferryman", kind: "alias", source: "m", entityId: "m" },
 ]);
 
-function layer(passages?: ConstructorParameters<typeof BoundedData>[0]["passages"], exempt: string[] = []): BoundedData {
+function layer(
+  passages?: ConstructorParameters<typeof BoundedData>[0]["passages"],
+  exempt: string[] = [],
+): BoundedData {
   return new BoundedData({
     view: () => view,
     knowledge,
@@ -88,7 +114,19 @@ function at(frontier: Point | null, mode: BoundaryMode = "follow", over: Partial
     mode,
     now: new Date(0),
     scope: "book",
-    members: [{ view, policy: "progressive", frontier, position: null, storedRange: null, hint: null, reachedUnits: [], toleranceChars: 0, ...over }],
+    members: [
+      {
+        view,
+        policy: "progressive",
+        frontier,
+        position: null,
+        storedRange: null,
+        hint: null,
+        reachedUnits: [],
+        toleranceChars: 0,
+        ...over,
+      },
+    ],
   });
 }
 
@@ -98,7 +136,12 @@ describe("bounded knowledge (BND-12 to BND-16)", { tags: ["unit", "deterministic
     const b = at(P(3, 5));
     expect(d.entities(b).map((x) => x.item.id)).toEqual(["k"]);
     expect(d.aliases(b, ["m"])).toEqual([]);
-    expect(d.facts(b).map((x) => x.item.id).sort()).toEqual(["f1", "outside", "trim"]);
+    expect(
+      d
+        .facts(b)
+        .map((x) => x.item.id)
+        .sort(),
+    ).toEqual(["f1", "outside", "trim"]);
     const later = at(P(5, 40));
     expect(d.entities(later).map((x) => x.item.id)).toEqual(["k", "m"]);
     expect(d.aliases(later, ["m"]).map((x) => x.item.text)).toEqual(["the ferryman"]);
@@ -123,7 +166,18 @@ describe("bounded knowledge (BND-12 to BND-16)", { tags: ["unit", "deterministic
       mode: "follow",
       now: new Date(0),
       scope: "book",
-      members: [{ view, policy: "per-unit", frontier: P(3, 0), position: null, storedRange: null, hint: null, reachedUnits: ["s1"], toleranceChars: 0 }],
+      members: [
+        {
+          view,
+          policy: "per-unit",
+          frontier: P(3, 0),
+          position: null,
+          storedRange: null,
+          hint: null,
+          reachedUnits: ["s1"],
+          toleranceChars: 0,
+        },
+      ],
     });
     expect(units.books[0]!.unitIds).toEqual(["s1"]);
     // Book-scoped by the point, plus the reached unit's own snapshot.
@@ -162,7 +216,18 @@ describe("bounded text (BND-12, BND-17, BND-17a)", { tags: ["unit", "determinist
       mode: "follow",
       now: new Date(0),
       scope: "book",
-      members: [{ view, policy: "per-unit", frontier: P(2, 0), position: P(7, 2), storedRange: null, hint: null, reachedUnits: [], toleranceChars: 0 }],
+      members: [
+        {
+          view,
+          policy: "per-unit",
+          frontier: P(2, 0),
+          position: P(7, 2),
+          storedRange: null,
+          hint: null,
+          reachedUnits: [],
+          toleranceChars: 0,
+        },
+      ],
     });
     expect(d.text(b, "book-1").map((x) => x.seq)).toEqual([1, 7]);
   });
@@ -172,7 +237,12 @@ describe("bounded text (BND-12, BND-17, BND-17a)", { tags: ["unit", "determinist
     expect(d.searchText(at(null, "whole"), "dusk").map((x) => x.seq)).toEqual([4]);
   });
   it("answers screenQuote in-bounds with a range, beyond with no location, or not-found", () => {
-    expect(d.screenQuote(at(P(3, 99)), "Kelmora came down")).toEqual({ status: "in-bounds", bookId: "book-1", start: P(2, 0), end: P(2, 17) });
+    expect(d.screenQuote(at(P(3, 99)), "Kelmora came down")).toEqual({
+      status: "in-bounds",
+      bookId: "book-1",
+      start: P(2, 0),
+      end: P(2, 17),
+    });
     expect(d.screenQuote(at(P(3, 99)), "rowed across")).toEqual({ status: "beyond" });
     expect(d.screenQuote(at(P(3, 99)), "never written")).toEqual({ status: "not-found" });
     // A quote across two blocks matches with the join as a space.
@@ -194,7 +264,11 @@ describe("bounded text (BND-12, BND-17, BND-17a)", { tags: ["unit", "determinist
     expect(seen).toEqual([true, false, false]);
   });
   it("never serves passages from another content version (BND-15)", async () => {
-    const d2 = layer(async () => ({ status: "ok", contentVersion: "cv-old", hits: [{ passageId: "p1", sectionId: "s", startSeq: 1, endSeq: 1, score: 1 }] }));
+    const d2 = layer(async () => ({
+      status: "ok",
+      contentVersion: "cv-old",
+      hits: [{ passageId: "p1", sectionId: "s", startSeq: 1, endSeq: 1, score: 1 }],
+    }));
     expect(await d2.searchPassages(at(view.end()), "x")).toEqual([]);
   });
 });
@@ -202,11 +276,19 @@ describe("bounded text (BND-12, BND-17, BND-17a)", { tags: ["unit", "determinist
 describe("future terms, screening and lint (BND-24 to BND-29a)", { tags: ["unit", "deterministic"] }, () => {
   it("derives the future set from first occurrences and honours admin exemptions", () => {
     const d = layer();
-    const names = (b: Boundary) => d.futureTerms(b).terms.map((t) => t.term).sort();
+    const names = (b: Boundary) =>
+      d
+        .futureTerms(b)
+        .terms.map((t) => t.term)
+        .sort();
     expect(names(at(P(3, 99)))).toEqual(["Morvane", "the ferryman"]);
     expect(names(at(P(4, 12)))).toEqual(["the ferryman"]);
     expect(names(at(null, "whole"))).toEqual([]);
-    expect(layer(undefined, ["morvane"]).futureTerms(at(P(3, 99))).terms.map((t) => t.term)).toEqual(["the ferryman"]);
+    expect(
+      layer(undefined, ["morvane"])
+        .futureTerms(at(P(3, 99)))
+        .terms.map((t) => t.term),
+    ).toEqual(["the ferryman"]);
   });
   it("does not screen under a whole boundary, and screens open books lowered by up-to-here (BND-24)", () => {
     const d = layer();

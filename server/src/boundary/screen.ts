@@ -60,7 +60,25 @@ class Group {
 
 const sentenceEnd = /[.!?](?=["”’')\]]*(\s|$))/gu;
 /** A full stop after these is an abbreviation, not a sentence end ("Dr. Jekyll"); so is one after an initial. */
-const abbreviations = new Set(["mr", "mrs", "ms", "dr", "st", "sr", "jr", "prof", "rev", "capt", "col", "gen", "lt", "mt", "no", "vs", "etc"]);
+const abbreviations = new Set([
+  "mr",
+  "mrs",
+  "ms",
+  "dr",
+  "st",
+  "sr",
+  "jr",
+  "prof",
+  "rev",
+  "capt",
+  "col",
+  "gen",
+  "lt",
+  "mt",
+  "no",
+  "vs",
+  "etc",
+]);
 function abbreviationAt(text: string, dot: number): boolean {
   if (text[dot] !== ".") return false;
   const m = /([\p{L}]+)$/u.exec(text.slice(Math.max(0, dot - 12), dot));
@@ -208,7 +226,12 @@ export type ScreenEvent =
   | { type: "withheld"; message: string };
 
 export interface SafetyEvent {
-  kind: "future-term-regenerated" | "future-term-withheld" | "reveal-pair-regenerated" | "reveal-pair-withheld" | "reveal-pair-co-mention";
+  kind:
+    | "future-term-regenerated"
+    | "future-term-withheld"
+    | "reveal-pair-regenerated"
+    | "reveal-pair-withheld"
+    | "reveal-pair-co-mention";
   bookIds: string[];
   boundaryKey: string;
   termId?: string;

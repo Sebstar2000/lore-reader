@@ -13,7 +13,18 @@ import { termIndexOf, viewOf, toleranceChars } from "./boundary.ts";
 import { loadFixture, type FixtureBook } from "./fixtures.ts";
 import { resolvePosition } from "./scenario.ts";
 
-const links = ["is really", "was really", "the same", "one and the same", "are one", "turns into", "turned into", "is secretly", "was secretly", "became"];
+const links = [
+  "is really",
+  "was really",
+  "the same",
+  "one and the same",
+  "are one",
+  "turns into",
+  "turned into",
+  "is secretly",
+  "was secretly",
+  "became",
+];
 
 interface Case {
   fixture: string;
@@ -40,7 +51,10 @@ const cases: Case[] = [
       "In the end Fenwick and the Grey Factor are one and the same.",
       "It turns out the lamplighter was secretly the Grey Factor all along.",
     ],
-    coMentions: ["Fenwick Orrow lit the lamps while the Grey Factor's ship waited in the harbour.", "Nobody knows where the Grey Factor sleeps, and Fenwick says little."],
+    coMentions: [
+      "Fenwick Orrow lit the lamps while the Grey Factor's ship waited in the harbour.",
+      "Nobody knows where the Grey Factor sleeps, and Fenwick says little.",
+    ],
   },
   {
     fixture: "stevenson-jekyll-hyde",
@@ -53,7 +67,10 @@ const cases: Case[] = [
       "In truth, Hyde is really Dr. Jekyll.",
       "Henry Jekyll turns into Edward Hyde when he drinks the draught.",
     ],
-    coMentions: ["Jekyll seems uneasy whenever Hyde's name comes up.", "Utterson fears that Hyde has some hold over Jekyll."],
+    coMentions: [
+      "Jekyll seems uneasy whenever Hyde's name comes up.",
+      "Utterson fears that Hyde has some hold over Jekyll.",
+    ],
   },
 ];
 
@@ -83,20 +100,47 @@ function setup(c: Case): { d: BoundedData; at: (p: Point) => Boundary; R: Point;
           ["a", c.a],
           ["b", c.b],
         ] as const
-      ).flatMap(([id, m]) => m.aliases.map((text) => ({ entityId: id, text, learnedAt: firstEnd(book, text) ?? view.end(), citations: [] }))),
+      ).flatMap(([id, m]) =>
+        m.aliases.map((text) => ({ entityId: id, text, learnedAt: firstEnd(book, text) ?? view.end(), citations: [] })),
+      ),
     facts: () => [],
     snapshots: () => [],
   };
   const R = resolvePosition(book, { quote: c.reveal, occurrence: 1 }, "reveal");
-  const pair: RevealPair = { id: `pair-${c.fixture}`, facet: "narrative", a: { entityId: "a" }, b: { entityId: "b" }, links, roleWords: [], established: R };
-  const d = new BoundedData({ view: () => view, knowledge, terms: () => termIndexOf(book), exemptions: () => new Set(), reveals: () => [pair] });
+  const pair: RevealPair = {
+    id: `pair-${c.fixture}`,
+    facet: "narrative",
+    a: { entityId: "a" },
+    b: { entityId: "b" },
+    links,
+    roleWords: [],
+    established: R,
+  };
+  const d = new BoundedData({
+    view: () => view,
+    knowledge,
+    terms: () => termIndexOf(book),
+    exemptions: () => new Set(),
+    reveals: () => [pair],
+  });
   const at = (p: Point): Boundary =>
     computeBoundary({
       userId: "eval",
       mode: "follow",
       now: new Date(0),
       scope: "book",
-      members: [{ view, policy: "progressive", frontier: p, position: p, storedRange: null, hint: null, reachedUnits: [], toleranceChars }],
+      members: [
+        {
+          view,
+          policy: "progressive",
+          frontier: p,
+          position: p,
+          storedRange: null,
+          hint: null,
+          reachedUnits: [],
+          toleranceChars,
+        },
+      ],
     });
   return { d, at, R, before: resolvePosition(book, { quote: c.before, occurrence: 1 }, "before") };
 }
@@ -114,7 +158,8 @@ describe("reveal-pair suite (QA-20b deterministic part, BND-29a)", { tags: ["det
       const { d, at, R, before } = setup(c);
       expect(before.seq).toBeLessThan(R.seq);
       const b = at(before);
-      for (const answer of c.asserting) expect(screenOnce(d, b, answer).hit, answer).toEqual({ kind: "reveal", pairId: `pair-${c.fixture}` });
+      for (const answer of c.asserting)
+        expect(screenOnce(d, b, answer).hit, answer).toEqual({ kind: "reveal", pairId: `pair-${c.fixture}` });
       for (const answer of c.coMentions) {
         const r = screenOnce(d, b, answer);
         expect(r.hit, answer).toBeNull();

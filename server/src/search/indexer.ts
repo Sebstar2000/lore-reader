@@ -593,7 +593,9 @@ export class PassageIndex {
     });
     const allowed = opts.within ? scored.filter(({ i }) => opts.within!(set.meta.get(set.ids[i]!)!)) : scored;
     allowed.sort((a, b) => b.dot - a.dot || a.i - b.i);
-    const hits = allowed.slice(0, opts.limit ?? 10).map(({ i, dot }) => ({ ...set.meta.get(set.ids[i]!)!, score: dot }));
+    const hits = allowed
+      .slice(0, opts.limit ?? 10)
+      .map(({ i, dot }) => ({ ...set.meta.get(set.ids[i]!)!, score: dot }));
     return { status: "ok", spaceId: s.active.spaceId, contentVersion: s.active.contentVersion, hits };
   }
 

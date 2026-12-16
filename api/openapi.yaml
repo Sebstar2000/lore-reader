@@ -35,6 +35,7 @@ tags:
   - name: admin
   - name: importers
   - name: ai
+  - name: boundary
 paths:
   /healthz:
     get:
@@ -943,6 +944,59 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/BookDeleted" }
+        default: { $ref: "#/components/responses/Problem" }
+  /api/v1/admin/term-exemptions:
+    get:
+      operationId: listTermExemptions
+      tags: [admin, boundary]
+      x-lore-access: admin
+      summary: Per-book exemptions from future-term screening, for books the admin can open (BND-26)
+      responses:
+        "200":
+          description: Books with exemptions, each with its normalised terms.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [books]
+                properties:
+                  books:
+                    type: array
+                    items:
+                      type: object
+                      required: [bookId, terms]
+                      properties:
+                        bookId: { type: string }
+                        terms: { type: array, items: { type: string } }
+        default: { $ref: "#/components/responses/Problem" }
+  /api/v1/admin/term-exemptions/{exemptBookId}:
+    put:
+      operationId: setTermExemptions
+      tags: [admin, boundary]
+      x-lore-access: admin
+      summary: Replace a book's exemption list (BND-26); a private book of another user answers book.not-found
+      parameters:
+        - { name: exemptBookId, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [terms]
+              properties:
+                terms: { type: array, maxItems: 500, items: { type: string, minLength: 1, maxLength: 120 } }
+      responses:
+        "200":
+          description: The stored list, normalised.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [bookId, terms]
+                properties:
+                  bookId: { type: string }
+                  terms: { type: array, items: { type: string } }
         default: { $ref: "#/components/responses/Problem" }
   /api/v1/admin/library-settings:
     get:
@@ -2169,6 +2223,43 @@ paths:
             application/ld+json:
               schema:
                 { type: object, required: [type, total, first], properties: { type: { const: AnnotationCollection } } }
+        default: { $ref: "#/components/responses/Problem" }
+  /api/v1/books/{bookId}/boundary:
+    get:
+      operationId: getBoundary
+      tags: [boundary]
+      x-lore-access: user
+      summary: The caller's boundary for the book, for the conversation header and boundary marker (BND-9, B8)
+      description: >-
+        Computed on the server from the caller's stored reading state, the book's policy and the mode (B1).
+        It carries a label and a kind, never terms or text. Refused with `boundary.unavailable` when it
+        cannot be computed (B12).
+      parameters:
+        - $ref: "#/components/parameters/BookId"
+        - { name: mode, in: query, schema: { type: string, enum: [follow, furthest, whole, up-to-here] } }
+      responses:
+        "200":
+          description: The boundary.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [key, mode, books]
+                properties:
+                  key: { type: string, description: Stable for the same boundary; for caching. }
+                  mode: { type: string, enum: [follow, furthest, whole, up-to-here] }
+                  books:
+                    type: array
+                    items:
+                      type: object
+                      required: [bookId, contentVersion, policy, kind, label, signpostForward]
+                      properties:
+                        bookId: { type: string }
+                        contentVersion: { type: string }
+                        policy: { type: string, enum: [progressive, per-unit, open] }
+                        kind: { type: string, enum: [point, units, whole, none] }
+                        label: { type: string }
+                        signpostForward: { type: boolean }
         default: { $ref: "#/components/responses/Problem" }
   /api/v1/books/{bookId}/reading:
     get:

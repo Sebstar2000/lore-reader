@@ -254,8 +254,16 @@ export class CanonicalText {
     if (l.view) return l.view;
     const units = (
       this.db
-        .prepare(`SELECT id, kind, label, start_seq, end_seq FROM units WHERE book_id = ? AND content_version = ? ORDER BY ordinal`)
-        .all(bookId, l.version) as { id: string; kind: string; label: string | null; start_seq: number; end_seq: number }[]
+        .prepare(
+          `SELECT id, kind, label, start_seq, end_seq FROM units WHERE book_id = ? AND content_version = ? ORDER BY ordinal`,
+        )
+        .all(bookId, l.version) as {
+        id: string;
+        kind: string;
+        label: string | null;
+        start_seq: number;
+        end_seq: number;
+      }[]
     ).map((u) => ({ id: u.id, kind: u.kind, label: u.label, startSeq: u.start_seq, endSeq: u.end_seq }));
     l.view = new TextView({
       bookId,

@@ -4,6 +4,7 @@
 // use it; the static check (static.test.ts) fails the build if a reader-facing module imports it.
 import type { DatabaseSync } from "node:sqlite";
 import type { Point } from "@lore/api";
+import { accessibleBookSql } from "../access/books.ts";
 import { transaction } from "../db/database.ts";
 import type { Clock } from "../determinism.ts";
 import type { RevealPair } from "./layer.ts";
@@ -52,14 +53,25 @@ export class TermStore {
   build(view: TextView): readonly TermEntry[] {
     const contributions = (
       this.db
-        .prepare(`SELECT term, kind, source, entity_id FROM term_contributions WHERE book_id = ? AND content_version = ?`)
-        .all(view.bookId, view.contentVersion) as { term: string; kind: TermEntry["kind"]; source: string; entity_id: string | null }[]
+        .prepare(
+          `SELECT term, kind, source, entity_id FROM term_contributions WHERE book_id = ? AND content_version = ?`,
+        )
+        .all(view.bookId, view.contentVersion) as {
+        term: string;
+        kind: TermEntry["kind"];
+        source: string;
+        entity_id: string | null;
+      }[]
     ).map((r): TermContribution => ({ term: r.term, kind: r.kind, source: r.source, entityId: r.entity_id }));
     const entries = buildTermIndex(view, contributions);
     transaction(this.db, () => {
-      this.db.prepare(`DELETE FROM term_index_builds WHERE book_id = ? AND content_version = ?`).run(view.bookId, view.contentVersion);
       this.db
-        .prepare(`INSERT INTO term_index_builds (book_id, content_version, builder_version, built_at, terms) VALUES (?, ?, ?, ?, ?)`)
+        .prepare(`DELETE FROM term_index_builds WHERE book_id = ? AND content_version = ?`)
+        .run(view.bookId, view.contentVersion);
+      this.db
+        .prepare(
+          `INSERT INTO term_index_builds (book_id, content_version, builder_version, built_at, terms) VALUES (?, ?, ?, ?, ?)`,
+        )
         .run(view.bookId, view.contentVersion, termIndexVersion, this.clock.now().toISOString(), entries.length);
       const ins = this.db.prepare(
         `INSERT INTO term_index (book_id, content_version, term_id, term, normalised, kind, source, entity_id,
@@ -102,21 +114,19 @@ export class TermStore {
     const rows = this.db
       .prepare(`SELECT * FROM term_index WHERE book_id = ? AND content_version = ? ORDER BY normalised`)
       .all(view.bookId, view.contentVersion) as unknown as TermRow[];
-    const entries = rows.map(
-      (r): TermEntry => ({
-        id: r.term_id,
-        term: r.term,
-        normalised: r.normalised,
-        kind: r.kind,
-        source: r.source,
-        entityId: r.entity_id,
-        first: point(r.first_seq, r.first_offset),
-        firstOutside: point(r.out_seq, r.out_offset),
-        units: JSON.parse(r.units) as string[],
-        frequency: r.frequency,
-        common: r.common === 1,
-      }),
-    );
+    const entries = rows.map((r): TermEntry => ({
+      id: r.term_id,
+      term: r.term,
+      normalised: r.normalised,
+      kind: r.kind,
+      source: r.source,
+      entityId: r.entity_id,
+      first: point(r.first_seq, r.first_offset),
+      firstOutside: point(r.out_seq, r.out_offset),
+      units: JSON.parse(r.units) as string[],
+      frequency: r.frequency,
+      common: r.common === 1,
+    }));
     if (this.cache.size >= 32) this.cache.delete(this.cache.keys().next().value!);
     this.cache.set(key, entries);
     return entries;
@@ -135,10 +145,25 @@ export class TermStore {
 
   exemptions(bookId: string): ReadonlySet<string> {
     return new Set(
-      (this.db.prepare(`SELECT normalised FROM term_exemptions WHERE book_id = ?`).all(bookId) as { normalised: string }[]).map(
-        (r) => r.normalised,
-      ),
+      (
+        this.db.prepare(`SELECT normalised FROM term_exemptions WHERE book_id = ?`).all(bookId) as {
+          normalised: string;
+        }[]
+      ).map((r) => r.normalised),
     );
+  }
+
+  /** Every book with exemptions that the user can open, for the admin list. */
+  allExemptions(userId: string): { bookId: string; terms: string[] }[] {
+    const rows = this.db
+      .prepare(
+        `SELECT e.book_id, e.normalised FROM term_exemptions e JOIN books b ON b.id = e.book_id
+         WHERE b.status = 'ready' AND ${accessibleBookSql("b")} ORDER BY e.book_id, e.normalised`,
+      )
+      .all(userId, userId) as { book_id: string; normalised: string }[];
+    const out = new Map<string, string[]>();
+    for (const r of rows) out.set(r.book_id, [...(out.get(r.book_id) ?? []), r.normalised]);
+    return [...out].map(([bookId, terms]) => ({ bookId, terms }));
   }
 
   /** Replaces a book's exemption list (BND-26). Returns the normalised forms stored. */
@@ -146,7 +171,9 @@ export class TermStore {
     const forms = [...new Set(terms.map(normaliseTerm).filter(Boolean))].sort();
     transaction(this.db, () => {
       this.db.prepare(`DELETE FROM term_exemptions WHERE book_id = ?`).run(bookId);
-      const ins = this.db.prepare(`INSERT INTO term_exemptions (book_id, normalised, added_by, added_at) VALUES (?, ?, ?, ?)`);
+      const ins = this.db.prepare(
+        `INSERT INTO term_exemptions (book_id, normalised, added_by, added_at) VALUES (?, ?, ?, ?)`,
+      );
       for (const f of forms) ins.run(bookId, f, by, this.clock.now().toISOString());
     });
     this.onChange(bookId);
@@ -181,13 +208,26 @@ export class TermStore {
   /** Facets record reveal pairs for a version (M16 onwards); replaces the facet's pairs. */
   recordReveals(bookId: string, version: string, facet: string, pairs: readonly Omit<RevealPair, "facet">[]): void {
     transaction(this.db, () => {
-      this.db.prepare(`DELETE FROM reveal_pairs WHERE book_id = ? AND content_version = ? AND facet = ?`).run(bookId, version, facet);
+      this.db
+        .prepare(`DELETE FROM reveal_pairs WHERE book_id = ? AND content_version = ? AND facet = ?`)
+        .run(bookId, version, facet);
       const ins = this.db.prepare(
         `INSERT INTO reveal_pairs (book_id, content_version, id, facet, member_a, member_b, links, role_words, established_seq, established_offset)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       );
       for (const p of pairs)
-        ins.run(bookId, version, p.id, facet, JSON.stringify(p.a), JSON.stringify(p.b), JSON.stringify(p.links), JSON.stringify(p.roleWords), p.established.seq, p.established.offset);
+        ins.run(
+          bookId,
+          version,
+          p.id,
+          facet,
+          JSON.stringify(p.a),
+          JSON.stringify(p.b),
+          JSON.stringify(p.links),
+          JSON.stringify(p.roleWords),
+          p.established.seq,
+          p.established.offset,
+        );
     });
     this.onChange(bookId);
   }

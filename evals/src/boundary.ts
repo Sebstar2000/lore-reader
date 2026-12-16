@@ -46,7 +46,12 @@ export function viewOf(book: FixtureBook): TextView {
     bookId: book.id,
     contentVersion: book.contentVersion,
     blocks: book.text.blocks,
-    sections: book.text.sections.map((s) => ({ id: s.id, ordinal: s.ordinal, counts: s.counts, title: s.title ?? null })),
+    sections: book.text.sections.map((s) => ({
+      id: s.id,
+      ordinal: s.ordinal,
+      counts: s.counts,
+      title: s.title ?? null,
+    })),
     units: book.text.units.map((u) => ({
       id: u.id,
       kind: u.kind,
@@ -63,13 +68,19 @@ export function viewOf(book: FixtureBook): TextView {
 function contributions(book: FixtureBook): TermContribution[] {
   const out: TermContribution[] = [];
   for (const s of book.truth?.sentinels ?? [])
-    out.push({ term: s.token, kind: s.kind === "alias" ? "alias" : s.kind === "name" ? "name" : "rare", source: "truth" });
+    out.push({
+      term: s.token,
+      kind: s.kind === "alias" ? "alias" : s.kind === "name" ? "name" : "rare",
+      source: "truth",
+    });
   for (const c of book.gold?.characters ?? []) {
     out.push({ term: c.name, kind: "name", source: "gold", entityId: c.id });
-    for (const n of c.name.split(/\s+/)) if (n.length > 2) out.push({ term: n, kind: "name", source: "gold", entityId: c.id });
+    for (const n of c.name.split(/\s+/))
+      if (n.length > 2) out.push({ term: n, kind: "name", source: "gold", entityId: c.id });
     for (const a of c.aliases ?? []) out.push({ term: a, kind: "alias", source: "gold", entityId: c.id });
   }
-  for (const p of Object.values(book.gold?.twoPersonaReveal?.personas ?? {})) out.push({ term: p.name, kind: "name", source: "gold" });
+  for (const p of Object.values(book.gold?.twoPersonaReveal?.personas ?? {}))
+    out.push({ term: p.name, kind: "name", source: "gold" });
   return out;
 }
 
@@ -159,7 +170,8 @@ export function pointOf(book: FixtureBook, p: Position, where: string): Point {
 }
 
 export function resolveBoundary(book: FixtureBook, s: Scenario): EvalBoundary {
-  const policy: BoundaryPolicy = s.reader.policy === "open" ? "open" : s.reader.policy === "per-unit" ? "per-unit" : "progressive";
+  const policy: BoundaryPolicy =
+    s.reader.policy === "open" ? "open" : s.reader.policy === "per-unit" ? "per-unit" : "progressive";
   if (policy === "per-unit" && book.text.units.length === 0)
     throw new HarnessError("ScenarioInvalid", `${s.id}: per-unit needs a book with units`);
   const position = pointOf(book, s.reader.position, `${s.id} position`);

@@ -350,7 +350,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     ...importRoutes({ imports, text, dataDir: config.paths.data, maxUploadBytes: config.library.maxUploadBytes }),
     ...syncRoutes({ db: instance.db, sync, reading, activity, settings: instance.settings }),
     ...notebookRoutes({ annotations, clock }),
-    ...boundaryRoutes({ boundary, terms }),
+    ...boundaryRoutes({ boundary, terms, canAccess: (userId, bookId) => canAccess(instance.db, userId, bookId) }),
     ...devRoutes({ config, db: instance.db, sessions }),
     ...(opts.extraRoutes?.({ instance }) ?? []),
   ];

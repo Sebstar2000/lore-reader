@@ -60,7 +60,8 @@ export type PassageSearch = (
   k: number,
   within: (h: { startSeq: number; endSeq: number }) => boolean,
 ) => Promise<
-  { status: "ok"; contentVersion: string; hits: PassageHit[] } | { status: "reindexing" | "not-searchable"; reason: string }
+  | { status: "ok"; contentVersion: string; hits: PassageHit[] }
+  | { status: "reindexing" | "not-searchable"; reason: string }
 >;
 
 export interface LayerDeps {
@@ -103,7 +104,8 @@ export interface FutureTerms {
   matcher: Matcher;
 }
 
-export type QuoteResult = { status: "in-bounds"; bookId: string; start: Point; end: Point } | { status: "beyond" } | { status: "not-found" };
+export type QuoteResult =
+  { status: "in-bounds"; bookId: string; start: Point; end: Point } | { status: "beyond" } | { status: "not-found" };
 
 const defaultVoiceKinds = new Set(["narrative.character", "lives.person", "case.person"]);
 
@@ -226,7 +228,10 @@ export class BoundedData {
 
   // ---- knowledge (BND-11 to BND-16) ---------------------------------------------------------------
 
-  entities(b: Boundary, q: { bookIds?: string[]; kinds?: string[]; ids?: string[]; text?: string } = {}): Bounded<EntityItem>[] {
+  entities(
+    b: Boundary,
+    q: { bookIds?: string[]; kinds?: string[]; ids?: string[]; text?: string } = {},
+  ): Bounded<EntityItem>[] {
     const out: Bounded<EntityItem>[] = [];
     for (const e of this.books(b, q.bookIds)) {
       if (e.kind === "none") continue;
@@ -240,7 +245,14 @@ export class BoundedData {
         if (q.text && !names.some((n) => normaliseTerm(n).includes(normaliseTerm(q.text!)))) continue;
         const citations = x.citations.length ? this.citations(e, v, x.citations, false) : [];
         if (citations === null) continue;
-        out.push({ bookId: e.bookId, contentVersion: e.contentVersion, stamp, citations, flags: this.flags(e, stamp), item: x });
+        out.push({
+          bookId: e.bookId,
+          contentVersion: e.contentVersion,
+          stamp,
+          citations,
+          flags: this.flags(e, stamp),
+          item: x,
+        });
       }
     }
     return out;
@@ -254,7 +266,14 @@ export class BoundedData {
       if (!stamp) continue;
       const citations = a.citations.length ? this.citations(e, v, a.citations, false) : [];
       if (citations === null) continue;
-      out.push({ bookId: e.bookId, contentVersion: e.contentVersion, stamp, citations, flags: this.flags(e, stamp), item: a });
+      out.push({
+        bookId: e.bookId,
+        contentVersion: e.contentVersion,
+        stamp,
+        citations,
+        flags: this.flags(e, stamp),
+        item: a,
+      });
     }
     return out;
   }
@@ -282,14 +301,20 @@ export class BoundedData {
         if (!this.placeIn(e, v, f.learnedAt)) continue;
         const citations = this.citations(e, v, f.citations, f.allCitationsRequired === true);
         if (!citations) continue;
-        if (q.range && !citations.some((c) => comparePoints(c.end, q.range!.start) >= 0 && comparePoints(c.start, q.range!.end) <= 0))
+        if (
+          q.range &&
+          !citations.some((c) => comparePoints(c.end, q.range!.start) >= 0 && comparePoints(c.start, q.range!.end) <= 0)
+        )
           continue;
         out.push({
           bookId: e.bookId,
           contentVersion: e.contentVersion,
           stamp: f.learnedAt,
           citations,
-          flags: this.flags(e, f.learnedAt, { outside: f.provenance === "outside", hindsight: f.scope === "hindsight" }),
+          flags: this.flags(e, f.learnedAt, {
+            outside: f.provenance === "outside",
+            hindsight: f.scope === "hindsight",
+          }),
           item: f,
         });
       }
@@ -320,7 +345,14 @@ export class BoundedData {
       }
       for (const s of [...best.values()].sort((x, y) => comparePoints(x.asOf, y.asOf))) {
         const citations = s.citations.length ? (this.citations(e, v, s.citations, false) ?? []) : [];
-        out.push({ bookId: e.bookId, contentVersion: e.contentVersion, stamp: s.asOf, citations, flags: this.flags(e, s.asOf), item: s });
+        out.push({
+          bookId: e.bookId,
+          contentVersion: e.contentVersion,
+          stamp: s.asOf,
+          citations,
+          flags: this.flags(e, s.asOf),
+          item: s,
+        });
       }
     }
     return out;
@@ -334,7 +366,17 @@ export class BoundedData {
       if (e.kind === "none") continue;
       const v = this.viewOf(e);
       const noFlags = this.flags(e, e.readerPoint);
-      out.push({ id: `book:${e.bookId}`, kind: "book", bookId: e.bookId, entityId: null, name: "The book", entityKind: null, realPerson: null, policyRole: null, flags: noFlags });
+      out.push({
+        id: `book:${e.bookId}`,
+        kind: "book",
+        bookId: e.bookId,
+        entityId: null,
+        name: "The book",
+        entityKind: null,
+        realPerson: null,
+        policyRole: null,
+        flags: noFlags,
+      });
       for (const x of this.d.knowledge.entities(e.bookId, e.contentVersion)) {
         if (!kinds.has(x.kind)) continue;
         // Available once present in bounds; for open policy (whole), once it exists (B9).
@@ -390,14 +432,26 @@ export class BoundedData {
             }
           }
         }
-        out.push({ bookId, seq: s, blockId: blk.id, text, clipped, unitId: blk.unitId ?? null, flags: this.flags(e, v.blockEnd(s)) });
+        out.push({
+          bookId,
+          seq: s,
+          blockId: blk.id,
+          text,
+          clipped,
+          unitId: blk.unitId ?? null,
+          flags: this.flags(e, v.blockEnd(s)),
+        });
       }
     }
     return out;
   }
 
   /** Server-side text search: hits within the boundary only, and never a count of the rest (BND-17). */
-  searchText(b: Boundary, query: string, limit = 20): { bookId: string; blockId: string; seq: number; start: number; end: number; snippet: string; flags: Flags }[] {
+  searchText(
+    b: Boundary,
+    query: string,
+    limit = 20,
+  ): { bookId: string; blockId: string; seq: number; start: number; end: number; snippet: string; flags: Flags }[] {
     const q = matchTerm({ id: "query", term: query, common: false });
     if (q.tokens.length === 0) return [];
     const m = new Matcher([q]);
@@ -423,7 +477,11 @@ export class BoundedData {
   }
 
   /** Ranked passages in bounds (BND-12: a passage straddling the point is never served; its text comes from `text`). */
-  async searchPassages(b: Boundary, query: string, k = 8): Promise<(PassageHit & { bookId: string; contentVersion: string; flags: Flags })[]> {
+  async searchPassages(
+    b: Boundary,
+    query: string,
+    k = 8,
+  ): Promise<(PassageHit & { bookId: string; contentVersion: string; flags: Flags })[]> {
     assertBoundary(b);
     if (!this.d.passages) return [];
     const out: (PassageHit & { bookId: string; contentVersion: string; flags: Flags })[] = [];
@@ -436,7 +494,13 @@ export class BoundedData {
       // A different version than the boundary's is never served (BND-15).
       if (r.status !== "ok" || r.contentVersion !== e.contentVersion) continue;
       for (const h of r.hits)
-        if (within(h)) out.push({ ...h, bookId: e.bookId, contentVersion: e.contentVersion, flags: this.flags(e, v.blockEnd(h.endSeq)) });
+        if (within(h))
+          out.push({
+            ...h,
+            bookId: e.bookId,
+            contentVersion: e.contentVersion,
+            flags: this.flags(e, v.blockEnd(h.endSeq)),
+          });
     }
     return out.sort((a, b2) => b2.score - a.score).slice(0, k * Math.max(1, b.books.length));
   }
@@ -566,7 +630,10 @@ export class BoundedData {
    * Context lint (BND-29): items of an assembled context that contain a future term are data defects;
    * they are dropped and reported by id with the term id (never the term text).
    */
-  lintContext<T extends { id: string; text: string }>(b: Boundary, items: readonly T[]): { kept: T[]; dropped: { id: string; termId: string }[] } {
+  lintContext<T extends { id: string; text: string }>(
+    b: Boundary,
+    items: readonly T[],
+  ): { kept: T[]; dropped: { id: string; termId: string }[] } {
     if (!this.screened(b)) return { kept: [...items], dropped: [] };
     const m = this.futureTerms(b).matcher;
     const kept: T[] = [];

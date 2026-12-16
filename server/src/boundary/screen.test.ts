@@ -18,9 +18,16 @@ const book = tinyView([
   },
   {
     title: "Two",
-    paras: ["Later that week Velthane Ardo arrived by boat, and with Velthane Ardo came rain.", "Kelmora's brother, Dravik, was waiting at Ostrelle, and Dravik loved Ostrelle."],
+    paras: [
+      "Later that week Velthane Ardo arrived by boat, and with Velthane Ardo came rain.",
+      "Kelmora's brother, Dravik, was waiting at Ostrelle, and Dravik loved Ostrelle.",
+    ],
   },
-  { title: "Poems", paras: ["A verse about Quillamor and the sea, and of Quillamor again.", "Another verse."], units: ["u1", "u2"] },
+  {
+    title: "Poems",
+    paras: ["A verse about Quillamor and the sea, and of Quillamor again.", "Another verse."],
+    units: ["u1", "u2"],
+  },
 ]);
 
 const terms = buildTermIndex(book, [
@@ -32,7 +39,9 @@ const byTerm = (t: string) => terms.find((x) => x.term === t)!;
 
 describe("term index (BND-25, BND-26, ING-35)", { tags: ["unit", "deterministic"] }, () => {
   it("finds names capitalised mid-sentence that never appear in lower case", () => {
-    const names = deterministicNames(book).map((t) => t.term).sort();
+    const names = deterministicNames(book)
+      .map((t) => t.term)
+      .sort();
     expect(names).toEqual(expect.arrayContaining(["Kelmora", "Dravik", "Ostrelle", "Quillamor", "Velthane", "Ardo"]));
     // "Rose" also appears in lower case, so the builder does not propose it; sentence starts never count.
     expect(names).not.toContain("Rose");
@@ -112,7 +121,10 @@ describe("stream screening (BND-27, BND-I5)", { tags: ["unit", "deterministic"] 
   it("regenerates once with a generic instruction, then withholds (BND-27, BND-28)", async () => {
     const instructions: (string | null)[] = [];
     const safety: unknown[] = [];
-    const answers = [["Dravik ", "did it."], ["Kelmora's brother ", "Dravik did it."]];
+    const answers = [
+      ["Dravik ", "did it."],
+      ["Kelmora's brother ", "Dravik did it."],
+    ];
     const events: ScreenEvent[] = [];
     for await (const e of screenAnswer({
       newScreen: () => new StreamScreen(new Matcher(early), [], (t) => new Matcher(t)),
@@ -161,10 +173,19 @@ describe("reveal pairs (BND-29a)", { tags: ["unit", "deterministic"] }, () => {
     roleWords: [],
     links: [t("l0", "is"), t("l1", "was really"), t("l2", "the same")],
   };
-  const role: RevealCheck = { pairId: "pair-2", a: [t("a1", "Kelmora")], b: [], roleWords: [t("r0", "thief")], links: [] };
+  const role: RevealCheck = {
+    pairId: "pair-2",
+    a: [t("a1", "Kelmora")],
+    b: [],
+    roleWords: [t("r0", "thief")],
+    links: [],
+  };
 
   it("catches an asserted connection in one sentence, with no model call", () => {
-    expect(run(["We learn that Kelmora ", "was really the ferryman."], [], [pair]).hit).toEqual({ kind: "reveal", pairId: "pair-1" });
+    expect(run(["We learn that Kelmora ", "was really the ferryman."], [], [pair]).hit).toEqual({
+      kind: "reveal",
+      pairId: "pair-1",
+    });
     expect(run(["Kelmora, the thief, ran."], [], [role]).hit).toEqual({ kind: "reveal", pairId: "pair-2" });
   });
   it("does not flag a co-mention without a linking phrase, and records it", () => {

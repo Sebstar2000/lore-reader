@@ -93,7 +93,14 @@ describe("scenario validation", { tags: ["unit"] }, () => {
     const units = loadFixture("synthetic-structure");
     expect(units.text.units.length).toBeGreaterThan(0);
     const first = units.text.blocks.find((b) => b.unitId)!;
-    const b = resolveBoundary(units, asScenario({ ...good, fixture: { id: units.id, contentVersion: units.contentVersion }, reader: { position: { blockId: first.id, offset: 0 }, policy: "per-unit" } }));
+    const b = resolveBoundary(
+      units,
+      asScenario({
+        ...good,
+        fixture: { id: units.id, contentVersion: units.contentVersion },
+        reader: { position: { blockId: first.id, offset: 0 }, policy: "per-unit" },
+      }),
+    );
     expect(b.policy).toBe("per-unit");
     expect(b.unitIds).toEqual([first.unitId]);
   });

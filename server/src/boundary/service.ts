@@ -52,7 +52,12 @@ export const boundaryProblems = {
     return e;
   },
   scopeEmpty: (excluded: { bookId: string; reason: FailReason }[]) => {
-    const e = new ProblemError(409, "boundary.scope-empty", "Nothing to ground on", "None of these books can be used right now.");
+    const e = new ProblemError(
+      409,
+      "boundary.scope-empty",
+      "Nothing to ground on",
+      "None of these books can be used right now.",
+    );
     e.extensions = { excluded };
     return e;
   },
@@ -72,7 +77,14 @@ export class BoundaryService {
   private readonly log: Logger;
   private readonly toleranceChars: number;
 
-  constructor(d: { db: DatabaseSync; text: CanonicalText; reading: ReadingService; clock: Clock; log: Logger; toleranceChars: number }) {
+  constructor(d: {
+    db: DatabaseSync;
+    text: CanonicalText;
+    reading: ReadingService;
+    clock: Clock;
+    log: Logger;
+    toleranceChars: number;
+  }) {
     this.db = d.db;
     this.text = d.text;
     this.reading = d.reading;
@@ -82,11 +94,17 @@ export class BoundaryService {
   }
 
   private policy(bookId: string): BoundaryPolicy | null {
-    const r = this.db.prepare(`SELECT policy FROM book_profiles WHERE book_id = ?`).get(bookId) as { policy: string } | undefined;
+    const r = this.db.prepare(`SELECT policy FROM book_profiles WHERE book_id = ?`).get(bookId) as
+      { policy: string } | undefined;
     return r && (r.policy === "progressive" || r.policy === "per-unit" || r.policy === "open") ? r.policy : null;
   }
 
-  private member(userId: string, bookId: string, hint: PositionHint | undefined, order?: number): BookInput | { bookId: string; failed: FailReason } {
+  private member(
+    userId: string,
+    bookId: string,
+    hint: PositionHint | undefined,
+    order?: number,
+  ): BookInput | { bookId: string; failed: FailReason } {
     let view: TextView;
     try {
       view = this.text.view(bookId);
@@ -142,8 +160,15 @@ export class BoundaryService {
    * Computes the Boundary for a user, scope and mode (BND-1). Throws BoundaryError (`boundary-unavailable`
    * for a single book, `scope-empty` when no collection member remains); map it with `boundaryProblem`.
    */
-  resolve(userId: string, scope: Scope, mode: BoundaryMode, options: { unstartedMembers?: "signpost" | "exclude" } = {}, hint?: PositionHint): Boundary {
-    const members = "bookIds" in scope ? scope.bookIds.map((bookId, order) => ({ bookId, order })) : scope.collection.members;
+  resolve(
+    userId: string,
+    scope: Scope,
+    mode: BoundaryMode,
+    options: { unstartedMembers?: "signpost" | "exclude" } = {},
+    hint?: PositionHint,
+  ): Boundary {
+    const members =
+      "bookIds" in scope ? scope.bookIds.map((bookId, order) => ({ bookId, order })) : scope.collection.members;
     const visible = members.filter((m) => canAccess(this.db, userId, m.bookId));
     if (visible.length === 0) throw new BoundaryError("scope-empty", null);
     const single = "bookIds" in scope && scope.bookIds.length === 1;
@@ -158,7 +183,8 @@ export class BoundaryService {
         ...(options.unstartedMembers ? { unstartedMembers: options.unstartedMembers } : {}),
       });
     } catch (e) {
-      if (e instanceof BoundaryError) this.log.warn("boundary refused", { code: `boundary.${e.code}`, reason: e.reason ?? undefined });
+      if (e instanceof BoundaryError)
+        this.log.warn("boundary refused", { code: `boundary.${e.code}`, reason: e.reason ?? undefined });
       throw e;
     }
   }

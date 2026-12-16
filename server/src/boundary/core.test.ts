@@ -2,7 +2,14 @@
 // The boundary computation (BND-1 to BND-10, B1, B2, B6, B7, B12, D02, D03).
 import { describe, expect, it } from "vitest";
 import type { Point } from "@lore/api";
-import { assertBoundary, BoundaryError, computeBoundary, readerPoint, type BookInput, type BoundaryMode } from "./core.ts";
+import {
+  assertBoundary,
+  BoundaryError,
+  computeBoundary,
+  readerPoint,
+  type BookInput,
+  type BoundaryMode,
+} from "./core.ts";
 import { tinyView } from "./testing.ts";
 import { notStarted } from "./view.ts";
 
@@ -72,14 +79,22 @@ describe("modes and policies (BND-2 table)", { tags: ["unit", "deterministic"] }
   });
   it("open is whole with forward signposting unless lowered by up-to-here (D02, BND-5)", () => {
     const o = { ...state, policy: "open" as const };
-    expect(one(o, "follow")).toMatchObject({ kind: "whole", hindsight: true, signpostForward: true, readerPoint: P(3, 60) });
+    expect(one(o, "follow")).toMatchObject({
+      kind: "whole",
+      hindsight: true,
+      signpostForward: true,
+      readerPoint: P(3, 60),
+    });
     expect(one(o, "furthest")).toMatchObject({ kind: "whole", signpostForward: true });
     expect(one(o, "up-to-here")).toMatchObject({ kind: "point", point: P(3, 60), policyApplied: "progressive" });
     expect(one(o, "whole")).toMatchObject({ kind: "whole", signpostForward: false });
   });
   it("a finished progressive book under follow is not whole (BND-4)", () => {
     const end = view.end();
-    expect(one({ frontier: end, position: end, storedRange: { start: P(12, 0), end } })).toMatchObject({ kind: "point", hindsight: false });
+    expect(one({ frontier: end, position: end, storedRange: { start: P(12, 0), end } })).toMatchObject({
+      kind: "point",
+      hindsight: false,
+    });
   });
   it("a request's range raises the reader point only to the frontier plus the tolerance (B1)", () => {
     const b = one({ frontier: P(5, 50), hint: { start: P(5, 0), end: P(12, 0) } });
@@ -101,7 +116,11 @@ describe("modes and policies (BND-2 table)", { tags: ["unit", "deterministic"] }
 
 describe("per-unit (BND-3)", { tags: ["unit", "deterministic"] }, () => {
   const poems = tinyView([
-    { title: "Poems", paras: [para(10), para(10), para(10), para(10), para(10), para(10)], units: ["p1", "p1", "p2", "p2", "p3", null] },
+    {
+      title: "Poems",
+      paras: [para(10), para(10), para(10), para(10), para(10), para(10)],
+      units: ["p1", "p1", "p2", "p2", "p3", null],
+    },
   ]);
   const base = { view: poems, policy: "per-unit" as const };
   it("serves reached units and the unit holding the stored position", () => {
@@ -115,7 +134,11 @@ describe("per-unit (BND-3)", { tags: ["unit", "deterministic"] }, () => {
     expect(b.unitIds).toEqual([]);
   });
   it("up-to-here treats per-unit as progressive", () => {
-    expect(one({ ...base, reachedUnits: ["p1"] }, "up-to-here")).toMatchObject({ kind: "point", unitIds: [], policyApplied: "progressive" });
+    expect(one({ ...base, reachedUnits: ["p1"] }, "up-to-here")).toMatchObject({
+      kind: "point",
+      unitIds: [],
+      policyApplied: "progressive",
+    });
   });
 });
 
@@ -124,7 +147,13 @@ describe("fail closed (BND-8, B12)", { tags: ["unit", "deterministic"] }, () => 
     expect(() => one({ policy: null })).toThrow(BoundaryError);
     for (const reason of ["no-content-version", "unresolvable-locator", "remap-failed"] as const) {
       try {
-        computeBoundary({ userId: "u", mode: "follow", now: new Date(0), scope: "book", members: [{ bookId: "b", failed: reason }] });
+        computeBoundary({
+          userId: "u",
+          mode: "follow",
+          now: new Date(0),
+          scope: "book",
+          members: [{ bookId: "b", failed: reason }],
+        });
         expect.unreachable();
       } catch (e) {
         expect(e).toMatchObject({ code: "boundary-unavailable", reason });
@@ -137,7 +166,11 @@ describe("fail closed (BND-8, B12)", { tags: ["unit", "deterministic"] }, () => 
       mode: "follow",
       now: new Date(0),
       scope: "set",
-      members: [input(), { bookId: "gone", failed: "remap-failed" }, input({ view: tinyView([{ paras: ["x."] }], "b3"), policy: null })],
+      members: [
+        input(),
+        { bookId: "gone", failed: "remap-failed" },
+        input({ view: tinyView([{ paras: ["x."] }], "b3"), policy: null }),
+      ],
     });
     expect(b.books.map((x) => x.bookId)).toEqual(["book-1"]);
     expect(b.excluded).toEqual([
@@ -145,14 +178,21 @@ describe("fail closed (BND-8, B12)", { tags: ["unit", "deterministic"] }, () => 
       { bookId: "b3", reason: "missing-policy" },
     ]);
     expect(() =>
-      computeBoundary({ userId: "u", mode: "follow", now: new Date(0), scope: "set", members: [{ bookId: "x", failed: "remap-failed" }] }),
+      computeBoundary({
+        userId: "u",
+        mode: "follow",
+        now: new Date(0),
+        scope: "set",
+        members: [{ bookId: "x", failed: "remap-failed" }],
+      }),
     ).toThrow(expect.objectContaining({ code: "scope-empty" }));
   });
 });
 
 describe("collections (BND-6, B7)", { tags: ["unit", "deterministic"] }, () => {
   const v = (id: string) => tinyView([{ paras: [para(10), para(10)] }], id);
-  const m = (id: string, order: number, over: Partial<BookInput> = {}): BookInput => input({ view: v(id), order, ...over });
+  const m = (id: string, order: number, over: Partial<BookInput> = {}): BookInput =>
+    input({ view: v(id), order, ...over });
   it("a later series member than the furthest started contributes nothing unless whole", () => {
     const members = [m("s1", 1, { frontier: P(1, 3) }), m("s2", 2, { frontier: P(0, 10) }), m("s3", 3)];
     const b = computeBoundary({ userId: "u", mode: "follow", now: new Date(0), scope: "series", members });
@@ -165,7 +205,13 @@ describe("collections (BND-6, B7)", { tags: ["unit", "deterministic"] }, () => {
     expect(w.books.every((x) => x.kind === "whole")).toBe(true);
   });
   it("opening is not starting (B6): a frontier at the first block's start has not started", () => {
-    const b = computeBoundary({ userId: "u", mode: "follow", now: new Date(0), scope: "series", members: [m("s1", 1, { frontier: P(1, 3) }), m("s2", 2, { frontier: P(0, 0) })] });
+    const b = computeBoundary({
+      userId: "u",
+      mode: "follow",
+      now: new Date(0),
+      scope: "series",
+      members: [m("s1", 1, { frontier: P(1, 3) }), m("s2", 2, { frontier: P(0, 0) })],
+    });
     expect(b.books[1]!.kind).toBe("none");
   });
   it("marks unstarted open members, and 'only books I've read' excludes them", () => {
@@ -175,7 +221,14 @@ describe("collections (BND-6, B7)", { tags: ["unit", "deterministic"] }, () => {
       ["a", false],
       ["b", true],
     ]);
-    const x = computeBoundary({ userId: "u", mode: "follow", now: new Date(0), scope: "set", members, unstartedMembers: "exclude" });
+    const x = computeBoundary({
+      userId: "u",
+      mode: "follow",
+      now: new Date(0),
+      scope: "set",
+      members,
+      unstartedMembers: "exclude",
+    });
     expect(x.books.map((y) => y.bookId)).toEqual(["a"]);
   });
 });
@@ -192,9 +245,27 @@ describe("unforgeable values (BND-10, BND-I1)", { tags: ["unit", "deterministic"
     }).toThrow();
   });
   it("has a stable key that changes with the boundary", () => {
-    const a = computeBoundary({ userId: "u", mode: "follow", now: new Date(0), scope: "book", members: [input({ frontier: P(3, 1) })] });
-    const b = computeBoundary({ userId: "u", mode: "follow", now: new Date(9), scope: "book", members: [input({ frontier: P(3, 1) })] });
-    const c = computeBoundary({ userId: "u", mode: "follow", now: new Date(0), scope: "book", members: [input({ frontier: P(3, 2) })] });
+    const a = computeBoundary({
+      userId: "u",
+      mode: "follow",
+      now: new Date(0),
+      scope: "book",
+      members: [input({ frontier: P(3, 1) })],
+    });
+    const b = computeBoundary({
+      userId: "u",
+      mode: "follow",
+      now: new Date(9),
+      scope: "book",
+      members: [input({ frontier: P(3, 1) })],
+    });
+    const c = computeBoundary({
+      userId: "u",
+      mode: "follow",
+      now: new Date(0),
+      scope: "book",
+      members: [input({ frontier: P(3, 2) })],
+    });
     expect(a.key).toBe(b.key);
     expect(a.key).not.toBe(c.key);
   });

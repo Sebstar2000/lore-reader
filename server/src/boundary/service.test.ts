@@ -24,7 +24,12 @@ function epub(n = 1): Buffer {
     chapters: names.map((n, i) => ({
       id: `c${i + 1}`,
       title: `Chapter ${i + 1}`,
-      body: [0, 1, 2].map((p) => `<p>${p === 1 ? `That morning they met ${n} on the road, and ${n} smiled. ` : ""}${filler.repeat(3)}</p>`).join(""),
+      body: [0, 1, 2]
+        .map(
+          (p) =>
+            `<p>${p === 1 ? `That morning they met ${n} on the road, and ${n} smiled. ` : ""}${filler.repeat(3)}</p>`,
+        )
+        .join(""),
     })),
   });
 }
@@ -43,13 +48,22 @@ const as = (u: string): Client => ({ app, headers: cookieFor(app, u) });
 const at = (i: number, offset = 0): Locator => ({ blockId: body[i]!.id, offset });
 const end = (i: number): Locator => ({ blockId: body[i]!.id, offset: body[i]!.len });
 
-async function read(userId: string, from: Locator, to: Locator, visible?: { start: Locator; end: Locator }): Promise<void> {
+async function read(
+  userId: string,
+  from: Locator,
+  to: Locator,
+  visible?: { start: Locator; end: Locator },
+): Promise<void> {
   const s = (await api(as(userId), "GET", `/api/v1/books/${bookId}/reading?expectedOwner=${userId}`)).json;
   const r = await api(as(userId), "POST", `/api/v1/books/${bookId}/reading/reports`, {
     expectedOwner: userId,
     contentVersion: version,
     reports: [{ reportId: `rep-${String(++rid).padStart(8, "0")}`, kind: "span", from, to, via: "reading" }],
-    position: { baseRevision: s.revision, locator: visible?.start ?? to, ...(visible ? { visibleRange: visible } : {}) },
+    position: {
+      baseRevision: s.revision,
+      locator: visible?.start ?? to,
+      ...(visible ? { visibleRange: visible } : {}),
+    },
   });
   expect(r.status, JSON.stringify(r.json)).toBe(200);
 }
@@ -65,7 +79,9 @@ beforeAll(async () => {
   bookId = rec.result!.bookId;
   version = rec.result!.contentVersion;
   const v = app.text.view(bookId);
-  body = v.blocks.filter((b) => v.counts(b.seq) && b.type === "paragraph").map((b) => ({ id: b.id, len: b.text.length }));
+  body = v.blocks
+    .filter((b) => v.counts(b.seq) && b.type === "paragraph")
+    .map((b) => ({ id: b.id, len: b.text.length }));
   const priv = await importBook(as(bobId), epub(2), "private.epub", { visibility: "private" });
   privateId = priv.result!.bookId;
   await new Promise((r) => setImmediate(r));
@@ -76,12 +92,16 @@ afterAll(async () => {
 });
 
 const future = (userId: string, mode: "follow" | "whole" = "follow"): string[] =>
-  app.bounded.futureTerms(app.boundary.resolve(userId, { bookIds: [bookId] }, mode)).terms.map((x) => x.term).sort();
+  app.bounded
+    .futureTerms(app.boundary.resolve(userId, { bookIds: [bookId] }, mode))
+    .terms.map((x) => x.term)
+    .sort();
 
 describe("the Boundary service (BND-1 to BND-9)", { tags: ["integration", "deterministic"] }, () => {
   it("indexes the book's names when it becomes ready (ING-35, readable tier)", () => {
-    const row = app.instance.db.prepare(`SELECT terms FROM term_index_builds WHERE book_id = ? AND content_version = ?`).get(bookId, version) as
-      { terms: number } | undefined;
+    const row = app.instance.db
+      .prepare(`SELECT terms FROM term_index_builds WHERE book_id = ? AND content_version = ?`)
+      .get(bookId, version) as { terms: number } | undefined;
     expect(row?.terms).toBeGreaterThanOrEqual(names.length);
   });
 
@@ -96,23 +116,47 @@ describe("the Boundary service (BND-1 to BND-9)", { tags: ["integration", "deter
   it("follows the stored reading state, not the request (B1)", async () => {
     // Read chapter 1 and the start of chapter 2 (paragraph 4 holds the second name).
     await read(aliceId, at(0), end(3), { start: at(3), end: end(3) });
-    const dbg = app.boundary.resolve(aliceId, { bookIds: [bookId] }, "follow").books[0]!;
     expect(future(aliceId)).toEqual(names.slice(1));
     const b = (await api(as(aliceId), "GET", `/api/v1/books/${bookId}/boundary`)).json.books[0];
     expect(b.label).toBe("Grounded to Chapter 2");
     // A request range far ahead widens it only to the frontier plus the tolerance (50 characters here,
     // which reaches the second name at offset 27 of the next paragraph, and no further).
-    const hinted = app.boundary.resolve(aliceId, { bookIds: [bookId] }, "follow", {}, { bookId, range: { start: at(3), end: end(12) } });
+    const hinted = app.boundary.resolve(
+      aliceId,
+      { bookIds: [bookId] },
+      "follow",
+      {},
+      { bookId, range: { start: at(3), end: end(12) } },
+    );
     expect(hinted.books[0]!.point).toEqual({ seq: 4, offset: 50 });
-    expect(app.bounded.futureTerms(hinted).terms.map((x) => x.term).sort()).toEqual(names.slice(2));
-    expect(hinted.books[0]!.frontier).toEqual(app.boundary.resolve(aliceId, { bookIds: [bookId] }, "follow").books[0]!.frontier);
+    expect(
+      app.bounded
+        .futureTerms(hinted)
+        .terms.map((x) => x.term)
+        .sort(),
+    ).toEqual(names.slice(2));
+    expect(hinted.books[0]!.frontier).toEqual(
+      app.boundary.resolve(aliceId, { bookIds: [bookId] }, "follow").books[0]!.frontier,
+    );
   });
 
   it("bounds a reader who went back at what is on screen, and 'furthest' at the frontier (D03)", async () => {
     await read(aliceId, at(4), end(5));
-    const back = app.boundary.resolve(aliceId, { bookIds: [bookId] }, "follow", {}, { bookId, range: { start: at(0), end: end(0) } });
+    const back = app.boundary.resolve(
+      aliceId,
+      { bookIds: [bookId] },
+      "follow",
+      {},
+      { bookId, range: { start: at(0), end: end(0) } },
+    );
     expect(app.bounded.futureTerms(back).terms.map((x) => x.term)).toContain(names[0]);
-    const furthest = app.boundary.resolve(aliceId, { bookIds: [bookId] }, "furthest", {}, { bookId, range: { start: at(0), end: end(0) } });
+    const furthest = app.boundary.resolve(
+      aliceId,
+      { bookIds: [bookId] },
+      "furthest",
+      {},
+      { bookId, range: { start: at(0), end: end(0) } },
+    );
     expect(app.bounded.futureTerms(furthest).terms.map((x) => x.term)).not.toContain(names[1]);
   });
 
@@ -124,8 +168,22 @@ describe("the Boundary service (BND-1 to BND-9)", { tags: ["integration", "deter
 
   it("drops books the user cannot see without revealing them (BND-7, P2)", async () => {
     expect((await api(as(aliceId), "GET", `/api/v1/books/${privateId}/boundary`)).status).toBe(404);
-    expect(() => app.boundary.resolve(aliceId, { bookIds: [privateId] }, "follow")).toThrow(expect.objectContaining({ code: "scope-empty" }));
-    const set = app.boundary.resolve(aliceId, { collection: { kind: "list", members: [{ bookId, order: 0 }, { bookId: privateId, order: 1 }] } }, "follow");
+    expect(() => app.boundary.resolve(aliceId, { bookIds: [privateId] }, "follow")).toThrow(
+      expect.objectContaining({ code: "scope-empty" }),
+    );
+    const set = app.boundary.resolve(
+      aliceId,
+      {
+        collection: {
+          kind: "list",
+          members: [
+            { bookId, order: 0 },
+            { bookId: privateId, order: 1 },
+          ],
+        },
+      },
+      "follow",
+    );
     expect(set.books.map((x) => x.bookId)).toEqual([bookId]);
     expect(set.excluded).toEqual([]);
   });
@@ -146,17 +204,23 @@ describe("fail closed (BND-8, B12)", { tags: ["integration", "deterministic"] },
 
   it("refuses an unresolvable stored locator", async () => {
     await read(bobId, at(0), end(1));
-    const row = db().prepare(`SELECT id, body FROM sync_records WHERE owner_id = ? AND type = 'readingState' AND book_id = ?`).get(bobId, bookId) as Json;
+    const row = db()
+      .prepare(`SELECT id, body FROM sync_records WHERE owner_id = ? AND type = 'readingState' AND book_id = ?`)
+      .get(bobId, bookId) as Json;
     const saved = row.body as string;
     const bodyJson = JSON.parse(saved);
-    db().prepare(`UPDATE sync_records SET body = ? WHERE owner_id = ? AND type = 'readingState' AND id = ?`)
+    db()
+      .prepare(`UPDATE sync_records SET body = ? WHERE owner_id = ? AND type = 'readingState' AND id = ?`)
       .run(JSON.stringify({ ...bodyJson, frontier: { blockId: "blk-gone", offset: 0 } }), bobId, row.id);
     await refused(bobId, "unresolvable-locator");
     // A state on a version that cannot be carried forward (SYNC-26) is a failed remap.
-    db().prepare(`UPDATE sync_records SET body = ? WHERE owner_id = ? AND type = 'readingState' AND id = ?`)
+    db()
+      .prepare(`UPDATE sync_records SET body = ? WHERE owner_id = ? AND type = 'readingState' AND id = ?`)
       .run(JSON.stringify({ ...bodyJson, contentVersion: "cv-unknown" }), bobId, row.id);
     await refused(bobId, "remap-failed");
-    db().prepare(`UPDATE sync_records SET body = ? WHERE owner_id = ? AND type = 'readingState' AND id = ?`).run(saved, bobId, row.id);
+    db()
+      .prepare(`UPDATE sync_records SET body = ? WHERE owner_id = ? AND type = 'readingState' AND id = ?`)
+      .run(saved, bobId, row.id);
     expect((await api(as(bobId), "GET", `/api/v1/books/${bookId}/boundary`)).status).toBe(200);
   });
 
@@ -166,16 +230,29 @@ describe("fail closed (BND-8, B12)", { tags: ["integration", "deterministic"] },
     try {
       await refused(aliceId, "missing-policy");
     } finally {
-      db().prepare(
-        `INSERT INTO book_profiles (book_id, profile_id, facets, policy, confidence, signals, confirmed_by, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-      ).run(saved.book_id, saved.profile_id, saved.facets, saved.policy, saved.confidence, saved.signals, saved.confirmed_by, saved.updated_at);
+      db()
+        .prepare(
+          `INSERT INTO book_profiles (book_id, profile_id, facets, policy, confidence, signals, confirmed_by, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run(
+          saved.book_id,
+          saved.profile_id,
+          saved.facets,
+          saved.policy,
+          saved.confidence,
+          saved.signals,
+          saved.confirmed_by,
+          saved.updated_at,
+        );
     }
   });
 
   it("refuses a book with no current content version", async () => {
     db().prepare(`UPDATE books SET current_content_version = NULL WHERE id = ?`).run(bookId);
     try {
-      expect(() => app.boundary.resolve(aliceId, { bookIds: [bookId] }, "follow")).toThrow(expect.objectContaining({ reason: "no-content-version" }));
+      expect(() => app.boundary.resolve(aliceId, { bookIds: [bookId] }, "follow")).toThrow(
+        expect.objectContaining({ reason: "no-content-version" }),
+      );
     } finally {
       db().prepare(`UPDATE books SET current_content_version = ? WHERE id = ?`).run(version, bookId);
     }
@@ -184,14 +261,22 @@ describe("fail closed (BND-8, B12)", { tags: ["integration", "deterministic"] },
 
 describe("term exemptions (BND-26)", { tags: ["integration", "deterministic"] }, () => {
   it("lets an admin exempt a term for one book, dropping it from the future set", async () => {
-    const put = await api(as(adminId), "PUT", `/api/v1/admin/books/${bookId}/term-exemptions`, { terms: [names[4], ""] });
+    const put = await api(as(adminId), "PUT", `/api/v1/admin/term-exemptions/${bookId}`, { terms: [names[4], " "] });
     expect(put.status).toBe(400);
-    const ok = await api(as(adminId), "PUT", `/api/v1/admin/books/${bookId}/term-exemptions`, { terms: [names[4]!.toUpperCase()] });
+    const ok = await api(as(adminId), "PUT", `/api/v1/admin/term-exemptions/${bookId}`, {
+      terms: [names[4]!.toUpperCase()],
+    });
     expect(ok.status, JSON.stringify(ok.json)).toBe(200);
     expect(ok.json.terms).toEqual([names[4]!.toLowerCase()]);
     expect(future(aliceId)).not.toContain(names[4]);
-    expect((await api(as(aliceId), "GET", `/api/v1/admin/books/${bookId}/term-exemptions`)).status).toBe(403);
-    await api(as(adminId), "PUT", `/api/v1/admin/books/${bookId}/term-exemptions`, { terms: [] });
+    expect((await api(as(adminId), "GET", `/api/v1/admin/term-exemptions`)).json.books).toEqual([
+      { bookId, terms: [names[4]!.toLowerCase()] },
+    ]);
+    expect((await api(as(aliceId), "GET", `/api/v1/admin/term-exemptions`)).status).toBe(403);
+    // A private book of someone else is not the admin's to tune, and is answered as missing (P2).
+    const priv = await api(as(adminId), "PUT", `/api/v1/admin/term-exemptions/${privateId}`, { terms: ["x"] });
+    expect(priv.status).toBe(404);
+    await api(as(adminId), "PUT", `/api/v1/admin/term-exemptions/${bookId}`, { terms: [] });
     expect(future(aliceId)).toContain(names[4]);
   });
 });

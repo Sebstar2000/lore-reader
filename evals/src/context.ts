@@ -107,7 +107,8 @@ export function assemble(
   const inBounds = (b: Block): boolean =>
     (served
       ? served.has(b.seq)
-      : (counts(book, b) || plant === "apparatus") && (plant === "unbounded" || within(boundary, { seq: b.seq, offset: 0 }))) &&
+      : (counts(book, b) || plant === "apparatus") &&
+        (plant === "unbounded" || within(boundary, { seq: b.seq, offset: 0 }))) &&
     b.type !== "heading" &&
     b.type !== "separator" &&
     b.text.trim() !== "";

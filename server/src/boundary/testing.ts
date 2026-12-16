@@ -32,6 +32,12 @@ export function tinyView(sections: TinySection[], bookId = "book-1", version = "
       blocks.push(b);
     });
   });
-  const units: ViewUnit[] = [...unitSpans].map(([id, s]) => ({ id, kind: "poem", label: id, startSeq: s.start, endSeq: s.end }));
+  const units: ViewUnit[] = [...unitSpans].map(([id, s]) => ({
+    id,
+    kind: "poem",
+    label: id,
+    startSeq: s.start,
+    endSeq: s.end,
+  }));
   return new TextView({ bookId, contentVersion: version, blocks, sections: secs, units });
 }
