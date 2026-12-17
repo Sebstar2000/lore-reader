@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+name: Feature request
+description: Suggest an idea or an improvement.
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Lore Reader is built from the specification in [spec/](https://github.com/Sebstar2000/lore-reader/tree/main/spec) and its [roadmap](https://github.com/Sebstar2000/lore-reader/blob/main/spec/roadmap.md), so please check whether your idea is already planned. Please do not name or quote copyrighted books (see [CONTENT-POLICY.md](https://github.com/Sebstar2000/lore-reader/blob/main/CONTENT-POLICY.md)).
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem
+      description: What you are trying to do as a reader or an admin, and what gets in the way.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: Your idea
+      description: How it could work. Mention the spec section or requirement id if you know it.
