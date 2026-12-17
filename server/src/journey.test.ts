@@ -375,6 +375,16 @@ describe("cross-milestone journey", { tags: ["integration"] }, () => {
     const tr = (await api(member, "GET", `/api/v1/conversations/${convId}`)).json;
     expect(tr.turns.map((x: Json) => x.collapsed)).toEqual([false, false]);
     expect(tr.turns[1].citations[0].range).not.toBeNull();
+    // And the next turn's context still carries the earlier exchange as history (BND-33).
+    const next = await app.engine.assemble({
+      voice: { id: `book:${book}`, identity: "book", stance: "default", persona: { snapshots: [], facts: [] } },
+      rules: { text: "Answer from the numbered passages.", templates: [] },
+      boundary: app.boundary.resolve(memberId, { bookIds: [book] }, "follow"),
+      question: "And after that?",
+      conversationId: convId,
+      recipe: recipes.chat,
+    });
+    expect(next.parts.map((p) => p.text).join("\n")).toContain("What happened at the kestrel stone?");
   });
 
   it("deleting the book keeps notes listed and leaves no searchable text behind (M05 x M09 x M10)", async () => {

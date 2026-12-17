@@ -225,6 +225,9 @@ export interface EngineDeps {
   /** Library metadata: the book's title, for naming the voice. */
   bookTitle: (bookId: string) => string;
   /** Canonical-text locator conversion (no text): reader locators to points and back. */
+  /** Whether the user can still open the book (shelf access, BND-7); checked as an answer streams. */
+  canAccess: (userId: string, bookId: string) => boolean;
+  /** A place in the current content version as its block's own position (apparatus not rounded, B6). */
   toPoint: (bookId: string, loc: Locator) => Point;
   /** The page on screen in the current content version, or null when it does not resolve there. */
   hintPoints: (hint: PositionHint) => { start: Point; end: Point } | null;
@@ -929,6 +932,7 @@ export class ConversationEngine {
     let result: AttemptResult | null = null;
     const usage = { inputTokens: 0, outputTokens: 0 };
     let model: string | null = null;
+    let lost = false;
     for (const attempt of [0, 1] as const) {
       const newScreen = this.d.bounded.screen(prep.b);
       const rel = new Release({
@@ -943,6 +947,14 @@ export class ConversationEngine {
       const parts: Part[] =
         attempt === 0 ? assembly.parts : [...assembly.parts, { kind: "system", text: regenerateInstruction }];
       const onEvents = (evs: ReleaseEvent[]): void => {
+        // Losing access to a book in scope mid-answer (a shelf change, a book made private) ends the
+        // answer: nothing more is released, and what was released is retracted (B3, D26).
+        if (lost) return;
+        if (!c.scope.bookIds.every((id) => this.d.canAccess(userId, id))) {
+          lost = true;
+          active.abort.abort();
+          return;
+        }
         for (const ev of evs) {
           if (ev.type === "text") {
             emit("text", { ...base, text: ev.text });
@@ -958,6 +970,21 @@ export class ConversationEngine {
         }
       };
       result = await this.attempt(userId, c, reply, parts, rel, onEvents, active.abort.signal);
+      if (lost) {
+        if (released) emit("reset", { ...base, reason: "access" });
+        released = "";
+        citations = [];
+        labels = [];
+        this.d.store.updateTurn(reply.id, { text: "" });
+        result = {
+          ...result,
+          status: "failed",
+          hit: null,
+          error: { code: "book-unavailable", message: "This book is no longer on your shelves." },
+        };
+        checks.push({ kind: "access-lost" });
+        break;
+      }
       usage.inputTokens += result.usage.inputTokens;
       usage.outputTokens += result.usage.outputTokens;
       model = result.model ?? model;

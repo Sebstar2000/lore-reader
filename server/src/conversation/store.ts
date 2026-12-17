@@ -83,7 +83,8 @@ export interface CheckEvent {
     | "future-term-withheld"
     | "reveal-pair-regenerated"
     | "reveal-pair-withheld"
-    | "reveal-pair-co-mention";
+    | "reveal-pair-co-mention"
+    | "access-lost";
   handle?: number;
   termId?: string;
   pairId?: string;

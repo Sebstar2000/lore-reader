@@ -21,11 +21,20 @@ function para(ch: number, i: number): string {
 const epub = buildEpub({
   identifier: "urn:lore-test:conversation",
   title: "Conversation Book",
-  chapters: [1, 2, 3].map((ch) => ({
-    id: `c${ch}`,
-    title: `Part ${ch}`,
-    body: `<h1>Part ${ch}</h1>${[1, 2, 3, 4, 5].map((i) => `<p>${para(ch, i)}</p>`).join("")}`,
-  })),
+  chapters: [
+    ...[1, 2, 3].map((ch) => ({
+      id: `c${ch}`,
+      title: `Part ${ch}`,
+      body: `<h1>Part ${ch}</h1>${[1, 2, 3, 4, 5].map((i) => `<p>${para(ch, i)}</p>`).join("")}`,
+    })),
+    // Apparatus (B6): open at any time, never retrieved to ground an answer.
+    {
+      id: "appendix",
+      title: "Appendix",
+      bodyType: "appendix",
+      body: "<h1>Appendix</h1><p>Appendix note on the kestrel stone and the ember quarry, added by the editor.</p>",
+    },
+  ],
 });
 
 let t: TestEnv;
@@ -252,6 +261,32 @@ describe("conversation (M14)", { tags: ["integration"] }, () => {
     const tr = (await api(member, "GET", `/api/v1/conversations/${id}`)).json;
     expect(tr.turns[0].selection).toMatchObject({ bookId: book, exact: ok.text.slice(0, 17) });
     expect(fake.chatCalls.at(-1)!.parts.at(-1)!.text).toContain(ok.text.slice(0, 17));
+  });
+
+  it("sends a selection in apparatus as the reader's selection only, and never retrieves apparatus (B6, CONV-18)", async () => {
+    fake.respond = grounded;
+    const id = await newConversation();
+    const note = block("Appendix note");
+    const r = await send(id, "What does this note mean about the kestrel stone?", {
+      selection: {
+        bookId: book,
+        start: { blockId: note.id, offset: 0 },
+        end: { blockId: note.id, offset: 30 },
+      },
+    });
+    expect(r.status, JSON.stringify(r.json)).toBe(200);
+    const parts = fake.chatCalls.at(-1)!.parts;
+    // The selection is in the request once, as the reader's selection; no numbered passage is apparatus.
+    const all = parts.map((p) => p.text).join("\n");
+    expect(all.split("Appendix note").length - 1).toBe(1);
+    expect(parts.at(-1)!.text).toContain("Appendix note");
+    const ctx = parts
+      .filter((p) => p.kind === "context")
+      .map((p) => p.text)
+      .join("\n");
+    expect(ctx).not.toMatch(/^\[\d+\].*Appendix note/m);
+    for (const c of r.events.filter((e) => e.event === "citation"))
+      expect(c.data.range.start.blockId).not.toBe(note.id);
   });
 
   it("answers the page on screen when the visible range is ahead within tolerance (BND-1)", async () => {

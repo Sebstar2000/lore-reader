@@ -446,7 +446,15 @@ export async function startApp(opts: AppOptions): Promise<App> {
     bookTitle: (bookId) =>
       (instance.db.prepare(`SELECT title FROM books WHERE id = ?`).get(bookId) as { title: string | null } | undefined)
         ?.title ?? "this book",
-    toPoint: (bookId, loc) => text.toPoint(bookId, loc),
+    canAccess: (userId, bookId) => canAccess(instance.db, userId, bookId),
+    // A selection's place is the block's own position: apparatus is not rounded to a counting point
+    // (B6), so a selected note is read as that note.
+    toPoint: (bookId, loc) => {
+      const v = text.view(bookId);
+      const seq = v.blocks.findIndex((x) => x.id === loc.blockId);
+      if (seq < 0 || loc.offset > v.blocks[seq]!.text.length) throw new Error("the place is not in the book");
+      return { seq, offset: loc.offset };
+    },
     hintPoints: (hint) => {
       try {
         const now = text.view(hint.bookId).contentVersion;
