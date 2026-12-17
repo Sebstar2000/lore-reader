@@ -2,7 +2,9 @@
 
 Lore Reader is an open-source, self-hosted e-reader where you can talk with your books: pause anywhere and talk to a character, the author or the book itself, with answers grounded in the text and never past what you have read.
 
-It is being built milestone by milestone from the specification in [spec/](spec/README.md). The server skeleton runs (health, instance info, backups and restore); accounts, the library and the reader come next. See [spec/roadmap.md](spec/roadmap.md) for the plan, and [server/docs/self-hosting.md](server/docs/self-hosting.md) to run it.
+> **Status: early development.** Lore Reader is not ready for real use yet: there are no releases, the data format can still change between commits, and only the latest commit on `main` is supported. The first usable version is the web alpha at milestone M19.
+
+It is being built milestone by milestone from the specification in [spec/](spec/README.md). Built so far: the server with backups and restore, accounts and invite links, EPUB and TXT import, the library, the reading engine and web reader (with read-aloud), sync and reading state, highlights and notes, the Project Gutenberg importer, the AI provider layer, the eval harness, the reading boundary, context assembly and the ingestion framework. Talking with a book (M14) comes next. See [spec/roadmap.md](spec/roadmap.md) for the plan, and [server/docs/self-hosting.md](server/docs/self-hosting.md) to run it.
 
 ## Repository layout
 
@@ -20,7 +22,7 @@ It is being built milestone by milestone from the specification in [spec/](spec/
 
 ## Contributing
 
-See [CONTRIBUTING.md](CONTRIBUTING.md), [AGENTS.md](AGENTS.md) and [CONTENT-POLICY.md](CONTENT-POLICY.md). Report security problems privately as described in [SECURITY.md](SECURITY.md). Everyone taking part follows the [code of conduct](CODE_OF_CONDUCT.md).
+Issues and pull requests are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md), [AGENTS.md](AGENTS.md) and [CONTENT-POLICY.md](CONTENT-POLICY.md). Report security problems privately as described in [SECURITY.md](SECURITY.md). Everyone taking part follows the [code of conduct](CODE_OF_CONDUCT.md).
 
 ## Licence
 
