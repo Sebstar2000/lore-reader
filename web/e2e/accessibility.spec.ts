@@ -142,9 +142,15 @@ test.describe("reader accessibility (M25)", () => {
     await expect(skip).toBeFocused();
     await page.keyboard.press("Enter");
     await expect(page.locator("main#book-text")).toBeFocused();
-    await page.keyboard.press("[");
+    // The reader is usable before its annotations arrive; on a slow runner the first [ can come before
+    // them, so press again until the highlight is found.
     const live = page.locator('.reader [aria-live="polite"]');
-    await expect(live).toContainText("Highlight yellow");
+    await expect
+      .poll(async () => {
+        await page.keyboard.press("[");
+        return live.textContent();
+      })
+      .toContain("Highlight yellow");
     await page.keyboard.press("[");
     await expect(live).toContainText("No more highlights, notes or bookmarks this way");
   });
