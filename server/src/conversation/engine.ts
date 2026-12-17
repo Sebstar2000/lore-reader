@@ -20,8 +20,9 @@ import type { TraceStore } from "../context/traces.ts";
 import type { Clock } from "../determinism.ts";
 import type { Logger } from "../log/logger.ts";
 import type { ProviderLayer } from "../ai/layer.ts";
-import { AiError, type Part } from "../ai/types.ts";
-import { costMicros, type BudgetView } from "../ai/budget.ts";
+import { AiError, turnScope, type Part, type TurnScope } from "../ai/types.ts";
+import type { BudgetView } from "../ai/budget.ts";
+import type { CallRecords } from "../ai/records.ts";
 import { crisisMatch, crisisMessage } from "./crisis.ts";
 import { composePersona, templateVersion, type Templates } from "./persona.ts";
 import { exportJson, exportMarkdown } from "./export.ts";
@@ -37,6 +38,9 @@ import {
   type TurnLabel,
   type TurnStatus,
 } from "./store.ts";
+
+/** A turn scope with the reply id it was made for and the controller that stops it. */
+type TurnRun = TurnScope & { turnId: string; abort: AbortController };
 
 // ---- errors ------------------------------------------------------------------------------------------
 
@@ -55,7 +59,8 @@ export type ConversationErrorCode =
   | "budget-refused"
   | "boundary-unavailable"
   | "not-latest"
-  | "conflict";
+  | "conflict"
+  | "position-unresolvable";
 
 export class ConversationError extends Error {
   readonly code: ConversationErrorCode;
@@ -122,6 +127,11 @@ export interface BookHeader {
   kind: string;
   policy: string;
   signpostForward: boolean;
+  /**
+   * When the page on screen reaches past what can be used (past the frontier plus one screen's tolerance,
+   * BND-2): the place answers stop at, so the client can say which part of the page counts.
+   */
+  pageUsableTo?: Locator;
 }
 
 export interface Header {
@@ -132,7 +142,11 @@ export interface Header {
   simulationLabel: string;
 }
 
+/** Where the page on screen was cut short, per book, for the header (see BookHeader.pageUsableTo). */
+const clipped = new WeakMap<Boundary, Record<string, Locator>>();
+
 export function headerOf(b: Boundary): Header {
+  const clip = clipped.get(b) ?? {};
   const overrides: Header["overrides"] = [{ mode: "follow", confirm: false }];
   const behind = b.books.some((e) => comparePoints(e.readerPoint, e.frontier) < 0);
   if (behind || b.mode === "furthest") overrides.push({ mode: "furthest", confirm: false });
@@ -148,6 +162,7 @@ export function headerOf(b: Boundary): Header {
       kind: e.kind,
       policy: e.policyApplied,
       signpostForward: e.signpostForward,
+      ...(clip[e.bookId] ? { pageUsableTo: clip[e.bookId] } : {}),
     })),
     overrides,
     simulationLabel,
@@ -197,6 +212,8 @@ export interface EngineDeps {
   bounded: BoundedData;
   assembler: Assembler;
   ai: ProviderLayer;
+  /** Call records, to price a turn from every call it made (AI-19). */
+  records: Pick<CallRecords, "costOf">;
   traces: TraceStore;
   templates: Templates;
   clock: Clock;
@@ -209,6 +226,8 @@ export interface EngineDeps {
   bookTitle: (bookId: string) => string;
   /** Canonical-text locator conversion (no text): reader locators to points and back. */
   toPoint: (bookId: string, loc: Locator) => Point;
+  /** The page on screen in the current content version, or null when it does not resolve there. */
+  hintPoints: (hint: PositionHint) => { start: Point; end: Point } | null;
   toLocator: (bookId: string, p: Point, version: string) => Locator | null;
   searchable: (bookId: string) => boolean;
   /** The instance budget (RL3): the pre-check refuses a turn that cannot fit. */
@@ -259,8 +278,14 @@ export class ConversationEngine {
     c: Pick<Conversation, "scope" | "boundaryMode" | "unstartedMembers">,
     hint?: PositionHint,
   ): Boundary {
+    // A supplied page that does not resolve is refused, never answered from the stored position instead;
+    // an absent one keeps the stored range (CONV-17, BND-34).
+    const page = hint ? this.d.hintPoints(hint) : null;
+    if (hint && (!c.scope.bookIds.includes(hint.bookId) || !page))
+      throw new ConversationError("position-unresolvable", "the page on screen could not be found in this book");
+    let b: Boundary;
     try {
-      return this.d.boundary.resolve(
+      b = this.d.boundary.resolve(
         userId,
         { bookIds: c.scope.bookIds },
         c.boundaryMode,
@@ -270,6 +295,12 @@ export class ConversationEngine {
     } catch (e) {
       throw new ConversationError("boundary-unavailable", (e as Error).message, { cause: e });
     }
+    const e = hint && page ? b.books.find((x) => x.bookId === hint.bookId) : undefined;
+    if (e && page && e.kind !== "whole" && comparePoints(page.end, e.readerPoint) > 0) {
+      const at = this.d.toLocator(e.bookId, e.readerPoint, e.contentVersion);
+      if (at) clipped.set(b, { [e.bookId]: at });
+    }
+    return b;
   }
 
   private providerReason(): string | null {
@@ -592,7 +623,12 @@ export class ConversationEngine {
    * Steps 1 to 9 of the pipeline: everything that can fail before a model call, as a typed error with no
    * turn stored. History is read before the new turn is stored, so it holds only earlier turns.
    */
-  private async prepare(userId: string, c: Conversation, input: SendInput, opts: { regenerate?: boolean }) {
+  private async prepare(
+    userId: string,
+    c: Conversation,
+    input: SendInput,
+    opts: { regenerate?: boolean; turn: TurnScope },
+  ) {
     // 2. Input cap, one turn at a time, rate limit and budget pre-check (CONV-43 to CONV-45, RL3).
     if (!opts.regenerate && (input.text.length > this.d.limits.maxInputChars || !input.text.trim()))
       throw new ConversationError("input-too-long", "that message is empty or too long", {
@@ -636,6 +672,7 @@ export class ConversationEngine {
         conversationId: c.id,
         recipe: selection ? recipes.passage : recipes.chat,
         ...(userMaxInputTokens !== undefined ? { userMaxInputTokens } : {}),
+        turn: opts.turn,
       });
     } catch (e) {
       if (e instanceof ContextError) throw new ConversationError(e.code, e.message);
@@ -675,7 +712,8 @@ export class ConversationEngine {
       if (!reply) throw new ConversationError("conflict", "that turn was already sent");
       return { turnId: reply.id, events: this.resume(userId, reply.id, 0) };
     }
-    const prep = await this.prepare(userId, c, input, {});
+    const turn = this.turnOf(userId);
+    const prep = await this.prepare(userId, c, input, { turn });
     this.d.store.hit(userId);
     const stamp = stampOf(prep.b);
     const reader = this.d.store.addTurn(c.id, {
@@ -689,7 +727,7 @@ export class ConversationEngine {
       boundaryLabels: labelsOf(prep.b),
     });
     if (prep.crisis) return this.crisisReply(userId, c, reader, prep.b);
-    return this.startReply(userId, c, reader, prep, 0);
+    return this.startReply(userId, c, reader, prep, 0, turn);
   }
 
   /** Regenerates the latest voice reply as a new variant, with a fresh boundary (CONV-13). */
@@ -717,11 +755,22 @@ export class ConversationEngine {
           })()
         : {}),
     };
-    const prep = await this.prepare(userId, c, input, { regenerate: true });
+    const turn = this.turnOf(userId);
+    const prep = await this.prepare(userId, c, input, { regenerate: true, turn });
     if (prep.crisis) return this.crisisReply(userId, c, ex.reader, prep.b);
     this.d.store.hit(userId);
     const variant = Math.max(...ex.replies.map((r) => r.variantIndex)) + 1;
-    return this.startReply(userId, c, ex.reader, prep, variant);
+    return this.startReply(userId, c, ex.reader, prep, variant, turn);
+  }
+
+  /**
+   * One turn as one unit of accounting (AI-19, AI-20): the reply's id is allocated before context assembly,
+   * so question classification, retrieval and generation carry the same payer, turn id and cancel signal.
+   */
+  private turnOf(userId: string): TurnRun {
+    const abort = new AbortController();
+    const turnId = this.d.store.newId();
+    return { ...turnScope({ payerUserId: userId, turnId, signal: abort.signal }), turnId, abort };
   }
 
   /** Stops a reply: cancels the provider stream and keeps the released text (CONV-12). */
@@ -819,8 +868,10 @@ export class ConversationEngine {
     reader: Turn,
     prep: Prepared,
     variant: number,
+    turn: TurnRun,
   ): { turnId: string; events: AsyncIterable<TurnEvent> } {
     const reply = this.d.store.addTurn(c.id, {
+      id: turn.turnId,
       author: "voice",
       participantId: prep.p.id,
       replyTo: reader.id,
@@ -831,7 +882,7 @@ export class ConversationEngine {
       templateVersion: prep.version,
       boundaryLabels: labelsOf(prep.b),
     });
-    const active: ActiveTurn = { abort: new AbortController(), listeners: new Set(), done: Promise.resolve() };
+    const active: ActiveTurn = { abort: turn.abort, listeners: new Set(), done: Promise.resolve() };
     this.active.set(reply.id, active);
     active.done = this.generate(userId, c, reader, reply, prep, active)
       .catch((e: unknown) => this.d.log.error("turn failed", { turnId: reply.id, error: (e as Error).message }))
@@ -939,7 +990,7 @@ export class ConversationEngine {
     }
     const r = result!;
     const status: TurnStatus = r.status;
-    const cost = this.costOf(usage);
+    const cost = this.costOf(reply.id);
     finish(status, {
       text: status === "withheld" ? "" : released,
       citations: status === "withheld" ? [] : citations,
@@ -965,14 +1016,13 @@ export class ConversationEngine {
     this.d.onTurn?.({ userId, bookIds: c.scope.bookIds, voiceId: prep.voice.id, conversationId: c.id, cost });
   }
 
-  /** The turn's cost at the bound model's prices, in the instance currency; null when unknown. */
-  private costOf(u: { inputTokens: number; outputTokens: number }): number | null {
-    try {
-      const m = costMicros(this.d.ai.capabilities("chat").prices, u);
-      return m === null ? null : m / 1_000_000;
-    } catch {
-      return null;
-    }
+  /**
+   * The turn's cost in the instance currency, from the provider layer's call records for the turn
+   * (classification, retrieval embeddings, every generation attempt and retry); null when unknown.
+   */
+  private costOf(turnId: string): number | null {
+    const m = this.d.records.costOf(turnId);
+    return m === null ? null : m / 1_000_000;
   }
 
   /** One provider stream through one release. */
@@ -998,7 +1048,6 @@ export class ConversationEngine {
     const ctx = {
       role: "chat" as const,
       purpose: "conversation",
-      purposeRef: c.id,
       payerUserId: userId,
       turnId: reply.id,
       bookId: c.scope.bookIds[0]!,

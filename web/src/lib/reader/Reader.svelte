@@ -1172,7 +1172,8 @@
       bookId={book.id}
       open={panel === "conversation"}
       textLang={bookLang(book.language)}
-      visible={() => (position ? { bookId: book.id, range: position.visibleRange } : null)}
+      visible={() =>
+        position ? { bookId: book.id, contentVersion: manifest.contentVersion, range: position.visibleRange } : null}
       selection={askAbout}
       onselectionused={() => (askAbout = null)}
       ongo={(r) => void goCitation(r)}

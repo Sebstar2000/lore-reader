@@ -160,4 +160,33 @@ describe("screened release (CONV-27, §6.4)", { tags: ["unit"] }, () => {
     const t = r.push("1] here.");
     expect(t.events.some((e) => e.type === "citation")).toBe(true);
   });
+
+  it("gives the same result for every way the stream is split, and never releases held text early (BND-27, CONV-I3)", () => {
+    const replies = [
+      'The book says "Kelmora came down from the hills" [1]. Then [2] more.',
+      'A changed "Kelmora came up from the hills" [1] quote.',
+      'Before <outside date="2026">a later note</outside> after [9].',
+      "They spoke of Morvane by the river.",
+      'An open "quotation that never closes',
+    ];
+    const strip = (e: ReleaseEvent[]) => e.filter((x) => x.type !== "text");
+    for (const reply of replies) {
+      const whole = run([reply], true);
+      // Every split into two chunks, and every split into three around each pair of places.
+      const splits: string[][] = [];
+      for (let i = 1; i < reply.length; i++) splits.push([reply.slice(0, i), reply.slice(i)]);
+      for (let i = 1; i < reply.length; i += 3)
+        for (let j = i + 1; j < reply.length; j += 5)
+          splits.push([reply.slice(0, i), reply.slice(i, j), reply.slice(j)]);
+      for (const chunks of splits) {
+        const r = run(chunks, true);
+        expect(r.hit, JSON.stringify(chunks)).toEqual(whole.hit);
+        expect(r.text).not.toContain("Morv");
+        // After a hit the pipeline retracts what was released (a reset), so only clean replies must match.
+        if (whole.hit) continue;
+        expect(r.text, JSON.stringify(chunks)).toBe(whole.text);
+        expect(strip(r.events), JSON.stringify(chunks)).toEqual(strip(whole.events));
+      }
+    }
+  });
 });

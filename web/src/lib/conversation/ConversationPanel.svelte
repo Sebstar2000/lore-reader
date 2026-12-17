@@ -484,6 +484,7 @@
       <p class="sim">{messages.convSimulation}</p>
       {#if shownHeader}
         <p class="where">{shownHeader.books.map((b) => b.label).join(" · ")}</p>
+        {#if shownHeader.books.some((b) => b.pageUsableTo)}<p class="muted">{messages.convPageClipped}</p>{/if}
         <label class="mode">
           <span>{messages.convMode}</span>
           <select

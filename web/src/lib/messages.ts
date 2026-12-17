@@ -760,6 +760,7 @@ const en = {
   convUntitled: "New conversation",
   convBack: "Back to the conversation",
   convNoProvider: "AI isn't set up on this Lore yet, so voices can't answer. Reading and notes still work.",
+  convPageClipped: "Part of this page is past where you've read, so answers use only the part before it.",
   convLexical: "This book isn't fully prepared yet, so answers may miss some passages.",
   convCrisisFrom: "From Lore",
   convPrevIcon: "‹",

@@ -236,6 +236,20 @@ export class CallRecords {
     ).map(viewOf);
   }
 
+  /**
+   * What the calls for one purpose ref cost (a conversation turn's id, AI-19): actual micro-units summed
+   * over every call, retries and repairs included; null when any call has no known cost.
+   */
+  costOf(purposeRef: string): number | null {
+    const r = this.db
+      .prepare(
+        `SELECT COALESCE(SUM(actual_micros), 0) AS cost, SUM(actual_micros IS NULL AND outcome = 'ok') AS unknown
+           FROM call_records WHERE purpose_ref = ?`,
+      )
+      .get(purposeRef) as { cost: number; unknown: number | null };
+    return r.unknown ? null : r.cost;
+  }
+
   /** Totals grouped by day, role, model, purpose or user, including pruned days (AI-25). */
   aggregate(f: RecordFilter, by: Grouping): AggregateRow[] {
     const w = where(f);

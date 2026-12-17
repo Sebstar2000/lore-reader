@@ -220,6 +220,8 @@ export function titleFrom(text: string): string {
 }
 
 export interface NewTurn {
+  /** A turn id allocated earlier (the reply's, so the turn's provider calls can carry it). */
+  id?: string;
   author: Turn["author"];
   clientTurnId?: string | null;
   participantId?: string | null;
@@ -391,7 +393,7 @@ export class ConversationStore {
   // ---- turns --------------------------------------------------------------------------------------
 
   addTurn(conversationId: string, t: NewTurn): Turn {
-    const id = this.newId();
+    const id = t.id ?? this.newId();
     const now = this.clock.now().toISOString();
     transaction(this.db, () => {
       const seq =

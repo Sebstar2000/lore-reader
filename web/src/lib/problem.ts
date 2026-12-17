@@ -14,6 +14,8 @@ const byCode: Record<string, string> = {
     "This Lore's AI budget for the month is used up. An admin can raise it; it resets at the start of next month.",
   "conversation.turn-in-progress": "Wait for the current answer to finish, or stop it.",
   "conversation.input-too-long": "That message is too long. Shorten it and send it again.",
+  "conversation.position-unresolvable":
+    "The page you're on couldn't be found in this edition of the book. Reopen the book and ask again.",
   "context.selection-outside-boundary":
     "That passage is past where you've read. Mark the book as read up to there first, or choose an earlier passage.",
 };

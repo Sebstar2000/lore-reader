@@ -10,7 +10,15 @@ export type BoundaryMode = "follow" | "furthest" | "whole" | "up-to-here";
 
 export interface Header {
   mode: BoundaryMode;
-  books: { bookId: string; label: string; kind: string; policy: string; signpostForward: boolean }[];
+  books: {
+    bookId: string;
+    label: string;
+    kind: string;
+    policy: string;
+    signpostForward: boolean;
+    /** Set when the page on screen runs past what can be used: where answers stop. */
+    pageUsableTo?: Locator;
+  }[];
   overrides: { mode: BoundaryMode; confirm: boolean }[];
   simulationLabel: string;
 }
@@ -158,6 +166,8 @@ export function parseRange(v: string | null): { start: Locator; end: Locator } |
 
 export interface Visible {
   bookId: string;
+  /** The content version the range is in: the server refuses a range it cannot place (CONV-17). */
+  contentVersion: string;
   range: { start: Locator; end: Locator };
 }
 
@@ -178,6 +188,7 @@ export const conversationApi = {
     if (includeLater) q.set("includeLater", "true");
     if (visible) {
       q.set("bookId", visible.bookId);
+      q.set("version", visible.contentVersion);
       q.set("range", formatRange(visible.range));
     }
     return call<Transcript>("GET", `/api/v1/conversations/${enc(id)}?${q}`);

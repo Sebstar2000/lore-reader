@@ -32,6 +32,7 @@ import { collectBookFiles } from "./library/gc.ts";
 import { LibraryService } from "./library/library.ts";
 import { SampleBooks } from "./library/samples.ts";
 import { CanonicalText } from "./library/text.ts";
+import type { Locator, Point } from "@lore/api";
 import { devLoginConfigProblem, devRoutes } from "./routes/dev.ts";
 import { systemRoutes } from "./routes/system.ts";
 import { notebookRoutes } from "./routes/notebook.ts";
@@ -434,6 +435,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     bounded,
     assembler: engine,
     ai: ai.layer,
+    records: ai.records,
     traces,
     templates: new Templates(),
     clock,
@@ -445,6 +447,21 @@ export async function startApp(opts: AppOptions): Promise<App> {
       (instance.db.prepare(`SELECT title FROM books WHERE id = ?`).get(bookId) as { title: string | null } | undefined)
         ?.title ?? "this book",
     toPoint: (bookId, loc) => text.toPoint(bookId, loc),
+    hintPoints: (hint) => {
+      try {
+        const now = text.view(hint.bookId).contentVersion;
+        const from = hint.contentVersion ?? now;
+        const at = (l: Locator): Point | undefined => {
+          const p = text.toPoint(hint.bookId, l, from);
+          return from === now ? p : text.remapPoint(hint.bookId, from, now, p, "down");
+        };
+        const start = at(hint.range.start);
+        const end = at(hint.range.end);
+        return start && end ? { start, end } : null;
+      } catch {
+        return null;
+      }
+    },
     toLocator: (bookId, p, version) => {
       try {
         return text.locatorOf(bookId, p, version);

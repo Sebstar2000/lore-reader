@@ -58,6 +58,13 @@ export function conversationProblem(e: unknown): ProblemError | null {
       return p(400, "too-many-participants", "Too many voices", "A conversation has one voice for now.");
     case "selection-invalid":
       return p(400, "selection-invalid", "That passage can't be used", "Select the passage again and retry.");
+    case "position-unresolvable":
+      return p(
+        409,
+        "position-unresolvable",
+        "Can't find the page you're on",
+        "The page on screen isn't in this edition of the book. Reopen the book and ask again.",
+      );
     case "not-latest":
       return p(409, "not-latest", "Only the latest reply", "Only the latest reply can be changed.");
     case "conflict":
@@ -96,19 +103,30 @@ function rangeOf(v: unknown, path: string): { bookId: string; start: Locator; en
   return { bookId: r.bookId, start: r.start, end: r.end };
 }
 
-/** The reader's visible range: `{ bookId, range: { start, end } }` (BND-1). */
+/**
+ * The reader's visible range, versioned: `{ bookId, contentVersion, range: { start, end } }` (BND-1). The
+ * content version is required, so a range from an older edition is carried forward or refused, never read
+ * against the wrong text.
+ */
 function positionOf(v: unknown): PositionHint | undefined {
   if (v === undefined || v === null) return undefined;
-  const p = v as { bookId?: unknown; range?: { start?: unknown; end?: unknown } };
+  const p = v as { bookId?: unknown; contentVersion?: unknown; range?: { start?: unknown; end?: unknown } };
+  if (typeof p.contentVersion !== "string" || !p.contentVersion)
+    throw problems.validation([{ path: "position.contentVersion", code: "required" }]);
   const r = rangeOf({ bookId: p.bookId, start: p.range?.start, end: p.range?.end }, "position");
-  return r ? { bookId: r.bookId, range: { start: r.start, end: r.end } } : undefined;
+  return r ? { bookId: r.bookId, contentVersion: p.contentVersion, range: { start: r.start, end: r.end } } : undefined;
 }
 
-/** `?bookId=&range=<blockId>.<offset>,<blockId>.<offset>`: the page on screen, as the reader route writes it. */
+/**
+ * `?bookId=&version=&range=<blockId>.<offset>,<blockId>.<offset>`: the page on screen, as the reader route
+ * writes it, with the content version it is in.
+ */
 function visibleOf(q: URLSearchParams): { position?: PositionHint } {
   const bookId = q.get("bookId");
   const range = q.get("range");
   if (!bookId || !range) return {};
+  const contentVersion = q.get("version");
+  if (!contentVersion) throw problems.validation([{ path: "version", code: "required" }]);
   const at = (v: string | undefined): Locator | null => {
     if (!v) return null;
     const dot = v.lastIndexOf(".");
@@ -119,7 +137,7 @@ function visibleOf(q: URLSearchParams): { position?: PositionHint } {
   const start = at(a);
   const end = at(b);
   if (!start || !end) throw problems.validation([{ path: "range", code: "invalid" }]);
-  return { position: { bookId, range: { start, end } } };
+  return { position: { bookId, contentVersion, range: { start, end } } };
 }
 
 function modeOf(v: unknown, path = "boundaryMode"): BoundaryMode {

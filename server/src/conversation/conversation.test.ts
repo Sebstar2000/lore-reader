@@ -6,7 +6,7 @@ import type { App } from "../app.ts";
 import type { ChatRequest } from "../ai/adapters/adapter.ts";
 import { chatModel, FakeAdapter, type Scripted } from "../testing/ai.ts";
 import { cookieFor, seedUser, startTestApp, testEnv, type TestEnv } from "../testing/harness.ts";
-import { api, type Client, importBook, type Json } from "../testing/library.ts";
+import { api, type Client, importBook, type Json, readingBasis } from "../testing/library.ts";
 import { buildEpub } from "../testing/zip.ts";
 
 const WORDS = "amber basalt cinder drift ember flint garnet harrow ivory jasper kestrel lantern meadow nettle".split(
@@ -90,6 +90,7 @@ const block = (prefix: string): { id: string; text: string } => blocks().find((b
 async function markRead(prefix: string): Promise<void> {
   const r = await api(member, "POST", `/api/v1/books/${book}/reading/mark-read`, {
     expectedOwner: memberId,
+    basis: await readingBasis(member, memberId, book),
     contentVersion: version,
     locator: { blockId: block(prefix).id, offset: 0 },
   });
@@ -117,6 +118,8 @@ beforeAll(async () => {
     LORE_RATE_LIMIT__PER_USER_PER_MINUTE: "100000",
     LORE_CONVERSATION__TURNS_PER_MINUTE: "500",
     LORE_CONVERSATION__TURNS_PER_HOUR: "1000",
+    // About one paragraph, so a page can run past it within the small fixture.
+    LORE_SYNC__FRONTIER_TOLERANCE_CHARS: "300",
   });
   app = await startTestApp(t, { ai: { adapters: { "openai-compatible": fake }, sleep: async () => {} } });
   const db = app.instance.db;
@@ -195,6 +198,12 @@ describe("conversation (M14)", { tags: ["integration"] }, () => {
     expect(stored.boundaryAt[0]).toMatchObject({ bookId: book, contentVersion: version, kind: "point" });
     expect(stored.templateVersion).toMatch(/^[0-9a-f]{16}$/);
     expect(stored.contextTraceId).toBeTruthy();
+    // Every provider call of the turn carries its payer and id, and the turn is priced from them (AI-19).
+    const calls = app.ai.records.list({}, 1000).filter((x) => x.purposeRef === stored.id);
+    expect(calls.map((x) => x.role)).toContain("chat");
+    expect(calls.every((x) => x.payerUserId === memberId)).toBe(true);
+    const micros = calls.reduce((a, x) => a + Math.round((x.actualCost ?? 0) * 1_000_000), 0);
+    expect(Math.round((stored.usage as { cost: number }).cost * 1_000_000)).toBe(micros);
     // The title comes from the first message, with no model call (CONV-15).
     expect(tr.conversation.title).toBe("What happened at the kestrel stone?");
     // The model was given persona instructions from the templates, with the boundary in reader terms.
@@ -252,17 +261,61 @@ describe("conversation (M14)", { tags: ["integration"] }, () => {
     const r = await send(id, "What is on this page?", {
       position: {
         bookId: book,
+        contentVersion: version,
         range: { start: { blockId: here.id, offset: 0 }, end: { blockId: here.id, offset: 40 } },
       },
     });
     expect(r.status).toBe(200);
+    expect(r.events[0]!.data.header.books[0].pageUsableTo).toBeUndefined();
     expect(r.events[0]!.data.header.books[0].label).toBe("Grounded to Part 2");
     // The turn is stamped at the page on screen: the transcript shows it while that page is on screen.
     const range = encodeURIComponent(`${here.id}.0,${here.id}.40`);
-    const seen = (await api(member, "GET", `/api/v1/conversations/${id}?bookId=${book}&range=${range}`)).json;
+    const seen = (
+      await api(member, "GET", `/api/v1/conversations/${id}?bookId=${book}&version=${version}&range=${range}`)
+    ).json;
     expect(seen.turns.map((x: Json) => x.collapsed)).toEqual([false, false]);
     const stored = (await api(member, "GET", `/api/v1/conversations/${id}`)).json;
     expect(stored.turns.map((x: Json) => x.collapsed)).toEqual([true, true]);
+  });
+
+  it("refuses a page on screen that does not resolve, and says which part of a page past the tolerance counts (CONV-17, BND-34)", async () => {
+    fake.respond = grounded;
+    const id = await newConversation();
+    const here = block("Part 2 line 3");
+    const page = (start: string, end: string, contentVersion = version) => ({
+      bookId: book,
+      contentVersion,
+      range: { start: { blockId: start, offset: 0 }, end: { blockId: end, offset: 10 } },
+    });
+    const calls = fake.chatCalls.length;
+    // An unknown place, and a version the book never had: refused with their own code, no model call.
+    for (const position of [page("no-such-block", "no-such-block"), page(here.id, here.id, "v-unknown")]) {
+      const r = await send(id, "What is on this page?", { position });
+      expect(r.status, JSON.stringify(r.json)).toBe(409);
+      expect(r.json.code).toBe("conversation.position-unresolvable");
+    }
+    // No version at all is a malformed request.
+    const bare = await send(id, "What is on this page?", {
+      position: { bookId: book, range: page(here.id, here.id).range },
+    });
+    expect(bare.status).toBe(400);
+    const listed = await api(
+      member,
+      "GET",
+      `/api/v1/conversations/${id}?bookId=${book}&range=${here.id}.0,${here.id}.4`,
+    );
+    expect(listed.status).toBe(400);
+    expect(fake.chatCalls.length).toBe(calls);
+    // A page that runs far past the frontier: answered up to the frontier plus the tolerance, and the header
+    // says where that is.
+    const far = block("Part 3 line 5");
+    const r = await send(id, "What is on this page?", { position: page(here.id, far.id) });
+    expect(r.status).toBe(200);
+    const h = r.events[0]!.data.header.books[0];
+    expect(h.pageUsableTo.blockId).toBeTruthy();
+    expect(blocks().findIndex((b) => b.id === h.pageUsableTo.blockId)).toBeLessThan(
+      blocks().findIndex((b) => b.id === far.id),
+    );
   });
 
   it("collapses later turns after going back and restores them on reading on (B5, CONV-29 to CONV-31)", async () => {
@@ -350,11 +403,42 @@ describe("conversation (M14)", { tags: ["integration"] }, () => {
       turnId = (await api(member, "GET", `/api/v1/conversations/${id}`)).json.active;
     }
     expect(turnId).toBeTruthy();
+    // The reply and its stamp, with its reading pass, are stored before any text is released (CONV-I3).
+    const early = app.conversationStore.turn(turnId!)!;
+    expect(early).toMatchObject({ status: "streaming", text: "" });
+    expect(early.boundaryAt[0]!.passId).toBeTruthy();
     const busy = await send(id, "Another?");
     expect(busy.json.code).toBe("conversation.turn-in-progress");
     expect((await api(member, "POST", `/api/v1/conversations/${id}/turns/${turnId}/stop`)).json.stopped).toBe(true);
     await pending;
     expect(app.conversationStore.turn(turnId!)!.status).toBe("stopped");
+  });
+
+  it("resumes a stream from the last event id, and a retried send replays the same reply (CONV-11, CONV-16)", async () => {
+    fake.respond = grounded;
+    const id = await newConversation();
+    const clientTurnId = uid("t");
+    const first = await sse(member, "POST", `/api/v1/conversations/${id}/turns`, { clientTurnId, text: "Where?" });
+    expect(first.status).toBe(200);
+    const all = first.events.filter((e) => e.id > 0);
+    const turnId = all.find((e) => e.event === "voice")!.data.turnId as string;
+    // A client that saw only the first two events picks up from there, by header or parameter.
+    const cut = all[1]!.id;
+    const res = await fetch(`http://127.0.0.1:${app.port()}/api/v1/conversations/${id}/turns/${turnId}/events`, {
+      headers: { ...member.headers, "last-event-id": String(cut) },
+    });
+    const rest = (await res.text()).split("\n\n").filter((f) => /^id: /m.test(f));
+    expect(rest.length).toBe(all.filter((e) => e.id > cut).length);
+    const byParam = await sse(member, "GET", `/api/v1/conversations/${id}/turns/${turnId}/events?after=${cut}`);
+    expect(byParam.events.map((e) => e.id)).toEqual(all.filter((e) => e.id > cut).map((e) => e.id));
+    // The same client turn id again: no second turn and no model call, the stored stream again.
+    const calls = fake.chatCalls.length;
+    const again = await sse(member, "POST", `/api/v1/conversations/${id}/turns`, { clientTurnId, text: "Where?" });
+    expect(textOf(again.events)).toBe(textOf(first.events));
+    expect(fake.chatCalls.length).toBe(calls);
+    expect((await api(member, "GET", `/api/v1/conversations/${id}`)).json.turns).toHaveLength(2);
+    // Another member cannot follow the stream.
+    expect((await sse(other, "GET", `/api/v1/conversations/${id}/turns/${turnId}/events`)).status).toBe(404);
   });
 
   it("types truncation, provider blocks and the budget (CONV-44, CONV-46)", async () => {
