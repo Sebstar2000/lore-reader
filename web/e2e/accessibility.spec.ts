@@ -125,6 +125,15 @@ test.describe("reader accessibility (M25)", () => {
     await expect(page.getByRole("toolbar", { name: "Selection" })).toHaveCount(0);
     await page.keyboard.press("ArrowRight");
     await page.keyboard.press("ArrowRight");
+    // The highlight is saved in the background: reload only once the server has it, or a slow runner
+    // reloads first and there is nothing for [ to find.
+    await expect
+      .poll(
+        async () =>
+          ((await (await page.request.get(`/api/v1/annotations?bookId=${bookId}`)).json()) as { items: unknown[] })
+            .items.length,
+      )
+      .toBe(1);
     // The skip link leads to the book text; from there the keys read.
     await page.goto(page.url());
     await expect(page.locator('.stage[aria-busy="false"]')).toHaveCount(1, { timeout: 15_000 });
