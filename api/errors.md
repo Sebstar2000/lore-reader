@@ -384,6 +384,10 @@ Status rules: 401 when there is no valid session; 403 for a known resource the c
 
 `conversation.selection-invalid` (400): the selected passage does not resolve in the book's current text, or is not in this conversation's books (CONV-17).
 
+## conversation-position-unresolvable
+
+`conversation.position-unresolvable` (409): the page on screen sent with a turn or a transcript request does not resolve in the book's current text, or names a book outside the conversation (CONV-17, BND-34). It is refused rather than answered from the stored reading position; an absent range keeps the stored one.
+
 ## conversation-not-latest
 
 `conversation.not-latest` (409): only the latest reply can be regenerated, and only the latest exchange deleted once its reply has ended (CONV-13, CONV-14).

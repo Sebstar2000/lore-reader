@@ -1435,7 +1435,11 @@ paths:
           }
         - name: range
           in: query
-          description: "The page on screen (`<blockId>.<offset>,<blockId>.<offset>`), so turns about it stay in view (BND-1)."
+          description: "The page on screen (`<blockId>.<offset>,<blockId>.<offset>`), so turns about it stay in view (BND-1). Needs `bookId` and `version`."
+          schema: { type: string }
+        - name: version
+          in: query
+          description: "With `range`: the content version the range is in."
           schema: { type: string }
       responses:
         "200":
@@ -3282,10 +3286,14 @@ components:
         end: { $ref: "#/components/schemas/Locator" }
     PositionHint:
       type: object
-      description: The reader's visible range now (BND-1); it never moves the frontier.
-      required: [bookId, range]
+      description: >-
+        The reader's visible range now (BND-1), in the content version it was read in; it never moves the
+        frontier. A range that does not resolve is refused (`conversation.position-unresolvable`), never
+        answered from the stored position instead.
+      required: [bookId, contentVersion, range]
       properties:
         bookId: { type: string }
+        contentVersion: { type: string }
         range:
           type: object
           required: [start, end]
@@ -3309,6 +3317,11 @@ components:
               kind: { type: string }
               policy: { type: string }
               signpostForward: { type: boolean }
+              pageUsableTo:
+                description: >-
+                  Present when the page on screen runs past the frontier plus one screen's tolerance: the
+                  place answers stop at, so the client can say which part of the page counts.
+                allOf: [{ $ref: "#/components/schemas/Locator" }]
         overrides:
           type: array
           items:
