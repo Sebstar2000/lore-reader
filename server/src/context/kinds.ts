@@ -4,6 +4,8 @@
 // are embedded; without one (offline tools, evals, a server whose model is not installed) the same
 // examples are compared as hashed character-trigram vectors, which is deterministic. When the nearest
 // centroid is not clearly nearer than the next, the kind is `default`, the safe middle budget.
+import type { TurnScope } from "../ai/types.ts";
+
 export const questionKinds = ["moment", "detail", "broad", "chat"] as const;
 export type QuestionKind = (typeof questionKinds)[number] | "default";
 
@@ -63,7 +65,7 @@ export const kindExamples: Record<(typeof questionKinds)[number], string[]> = {
   ],
 };
 
-export type Embed = (texts: string[]) => Promise<{ vectors: Float32Array[]; spaceId: string }>;
+export type Embed = (texts: string[], turn?: TurnScope) => Promise<{ vectors: Float32Array[]; spaceId: string }>;
 
 export interface KindResult {
   kind: QuestionKind;
@@ -143,10 +145,10 @@ export class KindClassifier {
     this.embed = embed;
   }
 
-  async classify(question: string): Promise<KindResult> {
+  async classify(question: string, turn?: TurnScope): Promise<KindResult> {
     if (!this.embed || !question.trim()) return classifyTrigram(question);
     try {
-      const q = await this.embed([question]);
+      const q = await this.embed([question], turn);
       let cs = this.centroids.get(q.spaceId);
       if (!cs) {
         cs = new Map();

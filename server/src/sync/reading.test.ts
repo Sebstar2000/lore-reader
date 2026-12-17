@@ -7,7 +7,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { Envelope, Locator, ReadingStateBody } from "@lore/api";
 import type { App } from "../app.ts";
 import { cookieFor, seedUser, startTestApp, testEnv, testSeed, type TestEnv } from "../testing/harness.ts";
-import { api, type Client, importBook, type Json } from "../testing/library.ts";
+import { api, type Client, importBook, type Json, readingBasis } from "../testing/library.ts";
 import { buildEpub } from "../testing/zip.ts";
 import { bookUsersWithData } from "../access/books.ts";
 
@@ -64,6 +64,7 @@ function loadBlocks(): void {
   }
 }
 
+const fresh = { passId: null, generation: 0 };
 const at = (i: number, offset = 0): Locator => ({ blockId: body[i]!.id, offset });
 const end = (i: number): Locator => ({ blockId: body[i]!.id, offset: body[i]!.len });
 const nextId = (): string => `rep-${String(++rid).padStart(8, "0")}`;
@@ -83,6 +84,7 @@ async function report(
 ): Promise<{ status: number; json: Json }> {
   return api(client ?? as(userId), "POST", `/api/v1/books/${bookId}/reading/reports`, {
     expectedOwner: userId,
+    basis: await readingBasis(client ?? as(userId), userId, bookId),
     contentVersion: version,
     reports,
     ...(position ? { position } : {}),
@@ -167,6 +169,7 @@ describe("reading state and the frontier (SYNC-21 to SYNC-29, B6)", { tags: ["in
   it("marks as read up to a point, never backwards (SYNC-24)", async () => {
     const r = await api(as(aliceId), "POST", `/api/v1/books/${bookId}/reading/mark-read`, {
       expectedOwner: aliceId,
+      basis: await readingBasis(as(aliceId), aliceId, bookId),
       contentVersion: version,
       locator: at(12),
     });
@@ -174,6 +177,7 @@ describe("reading state and the frontier (SYNC-21 to SYNC-29, B6)", { tags: ["in
     expect(r.json.body.frontier).toEqual(at(12));
     const again = await api(as(aliceId), "POST", `/api/v1/books/${bookId}/reading/mark-read`, {
       expectedOwner: aliceId,
+      basis: await readingBasis(as(aliceId), aliceId, bookId),
       contentVersion: version,
       locator: at(4),
     });
@@ -317,6 +321,7 @@ describe("reading state and the frontier (SYNC-21 to SYNC-29, B6)", { tags: ["in
   it("refuses reports on an unknown content version (B12)", async () => {
     const r = await api(as(aliceId), "POST", `/api/v1/books/${bookId}/reading/reports`, {
       expectedOwner: aliceId,
+      basis: await readingBasis(as(aliceId), aliceId, bookId),
       contentVersion: "nope",
       reports: [],
     });
@@ -345,6 +350,7 @@ describe("reading state and the frontier (SYNC-21 to SYNC-29, B6)", { tags: ["in
     // A report still queued from the old version is carried down before use.
     const r = await api(as(aliceId), "POST", `/api/v1/books/${bookId}/reading/reports`, {
       expectedOwner: aliceId,
+      basis: await readingBasis(as(aliceId), aliceId, bookId),
       contentVersion: oldVersion,
       reports: [span({ ...oldEnd, offset: 0 }, oldEnd)],
     });
@@ -377,6 +383,112 @@ describe("reading state and the frontier (SYNC-21 to SYNC-29, B6)", { tags: ["in
   });
 });
 
+describe(
+  "reading passes keep late reports apart (SYNC-25a, SYNC-29)",
+  { tags: ["integration", "deterministic"] },
+  () => {
+    const post = (u: string, path: string, b: Json): Promise<{ status: number; json: Json }> =>
+      api(as(u), "POST", `/api/v1/books/${bookId}/reading/${path}`, {
+        expectedOwner: u,
+        contentVersion: version,
+        ...b,
+      });
+    const basisOf = (s: { body: ReadingStateBody }): Json => ({
+      passId: s.body.passId,
+      generation: s.body.generation ?? 0,
+    });
+
+    it('applies nothing from a batch held across "Start again", including a report id it never saw', async () => {
+      const u = await seedUser(app.instance.db, t, "passes1");
+      // Device B reads in pass A and holds a later batch offline.
+      await post(u, "reports", { basis: fresh, reports: [span(at(0), end(1))] });
+      const inA = await state(u);
+      const held = {
+        basis: basisOf(inA),
+        reports: [span(at(2), end(4))],
+        position: { baseRevision: inA.revision, locator: at(4) },
+      };
+      // Device A starts again, then the held batch arrives.
+      const again = await api(as(u), "POST", `/api/v1/books/${bookId}/reading/start-again`, {
+        expectedOwner: u,
+        baseRevision: inA.revision,
+        confirmed: true,
+      });
+      expect(again.status).toBe(200);
+      const late = await post(u, "reports", held);
+      expect(late.status).toBe(200);
+      expect(late.json.position).toBe("stale");
+      expect(late.json.results).toEqual([
+        { reportId: held.reports[0].reportId, status: "rejected", reason: "stale-basis" },
+      ]);
+      const after = await state(u);
+      expect(after.body.passId).toBe(again.json.body.passId);
+      expect(after.body.frontier).toBeNull();
+      expect(after.body.position).toBeNull();
+      expect(after.body.reachedUnits).toEqual([]);
+      // Retried, it is still stale, never a duplicate that was quietly applied.
+      expect((await post(u, "reports", held)).json.results[0].reason).toBe("stale-basis");
+      // No session was recorded in the new pass.
+      const sessions = app.instance.db
+        .prepare(`SELECT COUNT(*) AS n FROM reading_sessions WHERE user_id = ? AND pass_id = ?`)
+        .get(u, again.json.body.passId) as { n: number };
+      expect(sessions.n).toBe(0);
+      // A device that never saw the book read cannot join a pass begun by "Start again".
+      expect((await post(u, "reports", { basis: fresh, reports: [span(at(0), end(0))] })).json.results[0].reason).toBe(
+        "stale-basis",
+      );
+      // Reading in the new pass, under its basis, counts.
+      const ok = await post(u, "reports", { basis: basisOf(after), reports: [span(at(0), end(0))] });
+      expect(ok.json.results[0]).toMatchObject({ status: "applied", advanced: true });
+    });
+
+    it('applies nothing from a batch held across "Move my progress back", nor a stale mark-read', async () => {
+      const u = await seedUser(app.instance.db, t, "passes2");
+      await post(u, "reports", { basis: fresh, reports: [span(at(0), end(5))] });
+      const before = await state(u);
+      expect(before.body.generation ?? 0).toBe(0);
+      const held = { basis: basisOf(before), reports: [span(end(5), end(8))] };
+      const back = await post(u, "move-back", { locator: at(2), baseRevision: before.revision, confirmed: true });
+      expect(back.status, JSON.stringify(back.json)).toBe(200);
+      expect(back.json.body.generation).toBe(1);
+      expect(back.json.body.passId).toBe(before.body.passId);
+      const late = await post(u, "reports", held);
+      expect(late.json.results[0].reason).toBe("stale-basis");
+      expect((await state(u)).body.frontier).toEqual(at(2));
+      const mark = await post(u, "mark-read", { basis: basisOf(before), locator: end(9) });
+      expect(mark).toMatchObject({
+        status: 409,
+        json: { code: "reading.stale-basis", record: { body: { frontier: at(2) } } },
+      });
+      expect((await state(u)).body.frontier).toEqual(at(2));
+    });
+
+    it("still merges concurrent reading from two devices in one pass, and lets two first reads converge", async () => {
+      const u = await seedUser(app.instance.db, t, "passes3");
+      // Two devices open the never-read book: both send the first-pass basis.
+      const a = await post(u, "reports", { basis: fresh, reports: [span(at(0), end(1))] });
+      const b = await post(u, "reports", { basis: fresh, reports: [span(end(1), end(2))] });
+      expect(a.json.results[0].status).toBe("applied");
+      expect(b.json.results[0]).toMatchObject({ status: "applied", advanced: true });
+      const s = await state(u);
+      expect(s.body.frontier).toEqual(end(2));
+      // A position from a device on an older revision of the same pass is a plain conflict, not stale.
+      const old = await post(u, "reports", {
+        basis: basisOf(s),
+        reports: [span(end(2), end(3))],
+        position: { baseRevision: 1, locator: at(3) },
+      });
+      expect(old.json.results[0]).toMatchObject({ status: "applied", advanced: true });
+      expect(old.json.position).toBe("conflict");
+    });
+
+    it("refuses a request without a basis", async () => {
+      const r = await post(aliceId, "reports", { reports: [] });
+      expect(r).toMatchObject({ status: 400, json: { code: "validation.invalid" } });
+    });
+  },
+);
+
 describe("access and what counts as reading", { tags: ["integration"] }, () => {
   it("answers 404 on every reading route for a book the caller cannot see (P2)", async () => {
     const priv = await importBook(as(bobId), epub(), "secret.epub", { visibility: "private", allowDuplicate: "true" });
@@ -384,8 +496,16 @@ describe("access and what counts as reading", { tags: ["integration"] }, () => {
     const v = app.text.getManifest(pid).contentVersion;
     const routes: [string, string, Json?][] = [
       ["GET", `/api/v1/books/${pid}/reading?expectedOwner=${aliceId}`],
-      ["POST", `/api/v1/books/${pid}/reading/reports`, { expectedOwner: aliceId, contentVersion: v, reports: [] }],
-      ["POST", `/api/v1/books/${pid}/reading/mark-read`, { expectedOwner: aliceId, contentVersion: v, locator: at(0) }],
+      [
+        "POST",
+        `/api/v1/books/${pid}/reading/reports`,
+        { expectedOwner: aliceId, contentVersion: v, basis: fresh, reports: [] },
+      ],
+      [
+        "POST",
+        `/api/v1/books/${pid}/reading/mark-read`,
+        { expectedOwner: aliceId, contentVersion: v, basis: fresh, locator: at(0) },
+      ],
       [
         "POST",
         `/api/v1/books/${pid}/reading/start-again`,
@@ -509,6 +629,7 @@ describe("activity log (SRV-39a)", { tags: ["integration"] }, () => {
     const b0 = app.text.getSection(pid, m.sections.find((s) => s.counts)!.id).blocks[0]!;
     const rep = await api(as(bobId), "POST", `/api/v1/books/${pid}/reading/reports`, {
       expectedOwner: bobId,
+      basis: await readingBasis(as(bobId), bobId, pid),
       contentVersion: m.contentVersion,
       reports: [span({ blockId: b0.id, offset: 0 }, { blockId: b0.id, offset: b0.text.length })],
     });
@@ -586,6 +707,7 @@ describe("library by reading status (LIB-61, M08)", { tags: ["integration"] }, (
     expect(await list("reading=not-started")).not.toContain(bookId);
     await api(as(u), "POST", `/api/v1/books/${bookId}/reading/mark-read`, {
       expectedOwner: u,
+      basis: await readingBasis(as(u), u, bookId),
       contentVersion: version,
       locator: end(body.length - 1),
     });

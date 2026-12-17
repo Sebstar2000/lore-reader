@@ -47,6 +47,7 @@ import { randomBytes } from "node:crypto";
 import { aiRoutes } from "./routes/ai.ts";
 import { createAi, type Ai, type AiOptions } from "./ai/service.ts";
 import { defaultModelsDir } from "./ai/embed/bundled.ts";
+import { queryKey, turnFields } from "./ai/types.ts";
 import { PassageIndex } from "./search/indexer.ts";
 import { BoundaryService } from "./boundary/service.ts";
 import { BoundedData } from "./boundary/layer.ts";
@@ -359,8 +360,8 @@ export async function startApp(opts: AppOptions): Promise<App> {
     terms: (bookId, version) => terms.terms(text.view(bookId, version)),
     exemptions: (bookId) => terms.exemptions(bookId),
     reveals: (bookId, version) => terms.reveals(bookId, version),
-    passages: async (bookId, query, k, within) => {
-      const r = await passages.searchUnbounded(bookId, query, { limit: k, within });
+    passages: async (bookId, query, k, within, turn) => {
+      const r = await passages.searchUnbounded(bookId, query, { limit: k, within, ...(turn ? { turn } : {}) });
       return r.status === "ok" ? { status: "ok", contentVersion: r.contentVersion, hits: r.hits } : r;
     },
   });
@@ -380,8 +381,13 @@ export async function startApp(opts: AppOptions): Promise<App> {
   // Context assembly (M13): the one engine every voice surface uses, and kept traces (BND-42 to BND-44).
   const engine = new Assembler({
     bounded,
-    classifier: new KindClassifier(async (texts) => {
-      const r = await ai.layer.embed({ purpose: "context-kind" }, { texts, inputType: "query" });
+    classifier: new KindClassifier(async (texts, turn) => {
+      // The question is embedded once per turn and space: retrieval reuses this vector (AI-19, AI-20).
+      const space = ai.layer.embedSpace().id;
+      const one = texts.length === 1 ? turn?.queryVectors.get(queryKey(space, texts[0]!)) : undefined;
+      if (one) return { vectors: [one], spaceId: space };
+      const r = await ai.layer.embed({ purpose: "context-kind", ...turnFields(turn) }, { texts, inputType: "query" });
+      if (texts.length === 1) turn?.queryVectors.set(queryKey(r.spaceId, texts[0]!), r.vectors[0]!);
       return { vectors: r.vectors, spaceId: r.spaceId };
     }),
     count: {
@@ -486,12 +492,17 @@ export async function startApp(opts: AppOptions): Promise<App> {
         .purgeSuperseded()
         .catch((e: unknown) => log.warn("superseded run purge failed", { error: (e as Error).message }));
       void imports.expire().catch((e: unknown) => log.warn("import expiry failed", { error: (e as Error).message }));
-      void collectBookFiles({
-        db: instance.db,
-        dataDir: config.paths.data,
-        backupsDir: config.paths.backups,
-        now: clock.now(),
-      }).catch((e: unknown) => log.warn("book file collection failed", { error: (e as Error).message }));
+      // Never between a backup's snapshot and its manifest (SRV-O1 b): the backup queue runs one at a time.
+      void instance.backups
+        .exclusive(() =>
+          collectBookFiles({
+            db: instance.db,
+            dataDir: config.paths.data,
+            backupsDir: config.paths.backups,
+            now: clock.now(),
+          }),
+        )
+        .catch((e: unknown) => log.warn("book file collection failed", { error: (e as Error).message }));
       sync.purgeTombstones(config.sync.tombstoneRetentionDays);
       reading.purge(config.activity.retentionDays);
       if (n > 0) log.debug("purged sessions", { count: n });

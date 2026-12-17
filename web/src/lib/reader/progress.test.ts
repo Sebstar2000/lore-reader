@@ -2,7 +2,8 @@
 // Which engine movements become reading reports (B6, SYNC-21, SYNC-22), and the stored form of preferences.
 import { describe, expect, it } from "vitest";
 import type { PositionReport } from "@lore/engine";
-import { toReport } from "./progress.ts";
+import { ReadingProgress, toReport, type ReadingState } from "./progress.ts";
+import type { SyncClient } from "../sync/client.svelte.ts";
 import { DEFAULT_READER_PREFERENCES, fromStored, storedForm } from "./prefs.ts";
 import { ReaderPoint } from "./host.ts";
 
@@ -73,5 +74,127 @@ describe("stored preferences", { tags: ["unit"] }, () => {
       ...DEFAULT_READER_PREFERENCES,
       fontSize: 7,
     });
+  });
+});
+
+describe("reading progress across resets and closing (SYNC-25a, SYNC-29)", { tags: ["unit"] }, () => {
+  type Sent = { path: string; body: Record<string, unknown> };
+  const stateOf = (passId: string | null, revision: number, generation = 0): ReadingState =>
+    ({
+      type: "readingState",
+      id: "rs",
+      ownerId: "u",
+      revision,
+      deleted: false,
+      updatedAt: "",
+      body: {
+        bookId: "b",
+        passId,
+        generation,
+        contentVersion: "v",
+        position: null,
+        visibleRange: null,
+        frontier: null,
+        reachedUnits: [],
+        frontierPercent: 0,
+      },
+    }) as ReadingState;
+  const json = (status: number, v: unknown): Response =>
+    ({ ok: status < 300, status, json: () => Promise.resolve(v) }) as Response;
+  function setup(answers: ((s: Sent) => Response | Promise<Response>)[], state = stateOf("pass-a", 3)) {
+    const sent: Sent[] = [];
+    const client = {
+      ownerId: "u",
+      track: () => () => undefined,
+      send: (_m: string, path: string, body: Record<string, unknown>) => {
+        const s = { path, body: structuredClone(body) };
+        sent.push(s);
+        const a = answers.shift();
+        return Promise.resolve(a ? a(s) : json(500, {}));
+      },
+    } as unknown as SyncClient;
+    const states: ReadingState[] = [];
+    const p = new ReadingProgress({ client, bookId: "b", contentVersion: "v", state, onState: (x) => states.push(x) });
+    return { p, sent, states };
+  }
+  const read = { ...base, movement: "read", readingSpan: { start: loc("b2"), end: loc("b3") } } as PositionReport;
+  const jumpTo = { ...base, movement: "jump", locator: loc("b9") } as PositionReport;
+
+  it("never rebases or retries a position once the reader closed, even on a conflict from another pass", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const { p, sent } = setup([
+      async () => {
+        await gate;
+        return json(200, {
+          state: stateOf("pass-b", 5),
+          results: [{ reportId: "x", status: "applied" }],
+          position: "conflict",
+        });
+      },
+    ]);
+    p.record(jumpTo);
+    p.close();
+    release();
+    await p.flush();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.body["basis"]).toEqual({ passId: "pass-a", generation: 0 });
+    expect(p.unsent()).toBe(false);
+  });
+
+  it("rebases the position once while the book is open", async () => {
+    const { p, sent } = setup([
+      () =>
+        json(200, {
+          state: stateOf("pass-a", 4),
+          results: [{ reportId: "x", status: "applied" }],
+          position: "conflict",
+        }),
+      () => json(200, { state: stateOf("pass-a", 5), results: [], position: "applied" }),
+    ]);
+    p.record(jumpTo);
+    await p.flush();
+    expect(sent.map((s) => (s.body["position"] as { baseRevision: number } | undefined)?.baseRevision)).toEqual([3, 4]);
+  });
+
+  it("sends reports with the basis they were captured under, one basis a batch, and drops stale ones", async () => {
+    const { p, sent } = setup([
+      // The first flush learns that another device started again; its reports were stale.
+      () =>
+        json(200, {
+          state: stateOf("pass-b", 5),
+          results: [{ reportId: "x", status: "rejected", reason: "stale-basis" }],
+          position: "stale",
+        }),
+      () =>
+        json(200, {
+          state: stateOf("pass-b", 6),
+          results: [{ reportId: "y", status: "applied" }],
+          position: "applied",
+        }),
+    ]);
+    p.record(read);
+    await p.flush();
+    expect(sent[0]!.body["basis"]).toEqual({ passId: "pass-a", generation: 0 });
+    expect(p.unsent()).toBe(false);
+    p.record(read);
+    await p.flush();
+    expect(sent[1]!.body["basis"]).toEqual({ passId: "pass-b", generation: 0 });
+  });
+
+  it("after closing, keeps unsent reports for a retry but not the position", async () => {
+    const { p, sent } = setup([() => json(503, {})]);
+    p.record(read);
+    p.close();
+    await p.flush();
+    expect(sent[0]!.body["position"]).toBeDefined();
+    expect(p.unsent()).toBe(true);
+    const again = setup([() => json(503, {})]);
+    again.p.record(jumpTo);
+    // A jump is a report too; drop both kinds and check only the position is gone.
+    again.p.close();
+    await again.p.flush();
+    expect((again.p as unknown as { position: unknown }).position).toBeNull();
   });
 });

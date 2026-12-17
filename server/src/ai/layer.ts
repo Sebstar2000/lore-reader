@@ -11,7 +11,13 @@ import { costMicros, type Budgets, BudgetExceededError, MICROS } from "./budget.
 import { bundledEmbedModelId, needsDataAck, type Catalogue, type ModelEntry } from "./catalogue.ts";
 import type { Cassette } from "./cassette.ts";
 import { requestHash } from "./cassette.ts";
-import type { Adapter, AdapterTarget, ChatRequest, EmbedRequest } from "./adapters/adapter.ts";
+import {
+  framedParts,
+  type Adapter,
+  type AdapterTarget,
+  type ChatRequest,
+  type EmbedRequest,
+} from "./adapters/adapter.ts";
 import type { BundledEmbedder } from "./embed/bundled.ts";
 import type { Providers, Resolved } from "./providers.ts";
 import { secretPurpose } from "./providers.ts";
@@ -288,6 +294,8 @@ export class ProviderLayer {
       this.d.records.write({ ...recordBase, outcome: code });
       throw new AiError(code, message, { transient: false });
     };
+    // A cancelled turn or job sends nothing more (review finding 3): checked before every attempt.
+    if (ctx.signal?.aborted) refuse("Timeout", "the call was cancelled before it was sent");
     if (provider && needsDataAck(model) && !provider.dataAck) {
       refuse(
         "PolicyBlocked",
@@ -384,18 +392,41 @@ export class ProviderLayer {
    * first delta reaches the caller.
    */
   async *stream(ctx: CallContext, input: StreamInput): AsyncIterable<StreamEvent> {
+    yield* this.attempts(ctx, input, { buffered: false, repairOf: null });
+  }
+
+  /**
+   * The one retry and fallback loop for chat (AI-9, AI-31). Streamed: retries only before the first delta
+   * reaches the caller. Buffered (structured output): the whole answer is held, so any failed attempt can
+   * be retried. `out.recordId` is the record of the attempt that answered, so a repair links to its own
+   * call and never to another request's (AI-24).
+   */
+  private async *attempts(
+    ctx: CallContext,
+    input: StreamInput & { schema?: PortableSchema },
+    o: { buffered: boolean; repairOf: string | null; out?: { recordId: string | null } },
+  ): AsyncIterable<StreamEvent> {
     const targets = this.targets(ctx);
     let fallbackFrom: string | null = null;
     let last: AiError | undefined;
     for (const target of targets) {
-      let retryOf: string | null = null;
+      // A repair call is recorded as a retry of the call whose output it repairs (AI-24).
+      let retryOf: string | null = fallbackFrom === null ? o.repairOf : null;
       for (let attempt = 0; ; attempt++) {
         const run = this.chatAttempt(ctx, input, { target, retryOf, fallbackFrom });
         let yielded = false;
         try {
-          for await (const ev of run.events) {
-            if (ev.type === "delta") yielded = true;
-            yield ev;
+          if (o.buffered) {
+            const events: StreamEvent[] = [];
+            for await (const ev of run.events) events.push(ev);
+            if (o.out) o.out.recordId = run.recordId();
+            yield* events;
+          } else {
+            for await (const ev of run.events) {
+              if (ev.type === "delta") yielded = true;
+              yield ev;
+            }
+            if (o.out) o.out.recordId = run.recordId();
           }
           return;
         } catch (e) {
@@ -451,7 +482,9 @@ export class ProviderLayer {
       ...(input.schema ? { schema: input.schema, structuredMode: model.structuredOutput } : {}),
     };
     const hash = requestHash(model.adapter, "stream", req);
-    const inputEstimate = this.d.tokens.estimate(model.id, input.parts);
+    // Priced on what is sent: the caller's parts plus any schema framing the adapter adds (RL3).
+    const priced = framedParts(req).priced;
+    const inputEstimate = this.d.tokens.estimate(model.id, priced);
     if (inputEstimate > model.contextWindow) {
       state.recordId = this.d.records.write({
         ...base(ctx),
@@ -481,10 +514,13 @@ export class ProviderLayer {
     let finishReason: string | null = null;
     let resultModel = model.model;
     let outcome = "ok";
+    let sent = false;
+    let notSent = false;
     const call = callSignal(ctx.signal, settings.timeoutMs ?? defaultTimeoutMs.chat);
     const signal = call.signal;
     try {
       const { adapter, target } = this.adapterFor(a.target);
+      sent = true;
       for await (const ev of adapter.stream(target, req, signal)) {
         if (ev.type === "delta") {
           firstTokenMs ??= Date.now() - started;
@@ -526,6 +562,7 @@ export class ProviderLayer {
           ? e
           : new AiError("Unavailable", "the provider call failed", { transient: true });
       outcome = err.code;
+      notSent = err.notSent;
       throw err;
     } finally {
       call.done();
@@ -536,12 +573,19 @@ export class ProviderLayer {
         outputTokens: Math.ceil(text.length / 3),
         exact: false,
       };
-      // Nothing came back and no usage was reported: the provider did not bill a failed request.
+      // Nothing came back and no usage was reported. A request that reached the provider may still be
+      // billed, so it counts at its input estimate (D27); only one that never left costs nothing.
       const nothing = usage === undefined && text.length === 0;
-      const actual = this.replaying || nothing ? 0 : (costMicros(model.prices, u) ?? worst ?? 0);
+      const actual = this.replaying
+        ? 0
+        : nothing
+          ? sent && !notSent
+            ? (costMicros(model.prices, { inputTokens: inputEstimate, outputTokens: 0 }) ?? 0)
+            : 0
+          : (costMicros(model.prices, u) ?? worst ?? 0);
       if (pre.reservation) this.d.budgets.settle(pre.reservation, actual);
       for (const s of ctx.spend ?? []) s.spentMicros += actual;
-      if (u.exact && !this.replaying) this.d.tokens.calibrate(model.id, partsChars(input.parts), u.inputTokens);
+      if (u.exact && !this.replaying) this.d.tokens.calibrate(model.id, partsChars(priced), u.inputTokens);
       state.recordId = this.d.records.write({
         ...pre.recordBase,
         model: resultModel,
@@ -574,14 +618,13 @@ export class ProviderLayer {
       let text = "";
       let usage: Usage = { inputTokens: 0, cachedTokens: 0, outputTokens: 0, exact: false };
       let model = "";
-      const mark = this.d.records.mark();
-      for await (const ev of this.streamWith(ctx, { ...input, parts }, repairOf)) {
+      const out = { recordId: null as string | null };
+      for await (const ev of this.attempts(ctx, { ...input, parts }, { buffered: true, repairOf, out })) {
         if (ev.type === "delta") text += ev.text;
         else if (ev.type === "usage") usage = ev.usage;
         else model = ev.model;
       }
-      const recordId = this.d.records.since(mark).find((r) => r.outcome === "ok")?.id ?? null;
-      return { text, usage, model, recordId };
+      return { text, usage, model, recordId: out.recordId };
     };
     const check = (text: string): { ok: true; value: T } | { ok: false; errors: string[] } => {
       const parsed = parseJsonOutput(text);
@@ -617,43 +660,6 @@ export class ProviderLayer {
   /** The judge role (ai-providers §6): structured output under the judge binding. */
   judge<T>(ctx: Omit<CallContext, "role">, input: StructuredInput<T>): Promise<StructuredResult<T>> {
     return this.structured({ ...ctx, role: "judge" }, input);
-  }
-
-  private async *streamWith(
-    ctx: CallContext,
-    input: StreamInput & { schema: PortableSchema },
-    repairOf: string | null = null,
-  ): AsyncIterable<StreamEvent> {
-    const targets = this.targets(ctx);
-    let fallbackFrom: string | null = null;
-    let last: AiError | undefined;
-    for (const target of targets) {
-      // A repair call is recorded as a retry of the call whose output it repairs (AI-24).
-      let retryOf: string | null = fallbackFrom === null ? repairOf : null;
-      for (let attempt = 0; ; attempt++) {
-        const run = this.chatAttempt(ctx, input, { target, retryOf, fallbackFrom });
-        try {
-          // Structured output is buffered, so the whole answer can be retried.
-          const events: StreamEvent[] = [];
-          for await (const ev of run.events) events.push(ev);
-          yield* events;
-          return;
-        } catch (e) {
-          const next = this.afterFailure(ctx, e, { yielded: false, attempt, fallbackFrom, recordId: run.recordId() });
-          if (next.kind === "retry") {
-            last = next.error;
-            retryOf = next.recordId;
-            await this.sleep(next.waitMs);
-            continue;
-          }
-          if (next.kind === "skip") break;
-          last = next.error;
-          fallbackFrom = next.recordId;
-          break;
-        }
-      }
-    }
-    throw last ?? new AiError("NotConfigured", "no target answered", { transient: false });
   }
 
   // ---- Embeddings ---------------------------------------------------------------------------------
@@ -694,8 +700,10 @@ export class ProviderLayer {
       let usage: Usage = { inputTokens: counted, cachedTokens: 0, outputTokens: 0, exact: false };
       const call = callSignal(ctx.signal, t.settings.timeoutMs ?? defaultTimeoutMs.embed);
       let retryAfter: number | undefined;
+      let billable = false;
       try {
         const { adapter, target: at } = this.adapterFor(t);
+        billable = true;
         const r = await adapter.embed(at, req, call.signal);
         if (r.usage.exact) usage = r.usage;
         const dims = r.vectors[0]?.length ?? space.dimensions;
@@ -714,13 +722,16 @@ export class ProviderLayer {
             ? e
             : new AiError("Unavailable", "the embedding call failed", { transient: false });
         outcome = err.code;
+        if (err.notSent) billable = false;
         if (!err.transient || attempt >= this.retry.retries || ctx.signal?.aborted) throw err;
         retryAfter = this.backoff(attempt, err);
       } finally {
         call.done();
         release();
-        // A failed embedding call returns nothing and is not billed.
-        const actual = this.replaying || outcome !== "ok" ? 0 : (costMicros(t.model.prices, usage) ?? worst ?? 0);
+        // A failed call that reached the provider counts at its input estimate (D27); one that never left
+        // costs nothing.
+        const actual =
+          this.replaying || (outcome !== "ok" && !billable) ? 0 : (costMicros(t.model.prices, usage) ?? worst ?? 0);
         if (pre.reservation) this.d.budgets.settle(pre.reservation, actual);
         for (const s of c.spend ?? []) s.spentMicros += actual;
         retryOf = this.d.records.write({

@@ -584,6 +584,59 @@ describe("delete a book and download its source (LIB-39, LIB-40, SRV-42)", { tag
     expect(app.instance.db.prepare(`SELECT status FROM books WHERE id = ?`).get(id)).toEqual({ status: "deleted" });
   });
 
+  it("lists in a backup's manifest exactly the files its own snapshot names, even if covers change meanwhile", async () => {
+    const withCover = epub({
+      title: "Cover Race",
+      manifest: `<item id="cov" href="cover.png" media-type="image/png" properties="cover-image"/>`,
+      extra: [{ name: "OEBPS/cover.png", data: png(300, 450) }],
+    });
+    const id = (await importBook(alice, withCover, "race.epub")).result!.bookId;
+    const live = app.instance.db;
+    const cover = live.prepare(`SELECT rowid, file FROM book_covers WHERE book_id = ? LIMIT 1`).get(id) as {
+      rowid: number;
+      file: string;
+    };
+    expect(cover).toBeDefined();
+    // Replace the cover in the live database between the snapshot and the file listing (review finding 4).
+    const svc = app.instance.backups as unknown as { deps: { dataFiles: (db: unknown) => string[] } };
+    const original = svc.deps.dataFiles;
+    let sawLive = false;
+    svc.deps.dataFiles = (db) => {
+      sawLive ||= db === live;
+      live.prepare(`UPDATE book_covers SET file = ? WHERE rowid = ?`).run(`books/${id}/replaced.png`, cover.rowid);
+      return original(db);
+    };
+    let backupId: string;
+    try {
+      backupId = await app.instance.backups.backupNow("manual", "cover race");
+    } finally {
+      svc.deps.dataFiles = original;
+      live.prepare(`UPDATE book_covers SET file = ? WHERE rowid = ?`).run(cover.file, cover.rowid);
+    }
+    expect(sawLive).toBe(false);
+    const m = (await app.instance.backups.list()).find((b) => b.id === backupId)!;
+    const files = m.dataFiles.map((f) => f.path);
+    expect(files).toContain(cover.file);
+    expect(files).not.toContain(`books/${id}/replaced.png`);
+    // And the file the snapshot names is pinned by that manifest against garbage collection.
+    const later = new Date(Date.now() + 2 * 3600_000);
+    const gc = await app.instance.backups.exclusive(() =>
+      collectBookFiles({ db: live, dataDir: t.config.paths.data, backupsDir: t.config.paths.backups, now: later }),
+    );
+    expect(gc.removed).not.toContain(cover.file);
+    expect(existsSync(path.join(t.config.paths.data, cover.file))).toBe(true);
+  });
+
+  it("never runs garbage collection between a backup's snapshot and its manifest", async () => {
+    const order: string[] = [];
+    const backup = app.instance.backups.backupNow("manual", "ordering").then(() => order.push("backup"));
+    const gc = app.instance.backups.exclusive(async () => {
+      order.push("gc");
+    });
+    await Promise.all([backup, gc]);
+    expect(order).toEqual(["backup", "gc"]);
+  });
+
   it("lets an admin delete a private book for storage, and tells its owner", async () => {
     const id = (await importBook(alice, epub({ title: "Private Big" }), "pb.epub", { visibility: "private" })).result!
       .bookId;

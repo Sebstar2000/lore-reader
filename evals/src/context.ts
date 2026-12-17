@@ -128,6 +128,8 @@ function historyOf(book: FixtureBook, s: Scenario, b: EvalBoundary): HistoryTurn
         {
           bookId: book.id,
           contentVersion: book.contentVersion,
+          // Fixture history is from the boundary's own pass (SYNC-25a).
+          passId: b.boundary.books[0]?.passId ?? null,
           policyApplied: b.policy,
           kind: "point",
           point: at,

@@ -1,8 +1,8 @@
 # Lore Reader
 
-Lore Reader is an open-source, self-hosted e-reader where you can talk with your books: pause anywhere and talk to a character, the author or the book itself, with answers grounded in the text and never past what you have read.
+Lore Reader is an open-source, self-hosted e-reader where you can talk with your books: pause anywhere and talk to a character, the author or the book itself, with answers grounded in the text. When Lore answers you, it never gives the AI anything past where you are; a model may still remember a well-known story ([D27](spec/decisions/D27-budget-estimates-and-the-spoiler-promise.md)).
 
-It is being built milestone by milestone from the specification in [spec/](spec/README.md). The server skeleton runs (health, instance info, backups and restore); accounts, the library and the reader come next. See [spec/roadmap.md](spec/roadmap.md) for the plan, and [server/docs/self-hosting.md](server/docs/self-hosting.md) to run it.
+It is being built milestone by milestone from the specification in [spec/](spec/README.md). Today it runs accounts and shelves, importing books (EPUB, plain text and public-domain catalogues), the library, the reader with notes, highlights, progress sync and read-aloud, book search, and the groundwork for conversation (the provider layer, the spoiler boundary, context assembly and book preparation). Conversation itself comes next. See [spec/roadmap.md](spec/roadmap.md) for the plan, and [server/docs/self-hosting.md](server/docs/self-hosting.md) to run it.
 
 ## Repository layout
 

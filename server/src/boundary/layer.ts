@@ -10,10 +10,19 @@
 // books not lowered serve items past the reader point flagged `forward` (BND-5, D02).
 import { comparePoints, type Point } from "@lore/api";
 import { assertBoundary, type BookBoundary, type Boundary } from "./core.ts";
-import type { AliasItem, Citation, EntityItem, FactItem, KnowledgeSource, SnapshotItem } from "./knowledge.ts";
+import {
+  factServedText,
+  type AliasItem,
+  type Citation,
+  type EntityItem,
+  type FactItem,
+  type KnowledgeSource,
+  type SnapshotItem,
+} from "./knowledge.ts";
 import { Matcher, matchTerm, type MatchTerm, type TermEntry, knownWithin, normaliseTerm } from "./terms.ts";
 import { StreamScreen, type RevealCheck } from "./screen.ts";
 import type { TextView } from "./view.ts";
+import type { TurnScope } from "../ai/types.ts";
 import { LexicalIndex } from "./lexical.ts";
 
 export interface Flags {
@@ -25,6 +34,68 @@ export interface Flags {
   outside: boolean;
   /** Written with knowledge of the whole book; served only under a whole boundary (B4). */
   hindsight: boolean;
+}
+
+/**
+ * What the layer serves of each kind of knowledge (BND-14): fields picked one by one from the stored item,
+ * never the stored item itself. A view has no citations of its own (only the filtered list beside it), no
+ * first-presence or per-unit maps, no later stamps and no policy data, so nothing past the boundary can
+ * travel in it to a prompt, a trace or a client.
+ */
+export interface EntityView {
+  id: string;
+  kind: string;
+  name: string;
+}
+export interface AliasView {
+  entityId: string;
+  text: string;
+}
+export interface FactView {
+  id: string;
+  facet: string;
+  type: string;
+  entities: string[];
+  scope: FactItem["scope"];
+  provenance: FactItem["provenance"];
+  /** The served words (`factServedText`); never the payload object. */
+  text: string;
+}
+export interface SnapshotView {
+  id: string;
+  kind: string;
+  subjectId: string;
+  scopeKind: SnapshotItem["scopeKind"];
+  unitId: string | null;
+  text: string;
+}
+
+const entityView = (x: EntityItem): EntityView => ({ id: x.id, kind: x.kind, name: x.name });
+const aliasView = (x: AliasItem): AliasView => ({ entityId: x.entityId, text: x.text });
+const factView = (x: FactItem): FactView => ({
+  id: x.id,
+  facet: x.facet,
+  type: x.type,
+  entities: [...x.entities],
+  scope: x.scope,
+  provenance: x.provenance,
+  text: x.text ?? factServedText(x.payload),
+});
+const snapshotView = (x: SnapshotItem): SnapshotView => ({
+  id: x.id,
+  kind: x.kind,
+  subjectId: x.subjectId,
+  scopeKind: x.scopeKind,
+  unitId: x.unitId ?? null,
+  text: x.text,
+});
+
+export interface FactQuery {
+  bookIds?: string[];
+  facet?: string;
+  types?: string[];
+  entityIds?: string[];
+  range?: Citation;
 }
 
 /** Every returned item carries its book, version, stamp, in-bounds citations and flags (BND-14). */
@@ -60,6 +131,8 @@ export type PassageSearch = (
   query: string,
   k: number,
   within: (h: { startSeq: number; endSeq: number }) => boolean,
+  /** The conversation turn the search is for: its payer, caps, cancel signal and query vectors. */
+  turn?: TurnScope,
 ) => Promise<
   | { status: "ok"; contentVersion: string; hits: PassageHit[] }
   | { status: "reindexing" | "not-searchable"; reason: string }
@@ -115,6 +188,11 @@ export type QuoteResult =
 export interface BoundaryStamp {
   bookId: string;
   contentVersion: string;
+  /**
+   * The reading pass (SYNC-25a). History from another pass never enters context, even on the same page; a
+   * stamp made before the book was first read has none and its point is the start.
+   */
+  passId: string | null;
   policyApplied: BookBoundary["policyApplied"];
   kind: BookBoundary["kind"];
   point: Point | null;
@@ -127,6 +205,7 @@ export function stampOf(b: Boundary): BoundaryStamp[] {
   return b.books.map((e) => ({
     bookId: e.bookId,
     contentVersion: e.contentVersion,
+    passId: e.passId,
     policyApplied: e.policyApplied,
     kind: e.kind,
     point: e.point ? { seq: e.point.seq, offset: e.point.offset } : null,
@@ -144,6 +223,10 @@ export interface LexicalHit {
 }
 
 const defaultVoiceKinds = new Set(["narrative.character", "lives.person", "case.person"]);
+/** Voice kinds that are available only once present, not merely mentioned (B9, BND-18). */
+const presenceKinds = new Set(["narrative.character"]);
+/** A stamp no boundary contains: an entity known to be present only in units. */
+const farFuture: Point = { seq: Number.MAX_SAFE_INTEGER, offset: 0 };
 
 /** Quote normalisation: whitespace collapsed, curly quotes straightened; case kept. */
 function normChar(c: string): string {
@@ -196,11 +279,16 @@ export class BoundedData {
     }
   }
 
-  /** Whether a range is wholly in bounds: every block it touches, and its end. */
+  /**
+   * Whether a range is wholly in bounds: every block it touches, and its end. Both ends must name real
+   * places in this version (not the not-started sentinel) and be in order, under every policy, so a
+   * citation handle that does not resolve is never "in bounds" (G1).
+   */
   private rangeIn(e: BookBoundary, v: TextView, r: Citation): boolean {
-    if (e.kind === "whole") return true;
     if (e.kind === "none") return false;
+    if (r.start.seq < 0 || r.end.seq < 0 || !v.valid(r.start) || !v.valid(r.end)) return false;
     if (comparePoints(r.end, r.start) < 0) return false;
+    if (e.kind === "whole") return true;
     if (e.kind === "point") return comparePoints(r.end, e.point!) <= 0;
     for (let s = r.start.seq; s <= r.end.seq; s++) {
       const at = s === r.end.seq ? r.end : v.blockEnd(s);
@@ -275,6 +363,8 @@ export class BoundedData {
     for (const s of stamp) {
       const e = b.books.find((x) => x.bookId === s.bookId);
       if (!e) return false;
+      // Turns from an earlier pass stay readable but never come back into context (SYNC-25a).
+      if (s.passId !== null && s.passId !== e.passId) return false;
       if (s.kind === "none") continue;
       if (e.contentVersion !== s.contentVersion) return false;
       if (e.kind === "whole") continue;
@@ -363,8 +453,8 @@ export class BoundedData {
   entities(
     b: Boundary,
     q: { bookIds?: string[]; kinds?: string[]; ids?: string[]; text?: string } = {},
-  ): Bounded<EntityItem>[] {
-    const out: Bounded<EntityItem>[] = [];
+  ): Bounded<EntityView>[] {
+    const out: Bounded<EntityView>[] = [];
     for (const e of this.books(b, q.bookIds)) {
       if (e.kind === "none") continue;
       const v = this.viewOf(e);
@@ -383,15 +473,15 @@ export class BoundedData {
           stamp,
           citations,
           flags: this.flags(e, stamp),
-          item: x,
+          item: entityView(x),
         });
       }
     }
     return out;
   }
 
-  private aliasesOf(e: BookBoundary, v: TextView, entityIds: readonly string[]): Bounded<AliasItem>[] {
-    const out: Bounded<AliasItem>[] = [];
+  private aliasesOf(e: BookBoundary, v: TextView, entityIds: readonly string[]): Bounded<AliasView>[] {
+    const out: Bounded<AliasView>[] = [];
     for (const a of this.d.knowledge.aliases(e.bookId, e.contentVersion)) {
       if (!entityIds.includes(a.entityId)) continue;
       const stamp = this.unitStamp(e, v, a.learnedAt, a.unitLearnedAt);
@@ -404,22 +494,32 @@ export class BoundedData {
         stamp,
         citations,
         flags: this.flags(e, stamp),
-        item: a,
+        item: aliasView(a),
       });
     }
     return out;
   }
 
-  aliases(b: Boundary, entityIds: readonly string[]): Bounded<AliasItem>[] {
-    const out: Bounded<AliasItem>[] = [];
+  aliases(b: Boundary, entityIds: readonly string[]): Bounded<AliasView>[] {
+    const out: Bounded<AliasView>[] = [];
     for (const e of this.books(b)) if (e.kind !== "none") out.push(...this.aliasesOf(e, this.viewOf(e), entityIds));
     return out;
   }
 
-  facts(
-    b: Boundary,
-    q: { bookIds?: string[]; facet?: string; types?: string[]; entityIds?: string[]; range?: Citation } = {},
-  ): Bounded<FactItem>[] {
+  facts(b: Boundary, q: FactQuery = {}): Bounded<FactView>[] {
+    return this.factsIn(b, q).map((f) => ({ ...f, item: factView(f.item) }));
+  }
+
+  /**
+   * In-bounds facts with their structured payload, for ingestion's dependent facets only (a progressive
+   * pass reading the facts of the facets it depends on, ING-21). Reader-facing context uses `facts`, which
+   * never carries a payload.
+   */
+  factPayloads(b: Boundary, q: FactQuery = {}): Bounded<FactView & { payload: unknown }>[] {
+    return this.factsIn(b, q).map((f) => ({ ...f, item: { ...factView(f.item), payload: f.item.payload } }));
+  }
+
+  private factsIn(b: Boundary, q: FactQuery): Bounded<FactItem>[] {
     const out: Bounded<FactItem>[] = [];
     for (const e of this.books(b, q.bookIds)) {
       if (e.kind === "none") continue;
@@ -458,8 +558,8 @@ export class BoundedData {
    * The latest in-bounds snapshot per book (BND-12): the latest book-scoped one at or before the point,
    * and under per-unit the latest unit-scoped one for each reached unit.
    */
-  snapshot(b: Boundary, kind: string, subjectId: string): Bounded<SnapshotItem>[] {
-    const out: Bounded<SnapshotItem>[] = [];
+  snapshot(b: Boundary, kind: string, subjectId: string): Bounded<SnapshotView>[] {
+    const out: Bounded<SnapshotView>[] = [];
     for (const e of this.books(b)) {
       if (e.kind === "none") continue;
       const v = this.viewOf(e);
@@ -485,7 +585,7 @@ export class BoundedData {
           stamp: s.asOf,
           citations,
           flags: this.flags(e, s.asOf),
-          item: s,
+          item: snapshotView(s),
         });
       }
     }
@@ -513,8 +613,15 @@ export class BoundedData {
       });
       for (const x of this.d.knowledge.entities(e.bookId, e.contentVersion)) {
         if (!kinds.has(x.kind)) continue;
-        // Available once present in bounds; for open policy (whole), once it exists (B9).
-        const present = this.unitStamp(e, v, x.firstPresent ?? x.firstSeen, x.unitFirstPresent ?? x.unitFirstSeen);
+        // Available once present in bounds; for open policy (whole), once it exists (B9). A narrative
+        // character needs positive presence evidence: being mentioned, or present in some unit not reached,
+        // is not enough (BND-18). Kinds without a presence notion (people in nonfiction) count a mention.
+        const needsPresence = presenceKinds.has(x.kind) && e.kind !== "whole";
+        const present = needsPresence
+          ? x.firstPresent || x.unitFirstPresent
+            ? this.unitStamp(e, v, x.firstPresent ?? farFuture, x.unitFirstPresent)
+            : null
+          : this.unitStamp(e, v, x.firstPresent ?? x.firstSeen, x.unitFirstPresent ?? x.unitFirstSeen);
         // Never a voice for an entity `entities` would not serve (per-unit data may be partial).
         if (!present || !this.unitStamp(e, v, x.firstSeen, x.unitFirstSeen)) continue;
         out.push({
@@ -650,6 +757,7 @@ export class BoundedData {
     b: Boundary,
     query: string,
     k = 8,
+    turn?: TurnScope,
   ): Promise<(PassageHit & { bookId: string; contentVersion: string; flags: Flags })[]> {
     assertBoundary(b);
     if (!this.d.passages) return [];
@@ -659,7 +767,7 @@ export class BoundedData {
       const v = this.viewOf(e);
       const within = (h: { startSeq: number; endSeq: number }): boolean =>
         this.rangeIn(e, v, { start: { seq: h.startSeq, offset: 0 }, end: v.blockEnd(h.endSeq) });
-      const r = await this.d.passages(e.bookId, query, k, within);
+      const r = await this.d.passages(e.bookId, query, k, within, turn);
       // A different version than the boundary's is never served (BND-15).
       if (r.status !== "ok" || r.contentVersion !== e.contentVersion) continue;
       for (const h of r.hits)

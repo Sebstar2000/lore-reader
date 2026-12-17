@@ -7,14 +7,18 @@
 // Requests carry only what the task needs (AI-35): the model, the parts, the settings. No user field,
 // no instance hostname, and a generic client name.
 import { AiError, type FinishReason, type Part, type StreamEvent, type Usage } from "../types.ts";
-import type { Adapter, AdapterTarget, ChatRequest, EmbedRequest, EmbedResult } from "./adapter.ts";
+import {
+  framedParts,
+  type Adapter,
+  type AdapterTarget,
+  type ChatRequest,
+  type EmbedRequest,
+  type EmbedResult,
+} from "./adapter.ts";
+
+export { schemaInstruction } from "./adapter.ts";
 
 export const userAgent = "Lore";
-
-/** Instructions added for JSON mode and prompt-only structured output. */
-export function schemaInstruction(schema: unknown): string {
-  return `Reply with only a JSON value, with no other text, that matches this JSON Schema:\n${JSON.stringify(schema)}`;
-}
 
 type Message = { role: "system" | "user" | "assistant"; content: string };
 
@@ -132,15 +136,13 @@ function usageOf(u: WireUsage | undefined): Usage | undefined {
 }
 
 function body(t: AdapterTarget, req: ChatRequest): Record<string, unknown> {
-  const parts = [...req.parts];
+  // The same framing the layer priced (framedParts), so the reservation covers what is sent.
+  const parts = framedParts(req).messages;
   let responseFormat: unknown;
   if (req.schema) {
-    if (req.structuredMode === "json-schema") {
+    if (req.structuredMode === "json-schema")
       responseFormat = { type: "json_schema", json_schema: { name: "result", schema: req.schema, strict: false } };
-    } else {
-      parts.push({ kind: "system", text: schemaInstruction(req.schema) });
-      if (req.structuredMode === "json-mode") responseFormat = { type: "json_object" };
-    }
+    else if (req.structuredMode === "json-mode") responseFormat = { type: "json_object" };
   }
   const b: Record<string, unknown> = {
     model: req.model,
@@ -175,7 +177,8 @@ async function post(t: AdapterTarget, path: string, payload: unknown, signal: Ab
         transient: (reason as Error)?.name === "TimeoutError",
       });
     }
-    throw new AiError("Unavailable", `could not reach the provider (${(e as Error).name})`);
+    // No connection was made, so nothing was received or billed.
+    throw new AiError("Unavailable", `could not reach the provider (${(e as Error).name})`, { notSent: true });
   }
   if (!res.ok) throw await errorFor(res);
   return res;

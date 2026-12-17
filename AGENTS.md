@@ -35,3 +35,5 @@ To add a forbidden title or name to the hygiene scan without writing it into the
 - Update the spec in the same change when the build shows it was wrong, and say so in the pull request.
 - Every source file starts with an `SPDX-License-Identifier` comment matching its directory.
 - Work is tracked in issues and pull requests. Decision records are only for real architectural forks.
+- Before a pull request, answer the merge question for every result your change produces or changes: which module consumes it, what happens if it arrives late or stale (a report from before a reset, a vector from another space, a file list from another moment), and which test at the consumer fails if the connection breaks. Add that test at the consumer ([D26](spec/decisions/D26-review-fixes-and-sequencing.md)).
+- A criterion deferred to a later milestone goes in [spec/acceptance-ledger.md](spec/acceptance-ledger.md) with its owner milestone and the test that will prove it; remove the row when that test lands.

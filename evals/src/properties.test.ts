@@ -41,7 +41,8 @@ describe("boundary properties (QA-14, BND-I3)", { tags: ["deterministic"] }, () 
             }
       if (failures.length) console.error(`TEST_SEED=${seed}`);
       expect(failures.slice(0, 5)).toEqual([]);
-    });
+      // Hundreds of probes, each checking every served object whole: give slow CI runners room.
+    }, 30_000);
   }
 
   it("serve knowledge once it is read: every entity at the end of a synthetic book", () => {

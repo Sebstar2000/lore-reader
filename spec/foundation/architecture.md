@@ -14,7 +14,7 @@ Foundation document. It fixes the shape of the system and the contracts between 
  (SwiftUI shell + │   ├─ Ingestion pipeline + job queue (in-process runner)                   │
   reading engine  │   ├─ Provider layer (chat, extract, embed, judge, tts, align)             │
   in WKWebView)   │   └─ Sync, auth, admin, backups                                           │
-                  │  SQLite (WAL) + sqlite-vec      /data (books, audio, backups, config)     │
+                  │  SQLite (WAL), vectors in-table /data (books, audio, backups, config)     │
                   └──────────────────────────────────────────────────────────────────────────┘
                                    ▲  lease jobs over HTTPS
                      Optional worker (same codebase, worker mode) on a stronger machine
@@ -109,7 +109,7 @@ Each contract has one owning area spec that defines it precisely. Consumers use 
 | Topic | Choice | Status |
 |---|---|---|
 | Server language and runtime | TypeScript on Node LTS | decided (D09) |
-| Database | SQLite in WAL mode, one file, plus sqlite-vec for vectors | decided (D09) |
+| Database | SQLite in WAL mode, one file; vectors as float32 blobs searched in process by exact cosine (ING-40, changed at M10 from sqlite-vec) | decided (D09, M10) |
 | API style | HTTP JSON, SSE for streaming, OpenAPI description in `api/` | decided |
 | Web framework | SvelteKit, built ahead and mounted as a request handler in the server process | decided (M03, [web-app](../areas/web-app.md) WEB-O1) |
 | Reading engine base | Own engine over generated DOM, CSS multi-column pagination (spike: Readium ts-toolkit, foliate-js, own) | confirmed (D13, M06 spike; WKWebView gate at M31) |

@@ -67,6 +67,7 @@ Start with [genres/README.md](genres/README.md): the facet contract and how to a
 ### Roadmap, decisions and research
 
 - [roadmap.md](roadmap.md): ordered milestones M00a to M51: web alpha at M19, household beta at M29, Release 1 at M36
+- [acceptance-ledger.md](acceptance-ledger.md): criteria a milestone deferred to a later one, with the owner and the test that will prove each
 - [decisions/](decisions/README.md): decision records D01 to D25
 - [review/](review/): the independent review ([fable-review.md](review/fable-review.md)), its [proposed edits](review/proposed-edits.md), and [open-decisions.md](review/open-decisions.md), the options and recommendations for every decision the review raised (all now decided; outcomes in D25)
 - [PROGRESS.md](PROGRESS.md): how the pack was made, and every owner decision

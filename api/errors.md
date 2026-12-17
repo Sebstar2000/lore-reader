@@ -284,6 +284,10 @@ Status rules: 401 when there is no valid session; 403 for a known resource the c
 
 `reading.conflict` (409): the reading state changed since the revision the request named. Nothing was applied; `record` carries the current state.
 
+## reading-stale-basis
+
+`reading.stale-basis` (409): a "Mark as read up to here" was captured before the reader started the book again or moved their progress back (SYNC-25a). Nothing was applied; `record` carries the current state. Reading reports with a stale basis are not refused as a whole: each is rejected with reason `stale-basis` and `position` is `stale`.
+
 ## reading-confirmation-required
 
 `reading.confirmation-required` (400): moving progress back and starting again need `confirmed: true`, sent only after the reader confirmed.

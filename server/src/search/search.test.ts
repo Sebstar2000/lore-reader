@@ -10,6 +10,7 @@ import { modelInstalled, defaultModelsDir } from "../ai/embed/bundled.ts";
 import type { Manifest, ManifestSection } from "../library/text.ts";
 import type { AdapterTarget, EmbedRequest } from "../ai/adapters/adapter.ts";
 import { chatModel, FakeAdapter } from "../testing/ai.ts";
+import { turnScope } from "../ai/types.ts";
 import { cookieFor, startTestApp, testEnv, type TestEnv } from "../testing/harness.ts";
 import { fixtureEpub, importBook, type Client } from "../testing/library.ts";
 import { buildPassages, passageLimits } from "./passages.ts";
@@ -223,6 +224,27 @@ describe("searchable tier with a fake embedding provider (acceptance 7)", { tags
     expect(fake.embedCalls.filter((r) => r.model === "embed-r2" && r.inputType === "document").length).toBeGreaterThan(
       0,
     );
+  });
+
+  it("embeds a turn's question once per space, charged to the turn and its payer, and stops when cancelled", async () => {
+    const fake = new FakeAdapter();
+    const { c } = await start(fake);
+    const bookId = (await importBook(c, fixtureEpub("stevenson-jekyll-hyde"), "jh2.epub")).result!.bookId;
+    await app.passages.idle();
+    const queries = (): number => fake.embedCalls.filter((r) => r.inputType === "query").length;
+    const before = queries();
+    const turn = turnScope({ payerUserId: "payer-1", turnId: "turn-1" });
+    expect((await app.passages.searchUnbounded(bookId, "a locked door", { turn })).status).toBe("ok");
+    expect((await app.passages.searchUnbounded(bookId, "a locked door", { turn })).status).toBe("ok");
+    expect(queries()).toBe(before + 1);
+    const rec = app.ai.records.list({ purpose: "search" })[0]!;
+    expect(rec).toMatchObject({ payerUserId: "payer-1", purposeRef: "turn-1" });
+    // A cancelled turn makes no further calls.
+    const ac = new AbortController();
+    ac.abort();
+    await expect(
+      app.passages.searchUnbounded(bookId, "another question", { turn: turnScope({ signal: ac.signal }) }),
+    ).rejects.toBeDefined();
   });
 
   it("waits for approval when embedding costs money, then runs (ING-14)", async () => {

@@ -72,3 +72,14 @@ export async function importBook(
   if (r.status !== 200) throw new Error(`confirm failed: ${r.status} ${JSON.stringify(r.json)}`);
   return r.json as ImportRecordView;
 }
+
+/** The reading basis (pass and generation) a client would send now; the first-pass basis if none (SYNC-25a). */
+export async function readingBasis(
+  c: Client,
+  userId: string,
+  bookId: string,
+): Promise<{ passId: string | null; generation: number }> {
+  const r = await api(c, "GET", `/api/v1/books/${bookId}/reading?expectedOwner=${userId}`);
+  if (r.status !== 200) return { passId: null, generation: 0 };
+  return { passId: r.json.body.passId ?? null, generation: r.json.body.generation ?? 0 };
+}

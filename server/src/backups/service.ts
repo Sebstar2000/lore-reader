@@ -12,7 +12,7 @@ import { createHash, type Hash } from "node:crypto";
 import { createReadStream, existsSync } from "node:fs";
 import { copyFile, mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { backup as sqliteBackup, type DatabaseSync } from "node:sqlite";
+import { backup as sqliteBackup, DatabaseSync } from "node:sqlite";
 import type { Config } from "../config/load.ts";
 import type { Clock, Ids } from "../determinism.ts";
 import type { Logger } from "../log/logger.ts";
@@ -120,8 +120,11 @@ export interface BackupServiceDeps {
   appVersion: string;
   schemaVersion: () => number;
   instanceId: () => string | null;
-  /** Data files (relative to the data directory) the database currently refers to. */
-  dataFiles?: () => string[];
+  /**
+   * Data files (relative to the data directory) a database refers to. Called on the finished backup copy,
+   * opened read-only, so the manifest lists exactly the files that snapshot names, never the live set.
+   */
+  dataFiles?: (db: DatabaseSync) => string[];
 }
 
 export interface BackupStatus {
@@ -151,7 +154,16 @@ export class BackupService {
    * Backups run one at a time.
    */
   backupNow(kind: BackupKind, reason: string): Promise<string> {
-    const run = this.queue.then(() => this.take(kind, reason));
+    return this.exclusive(() => this.take(kind, reason));
+  }
+
+  /**
+   * Run work that must not interleave with a backup, such as removing book files (library/gc.ts): it waits
+   * for a running backup to publish its manifest, and no backup starts until it ends. Otherwise a file the
+   * snapshot names could be removed between the snapshot and the manifest that keeps it.
+   */
+  exclusive<T>(fn: () => Promise<T>): Promise<T> {
+    const run = this.queue.then(fn);
     this.queue = run.catch(() => undefined);
     return run;
   }
@@ -175,8 +187,19 @@ export class BackupService {
         await copyFile(config.paths.configFile, path.join(partial, "config", "lore.toml"));
         files.push(await fileEntry(partial, "config/lore.toml"));
       }
+      // The file list comes from the snapshot just taken, not the live database: a cover replaced or a book
+      // deleted meanwhile must not make the manifest disagree with the database it describes.
+      let names: string[] = [];
+      if (this.deps.dataFiles) {
+        const copy = new DatabaseSync(path.join(partial, databaseFileName), { readOnly: true });
+        try {
+          names = this.deps.dataFiles(copy);
+        } finally {
+          copy.close();
+        }
+      }
       const dataFiles: FileEntry[] = [];
-      for (const rel of this.deps.dataFiles?.() ?? []) dataFiles.push(await fileEntry(config.paths.data, rel));
+      for (const rel of names) dataFiles.push(await fileEntry(config.paths.data, rel));
       const manifest: BackupManifest = {
         format: "lore-backup",
         formatVersion: "1.0.0",

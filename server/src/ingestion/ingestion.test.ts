@@ -10,7 +10,7 @@ import type { App } from "../app.ts";
 import { chatModel, FakeAdapter } from "../testing/ai.ts";
 import { cookieFor, seedUser, startTestApp, testEnv, type TestEnv } from "../testing/harness.ts";
 import { demoChapters, demoEpub, demoNarrative, demoResponder, type DemoOptions } from "../testing/ingestion.ts";
-import { api, importBook, type Client } from "../testing/library.ts";
+import { api, importBook, type Client, readingBasis } from "../testing/library.ts";
 
 const env = {
   LORE_RATE_LIMIT__PER_ADDRESS_PER_MINUTE: "1000000",
@@ -103,6 +103,7 @@ async function readThrough(w: World, userId: string, bookId: string, version: st
   const s = (await api(c, "GET", `/api/v1/books/${bookId}/reading?expectedOwner=${userId}`)).json;
   const r = await api(c, "POST", `/api/v1/books/${bookId}/reading/reports`, {
     expectedOwner: userId,
+    basis: await readingBasis(c, userId, bookId),
     contentVersion: version,
     reports: [
       { reportId: `rep-${bookId.slice(0, 6)}-${i}-${userId.slice(0, 6)}`, kind: "span", from, to, via: "reading" },
@@ -149,7 +150,7 @@ describe("a facet run end to end (ingestion acceptance 1, 2, 5)", { tags: ["inte
     const b1 = w.app.boundary.resolve(alice, { bookIds: [bookId] }, "follow");
     const facts = w.app.bounded.facts(b1, { types: ["narrative.event"] });
     expect(facts.length).toBeGreaterThan(0);
-    expect(facts.every((f) => !JSON.stringify(f.item.payload).includes("Dace"))).toBe(true);
+    expect(facts.every((f) => !JSON.stringify(f).includes("Dace"))).toBe(true);
     // The admin, reading nothing, sees nothing either: the boundary is per reader.
     expect(names(w, w.adminId, bookId)).toEqual([]);
     // Into the second chapter: the stranger arrives.
@@ -311,7 +312,7 @@ describe("an edited block (ING-44, QA-20)", { tags: ["integration"] }, () => {
       new Map(
         w.app.bounded
           .facts(w.app.boundary.resolve(alice, { bookIds: [bookId] }, "whole"))
-          .map((f) => [f.item.id, f.item]),
+          .map((f) => [f.item.id, { citations: f.citations, learnedAt: f.stamp }]),
       );
     const before = served();
     const old = w.app.text.view(bookId);

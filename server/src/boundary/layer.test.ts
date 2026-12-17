@@ -51,7 +51,14 @@ const snap = (id: string, asOf: Point, extra: Partial<SnapshotItem> = {}): Snaps
 });
 
 const knowledge: KnowledgeSource = {
-  entities: () => [ent("k", "Kelmora", P(2, 7)), ent("m", "Morvane", P(4, 12), { firstPresent: P(4, 25) })],
+  entities: () => [
+    ent("k", "Kelmora", P(2, 7), { firstPresent: P(2, 7) }),
+    ent("m", "Morvane", P(4, 12), { firstPresent: P(4, 25) }),
+    // Mentioned early, present only in the second song: never a voice before that song is reached.
+    ent("r", "River", P(6, 8), { unitFirstSeen: { s1: P(6, 8) }, unitFirstPresent: { s2: P(7, 8) } }),
+    // Only ever mentioned.
+    ent("h", "Hills", P(1, 4)),
+  ],
   aliases: () => [{ entityId: "m", text: "the ferryman", learnedAt: P(5, 30), citations: [] }],
   facts: () => [
     fact("f1", P(2, 30)),
@@ -135,7 +142,7 @@ describe("bounded knowledge (BND-12 to BND-16)", { tags: ["unit", "deterministic
   const d = layer();
   it("serves entities, aliases and facts stamped at or before the point only", () => {
     const b = at(P(3, 5));
-    expect(d.entities(b).map((x) => x.item.id)).toEqual(["k"]);
+    expect(d.entities(b).map((x) => x.item.id)).toEqual(["k", "h"]);
     expect(d.aliases(b, ["m"])).toEqual([]);
     expect(
       d
@@ -144,7 +151,7 @@ describe("bounded knowledge (BND-12 to BND-16)", { tags: ["unit", "deterministic
         .sort(),
     ).toEqual(["f1", "outside", "trim"]);
     const later = at(P(5, 40));
-    expect(d.entities(later).map((x) => x.item.id)).toEqual(["k", "m"]);
+    expect(d.entities(later).map((x) => x.item.id)).toEqual(["k", "m", "h"]);
     expect(d.aliases(later, ["m"]).map((x) => x.item.text)).toEqual(["the ferryman"]);
   });
   it("filters citations, drops an all-required item with any citation out of bounds, and flags provenance", () => {
@@ -197,6 +204,63 @@ describe("bounded knowledge (BND-12 to BND-16)", { tags: ["unit", "deterministic
   it("lists the book voice always and entity voices once present in bounds (B9, BND-18)", () => {
     expect(d.voices(at(P(4, 20))).map((v) => v.id)).toEqual(["book:book-1", "entity:book-1:k"]);
     expect(d.voices(at(P(4, 30))).map((v) => v.name)).toEqual(["The book", "Kelmora", "Morvane"]);
+  });
+  it("never offers a character only mentioned, or present only in a unit not reached (B9, BND-18)", () => {
+    expect(d.entities(at(P(4, 30))).map((x) => x.item.id)).toContain("h");
+    expect(d.voices(at(view.end())).map((v) => v.entityId)).not.toContain("h");
+    const units = (reached: string[]): Boundary => at(P(3, 0), "follow", { policy: "per-unit", reachedUnits: reached });
+    expect(d.entities(units(["s1"])).map((x) => x.item.id)).toContain("r");
+    expect(d.voices(units(["s1"])).map((v) => v.entityId)).not.toContain("r");
+    expect(d.voices(units(["s1", "s2"])).map((v) => v.entityId)).toContain("r");
+    // Open policy: a character is available once it exists.
+    expect(d.voices(at(P(1, 0), "whole")).map((v) => v.entityId)).toContain("h");
+  });
+  it("serves views built field by field: no second citation list, no presence maps, no later stamps", () => {
+    const b = at(P(4, 30));
+    const m = d.entities(b).find((x) => x.item.id === "m")!;
+    expect(Object.keys(m.item).sort()).toEqual(["id", "kind", "name"]);
+    const trim = d.facts(b).find((x) => x.item.id === "trim")!;
+    expect(Object.keys(trim.item).sort()).toEqual(["entities", "facet", "id", "provenance", "scope", "text", "type"]);
+    // Nothing in the whole serialised result points past the boundary.
+    const points = JSON.stringify([d.entities(b), d.facts(b), d.snapshot(b, "dossier", "k")]).match(/"seq":(\d+)/g);
+    expect(points!.every((p) => Number(p.slice(6)) <= 4)).toBe(true);
+    const r = d
+      .entities(at(view.end(), "follow", { policy: "per-unit", reachedUnits: ["s1"] }))
+      .find((x) => x.item.id === "r")!;
+    expect(JSON.stringify(r)).not.toContain("unitFirstPresent");
+  });
+  it("serves a fact's words, never its payload object", () => {
+    const words = layer();
+    const src = (payload: unknown, text?: string): BoundedData =>
+      new BoundedData({
+        view: () => view,
+        knowledge: { ...knowledge, facts: () => [fact("p", P(2, 30), { payload, ...(text ? { text } : {}) })] },
+        terms: () => terms,
+        exemptions: () => new Set(),
+        reveals: () => [],
+      });
+    expect(words.facts(at(P(2, 30))).length).toBeGreaterThan(0);
+    expect(src({ text: "Kelmora came down." }).facts(at(P(2, 30)))[0]!.item.text).toBe("Kelmora came down.");
+    expect(src({ who: "Kelmora", did: "came down", at: 3, id: "secret-id" }).facts(at(P(2, 30)))[0]!.item.text).toBe(
+      "Kelmora · came down",
+    );
+    expect(src({ who: "x" }, "Rendered by the facet.").facts(at(P(2, 30)))[0]!.item.text).toBe(
+      "Rendered by the facet.",
+    );
+    expect(JSON.stringify(src({ at: 3 }).facts(at(P(2, 30))))).not.toContain('"at"');
+  });
+  it("finds a range in bounds only when both ends are real places, in order, under every policy (G1)", () => {
+    const whole = at(null, "whole");
+    const pt = at(P(4, 30));
+    for (const b of [whole, pt]) {
+      expect(d.containsRange(b, "book-1", { start: P(2, 0), end: P(2, 5) })).toBe(true);
+      expect(d.containsRange(b, "book-1", { start: P(2, 0), end: P(5000, 0) })).toBe(false);
+      expect(d.containsRange(b, "book-1", { start: P(2, 5), end: P(2, 0) })).toBe(false);
+      expect(d.containsRange(b, "book-1", { start: { seq: -1, offset: 0 }, end: P(2, 0) })).toBe(false);
+      expect(d.containsRange(b, "book-1", { start: P(2, 0), end: P(2, 9999) })).toBe(false);
+    }
+    // Mixed: inside, then past the point.
+    expect(d.containsRange(pt, "book-1", { start: P(2, 0), end: P(5, 3) })).toBe(false);
   });
   it("refuses anything but a Boundary from the service (BND-10)", () => {
     const b = at(P(3, 0));

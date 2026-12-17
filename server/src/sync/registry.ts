@@ -138,6 +138,7 @@ export const readingStateType: RecordType = {
   fields: {
     bookId: { kind: "string", merge: "server-only" },
     passId: { kind: "string", merge: "server-only", nullable: true },
+    generation: { kind: "integer", merge: "server-only" },
     contentVersion: { kind: "string", merge: "server-only", nullable: true },
     position: { kind: "json", merge: "server-only", nullable: true },
     visibleRange: { kind: "json", merge: "server-only", nullable: true },

@@ -1,6 +1,6 @@
 # D19: The honest spoiler promise
 
-Status: **confirmed by the owner** (2026-12-13, answering the independent review, question 4).
+Status: **confirmed by the owner** (2026-12-13, answering the independent review, question 4). Wording amended by [D27](D27-budget-estimates-and-the-spoiler-promise.md) (2026-12-17): the promise is about what Lore sends for an answer; preparing a book sends its full text and is disclosed separately.
 
 ## Context
 The product definition promised that nothing the AI says reveals text past the reader's boundary. That holds for what Lore gives a model. It cannot hold for what a model already remembers about a famous book, and output screening for future terms cannot see a paraphrased reveal between two names the reader already knows.

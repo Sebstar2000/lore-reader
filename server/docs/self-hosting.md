@@ -2,7 +2,7 @@
 
 Lore Reader runs as one container with one data volume at `/data` and one HTTP port (3000). It needs no other database, queue or service. This guide covers starting it, putting it behind a reverse proxy, upgrades, backups and restore. Every config option is in the [configuration reference](configuration.md).
 
-Lore is still being built. This version serves the web pages for first-run setup, sign-in, invites and reset links, and the API behind them: accounts, health and backups. The library and the reader arrive in later versions.
+Lore is still being built. This version serves setup, accounts and invites, the library and importing, the reader (notes, highlights, progress sync and read-aloud), book search and backups. Conversation with books arrives in a later version.
 
 ## Start it
 
@@ -161,12 +161,13 @@ Lore backs itself up:
 - before every migration and before every bulk or destructive operation;
 - on demand, from the admin API, or with the `backup` command while the server is stopped.
 
-A backup is a directory under `/data/backups/` holding a consistent snapshot of the database, the config file and a manifest with the SHA-256 of every file. Scheduled backups are kept for 7 days, plus one per week for 4 weeks. Other backups are kept for 30 days, and the newest 3 of each kind are always kept. A pinned backup is never removed.
+A backup is a directory under `/data/backups/` holding a consistent snapshot of the database, the config file and a manifest with the SHA-256 of every file. Book files (sources, images, covers) are not copied into each backup: the manifest names them by path and hash, and Lore keeps every book file a retained backup names until that backup is removed. Scheduled backups are kept for 7 days, plus one per week for 4 weeks. Other backups are kept for 30 days, and the newest 3 of each kind are always kept. A pinned backup is never removed.
 
 Some things to know:
 
 - **Backups hold every reader's data.** They are never downloadable through the web. Anyone with file access to the server can read them.
 - **The instance key is not in backups.** Secrets Lore stores, such as AI provider keys (from a later version), are encrypted with the instance key, which Lore creates at first start at `/data/config/instance.key`. Keep a copy of it somewhere safe and separate. Restoring on a machine without it works, except that stored secrets are marked to be entered again. Lore refuses to start if secrets are stored and the key file is missing, so a forgotten mount is noticed. To replace the key, stop the server and run `rotate-instance-key`, then copy the new key file somewhere safe.
+- **To move an instance to another disk or machine, copy the whole `/data` volume**, not only the backup directory: a backup refers to the book files under `/data/books/` rather than holding them.
 - **Backups on the same disk do not protect against losing that disk.** Point `LORE_PATHS__BACKUPS` at another disk, and copy the backup directory off the machine with your own tools.
 - Deleted data stays in backups until they expire.
 

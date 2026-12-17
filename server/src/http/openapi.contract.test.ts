@@ -524,6 +524,7 @@ describe("OpenAPI contract (SRV-59)", { tags: ["integration"] }, () => {
     const r = await call("member", "POST", `${reading}/reports`, "/api/v1/books/{bookId}/reading/reports", {
       expectedOwner: memberId,
       contentVersion: m.contentVersion,
+      basis: { passId: null, generation: 0 },
       reports: [
         {
           reportId: "contract-r1",
@@ -538,11 +539,28 @@ describe("OpenAPI contract (SRV-59)", { tags: ["integration"] }, () => {
     await call("member", "POST", `${reading}/reports`, "/api/v1/books/{bookId}/reading/reports", {
       expectedOwner: memberId,
       contentVersion: "nope",
+      basis: { passId: null, generation: 0 },
     });
+    const basis = { passId: r.state.body.passId, generation: r.state.body.generation };
     await call("member", "POST", `${reading}/mark-read`, "/api/v1/books/{bookId}/reading/mark-read", {
       expectedOwner: memberId,
       contentVersion: m.contentVersion,
       locator: loc,
+      basis,
+    });
+    // Captured in a pass that is not current: nothing applies (SYNC-25a).
+    await call("member", "POST", `${reading}/mark-read`, "/api/v1/books/{bookId}/reading/mark-read", {
+      expectedOwner: memberId,
+      contentVersion: m.contentVersion,
+      locator: loc,
+      basis: { passId: "an-earlier-pass", generation: 0 },
+    });
+    await call("member", "POST", `${reading}/reports`, "/api/v1/books/{bookId}/reading/reports", {
+      expectedOwner: memberId,
+      contentVersion: m.contentVersion,
+      basis: { passId: "an-earlier-pass", generation: 0 },
+      reports: [{ reportId: "contract-r2", kind: "jump", from: loc, to: loc, via: "reading" }],
+      position: { baseRevision: 0, locator: loc },
     });
     await call("member", "POST", `${reading}/move-back`, "/api/v1/books/{bookId}/reading/move-back", {
       expectedOwner: memberId,
