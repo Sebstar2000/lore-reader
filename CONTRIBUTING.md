@@ -33,6 +33,8 @@ LORE_PUBLIC_URL=http://localhost:3000 LORE_PATHS__DATA=./lore-data pnpm --filter
 
 The web end-to-end tests (Playwright, in `web/e2e/`) start their own servers from that build: `pnpm --filter @lore/web exec playwright install` once, then `pnpm --filter @lore/web e2e`. CI runs them in Chromium, Firefox and WebKit at phone and desktop sizes, with scripts on and off.
 
+CI runs in two parts to save compute. The quick gates in `ci.yml` (everything `pnpm check` runs, plus eval replay and the secret scan) run on every push. The heavy gates in `ci-full.yml` (web end-to-end in three browsers, performance budgets, the engine in browsers, the container smoke test and the arm64 image build) run only when a pull request has the `full-ci` label, or when someone starts that workflow by hand. Add the label when a pull request is ready to merge; the check "Full checks before merge" stays red until the heavy gates have passed on the latest commit, so do not merge before it is green.
+
 ## Rules for changes
 
 - **No live AI calls in tests or CI.** Tests use stubs and recorded cassettes; the default AI budget in tests is zero. Live runs are manual and need the owner's approval.

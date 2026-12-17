@@ -1,0 +1,141 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Heavy gates, run before a pull request merges rather than on every push (QA-42). No live AI calls (QA-5).
+#
+# How to use it: when a pull request is ready to merge, add the `full-ci` label. That runs every job below
+# on the pull request's head, and again on each later push while the label stays on (take it off while
+# iterating). Without the label the jobs are skipped and "Full checks before merge" fails, so a pull request
+# shows a red check until the heavy gates have passed on its latest commit. To run them on any branch,
+# including main, start this workflow by hand (Actions, "CI (full)", Run workflow).
+#
+# The quick gates (lint, types, tests, eval replay, licences, hygiene, links, secret scan) are in ci.yml and
+# run on every push.
+name: CI (full)
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-full-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  web-e2e:
+    # One job per browser, run side by side: a private repository's runner has two cores, so one job ran
+    # every test on a single worker.
+    name: Web end-to-end (${{ matrix.browser }}; phone and desktop; scripts on and off)
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'full-ci')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chromium, firefox, webkit]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @lore/web build
+      - run: pnpm --filter @lore/web exec playwright install --with-deps ${{ matrix.browser }}
+      # Every test starts its own Lore server from the build, with axe-core checks and a network assertion
+      # that fails on any request to another origin (WEB-5, WEB-57).
+      - run: pnpm --filter @lore/web e2e --project '${{ matrix.browser }}-*' --workers 2
+
+  web-quality:
+    # Quality gates in one browser (web-app §10 items 7 and 10): performance budgets on the library and reader
+    # under a mid-range phone profile with simulated 4G (WEB-53), and the pseudo-locale build (WEB-54).
+    name: Web performance budgets and pseudo-locale (Chromium)
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'full-ci')
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @lore/web build
+      - run: pnpm --filter @lore/web build:pseudo
+      - run: pnpm --filter @lore/web exec playwright install --with-deps chromium
+      - run: pnpm --filter @lore/web e2e:quality
+
+  engine-e2e:
+    name: Engine in browsers (Chromium, Firefox, WebKit; phone and desktop)
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'full-ci')
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      # Fixture books through the server's own importer, then the engine and its test harness (M06).
+      - run: node tools/engine/canonical.ts
+      - run: pnpm --filter @lore/engine build:test
+      - run: pnpm --filter @lore/engine exec playwright install --with-deps chromium firefox webkit
+      # Every test fails on any network request beyond the harness page and script (ENG-2).
+      - run: pnpm --filter @lore/engine e2e
+
+  smoke:
+    name: Container smoke test
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'full-ci')
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+      # Builds the image, starts it on an empty volume with a read-only root filesystem, checks /healthz,
+      # first-run setup and sign-in, the image health check, backup, restore, the reset-link command and a
+      # graceful stop.
+      - run: node tools/smoke/container.ts
+
+  image-arm64:
+    name: Image builds for arm64
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'full-ci')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Enable arm64 emulation
+        run: docker run --privileged --rm tonistiigi/binfmt@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0 --install arm64
+      - name: Build for linux/arm64 (SRV-3)
+        run: |
+          docker buildx create --use
+          docker buildx build --platform linux/arm64 --build-arg SOURCE_REVISION=${{ github.sha }} .
+
+  full-checks:
+    # The one check to look for before merging. It passes only when every heavy job ran and passed in this run.
+    name: Full checks before merge
+    if: always()
+    needs: [web-e2e, web-quality, engine-e2e, smoke, image-arm64]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every heavy job passed
+        env:
+          RESULTS: ${{ toJSON(needs.*.result) }}
+        run: |
+          echo "Heavy job results: $RESULTS"
+          if echo "$RESULTS" | jq -e 'all(. == "skipped")' > /dev/null; then
+            echo "::error::The heavy gates have not run on this commit. Add the full-ci label to run them before merging."
+            exit 1
+          fi
+          echo "$RESULTS" | jq -e 'all(. == "success")' > /dev/null || {
+            echo "::error::A heavy gate failed, was cancelled or was skipped."
+            exit 1
+          }
