@@ -964,6 +964,12 @@ for (const mode of ["paged", "scroll"] as const) {
     );
     await expect(word).toHaveCount(0);
     await expect(word).toHaveCount(1);
+    // That word lasts 400 ms and the clock is still running, so a slow browser could pass it before the
+    // measurement below. Hold the clock inside the word before measuring it.
+    await page.evaluate(() =>
+      (window as unknown as Win).engine.readAlongClock({ positionMs: 2200, rate: 1, playing: false }),
+    );
+    await expect(word).toHaveCount(1);
     const l5 = await f.locator('[data-lore-block="b-l5"]').boundingBox();
     const w5 = await word.boundingBox();
     expect(Math.abs(w5!.y - l5!.y)).toBeLessThan(l5!.height);
