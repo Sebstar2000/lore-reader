@@ -18,6 +18,8 @@ export interface HostPreferences {
   readAloudFollow: boolean;
   /** The reader's cap on read-along (AUD-32). */
   readAloudHighlight: "word+sentence" | "sentence" | "off";
+  /** Offer "Mark as read up to here?" after reading ahead of the frontier (SYNC-24); "Don't ask again" clears it. */
+  offerMarkRead: boolean;
 }
 
 export interface ReaderPreferences extends ResolvedPreferences, HostPreferences {}
@@ -28,6 +30,7 @@ export const DEFAULT_HOST_PREFERENCES: HostPreferences = {
   readAloudVoice: null,
   readAloudFollow: true,
   readAloudHighlight: "word+sentence",
+  offerMarkRead: true,
 };
 
 export const DEFAULT_READER_PREFERENCES: ReaderPreferences = { ...DEFAULT_PREFERENCES, ...DEFAULT_HOST_PREFERENCES };

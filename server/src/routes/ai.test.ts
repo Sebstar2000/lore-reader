@@ -37,6 +37,48 @@ describe("provider admin routes", { tags: ["integration"] }, () => {
     expect(app.ai.budgets.instance()).toMatchObject({ limit: 2.5, enabled: true });
   });
 
+  it("seeds OpenRouter models that bind through an OpenRouter provider, with an acknowledgement", async () => {
+    t = testEnv();
+    app = await startTestApp(t);
+    const adminId = (app.instance.db.prepare(`SELECT id FROM users WHERE username = 'admin'`).get() as { id: string })
+      .id;
+    const admin: Client = { app, headers: cookieFor(app, adminId) };
+    const models = (await api(admin, "GET", "/api/v1/admin/ai/models")).json.items as {
+      id: string;
+      model: string;
+      roles: string[];
+      prices: { input: number | null; output: number | null };
+      data: { trainsOnInputs: string };
+    }[];
+    const openRouter = models.filter((m) => m.id.startsWith("openrouter:"));
+    expect(openRouter.map((m) => m.model)).toContain("google/gemini-4-hydrogen");
+    for (const m of openRouter) {
+      expect(m.roles).toContain("chat");
+      expect(m.prices.input).toBeGreaterThan(0);
+      expect(m.prices.output).toBeGreaterThan(0);
+      expect(m.data.trainsOnInputs).toBe("unknown");
+    }
+    const p = await api(admin, "POST", "/api/v1/admin/ai/providers", {
+      name: "OpenRouter",
+      baseUrl: "https://router.example.com/v1",
+    });
+    const modelId = "openrouter:google/gemini-4-hydrogen";
+    const refused = await api(admin, "PUT", "/api/v1/admin/ai/bindings/chat", { providerId: p.json.id, modelId });
+    expect(refused.json).toMatchObject({ code: "ai.data-ack-required" });
+    const bound = await api(admin, "PUT", "/api/v1/admin/ai/bindings/chat", {
+      providerId: p.json.id,
+      modelId,
+      acknowledgeDataPolicy: true,
+    });
+    expect(bound.status).toBe(200);
+    // Ids hold a slash; the model route takes them URL-encoded.
+    const edit = await api(admin, "PUT", `/api/v1/admin/ai/models/${encodeURIComponent(modelId)}`, {
+      ...openRouter.find((m) => m.id === modelId),
+      prices: { input: 1, output: 5 },
+    });
+    expect(edit.status).toBe(200);
+  });
+
   it("requires an acknowledgement to bind a provider whose data notes need one, refuses embed fallbacks, and is admin-only", async () => {
     t = testEnv();
     app = await startTestApp(t);

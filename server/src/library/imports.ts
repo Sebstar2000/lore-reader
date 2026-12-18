@@ -38,6 +38,7 @@ import type { Settings } from "../settings.ts";
 import { privateBytes } from "./storage.ts";
 import type { CanonicalText } from "./text.ts";
 import { looksLikeText } from "./txt.ts";
+import type { SourceMetadata } from "../importers/adapter.ts";
 import {
   applyEdit,
   type BookMetadata,
@@ -81,6 +82,8 @@ export interface ImportOptions {
   preset?: {
     rights: RightsChoice;
     identifiers?: { scheme: string; value: string }[];
+    /** The source's catalogue record, merged over the file's metadata (see mergeSourceMetadata). */
+    metadata?: SourceMetadata;
     provenance?: SourceProvenance;
   };
   /** Confirm without a person when the preflight is confident and has no warnings (importer jobs, LIB-26). */
@@ -874,6 +877,7 @@ export class ImportService {
         md.meta.identifiers = options.preset.identifiers.map((i) => ({ ...i }));
         md.provenance.identifiers = { kind: "importer" };
       }
+      if (options.preset.metadata) md = mergeSourceMetadata(md, options.preset.metadata);
     }
     if (b.metadata) md = applyEdit(md, parseMetadataEdit(b.metadata), row.requested_by, at);
     if (choices.title !== undefined) md = applyEdit(md, { title: choices.title }, row.requested_by, at);
@@ -1492,6 +1496,40 @@ export function writeProfile(
     p.confirmedBy,
     p.at,
   );
+}
+
+/**
+ * Fill what a source's catalogue record knows and the file does not: its contributors (names in reading
+ * order, and translators or editors the file leaves out) replace the file's, its summary is used when the
+ * file has none, its subject headings follow the file's, and its language fills a gap. Every field it
+ * sets is marked as coming from the importer (LIB-31).
+ */
+export function mergeSourceMetadata(
+  md: { meta: BookMetadata; provenance: Provenance },
+  src: SourceMetadata,
+): { meta: BookMetadata; provenance: Provenance } {
+  const meta = { ...md.meta };
+  const provenance = { ...md.provenance };
+  const mark = (f: keyof Provenance): void => void (provenance[f] = { kind: "importer" });
+  if (src.contributors.length > 0) {
+    meta.contributors = src.contributors.slice(0, 50).map((c) => ({ ...c }));
+    mark("contributors");
+  }
+  if (!meta.description && src.description) {
+    meta.description = src.description.slice(0, 5000);
+    mark("description");
+  }
+  const known = new Set(meta.subjects.map((x) => x.toLowerCase()));
+  const extra = src.subjects.filter((x) => !known.has(x.toLowerCase()));
+  if (extra.length > 0) {
+    meta.subjects = [...meta.subjects, ...extra].slice(0, 50);
+    mark("subjects");
+  }
+  if (!meta.language && src.language) {
+    meta.language = src.language;
+    mark("language");
+  }
+  return { meta, provenance };
 }
 
 /** A rights label from a request: `public-domain` is set only by an admin or an importer (LIB-34). */

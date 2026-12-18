@@ -12,6 +12,8 @@ import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { AiError, type StreamEvent } from "../types.ts";
 import type { Adapter, EmbedRequest, EmbedResult } from "../adapters/adapter.ts";
+import { Worker } from "node:worker_threads";
+import type { EmbedJob, EmbedReply, EmbedWorkerData } from "./embed-worker.ts";
 import { wordPiece, type WordPiece } from "./wordpiece.ts";
 import manifest from "./model.json" with { type: "json" };
 
@@ -21,11 +23,8 @@ export const bundledModel = manifest;
 export const defaultModelsDir = path.resolve(import.meta.dirname, "../../../../models");
 
 export const queryPrefix = "Represent this sentence for searching relevant passages: ";
-const maxTokens = 512;
-const batchSize = 8;
-
-type Ort = typeof import("onnxruntime-web");
-type Session = import("onnxruntime-web").InferenceSession;
+/** Texts per message to the worker: cancellation is checked between messages. */
+const batchSize = 16;
 
 export function modelDir(modelsDir: string): string {
   return path.join(modelsDir, manifest.name);
@@ -43,12 +42,21 @@ export interface BundledEmbedder extends Adapter {
   close(): Promise<void>;
 }
 
-export function bundledEmbedder(opts: { modelsDir: string; threads?: number }): BundledEmbedder {
+export function bundledEmbedder(opts: {
+  modelsDir: string;
+  threads?: number;
+  /** Told once, after the first batch, how many threads ONNX Runtime actually uses. */
+  onStarted?: (info: { threads: number; requested: number }) => void;
+}): BundledEmbedder {
   const dir = modelDir(opts.modelsDir);
+  const threads = opts.threads && opts.threads > 0 ? opts.threads : defaultThreads();
   let tokenizer: WordPiece | undefined;
-  let session: Promise<{ ort: Ort; session: Session }> | undefined;
-  // One inference at a time: ONNX Runtime already spreads one run across its threads.
-  let queue: Promise<unknown> = Promise.resolve();
+  let worker: Worker | undefined;
+  let nextId = 1;
+  let started = false;
+  /** Bumped by close(): requests made before it stop at their next batch. */
+  let generation = 0;
+  const pending = new Map<number, { resolve: (r: EmbedReply) => void; reject: (e: unknown) => void }>();
 
   const tok = (): WordPiece => {
     if (!tokenizer) {
@@ -61,54 +69,66 @@ export function bundledEmbedder(opts: { modelsDir: string; threads?: number }): 
     return tokenizer;
   };
 
-  const load = (): Promise<{ ort: Ort; session: Session }> =>
-    (session ??= (async () => {
-      if (!modelInstalled(opts.modelsDir)) throw notInstalled();
-      const ort = await import("onnxruntime-web");
-      ort.env.wasm.numThreads =
-        opts.threads && opts.threads > 0 ? opts.threads : Math.max(1, Math.min(4, availableParallelism() - 1));
-      const s = await ort.InferenceSession.create(readFileSync(path.join(dir, "onnx/model.onnx")), {
-        executionMode: "sequential",
-        graphOptimizationLevel: "all",
-      });
-      return { ort, session: s };
-    })().catch((e: unknown) => {
-      session = undefined;
-      throw e;
-    }));
-
-  const run = async (texts: string[]): Promise<{ vectors: Float32Array[]; tokens: number }> => {
-    const { ort, session: s } = await load();
-    const t = tok();
-    const encoded = texts.map((x) => [t.cls, ...t.encode(x).slice(0, maxTokens - 2), t.sep]);
-    const len = Math.max(...encoded.map((e) => e.length));
-    const n = texts.length;
-    const ids = new BigInt64Array(n * len);
-    const mask = new BigInt64Array(n * len);
-    encoded.forEach((e, i) =>
-      e.forEach((v, j) => {
-        ids[i * len + j] = BigInt(v);
-        mask[i * len + j] = 1n;
-      }),
-    );
-    const out = await s.run({
-      input_ids: new ort.Tensor("int64", ids, [n, len]),
-      attention_mask: new ort.Tensor("int64", mask, [n, len]),
-      token_type_ids: new ort.Tensor("int64", new BigInt64Array(n * len), [n, len]),
-    });
-    const hidden = out[s.outputNames[0]!]!;
-    const dims = hidden.dims[2]!;
-    const data = hidden.data as Float32Array;
-    const vectors = encoded.map((_, i) => {
-      const v = data.slice(i * len * dims, i * len * dims + dims);
-      let norm = 0;
-      for (const x of v) norm += x * x;
-      norm = Math.sqrt(norm) || 1;
-      for (let k = 0; k < v.length; k++) v[k] = v[k]! / norm;
-      return v;
-    });
-    return { vectors, tokens: encoded.reduce((a, e) => a + e.length, 0) };
+  const failAll = (e: unknown): void => {
+    for (const p of pending.values()) p.reject(e);
+    pending.clear();
   };
+
+  // The model runs in a worker thread, so inference never blocks the server's event loop. The worker
+  // starts on first use and is unref'd while idle, so it never keeps a process alive on its own.
+  const spawn = (): Worker => {
+    if (worker) return worker;
+    if (!modelInstalled(opts.modelsDir)) throw notInstalled();
+    const w = new Worker(new URL("./embed-worker.ts", import.meta.url), {
+      workerData: { loreEmbed: true, dir, threads } satisfies EmbedWorkerData,
+    });
+    w.unref();
+    w.on("message", (m: EmbedReply) => {
+      const p = pending.get(m.id);
+      if (!p) return;
+      pending.delete(m.id);
+      if (pending.size === 0) w.unref();
+      p.resolve(m);
+    });
+    // A worker that dies fails what it was running; one replaced by close() already did.
+    w.on("error", (e: Error) => {
+      if (worker !== w) return;
+      worker = undefined;
+      failAll(new AiError("Unavailable", `the bundled embedding model failed: ${e.message}`));
+    });
+    w.on("exit", () => {
+      if (worker !== w) return;
+      worker = undefined;
+      failAll(new AiError("Unavailable", "the bundled embedding model stopped"));
+    });
+    worker = w;
+    return w;
+  };
+
+  const runBatch = (texts: string[]): Promise<{ vectors: Float32Array[]; tokens: number }> =>
+    new Promise((resolve, reject) => {
+      const w = spawn();
+      const id = nextId++;
+      pending.set(id, {
+        resolve: (r) => {
+          if ("error" in r)
+            reject(new AiError("Unavailable", `the bundled embedding model failed: ${r.error}`, { transient: false }));
+          else {
+            if (!started) {
+              started = true;
+              opts.onStarted?.({ threads: r.threads, requested: threads });
+            }
+            resolve({ vectors: r.vectors, tokens: r.tokens });
+          }
+        },
+        reject,
+      });
+      w.ref();
+      w.postMessage({ id, texts } satisfies EmbedJob);
+    });
+
+  // One request at a time: a search query waits behind at most one indexing request (16 passages).
+  let queue: Promise<unknown> = Promise.resolve();
 
   return {
     id: "in-process",
@@ -120,12 +140,14 @@ export function bundledEmbedder(opts: { modelsDir: string; threads?: number }): 
     },
     async embed(_t, req: EmbedRequest, signal: AbortSignal): Promise<EmbedResult> {
       const texts = req.inputType === "query" ? req.texts.map((x) => queryPrefix + x) : req.texts;
+      const gen = generation;
       const job = queue.then(async () => {
         const vectors: Float32Array[] = [];
         let tokens = 0;
         for (let i = 0; i < texts.length; i += batchSize) {
           if (signal.aborted) throw new AiError("Timeout", "the embedding request was cancelled", { transient: false });
-          const r = await run(texts.slice(i, i + batchSize));
+          if (gen !== generation) throw closedError();
+          const r = await runBatch(texts.slice(i, i + batchSize));
           vectors.push(...r.vectors);
           tokens += r.tokens;
         }
@@ -139,11 +161,22 @@ export function bundledEmbedder(opts: { modelsDir: string; threads?: number }): 
       return job;
     },
     async close() {
-      const s = await session?.catch(() => undefined);
-      session = undefined;
-      await s?.session.release();
+      const w = worker;
+      worker = undefined;
+      generation++;
+      failAll(closedError());
+      await w?.terminate();
     },
   };
+}
+
+/** Leave one core for the server, and stop at four: more threads barely help a model this small. */
+export function defaultThreads(): number {
+  return Math.max(1, Math.min(4, availableParallelism() - 1));
+}
+
+function closedError(): AiError {
+  return new AiError("Timeout", "the embedding model was closed", { transient: false });
 }
 
 function notInstalled(): AiError {

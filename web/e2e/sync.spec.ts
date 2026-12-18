@@ -95,22 +95,54 @@ test.describe("reading state and preferences on the server (M08)", () => {
     await expect.poll(() => at(page)?.split(".")[0]).toBe(place!.split(".")[0]);
     await expect(text(page).locator("main")).toHaveCSS("font-size", "20px");
 
-    // A jump far ahead asks first; "Just looking" moves nothing (SYNC-24).
+    // A jump far ahead does not interrupt; reading on there offers "Mark as read up to here?" without a
+    // modal, and "Not now" moves nothing (SYNC-24, checkpoint finding: the old question was too eager).
     const frontier = JSON.stringify(stored(lore, bookId)!.frontier);
     const scrubber = page.getByRole("slider", { name: "Position in book" });
     const max = Number(await scrubber.getAttribute("max"));
-    await scrubber.fill(String(max - 2));
-    const ask = page.getByRole("dialog", { name: "Mark as read up to here?" });
+    const ask = page.getByRole("region", { name: "Mark as read up to here?" });
+    const readOn = async (): Promise<void> => {
+      await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+      for (let i = 0; i < 3; i++) {
+        const before = at(page);
+        await page.keyboard.press("ArrowRight");
+        await expect.poll(() => at(page)).not.toBe(before);
+      }
+    };
+    await scrubber.fill(String(Math.round(max * 0.4)));
+    await page.waitForTimeout(1000);
+    await expect(ask).toBeHidden();
+    await readOn();
     await expect(ask).toBeVisible();
-    await ask.getByRole("button", { name: "Just looking" }).click();
+    await ask.getByRole("button", { name: "Not now" }).click();
+    await expect(ask).toBeHidden();
     await page.waitForTimeout(3500);
     expect(JSON.stringify(stored(lore, bookId)!.frontier)).toBe(frontier);
 
-    // Asked again on the next jump; this time "Mark as read" moves the frontier there.
-    await scrubber.fill(String(max - 1));
+    // Further on, "Don't ask again" turns the offer off (synced with the other settings), and the footer's
+    // "Mark as read up to here" still moves the frontier.
+    await scrubber.fill(String(Math.round(max * 0.7)));
+    await readOn();
     await expect(ask).toBeVisible();
-    await ask.getByRole("button", { name: "Mark as read" }).click();
-    await expect.poll(() => stored(lore, bookId)!.frontierPercent, { timeout: 10_000 }).toBeGreaterThan(90);
+    await ask.getByRole("button", { name: "Don't ask again" }).click();
+    await expect(ask).toBeHidden();
+    await expect
+      .poll(
+        () =>
+          (
+            lore.app.instance.db.prepare(`SELECT body FROM sync_records WHERE type = 'preferences'`).get() as
+              { body: string } | undefined
+          )?.body ?? "",
+        { timeout: 10_000 },
+      )
+      .toContain('"offerMarkRead":false');
+    await scrubber.fill(String(Math.round(max * 0.85)));
+    await readOn();
+    await page.waitForTimeout(1000);
+    await expect(ask).toBeHidden();
+    await page.getByRole("button", { name: "Mark as read up to here" }).click();
+    await expect(page.getByText("Your progress now reaches this page.")).toBeVisible();
+    await expect.poll(() => stored(lore, bookId)!.frontierPercent, { timeout: 10_000 }).toBeGreaterThan(80);
 
     // Going back to an earlier page offers to move progress back (SYNC-25).
     await page.goto(`/read/${bookId}?at=${place}`);
@@ -119,7 +151,7 @@ test.describe("reading state and preferences on the server (M08)", () => {
     const back = page.getByRole("dialog", { name: "Move your progress back to here?" });
     await back.getByRole("button", { name: "Move back" }).click();
     await expect(page.getByText("Your progress now ends here.")).toBeVisible();
-    await expect.poll(() => stored(lore, bookId)!.frontierPercent).toBeLessThan(90);
+    await expect.poll(() => stored(lore, bookId)!.frontierPercent).toBeLessThan(80);
 
     // Start again: a new pass from the beginning; the old one is kept (SYNC-25a).
     await page.goto(`/books/${bookId}`);
