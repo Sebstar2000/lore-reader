@@ -123,8 +123,16 @@ test.describe("reader accessibility (M25)", () => {
     await firstP.click({ clickCount: 3 });
     await page.getByRole("button", { name: "Highlight yellow" }).click();
     await expect(page.getByRole("toolbar", { name: "Selection" })).toHaveCount(0);
+    // Reading positions are sent a few seconds after a move. Wait for that save before reloading: otherwise
+    // the reload races the page-close send and can reopen on the first page, with nothing before it.
+    const positionSaved = page.waitForResponse(
+      (r) => r.request().method() === "POST" && r.url().includes("/reading/reports") && r.ok(),
+      { timeout: 15_000 },
+    );
     await page.keyboard.press("ArrowRight");
     await page.keyboard.press("ArrowRight");
+    await positionSaved;
+    await expect(page.getByRole("status").filter({ hasText: /Saving|Not saved/ })).toHaveCount(0);
     // The skip link leads to the book text; from there the keys read.
     await page.goto(page.url());
     await expect(page.locator('.stage[aria-busy="false"]')).toHaveCount(1, { timeout: 15_000 });
