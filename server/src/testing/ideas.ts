@@ -1,0 +1,244 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Test helpers for the `ideas` facet: a small invented book of essays with a translator's introduction,
+// and a fake model that answers each ideas step from the request alone, so its output passes validation
+// unless told otherwise. Every name and sentence here is invented.
+import type { ChatRequest } from "../ai/adapters/adapter.ts";
+import type { Scripted } from "./ai.ts";
+import { buildEpub } from "./zip.ts";
+
+export const thinkers = ["Ostrel", "Corvane"] as const;
+export const concepts = ["prohairesis", "assent"] as const;
+
+/** Four short essays; Ostrel is reported in the second, Corvane only in the introduction and the fourth. */
+export const essays = [
+  {
+    id: "e1",
+    title: "Of the Morning",
+    paras: [
+      "We are disturbed not by events but by our judgements about them.",
+      "Therefore the work of the morning is to examine each judgement before giving assent.",
+      "A gardener who curses the frost changes nothing but his own temper.",
+    ],
+  },
+  {
+    id: "e2",
+    title: "Of Pain",
+    paras: [
+      "Ostrel says that pain is the greatest evil, and that the wise flee it.",
+      "But pain passes, and what passes cannot be the greatest evil.",
+      "So prohairesis is possible even in pain, for the mind need not follow the body.",
+    ],
+  },
+  {
+    id: "e3",
+    title: "Of Company",
+    paras: [
+      "Choose companions who make you better, for habits pass between friends.",
+      "Is solitude better than company? Only when company corrupts.",
+      "Therefore prohairesis is kept among others by choosing them well.",
+    ],
+  },
+  {
+    id: "e4",
+    title: "Of Endings",
+    paras: [
+      "Corvane taught that every ending is a return to the whole.",
+      "If every ending is a return, then no ending is a loss.",
+      "Hence the last essay ends where the first began: with judgement and assent.",
+    ],
+  },
+];
+
+/** A translator's introduction (front matter, not counting text) that names a thinker and a view. */
+export const introduction = [
+  "The translator notes that Corvane is the hidden teacher of these essays.",
+  "In the translator's opinion the author therefore holds that pleasure is the only good.",
+];
+
+export function essaysEpub(identifier = "urn:lore-test:garden-essays"): Buffer {
+  return buildEpub({
+    title: "The Garden Essays",
+    identifier,
+    metadataExtra: "<dc:subject>Philosophy</dc:subject><dc:subject>Essays</dc:subject><dc:creator>Test Author</dc:creator>",
+    chapters: [
+      {
+        id: "intro",
+        title: "Introduction",
+        body: introduction.map((p) => `<p>${p}</p>`).join(""),
+        bodyType: "frontmatter introduction",
+      },
+      ...essays.map((e) => ({ id: e.id, title: e.title, body: e.paras.map((p) => `<p>${p}</p>`).join("") })),
+    ],
+  });
+}
+
+interface Block {
+  h: string;
+  text: string;
+}
+
+function blocksOf(text: string): Block[] {
+  const out: Block[] = [];
+  for (const line of text.split("\n")) {
+    const m = /^\[(b\d+)\](?: \([^)]*\))? (.*)$/.exec(line);
+    if (m) out.push({ h: m[1]!, text: m[2]! });
+  }
+  return out;
+}
+
+function registryOf(req: ChatRequest): Map<string, string> {
+  const reg = new Map<string, string>();
+  for (const p of req.parts)
+    if (p.text.startsWith("Known entities:"))
+      for (const m of p.text.matchAll(/^(e\d+): (.+?) \(/gm)) reg.set(m[2]!, m[1]!);
+  return reg;
+}
+
+function knownFacts(req: ChatRequest): { h: string; type: string; payload: Record<string, unknown> }[] {
+  const out = [];
+  for (const p of req.parts)
+    if (p.text.startsWith("Known facts:"))
+      for (const m of p.text.matchAll(/^(f\d+): (\S+): (.*)$/gm))
+        out.push({ h: m[1]!, type: m[2]!, payload: JSON.parse(m[3]!) as Record<string, unknown> });
+  return out;
+}
+
+const firstWords = (t: string, n = 5): string => t.split(" ").slice(0, n).join(" ");
+
+export interface IdeasOptions {
+  /** Attribute every thinker's view to the author (PHIL-4: the facet must reject it). */
+  misattribute?: boolean;
+  /** Quote an implicit premise (PHIL-5: the facet must reject it). */
+  quoteImplicit?: boolean;
+  /** Plant this name in every snapshot (the hindsight lint must catch it where not yet introduced). */
+  plant?: string;
+}
+
+/** A fake model for the ideas steps. `calls` records each step kind answered. */
+export function ideasResponder(o: IdeasOptions = {}): { respond: (req: ChatRequest) => Scripted; calls: string[] } {
+  const calls: string[] = [];
+  const respond = (req: ChatRequest): Scripted => {
+    const props = ((req.schema as { properties?: object } | undefined)?.properties ?? {}) as Record<string, unknown>;
+    const userText = req.parts
+      .filter((p) => p.kind === "user")
+      .map((p) => p.text)
+      .join("\n");
+    const reply = (kind: string, v: unknown): Scripted => {
+      calls.push(kind);
+      return { text: JSON.stringify(v) };
+    };
+    const blocks = blocksOf(userText);
+    if ("mentions" in props) {
+      const seen = new Set<string>();
+      const out: Record<string, unknown[]> = { "ideas.concept": [], "ideas.thinker": [] };
+      for (const b of blocks)
+        for (const [kind, names] of [
+          ["ideas.thinker", thinkers],
+          ["ideas.concept", concepts],
+        ] as const)
+          for (const name of names)
+            if (b.text.includes(name) && !seen.has(name)) {
+              seen.add(name);
+              out[kind]!.push({ name, h: b.h, quote: name, present: true, aliasOf: "", sameAs: "" });
+            }
+      return reply("registry", { mentions: out });
+    }
+    if ("verdicts" in props) {
+      const ids = [...userText.matchAll(/^(\S+) \(/gm)].map((m) => m[1]!);
+      return reply("verify", { verdicts: ids.map((id) => ({ id, supported: true })) });
+    }
+    if ("facts" in props) {
+      const types = Object.keys(((props["facts"] as { properties?: object }).properties ?? {}) as object);
+      const reg = registryOf(req);
+      const known = knownFacts(req);
+      const facts: Record<string, unknown[]> = {};
+      if (types.includes("ideas.claim")) {
+        facts["ideas.claim"] = blocks.map((b) => {
+          const who = thinkers.find((t) => b.text.includes(t) && reg.has(t));
+          const reported = !!who && !o.misattribute;
+          return {
+            payload: {
+              statement: b.text,
+              holder: reported ? "thinker" : "author",
+              mode: reported ? "reports" : "asserts",
+              kind: "principle",
+              quote: firstWords(b.text),
+            },
+            entities: who ? [reg.get(who)!] : [],
+            citations: [{ h: b.h, quote: firstWords(b.text) }],
+          };
+        });
+        facts["ideas.definition"] = [];
+        facts["ideas.objection"] = [];
+        facts["ideas.reply"] = [];
+        facts["ideas.evidence"] = [];
+      }
+      if (types.includes("ideas.argument")) {
+        const claims = known.filter((f) => f.type === "ideas.claim" && f.payload["holder"] === "author");
+        const at = (q: string): Block | undefined => blocks.find((b) => b.text.includes(q));
+        facts["ideas.argument"] =
+          claims.length >= 2
+            ? [
+                {
+                  payload: {
+                    conclusion: String(claims.at(-1)!.payload["statement"]),
+                    holder: "author",
+                    premises: [
+                      {
+                        statement: String(claims[0]!.payload["statement"]),
+                        implicit: false,
+                        claimId: claims[0]!.h,
+                        quote: String(claims[0]!.payload["quote"]),
+                      },
+                      {
+                        statement: "What the mind can choose is in our power.",
+                        implicit: true,
+                        claimId: "",
+                        quote: o.quoteImplicit ? String(claims[0]!.payload["quote"]) : "",
+                      },
+                    ],
+                    form: "",
+                  },
+                  entities: [],
+                  citations: [claims[0]!, claims.at(-1)!]
+                    .map((c) => ({ q: String(c.payload["quote"]), b: at(String(c.payload["quote"])) }))
+                    .filter((x) => x.b)
+                    .map((x) => ({ h: x.b!.h, quote: x.q })),
+                },
+              ]
+            : [];
+      }
+      if (types.includes("ideas.position")) {
+        const earlier = known.some((f) => f.type === "ideas.position");
+        const b = blocks[0]!;
+        facts["ideas.position"] = [
+          {
+            payload: {
+              question: "What disturbs us?",
+              holder: "author",
+              statement: b.text,
+              develops: earlier ? "refines" : "new",
+            },
+            entities: [],
+            citations: [{ h: b.h, quote: firstWords(b.text) }],
+          },
+        ];
+      }
+      const out: Record<string, unknown> = { facts };
+      if ("snapshots" in props) {
+        const last = blocks.at(-1)!;
+        out["snapshots"] = [
+          {
+            kind: "ideas.argument-state",
+            subject: "book",
+            text: `Where it stands: ${firstWords(last.text, 6)}.${o.plant ? ` As ${o.plant} taught.` : ""} Known facts: ${known.length}.`,
+            citations: [{ h: last.h, quote: firstWords(last.text) }],
+          },
+        ];
+      }
+      return reply(types.length ? types.join("+") : "snapshot", out);
+    }
+    throw new Error("the ideas responder does not know this request");
+  };
+  return { respond, calls };
+}

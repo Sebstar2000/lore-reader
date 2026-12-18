@@ -42,6 +42,9 @@ export interface DepFact {
   type: string;
   payload: unknown;
   learnedAt: Point;
+  /** The handle a pass may cite (`f3`) and the fact it stands for: facts of the facet's own earlier passes. */
+  h?: string;
+  id?: string;
 }
 
 interface Base {
@@ -297,7 +300,7 @@ export function requestParts(b: Bundle, hint?: string[]): Part[] {
       if (b.facts.length)
         parts.push({
           kind: "context",
-          text: `Known facts:\n${b.facts.map((f) => `${f.type}: ${JSON.stringify(f.payload)}`).join("\n")}`,
+          text: `Known facts:\n${b.facts.map((f) => `${f.h ? `${f.h}: ` : ""}${f.type}: ${JSON.stringify(f.payload)}`).join("\n")}`,
         });
       parts.push({ kind: "user", text: textPart(b.blocks) });
       break;
@@ -366,7 +369,17 @@ export class Lint {
 export interface Rejection {
   item: string;
   rule:
-    "schema" | "citations" | "learned-at" | "entities" | "terms" | "story-time" | "support" | "speaker" | "registry";
+    | "schema"
+    | "citations"
+    | "learned-at"
+    | "entities"
+    | "terms"
+    | "story-time"
+    | "support"
+    | "speaker"
+    | "registry"
+    | "refs"
+    | "facet";
   detail: string;
 }
 
@@ -436,8 +449,20 @@ function tooMany(total: number, rejected: number, share: number): boolean {
 export function validatePass(
   b: PassBundle,
   raw: unknown,
-  d: { lint: Lint; final: boolean; composite: ReadonlySet<string>; verify: ReadonlySet<string>; rejectShare: number },
+  d: {
+    lint: Lint;
+    final: boolean;
+    composite: ReadonlySet<string>;
+    verify: ReadonlySet<string>;
+    rejectShare: number;
+    /** Per fact type, payload fields that hold fact handles (FactTypeDecl.factRefs). */
+    factRefs?: ReadonlyMap<string, readonly string[]>;
+    /** The facet's own rules (FacetModule.check). */
+    check?: (fact: { type: string; payload: unknown; entityKinds: string[]; text: string }) => string | null;
+  },
 ): Outcome<PassResult> {
+  const handles = new Map(b.facts.filter((f) => f.h && f.id).map((f) => [f.h!, f.id!]));
+  const stepText = b.blocks.map((x) => x.text).join("\n");
   const reg = new Map(b.registry.map((e) => [e.h, e]));
   const rejected: Rejection[] = [];
   const facts: StoredFact[] = [];
@@ -453,6 +478,13 @@ export function validatePass(
       const o = (it && typeof it === "object" ? it : {}) as Record<string, unknown>;
       const errs = validate(t.schema, o["payload"]);
       if (errs.length) return rejected.push({ item, rule: "schema", detail: errs.slice(0, 3).join("; ") });
+      let payload: unknown = o["payload"];
+      const refPaths = d.factRefs?.get(t.type) ?? [];
+      if (refPaths.length) {
+        const r = rewriteRefs(payload, refPaths, handles);
+        if ("error" in r) return rejected.push({ item, rule: "refs", detail: r.error });
+        payload = r.value;
+      }
       const cs = Array.isArray(o["citations"]) ? (o["citations"] as unknown[]) : [];
       if (cs.length === 0) return rejected.push({ item, rule: "citations", detail: "no citation" });
       const resolved = [];
@@ -490,6 +522,17 @@ export function validatePass(
           knownBy.push({ entityId: e.id, learnedAt: r.end });
         }
       }
+      if (d.check) {
+        const why = d.check({
+          type: t.type,
+          payload: o["payload"],
+          entityKinds: (Array.isArray(o["entities"]) ? (o["entities"] as unknown[]) : []).map(
+            (h) => reg.get(str(h))?.kind ?? "",
+          ),
+          text: stepText,
+        });
+        if (why) return rejected.push({ item, rule: "facet", detail: why });
+      }
       const storyTime = t.storyTime ? str(o["storyTime"]) || null : null;
       if (storyTime && !isEdtf(storyTime)) return rejected.push({ item, rule: "story-time", detail: "not valid EDTF" });
       const hits = d.lint.hits(payloadStrings(o["payload"]), learned);
@@ -504,9 +547,9 @@ export function validatePass(
       }
       const citations = resolved.map(rangeOf);
       facts.push({
-        id: `fct_${hashOf([b.facet, t.type, o["payload"], citations]).slice(0, 24)}`,
+        id: `fct_${hashOf([b.facet, t.type, payload, citations]).slice(0, 24)}`,
         type: t.type,
-        payload: o["payload"],
+        payload,
         entities: ents,
         citations,
         learned: learnedRange.end,
@@ -713,4 +756,37 @@ export function validateVerify(b: VerifyBundle, raw: unknown): Record<string, bo
   for (const v of Array.isArray(list) ? (list as Record<string, unknown>[]) : [])
     if (str(v["id"]) in out) out[str(v["id"])] = v["supported"] === true;
   return out;
+}
+
+/**
+ * Rewrites fact handles at the given payload paths (`premises[].claimId`, `target`) to fact ids. An empty
+ * value stays empty; a handle the step was not given is an error.
+ */
+export function rewriteRefs(
+  payload: unknown,
+  paths: readonly string[],
+  handles: ReadonlyMap<string, string>,
+): { value: unknown } | { error: string } {
+  const value = structuredClone(payload);
+  let error: string | null = null;
+  const walk = (node: unknown, parts: string[]): void => {
+    if (error || node === null || typeof node !== "object") return;
+    const [head, ...rest] = parts;
+    if (!head) return;
+    const arr = head.endsWith("[]");
+    const key = arr ? head.slice(0, -2) : head;
+    const rec = node as Record<string, unknown>;
+    if (arr) {
+      if (Array.isArray(rec[key])) for (const x of rec[key] as unknown[]) walk(x, rest);
+      return;
+    }
+    if (rest.length) return walk(rec[key], rest);
+    const h = rec[key];
+    if (typeof h !== "string" || h === "") return;
+    const id = handles.get(h);
+    if (!id) error = `${key} names ${h}, which is not a fact this step was given`;
+    else rec[key] = id;
+  };
+  for (const p of paths) walk(value, p.split("."));
+  return error ? { error } : { value };
 }
