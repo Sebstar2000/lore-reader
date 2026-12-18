@@ -959,13 +959,13 @@ for (const mode of ["paged", "scroll"] as const) {
     expect(follow).toMatchObject({ movement: "follow-audio", sectionId: "sec-verse" });
     // Playing: the engine moves the highlight on its own between clock updates (ENG-33): from no word (a gap
     // from 1400 to 2000 ms) to the next block's first word, with no further update from the host.
+    // At quarter speed the next word shows for 1.6 s of wall time rather than 0.4 s, so a slow browser
+    // cannot step past it between polls. Once it is seen, hold the clock inside it before measuring it.
     await page.evaluate(() =>
-      (window as unknown as Win).engine.readAlongClock({ positionMs: 1500, rate: 1, playing: true }),
+      (window as unknown as Win).engine.readAlongClock({ positionMs: 1500, rate: 0.25, playing: true }),
     );
     await expect(word).toHaveCount(0);
     await expect(word).toHaveCount(1);
-    // That word lasts 400 ms and the clock is still running, so a slow browser could pass it before the
-    // measurement below. Hold the clock inside the word before measuring it.
     await page.evaluate(() =>
       (window as unknown as Win).engine.readAlongClock({ positionMs: 2200, rate: 1, playing: false }),
     );
