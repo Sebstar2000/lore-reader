@@ -139,7 +139,8 @@ export async function measureExtraction(o: {
     LORE_PATHS__DATA: dir,
     LORE_SERVER__HOST: "127.0.0.1",
     LORE_SERVER__PORT: "0",
-    LORE_INGESTION__AUTO_TIER: "searchable",
+    // Readable: extraction is planned explicitly, and the bundled embedding model is not needed.
+    LORE_INGESTION__AUTO_TIER: "readable",
   });
   if (!config) throw new Error(problems.map((p) => p.message).join("; "));
   let adminId = "";

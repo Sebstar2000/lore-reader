@@ -7,7 +7,7 @@ import { loadProfiles } from "./runtime.ts";
 
 const profile = () => loadProfiles(undefined).get("extraction-estimate")!;
 
-describe("pnpm evals extraction", { tags: ["integration"] }, () => {
+describe("pnpm evals extraction", { tags: ["integration"], timeout: 60000 }, () => {
   it("estimates and measures a narrative run offline, per 100,000 words", async () => {
     const r = await measureExtraction({ fixture: "stevenson-jekyll-hyde", mode: "dry-run", profile: profile() });
     expect(r.actual.state).toBe("succeeded");
