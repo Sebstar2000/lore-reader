@@ -12,6 +12,7 @@ import { completeTestSetup, seedUser, startTestApp, testEnv, testPassword } from
 import type { ChatRequest } from "../../server/src/ai/adapters/adapter.ts";
 import { chatModel, FakeAdapter, type Scripted } from "../../server/src/testing/ai.ts";
 import { fakeSource, importerEnv } from "../../server/src/testing/importers.ts";
+import { demoNarrative, demoResponder } from "../../server/src/testing/ingestion.ts";
 
 export { expect, testPassword };
 
@@ -37,6 +38,13 @@ export interface Lore {
   sampleBook(): Promise<string>;
   /** Set up a stand-in chat provider that answers with `respond`; no request leaves the process. */
   bindChat(respond: (req: ChatRequest) => Scripted): void;
+  /**
+   * Put a stand-in model for chat, extraction and judging in the catalogue, answered in process by the
+   * stand-in narrative facet's responder. Providers and bindings are left to the test (the AI admin pages).
+   */
+  fakeModel(): void;
+  /** Plan a run of the stand-in narrative facet for a book, waiting for approval; returns the job id. */
+  planFacet(bookId: string): string;
 }
 
 interface Options {
@@ -46,13 +54,16 @@ interface Options {
   publicHost: string;
   /** The web build to serve: `build`, or `build-pseudo` for the pseudo-locale checks (WEB-54). */
   webBuild: string;
+  /** Register the stand-in narrative facet module, so a book can be planned for extraction (M28a pages). */
+  facets: boolean;
 }
 
 export const test = base.extend<Options & { lore: Lore; axe: (page: Page) => Promise<void> }>({
   setupDone: [true, { option: true }],
   publicHost: ["localhost", { option: true }],
   webBuild: ["build", { option: true }],
-  lore: async ({ setupDone, publicHost, webBuild }, use) => {
+  facets: [false, { option: true }],
+  lore: async ({ setupDone, publicHost, webBuild, facets }, use) => {
     const port = await freePort();
     const fake = new FakeAdapter();
     const origin = `http://${publicHost}:${port}`;
@@ -66,6 +77,7 @@ export const test = base.extend<Options & { lore: Lore; axe: (page: Page) => Pro
       importerTransport: fakeSource().transport,
       importerSleep: () => Promise.resolve(),
       ai: { adapters: { "openai-compatible": fake }, sleep: async () => {} },
+      ...(facets ? { facets: [demoNarrative] } : {}),
       webDir: path.resolve(import.meta.dirname, "..", webBuild),
       beforeServe: async (instance) => {
         if (!setupDone) return;
@@ -89,6 +101,22 @@ export const test = base.extend<Options & { lore: Lore; axe: (page: Page) => Pro
         app.ai.providers.setSecret(p.id, "test-key");
         app.ai.catalogue.put(chatModel("fake:chat-a"));
         app.ai.providers.bind({ role: "chat", providerId: p.id, modelId: "fake:chat-a" }, null);
+      },
+      fakeModel: () => {
+        const demo = demoResponder().respond;
+        // A provider test asks for a plain reply; extraction steps always carry a schema.
+        fake.respond = (req) => (req.schema ? demo(req) : { text: "ready" });
+        // Hosted models' data notes are usually "opt-out", which needs the admin's acknowledgement (AI-36).
+        app.ai.catalogue.put(
+          chatModel("fake:chat-a", {
+            data: { trainsOnInputs: "opt-out", retention: "30 days", checkedAt: "2026-12-01" },
+          }),
+        );
+      },
+      planFacet: (bookId) => {
+        const job = app.ingestion.schedule(bookId, "narrative", { by: adminId() });
+        expect(job?.state).toBe("estimated");
+        return job!.id;
       },
       invite: async (role = "member") => {
         const res = await fetch(`${origin}/api/v1/admin/invites`, {

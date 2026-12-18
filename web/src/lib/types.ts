@@ -264,3 +264,98 @@ export interface Notice {
   message: string;
   createdAt: string;
 }
+
+// ---- AI admin (M28a: WEB-45, WEB-46, WEB-47 in part) -------------------------------------------------
+
+export type AiRole = "chat" | "extract" | "embed" | "judge" | "tts" | "align";
+
+export interface AiProvider {
+  id: string;
+  name: string;
+  baseUrl: string;
+  noStore: boolean;
+  enabled: boolean;
+  dataAck: { by: string | null; at: string } | null;
+  /** Whether a key is saved, never the key itself (AI-29, P5). */
+  secret: { set: boolean; needsReentry: boolean; setAt: string | null };
+}
+
+export interface AiTarget {
+  providerId: string | null;
+  modelId: string;
+}
+
+export interface AiBinding extends AiTarget {
+  role: AiRole;
+  settings: Record<string, unknown>;
+  fallbacks: AiTarget[];
+  enabled: boolean;
+  updatedAt: string;
+}
+
+export interface AiModel {
+  id: string;
+  adapter: "openai-compatible" | "in-process";
+  model: string;
+  roles: AiRole[];
+  prices: { input: number | null; output: number | null };
+  data: { trainsOnInputs: "no" | "opt-out" | "yes" | "unknown"; retention: string | null; checkedAt: string | null };
+}
+
+export interface AiBudget {
+  currency: string;
+  limit: number;
+  spent: number;
+  reserved: number;
+  enabled: boolean;
+  periodStart: string;
+  resetsAt: string;
+}
+
+export interface AiSettings {
+  providers: AiProvider[];
+  bindings: AiBinding[];
+  roles: Record<AiRole, boolean>;
+  budget: AiBudget;
+  warnings: string[];
+}
+
+export interface AiTestResult {
+  role: AiRole;
+  ok: boolean;
+  latencyMs: number;
+  model: string | null;
+  structuredOk: boolean | null;
+  cost: number | null;
+  error: { code: string; message: string } | null;
+}
+
+export interface Range {
+  low: number;
+  high: number;
+}
+
+export interface IngestionJob {
+  id: string;
+  kind: string;
+  bookId: string;
+  facet: string;
+  state: "estimated" | "queued" | "running" | "succeeded" | "failed" | "cancelled";
+  estimate: {
+    calls: Range;
+    tokensIn: Range;
+    tokensOut: Range;
+    money: Range & { currency: string };
+    durationSeconds: Range;
+    unknownPrices: AiRole[];
+    notConfigured: AiRole[];
+    perPass: { pass: string; role: AiRole }[];
+  } | null;
+  actual: { micros: number };
+  autoApproved: boolean;
+  ceilingMicros: number | null;
+  error: { code: string; message: string; retryable: boolean } | null;
+  progress: { done: number; total: number; cached: number };
+  createdAt: string;
+  finishedAt: string | null;
+}

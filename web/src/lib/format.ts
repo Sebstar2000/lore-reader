@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Small display helpers shared by the library, book and admin pages.
 import { directionOf } from "@lore/api";
-import { dateLocale, messages } from "#lib/messages.ts";
+import { dateLocale, locale, messages } from "#lib/messages.ts";
 import type { Book, FieldProvenance } from "#lib/types.ts";
 
 /**
@@ -63,4 +63,45 @@ export function coverAt(url: string, size: "small" | "medium" | "large"): string
 
 export function formatDate(iso: string): string {
   return new Date(iso).toLocaleDateString(dateLocale, { day: "numeric", month: "short", year: "numeric" });
+}
+
+/**
+ * An amount of money in the UI locale ("US$0.42"). Amounts under a cent keep up to four decimals, so a
+ * test call or one embedding batch does not read as free.
+ */
+export function formatMoney(amount: number, currency: string): string {
+  const small = amount !== 0 && Math.abs(amount) < 0.01;
+  try {
+    return new Intl.NumberFormat(locale, {
+      style: "currency",
+      currency,
+      currencyDisplay: "symbol",
+      ...(small ? { maximumSignificantDigits: 2 } : {}),
+    }).format(amount);
+  } catch {
+    return `${amount} ${currency}`;
+  }
+}
+
+/** "1.2 to 3.4 USD"-style ranges, through the same money format. */
+export function formatMoneyRange(low: number, high: number, currency: string): string {
+  return low === high
+    ? formatMoney(low, currency)
+    : messages.range(formatMoney(low, currency), formatMoney(high, currency));
+}
+
+/**
+ * Whether a provider's address is on this machine or the household network, where book text does not
+ * leave the house (D27: the full-text notice is not shown for local models).
+ */
+export function isLocalAddress(baseUrl: string): boolean {
+  let h: string;
+  try {
+    h = new URL(baseUrl).hostname.replace(/^\[|\]$/g, "").toLowerCase();
+  } catch {
+    return false;
+  }
+  if (h === "localhost" || h.endsWith(".local") || h === "::1" || /^127\./.test(h)) return true;
+  if (/^10\./.test(h) || /^192\.168\./.test(h) || /^172\.(1[6-9]|2\d|3[01])\./.test(h)) return true;
+  return /^f[cd][0-9a-f]{2}:/.test(h);
 }
