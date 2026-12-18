@@ -4150,6 +4150,19 @@ components:
         evidence: { type: string, enum: [semantic, heuristic, model, default] }
         note: { type: string }
         sections: { type: array, items: { type: string } }
+        units:
+          type: array
+          description: Units the structure proposes, as raw block keys (the `units` facet).
+          items:
+            type: object
+            required: [startKey, endKey, kind]
+            additionalProperties: false
+            properties:
+              startKey: { type: string }
+              endKey: { type: string }
+              kind: { type: string }
+              label: { type: string }
+              title: { type: string }
 
     PreflightEdits:
       type: object
@@ -4176,6 +4189,13 @@ components:
             items: { type: string },
             description: Heading block keys to split sections at (replaces the list).,
           }
+        units:
+          type: [object, "null"]
+          additionalProperties: false
+          description: Accept or reject the detected units, or replace their starts with block keys from the report's unit list (LIB-23). Null restores detection.
+          properties:
+            accept: { type: boolean }
+            starts: { type: array, items: { type: string }, maxItems: 20000 }
         sections:
           type: object
           additionalProperties:
@@ -4427,10 +4447,24 @@ components:
                   }
         structure:
           type: object
-          required: [units, note, facets]
+          required: [units, note, accepted, list, facets]
           properties:
             units: { type: integer }
             note: { type: string }
+            accepted: { type: boolean }
+            list:
+              type: array
+              items:
+                type: object
+                required: [startKey, kind, label, startSeq, endSeq, text]
+                additionalProperties: false
+                properties:
+                  startKey: { type: string }
+                  kind: { type: string }
+                  label: { type: [string, "null"] }
+                  startSeq: { type: integer }
+                  endSeq: { type: integer }
+                  text: { type: string, description: The unit's opening words }
             facets: { type: array, items: { $ref: "#/components/schemas/StructureResult" } }
         txt:
           oneOf:
@@ -4519,11 +4553,12 @@ components:
           type: array
           items:
             type: object
-            required: [id, kind, label, startSeq, endSeq]
+            required: [id, kind, label, title, startSeq, endSeq]
             properties:
               id: { type: string }
-              kind: { type: string }
-              label: { type: [string, "null"] }
+              kind: { type: string, description: "poem, essay, story, letter, play, case, entry, dialogue or discourse" }
+              label: { type: [string, "null"], description: "From the source numbering, for example IV.3" }
+              title: { type: [string, "null"], description: "The title of a unit that is a whole titled section" }
               startSeq: { type: integer }
               endSeq: { type: integer }
         assets:

@@ -12,6 +12,7 @@
 // narrative history, and a wrong `open` policy would spoil the book. With no confident proposal the book
 // has no profile and the safest policy, `progressive` (LIB-21).
 import type { RawBook, RawSection } from "./types.ts";
+import type { UnitProposal } from "./units.ts";
 import { wordCount } from "./roles.ts";
 
 export type BoundaryPolicy = "progressive" | "per-unit" | "open";
@@ -28,6 +29,8 @@ export interface StructureResult {
   note: string;
   /** Section keys the structure applies to. */
   sections: string[];
+  /** Units the structure proposes (the `units` facet; verse and script add theirs), as raw block keys. */
+  units?: UnitProposal[];
 }
 
 export interface StructureFacet {
@@ -56,6 +59,7 @@ export function detectStructure(raw: RawBook): StructureResult[] {
       ...r,
       applied,
       note: applied ? r.note : `${r.note} Below the threshold, so the text stays plain prose.`,
+      ...(applied || !r.units ? {} : { units: [] }),
     };
   });
 }

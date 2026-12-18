@@ -1007,6 +1007,8 @@ class EpubConverter {
         blocks: s.blocks,
       };
       if (s.title !== undefined) out.title = s.title;
+      const semantics = s.signals.types[0];
+      if (semantics?.length) out.semantics = [...semantics];
       if (proposals[i]!.preselectExclude) out.preselectExclude = proposals[i]!.preselectExclude!;
       return out;
     });

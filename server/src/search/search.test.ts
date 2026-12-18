@@ -94,8 +94,8 @@ describe("passages (ING-38, ING-39)", { tags: ["unit"] }, () => {
       block(2, "Poem two, line one.", { unitId: "u2" }),
     ];
     const units = [
-      { id: "u1", kind: "poem", label: "The First", startSeq: 0, endSeq: 1 },
-      { id: "u2", kind: "poem", label: "The Second", startSeq: 2, endSeq: 2 },
+      { id: "u1", kind: "poem", label: "The First", title: null, startSeq: 0, endSeq: 1 },
+      { id: "u2", kind: "poem", label: "The Second", title: null, startSeq: 2, endSeq: 2 },
     ];
     const ps = buildPassages(manifest([{ id: "s1", title: "Poems" }], units), () => blocks);
     expect(ps.map((p) => [p.startSeq, p.endSeq])).toEqual([

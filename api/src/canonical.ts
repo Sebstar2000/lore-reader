@@ -85,6 +85,7 @@ export interface Block {
 export interface Unit {
   id: string;
   kind: string;
+  /** Display label from the source numbering ("IV.3"), used in citation chips (units facet). */
   label?: string;
   startBlockId: string;
   endBlockId: string;

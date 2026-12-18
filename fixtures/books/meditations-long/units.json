@@ -1,0 +1,1939 @@
+{
+ "fixture": "meditations-long",
+ "requirement": "QA-19",
+ "labelled": "Entry starts: each paragraph of the edition that begins one of Long's numbered sections, found by aligning the edition with Long's numbered text (Project Gutenberg 15877) and checked by hand. Where the edition joins two numbered sections in one paragraph, the joined paragraph is one unit (units are whole blocks).",
+ "units": [
+  {
+   "section": "epub/text/book-1.xhtml",
+   "start": "From my grandfather Verus1 I learned goo"
+  },
+  {
+   "section": "epub/text/book-1.xhtml",
+   "start": "From the reputation and remembrance of m"
+  },
+  {
+   "section": "epub/text/book-1.xhtml",
+   "start": "From my mother,3 piety and beneficence, "
+  },
+  {
+   "section": "epub/text/book-1.xhtml",
+   "start": "From my great-grandfather,4 not to have "
+  },
+  {
+   "section": "epub/text/book-1.xhtml",
+   "start": "From my governor, to be neither of the g"
+  },
+  {
+   "section": "epub/text/book-1.xhtml",
+   "start": "From Diognetus,5 not to busy myself abou"
+  },
+  {
+   "section": "epub/text/book-1.xhtml",
+   "start": "From Rusticus6 I received the impression"
+  },
+  {
+   "section": "epub/text/book-1.xhtml",
+   "start": "From Apollonius7 I learned freedom of wi"
+  },
+  {
+   "section": "epub/text/book-1.xhtml",
+   "start": "From Sextus,8 a benevolent disposition, "
+  },
+  {
+   "section": "epub/text/book-1.xhtml",
+   "start": "From Alexander9 the grammarian, to refra"
+  },
+  {
+   "section": "epub/text/book-1.xhtml",
+   "start": "From Fronto10 I learned to observe what "
+  },
+  {
+   "section": "epub/text/book-1.xhtml",
+   "start": "From Alexander the Platonic, not frequen"
+  },
+  {
+   "section": "epub/text/book-1.xhtml",
+   "start": "From Catulus,11 not to be indifferent wh"
+  },
+  {
+   "section": "epub/text/book-1.xhtml",
+   "start": "From my brother12 Severus, to love my ki"
+  },
+  {
+   "section": "epub/text/book-1.xhtml",
+   "start": "From Maximus14 I learned self-government"
+  },
+  {
+   "section": "epub/text/book-1.xhtml",
+   "start": "In my father15 I observed mildness of te"
+  },
+  {
+   "section": "epub/text/book-1.xhtml",
+   "start": "To the gods I am indebted for having goo"
+  },
+  {
+   "section": "epub/text/book-2.xhtml",
+   "start": "Begin the morning by saying to thyself, "
+  },
+  {
+   "section": "epub/text/book-2.xhtml",
+   "start": "Whatever this is that I am, it is a litt"
+  },
+  {
+   "section": "epub/text/book-2.xhtml",
+   "start": "All that is from the gods is full of Pro"
+  },
+  {
+   "section": "epub/text/book-2.xhtml",
+   "start": "Remember how long thou hast been putting"
+  },
+  {
+   "section": "epub/text/book-2.xhtml",
+   "start": "Every moment think steadily as a Roman a"
+  },
+  {
+   "section": "epub/text/book-2.xhtml",
+   "start": "Do wrong to thyself,25 do wrong to thyse"
+  },
+  {
+   "section": "epub/text/book-2.xhtml",
+   "start": "Do the things external which fall upon t"
+  },
+  {
+   "section": "epub/text/book-2.xhtml",
+   "start": "Through not observing what is in the min"
+  },
+  {
+   "section": "epub/text/book-2.xhtml",
+   "start": "This thou must always bear in mind, what"
+  },
+  {
+   "section": "epub/text/book-2.xhtml",
+   "start": "Theophrastus, in his comparison of bad a"
+  },
+  {
+   "section": "epub/text/book-2.xhtml",
+   "start": "Since it is possible26 that thou mayest "
+  },
+  {
+   "section": "epub/text/book-2.xhtml",
+   "start": "How quickly all things disappear, in the"
+  },
+  {
+   "section": "epub/text/book-2.xhtml",
+   "start": "Nothing is more wretched than a man who "
+  },
+  {
+   "section": "epub/text/book-2.xhtml",
+   "start": "Though thou shouldst be going to live th"
+  },
+  {
+   "section": "epub/text/book-2.xhtml",
+   "start": "Remember that all is opinion. For what w"
+  },
+  {
+   "section": "epub/text/book-2.xhtml",
+   "start": "The soul of man does violence to itself,"
+  },
+  {
+   "section": "epub/text/book-2.xhtml",
+   "start": "Of human life the time is a point, and t"
+  },
+  {
+   "section": "epub/text/book-3.xhtml",
+   "start": "We ought to consider not only that our l"
+  },
+  {
+   "section": "epub/text/book-3.xhtml",
+   "start": "We ought to observe also that even the t"
+  },
+  {
+   "section": "epub/text/book-3.xhtml",
+   "start": "Hippocrates after curing many diseases h"
+  },
+  {
+   "section": "epub/text/book-3.xhtml",
+   "start": "Do not waste the remainder of thy life i"
+  },
+  {
+   "section": "epub/text/book-3.xhtml",
+   "start": "Labour not unwillingly, nor without rega"
+  },
+  {
+   "section": "epub/text/book-3.xhtml",
+   "start": "If thou findest in human life anything b"
+  },
+  {
+   "section": "epub/text/book-3.xhtml",
+   "start": "Never value anything as profitable to th"
+  },
+  {
+   "section": "epub/text/book-3.xhtml",
+   "start": "In the mind of one who is chastened and "
+  },
+  {
+   "section": "epub/text/book-3.xhtml",
+   "start": "Reverence the faculty which produces opi"
+  },
+  {
+   "section": "epub/text/book-3.xhtml",
+   "start": "Throwing away then all things, hold to t"
+  },
+  {
+   "section": "epub/text/book-3.xhtml",
+   "start": "To the aids which have been mentioned le"
+  },
+  {
+   "section": "epub/text/book-3.xhtml",
+   "start": "If thou workest at that which is before "
+  },
+  {
+   "section": "epub/text/book-3.xhtml",
+   "start": "As physicians have always their instrume"
+  },
+  {
+   "section": "epub/text/book-3.xhtml",
+   "start": "No longer wander at hazard; for neither "
+  },
+  {
+   "section": "epub/text/book-3.xhtml",
+   "start": "They know not how many things are signif"
+  },
+  {
+   "section": "epub/text/book-3.xhtml",
+   "start": "Body, soul, intelligence: to the body be"
+  },
+  {
+   "section": "epub/text/book-4.xhtml",
+   "start": "That which rules within, when it is acco"
+  },
+  {
+   "section": "epub/text/book-4.xhtml",
+   "start": "Let no act be done without a purpose, no"
+  },
+  {
+   "section": "epub/text/book-4.xhtml",
+   "start": "Men seek retreats for themselves, houses"
+  },
+  {
+   "section": "epub/text/book-4.xhtml",
+   "start": "If our intellectual part is common, the "
+  },
+  {
+   "section": "epub/text/book-4.xhtml",
+   "start": "Death is such as generation is, a myster"
+  },
+  {
+   "section": "epub/text/book-4.xhtml",
+   "start": "It is natural that these things should b"
+  },
+  {
+   "section": "epub/text/book-4.xhtml",
+   "start": "Take away thy opinion, and then there is"
+  },
+  {
+   "section": "epub/text/book-4.xhtml",
+   "start": "That which does not make a man worse tha"
+  },
+  {
+   "section": "epub/text/book-4.xhtml",
+   "start": "The nature of that which is universally "
+  },
+  {
+   "section": "epub/text/book-4.xhtml",
+   "start": "Consider that everything which happens, "
+  },
+  {
+   "section": "epub/text/book-4.xhtml",
+   "start": "Do not have such an opinion of things as"
+  },
+  {
+   "section": "epub/text/book-4.xhtml",
+   "start": "A man should always have these two rules"
+  },
+  {
+   "section": "epub/text/book-4.xhtml",
+   "start": "Hast thou reason? I have.⁠—Why then dost"
+  },
+  {
+   "section": "epub/text/book-4.xhtml",
+   "start": "Thou hast existed as a part. Thou shalt "
+  },
+  {
+   "section": "epub/text/book-4.xhtml",
+   "start": "Many grains of frankincense on the same "
+  },
+  {
+   "section": "epub/text/book-4.xhtml",
+   "start": "Within ten days thou wilt seem a god to "
+  },
+  {
+   "section": "epub/text/book-4.xhtml",
+   "start": "Do not act as if thou wert going to live"
+  },
+  {
+   "section": "epub/text/book-4.xhtml",
+   "start": "How much trouble he avoids who does not "
+  },
+  {
+   "section": "epub/text/book-4.xhtml",
+   "start": "He who has a vehement desire for posthum"
+  },
+  {
+   "section": "epub/text/book-4.xhtml",
+   "start": "Everything which is in any way beautiful"
+  },
+  {
+   "section": "epub/text/book-4.xhtml",
+   "start": "If souls continue to exist, how does the"
+  },
+  {
+   "section": "epub/text/book-4.xhtml",
+   "start": "Do not be whirled about, but in every mo"
+  },
+  {
+   "section": "epub/text/book-4.xhtml",
+   "start": "Everything harmonizes with me, which is "
+  },
+  {
+   "section": "epub/text/book-4.xhtml",
+   "start": "Occupy thyself with few things, says the"
+  },
+  {
+   "section": "epub/text/book-4.xhtml",
+   "start": "Try how the life of the good man suits t"
+  },
+  {
+   "section": "epub/text/book-4.xhtml",
+   "start": "Hast thou seen those things? Look also a"
+  },
+  {
+   "section": "epub/text/book-4.xhtml",
+   "start": "Either it is a well-arranged universe40 "
+  },
+  {
+   "section": "epub/text/book-4.xhtml",
+   "start": "A black character, a womanish character,"
+  },
+  {
+   "section": "epub/text/book-4.xhtml",
+   "start": "If he is a stranger to the universe who "
+  },
+  {
+   "section": "epub/text/book-4.xhtml",
+   "start": "The one is a philosopher without a tunic"
+  },
+  {
+   "section": "epub/text/book-4.xhtml",
+   "start": "Love the art, poor as it may be, which t"
+  },
+  {
+   "section": "epub/text/book-4.xhtml",
+   "start": "Consider, for example, the times of Vesp"
+  },
+  {
+   "section": "epub/text/book-4.xhtml",
+   "start": "The words which were formerly familiar a"
+  },
+  {
+   "section": "epub/text/book-4.xhtml",
+   "start": "Willingly give thyself up to Clotho, one"
+  },
+  {
+   "section": "epub/text/book-4.xhtml",
+   "start": "Everything is only for a day, both that "
+  },
+  {
+   "section": "epub/text/book-4.xhtml",
+   "start": "Observe constantly that all things take "
+  },
+  {
+   "section": "epub/text/book-4.xhtml",
+   "start": "Thou wilt soon die, and thou art not yet"
+  },
+  {
+   "section": "epub/text/book-4.xhtml",
+   "start": "Examine men’s ruling principles, even th"
+  },
+  {
+   "section": "epub/text/book-4.xhtml",
+   "start": "What is evil to thee does not subsist in"
+  },
+  {
+   "section": "epub/text/book-4.xhtml",
+   "start": "Constantly regard the universe as one li"
+  },
+  {
+   "section": "epub/text/book-4.xhtml",
+   "start": "Thou art a little soul bearing about a c"
+  },
+  {
+   "section": "epub/text/book-4.xhtml",
+   "start": "It is no evil for things to undergo chan"
+  },
+  {
+   "section": "epub/text/book-4.xhtml",
+   "start": "Time is like a river made up of the even"
+  },
+  {
+   "section": "epub/text/book-4.xhtml",
+   "start": "Everything which happens is as familiar "
+  },
+  {
+   "section": "epub/text/book-4.xhtml",
+   "start": "In the series of things those which foll"
+  },
+  {
+   "section": "epub/text/book-4.xhtml",
+   "start": "Always remember the saying of Heraclitus"
+  },
+  {
+   "section": "epub/text/book-4.xhtml",
+   "start": "If any god told thee that thou shalt die"
+  },
+  {
+   "section": "epub/text/book-4.xhtml",
+   "start": "Think continually how many physicians ar"
+  },
+  {
+   "section": "epub/text/book-4.xhtml",
+   "start": "Be like the promontory against which the"
+  },
+  {
+   "section": "epub/text/book-4.xhtml",
+   "start": "It is a vulgar, but still a useful help "
+  },
+  {
+   "section": "epub/text/book-4.xhtml",
+   "start": "Always run to the short way; and the sho"
+  },
+  {
+   "section": "epub/text/book-5.xhtml",
+   "start": "In the morning when thou risest unwillin"
+  },
+  {
+   "section": "epub/text/book-5.xhtml",
+   "start": "How easy it is to repel and to wipe away"
+  },
+  {
+   "section": "epub/text/book-5.xhtml",
+   "start": "Judge every word and deed which are acco"
+  },
+  {
+   "section": "epub/text/book-5.xhtml",
+   "start": "I go through the things which happen acc"
+  },
+  {
+   "section": "epub/text/book-5.xhtml",
+   "start": "Thou sayest, Men cannot admire the sharp"
+  },
+  {
+   "section": "epub/text/book-5.xhtml",
+   "start": "One man, when he has done a service to a"
+  },
+  {
+   "section": "epub/text/book-5.xhtml",
+   "start": "A prayer of the Athenians: Rain, rain, O"
+  },
+  {
+   "section": "epub/text/book-5.xhtml",
+   "start": "Just as we must understand when it is sa"
+  },
+  {
+   "section": "epub/text/book-5.xhtml",
+   "start": "Be not disgusted, nor discouraged, nor d"
+  },
+  {
+   "section": "epub/text/book-5.xhtml",
+   "start": "Things are in such a kind of envelopment"
+  },
+  {
+   "section": "epub/text/book-5.xhtml",
+   "start": "About what am I now employing my own sou"
+  },
+  {
+   "section": "epub/text/book-5.xhtml",
+   "start": "What kind of things those are which appe"
+  },
+  {
+   "section": "epub/text/book-5.xhtml",
+   "start": "I am composed of the formal and the mate"
+  },
+  {
+   "section": "epub/text/book-5.xhtml",
+   "start": "Reason and the reasoning art [philosophy"
+  },
+  {
+   "section": "epub/text/book-5.xhtml",
+   "start": "None of these things ought to be called "
+  },
+  {
+   "section": "epub/text/book-5.xhtml",
+   "start": "Such as are thy habitual thoughts, such "
+  },
+  {
+   "section": "epub/text/book-5.xhtml",
+   "start": "To seek what is impossible is madness: a"
+  },
+  {
+   "section": "epub/text/book-5.xhtml",
+   "start": "Nothing happens to any man which he is n"
+  },
+  {
+   "section": "epub/text/book-5.xhtml",
+   "start": "Things themselves touch not the soul, no"
+  },
+  {
+   "section": "epub/text/book-5.xhtml",
+   "start": "In one respect man is the nearest thing "
+  },
+  {
+   "section": "epub/text/book-5.xhtml",
+   "start": "Reverence that which is best in the univ"
+  },
+  {
+   "section": "epub/text/book-5.xhtml",
+   "start": "That which does no harm to the state, do"
+  },
+  {
+   "section": "epub/text/book-5.xhtml",
+   "start": "Often think of the rapidity with which t"
+  },
+  {
+   "section": "epub/text/book-5.xhtml",
+   "start": "Think of the universal substance, of whi"
+  },
+  {
+   "section": "epub/text/book-5.xhtml",
+   "start": "Does another do me wrong? Let him look t"
+  },
+  {
+   "section": "epub/text/book-5.xhtml",
+   "start": "Let the part of thy soul which leads and"
+  },
+  {
+   "section": "epub/text/book-5.xhtml",
+   "start": "Live with the gods. And he does live wit"
+  },
+  {
+   "section": "epub/text/book-5.xhtml",
+   "start": "Art thou angry with him whose armpits st"
+  },
+  {
+   "section": "epub/text/book-5.xhtml",
+   "start": "As thou intendest to live when thou art "
+  },
+  {
+   "section": "epub/text/book-5.xhtml",
+   "start": "The intelligence of the universe is soci"
+  },
+  {
+   "section": "epub/text/book-5.xhtml",
+   "start": "How hast thou behaved hitherto to the go"
+  },
+  {
+   "section": "epub/text/book-5.xhtml",
+   "start": "Why do unskilled and ignorant souls dist"
+  },
+  {
+   "section": "epub/text/book-5.xhtml",
+   "start": "Soon, very soon, thou wilt be ashes, or "
+  },
+  {
+   "section": "epub/text/book-5.xhtml",
+   "start": "Thou canst pass thy life in an equable f"
+  },
+  {
+   "section": "epub/text/book-5.xhtml",
+   "start": "If this is neither my own badness, nor a"
+  },
+  {
+   "section": "epub/text/book-5.xhtml",
+   "start": "Do not be carried along inconsiderately "
+  },
+  {
+   "section": "epub/text/book-6.xhtml",
+   "start": "The substance of the universe is obedien"
+  },
+  {
+   "section": "epub/text/book-6.xhtml",
+   "start": "Let it make no difference to thee whethe"
+  },
+  {
+   "section": "epub/text/book-6.xhtml",
+   "start": "Look within. Let neither the peculiar qu"
+  },
+  {
+   "section": "epub/text/book-6.xhtml",
+   "start": "All existing things soon change, and the"
+  },
+  {
+   "section": "epub/text/book-6.xhtml",
+   "start": "The reason which governs knows what its "
+  },
+  {
+   "section": "epub/text/book-6.xhtml",
+   "start": "The best way of avenging thyself is not "
+  },
+  {
+   "section": "epub/text/book-6.xhtml",
+   "start": "Take pleasure in one thing and rest in i"
+  },
+  {
+   "section": "epub/text/book-6.xhtml",
+   "start": "The ruling principle is that which rouse"
+  },
+  {
+   "section": "epub/text/book-6.xhtml",
+   "start": "In conformity to the nature of the unive"
+  },
+  {
+   "section": "epub/text/book-6.xhtml",
+   "start": "The universe is either a confusion, and "
+  },
+  {
+   "section": "epub/text/book-6.xhtml",
+   "start": "When thou hast been compelled by circums"
+  },
+  {
+   "section": "epub/text/book-6.xhtml",
+   "start": "If thou hadst a stepmother and a mother "
+  },
+  {
+   "section": "epub/text/book-6.xhtml",
+   "start": "When we have meat before us and such eat"
+  },
+  {
+   "section": "epub/text/book-6.xhtml",
+   "start": "Most of the things which the multitude a"
+  },
+  {
+   "section": "epub/text/book-6.xhtml",
+   "start": "Some things are hurrying into existence,"
+  },
+  {
+   "section": "epub/text/book-6.xhtml",
+   "start": "Neither is transpiration, as in plants, "
+  },
+  {
+   "section": "epub/text/book-6.xhtml",
+   "start": "Above, below, all around are the movemen"
+  },
+  {
+   "section": "epub/text/book-6.xhtml",
+   "start": "How strangely men act. They will not pra"
+  },
+  {
+   "section": "epub/text/book-6.xhtml",
+   "start": "If a thing is difficult to be accomplish"
+  },
+  {
+   "section": "epub/text/book-6.xhtml",
+   "start": "In the gymnastic exercises suppose that "
+  },
+  {
+   "section": "epub/text/book-6.xhtml",
+   "start": "If any man is able to convince me and sh"
+  },
+  {
+   "section": "epub/text/book-6.xhtml",
+   "start": "I do my duty: other things trouble me no"
+  },
+  {
+   "section": "epub/text/book-6.xhtml",
+   "start": "As to the animals which have no reason a"
+  },
+  {
+   "section": "epub/text/book-6.xhtml",
+   "start": "Alexander the Macedonian and his groom b"
+  },
+  {
+   "section": "epub/text/book-6.xhtml",
+   "start": "Consider how many things in the same ind"
+  },
+  {
+   "section": "epub/text/book-6.xhtml",
+   "start": "If any man should propose to thee the qu"
+  },
+  {
+   "section": "epub/text/book-6.xhtml",
+   "start": "How cruel it is not to allow men to stri"
+  },
+  {
+   "section": "epub/text/book-6.xhtml",
+   "start": "Death is a cessation of the impressions "
+  },
+  {
+   "section": "epub/text/book-6.xhtml",
+   "start": "It is a shame for the soul to be first t"
+  },
+  {
+   "section": "epub/text/book-6.xhtml",
+   "start": "Take care that thou art not made into a "
+  },
+  {
+   "section": "epub/text/book-6.xhtml",
+   "start": "Return to thy sober senses and call thys"
+  },
+  {
+   "section": "epub/text/book-6.xhtml",
+   "start": "I consist of a little body and a soul. N"
+  },
+  {
+   "section": "epub/text/book-6.xhtml",
+   "start": "Neither the labour which the hand does n"
+  },
+  {
+   "section": "epub/text/book-6.xhtml",
+   "start": "How many pleasures have been enjoyed by "
+  },
+  {
+   "section": "epub/text/book-6.xhtml",
+   "start": "Dost thou not see how the handicraftsmen"
+  },
+  {
+   "section": "epub/text/book-6.xhtml",
+   "start": "Asia, Europe are corners of the universe"
+  },
+  {
+   "section": "epub/text/book-6.xhtml",
+   "start": "He who has seen present things has seen "
+  },
+  {
+   "section": "epub/text/book-6.xhtml",
+   "start": "Frequently consider the connection of al"
+  },
+  {
+   "section": "epub/text/book-6.xhtml",
+   "start": "Adapt thyself to the things with which t"
+  },
+  {
+   "section": "epub/text/book-6.xhtml",
+   "start": "Every instrument, tool, vessel, if it do"
+  },
+  {
+   "section": "epub/text/book-6.xhtml",
+   "start": "Whatever of the things which are not wit"
+  },
+  {
+   "section": "epub/text/book-6.xhtml",
+   "start": "We are all working together to one end, "
+  },
+  {
+   "section": "epub/text/book-6.xhtml",
+   "start": "Does the sun undertake to do the work of"
+  },
+  {
+   "section": "epub/text/book-6.xhtml",
+   "start": "If the gods have determined about me and"
+  },
+  {
+   "section": "epub/text/book-6.xhtml",
+   "start": "As it happens to thee in the amphitheatr"
+  },
+  {
+   "section": "epub/text/book-6.xhtml",
+   "start": "Think continually that all kinds of men "
+  },
+  {
+   "section": "epub/text/book-6.xhtml",
+   "start": "When thou wishest to delight thyself, th"
+  },
+  {
+   "section": "epub/text/book-6.xhtml",
+   "start": "Thou art not dissatisfied, I suppose, be"
+  },
+  {
+   "section": "epub/text/book-6.xhtml",
+   "start": "Let us try to persuade them [men]. But a"
+  },
+  {
+   "section": "epub/text/book-6.xhtml",
+   "start": "He who loves fame considers another man’"
+  },
+  {
+   "section": "epub/text/book-6.xhtml",
+   "start": "It is in our power to have no opinion ab"
+  },
+  {
+   "section": "epub/text/book-6.xhtml",
+   "start": "Accustom thyself to attend carefully to "
+  },
+  {
+   "section": "epub/text/book-6.xhtml",
+   "start": "That which is not good for the swarm, ne"
+  },
+  {
+   "section": "epub/text/book-6.xhtml",
+   "start": "If sailors abused the helmsman or the si"
+  },
+  {
+   "section": "epub/text/book-6.xhtml",
+   "start": "How many together with whom I came into "
+  },
+  {
+   "section": "epub/text/book-6.xhtml",
+   "start": "To the jaundiced honey tastes bitter, an"
+  },
+  {
+   "section": "epub/text/book-6.xhtml",
+   "start": "No man will hinder thee from living acco"
+  },
+  {
+   "section": "epub/text/book-6.xhtml",
+   "start": "What kind of people are those whom men w"
+  },
+  {
+   "section": "epub/text/book-7.xhtml",
+   "start": "What is badness? It is that which thou h"
+  },
+  {
+   "section": "epub/text/book-7.xhtml",
+   "start": "How can our principles become dead, unle"
+  },
+  {
+   "section": "epub/text/book-7.xhtml",
+   "start": "The idle business of show, plays on the "
+  },
+  {
+   "section": "epub/text/book-7.xhtml",
+   "start": "In discourse thou must attend to what is"
+  },
+  {
+   "section": "epub/text/book-7.xhtml",
+   "start": "Is my understanding sufficient for this "
+  },
+  {
+   "section": "epub/text/book-7.xhtml",
+   "start": "How many after being celebrated by fame "
+  },
+  {
+   "section": "epub/text/book-7.xhtml",
+   "start": "Be not ashamed to be helped; for it is t"
+  },
+  {
+   "section": "epub/text/book-7.xhtml",
+   "start": "Let not future things disturb thee, for "
+  },
+  {
+   "section": "epub/text/book-7.xhtml",
+   "start": "All things are implicated with one anoth"
+  },
+  {
+   "section": "epub/text/book-7.xhtml",
+   "start": "Everything material soon disappears in t"
+  },
+  {
+   "section": "epub/text/book-7.xhtml",
+   "start": "To the rational animal the same act is a"
+  },
+  {
+   "section": "epub/text/book-7.xhtml",
+   "start": "Be thou erect, or be made erect."
+  },
+  {
+   "section": "epub/text/book-7.xhtml",
+   "start": "Just as it is with the members in those "
+  },
+  {
+   "section": "epub/text/book-7.xhtml",
+   "start": "Let there fall externally what will on t"
+  },
+  {
+   "section": "epub/text/book-7.xhtml",
+   "start": "Whatever anyone does or says, I must be "
+  },
+  {
+   "section": "epub/text/book-7.xhtml",
+   "start": "The ruling faculty does not disturb itse"
+  },
+  {
+   "section": "epub/text/book-7.xhtml",
+   "start": "Eudæmonia [happiness] is a good daemon, "
+  },
+  {
+   "section": "epub/text/book-7.xhtml",
+   "start": "Is any man afraid of change? Why what ca"
+  },
+  {
+   "section": "epub/text/book-7.xhtml",
+   "start": "Through the universal substance as throu"
+  },
+  {
+   "section": "epub/text/book-7.xhtml",
+   "start": "One thing only troubles me, lest I shoul"
+  },
+  {
+   "section": "epub/text/book-7.xhtml",
+   "start": "Near is thy forgetfulness of all things;"
+  },
+  {
+   "section": "epub/text/book-7.xhtml",
+   "start": "It is peculiar to man to love even those"
+  },
+  {
+   "section": "epub/text/book-7.xhtml",
+   "start": "The universal nature out of the universa"
+  },
+  {
+   "section": "epub/text/book-7.xhtml",
+   "start": "A scowling look is altogether unnatural;"
+  },
+  {
+   "section": "epub/text/book-7.xhtml",
+   "start": "Nature which governs the whole will soon"
+  },
+  {
+   "section": "epub/text/book-7.xhtml",
+   "start": "When a man has done thee any wrong, imme"
+  },
+  {
+   "section": "epub/text/book-7.xhtml",
+   "start": "Think not so much of what thou hast not "
+  },
+  {
+   "section": "epub/text/book-7.xhtml",
+   "start": "Retire into thyself. The rational princi"
+  },
+  {
+   "section": "epub/text/book-7.xhtml",
+   "start": "Wipe out the imagination. Stop the pulli"
+  },
+  {
+   "section": "epub/text/book-7.xhtml",
+   "start": "Direct thy attention to what is said. Le"
+  },
+  {
+   "section": "epub/text/book-7.xhtml",
+   "start": "Adorn thyself with simplicity and modest"
+  },
+  {
+   "section": "epub/text/book-7.xhtml",
+   "start": "About death: Whether it is a dispersion,"
+  },
+  {
+   "section": "epub/text/book-7.xhtml",
+   "start": "About pain: The pain which is intolerabl"
+  },
+  {
+   "section": "epub/text/book-7.xhtml",
+   "start": "About fame: Look at the minds of those w"
+  },
+  {
+   "section": "epub/text/book-7.xhtml",
+   "start": "From Plato:55 The man who has an elevate"
+  },
+  {
+   "section": "epub/text/book-7.xhtml",
+   "start": "From Antisthenes: It is royal to do good"
+  },
+  {
+   "section": "epub/text/book-7.xhtml",
+   "start": "It is not right to vex ourselves at thin"
+  },
+  {
+   "section": "epub/text/book-7.xhtml",
+   "start": "To the immortal gods and us give joy."
+  },
+  {
+   "section": "epub/text/book-7.xhtml",
+   "start": "Life must be reaped like the ripe ears o"
+  },
+  {
+   "section": "epub/text/book-7.xhtml",
+   "start": "If gods care not for me and for my child"
+  },
+  {
+   "section": "epub/text/book-7.xhtml",
+   "start": "For the good is with me, and the just.58"
+  },
+  {
+   "section": "epub/text/book-7.xhtml",
+   "start": "No joining others in their wailing, no v"
+  },
+  {
+   "section": "epub/text/book-7.xhtml",
+   "start": "From Plato:59 But I would make this man "
+  },
+  {
+   "section": "epub/text/book-7.xhtml",
+   "start": "For thus it is, men of Athens, in truth:"
+  },
+  {
+   "section": "epub/text/book-7.xhtml",
+   "start": "But, my good friend, reflect whether tha"
+  },
+  {
+   "section": "epub/text/book-7.xhtml",
+   "start": "Look round at the courses of the stars, "
+  },
+  {
+   "section": "epub/text/book-7.xhtml",
+   "start": "This is a fine saying of Plato:61 That h"
+  },
+  {
+   "section": "epub/text/book-7.xhtml",
+   "start": "Consider the past; such great changes of"
+  },
+  {
+   "section": "epub/text/book-7.xhtml",
+   "start": "That which has grown from the earth to t"
+  },
+  {
+   "section": "epub/text/book-7.xhtml",
+   "start": "With food and drinks and cunning magic a"
+  },
+  {
+   "section": "epub/text/book-7.xhtml",
+   "start": "Another may be more expert in casting hi"
+  },
+  {
+   "section": "epub/text/book-7.xhtml",
+   "start": "Where any work can be done conformably t"
+  },
+  {
+   "section": "epub/text/book-7.xhtml",
+   "start": "Everywhere and at all times it is in thy"
+  },
+  {
+   "section": "epub/text/book-7.xhtml",
+   "start": "Do not look around thee to discover othe"
+  },
+  {
+   "section": "epub/text/book-7.xhtml",
+   "start": "Consider thyself to be dead, and to have"
+  },
+  {
+   "section": "epub/text/book-7.xhtml",
+   "start": "Love that only which happens to thee and"
+  },
+  {
+   "section": "epub/text/book-7.xhtml",
+   "start": "In everything which happens keep before "
+  },
+  {
+   "section": "epub/text/book-7.xhtml",
+   "start": "Look within. Within is the fountain of g"
+  },
+  {
+   "section": "epub/text/book-7.xhtml",
+   "start": "The body ought to be compact, and to sho"
+  },
+  {
+   "section": "epub/text/book-7.xhtml",
+   "start": "The art of life is more like the wrestle"
+  },
+  {
+   "section": "epub/text/book-7.xhtml",
+   "start": "Constantly observe who those are whose a"
+  },
+  {
+   "section": "epub/text/book-7.xhtml",
+   "start": "Every soul, the philosopher says, is inv"
+  },
+  {
+   "section": "epub/text/book-7.xhtml",
+   "start": "In every pain let this thought be presen"
+  },
+  {
+   "section": "epub/text/book-7.xhtml",
+   "start": "Take care not to feel towards the inhuma"
+  },
+  {
+   "section": "epub/text/book-7.xhtml",
+   "start": "How do we know if Telauges was not super"
+  },
+  {
+   "section": "epub/text/book-7.xhtml",
+   "start": "Nature has not so mingled the intelligen"
+  },
+  {
+   "section": "epub/text/book-7.xhtml",
+   "start": "It is in thy power to live free from all"
+  },
+  {
+   "section": "epub/text/book-7.xhtml",
+   "start": "The perfection of moral character consis"
+  },
+  {
+   "section": "epub/text/book-7.xhtml",
+   "start": "The gods who are immortal are not vexed "
+  },
+  {
+   "section": "epub/text/book-7.xhtml",
+   "start": "It is a ridiculous thing for a man not t"
+  },
+  {
+   "section": "epub/text/book-7.xhtml",
+   "start": "Whatever the rational and political [soc"
+  },
+  {
+   "section": "epub/text/book-7.xhtml",
+   "start": "When thou hast done a good act and anoth"
+  },
+  {
+   "section": "epub/text/book-7.xhtml",
+   "start": "No man is tired of receiving what is use"
+  },
+  {
+   "section": "epub/text/book-7.xhtml",
+   "start": "The nature of the All moved to make the "
+  },
+  {
+   "section": "epub/text/book-8.xhtml",
+   "start": "This reflection also tends to the remova"
+  },
+  {
+   "section": "epub/text/book-8.xhtml",
+   "start": "On the occasion of every act ask thyself"
+  },
+  {
+   "section": "epub/text/book-8.xhtml",
+   "start": "Alexander and Caius70 and Pompeius, what"
+  },
+  {
+   "section": "epub/text/book-8.xhtml",
+   "start": "Consider that men will do the same thing"
+  },
+  {
+   "section": "epub/text/book-8.xhtml",
+   "start": "This is the chief thing: Be not perturbe"
+  },
+  {
+   "section": "epub/text/book-8.xhtml",
+   "start": "The nature of the universal has this wor"
+  },
+  {
+   "section": "epub/text/book-8.xhtml",
+   "start": "Every nature is contented with itself wh"
+  },
+  {
+   "section": "epub/text/book-8.xhtml",
+   "start": "Thou hast not leisure [or ability] to re"
+  },
+  {
+   "section": "epub/text/book-8.xhtml",
+   "start": "Let no man any longer hear thee finding "
+  },
+  {
+   "section": "epub/text/book-8.xhtml",
+   "start": "Repentance is a kind of self-reproof for"
+  },
+  {
+   "section": "epub/text/book-8.xhtml",
+   "start": "This thing, what is it in itself, in its"
+  },
+  {
+   "section": "epub/text/book-8.xhtml",
+   "start": "When thou risest from sleep with relucta"
+  },
+  {
+   "section": "epub/text/book-8.xhtml",
+   "start": "Constantly and, if it be possible, on th"
+  },
+  {
+   "section": "epub/text/book-8.xhtml",
+   "start": "Whatever man thou meetest with, immediat"
+  },
+  {
+   "section": "epub/text/book-8.xhtml",
+   "start": "Remember that as it is a shame to be sur"
+  },
+  {
+   "section": "epub/text/book-8.xhtml",
+   "start": "Remember that to change thy opinion and "
+  },
+  {
+   "section": "epub/text/book-8.xhtml",
+   "start": "If a thing is in thy own power, why dost"
+  },
+  {
+   "section": "epub/text/book-8.xhtml",
+   "start": "That which has died falls not out of the"
+  },
+  {
+   "section": "epub/text/book-8.xhtml",
+   "start": "Everything exists for some end, a horse,"
+  },
+  {
+   "section": "epub/text/book-8.xhtml",
+   "start": "Nature has had regard in everything no l"
+  },
+  {
+   "section": "epub/text/book-8.xhtml",
+   "start": "Turn it [the body] inside out, and see w"
+  },
+  {
+   "section": "epub/text/book-8.xhtml",
+   "start": "Attend to the matter which is before the"
+  },
+  {
+   "section": "epub/text/book-8.xhtml",
+   "start": "Am I doing anything? I do it with refere"
+  },
+  {
+   "section": "epub/text/book-8.xhtml",
+   "start": "Such as bathing appears to thee⁠—oil, sw"
+  },
+  {
+   "section": "epub/text/book-8.xhtml",
+   "start": "Lucilla saw Verus die, and then Lucilla "
+  },
+  {
+   "section": "epub/text/book-8.xhtml",
+   "start": "It is satisfaction to a man to do the pr"
+  },
+  {
+   "section": "epub/text/book-8.xhtml",
+   "start": "There are three relations between thee a"
+  },
+  {
+   "section": "epub/text/book-8.xhtml",
+   "start": "Pain is either an evil to the body⁠—then"
+  },
+  {
+   "section": "epub/text/book-8.xhtml",
+   "start": "Wipe out thy imaginations by often sayin"
+  },
+  {
+   "section": "epub/text/book-8.xhtml",
+   "start": "Speak both in the senate and to every ma"
+  },
+  {
+   "section": "epub/text/book-8.xhtml",
+   "start": "Augustus’ court, wife, daughter, descend"
+  },
+  {
+   "section": "epub/text/book-8.xhtml",
+   "start": "It is thy duty to order thy life well in"
+  },
+  {
+   "section": "epub/text/book-8.xhtml",
+   "start": "Receive wealth or prosperity without arr"
+  },
+  {
+   "section": "epub/text/book-8.xhtml",
+   "start": "If thou didst ever see a hand cut off, o"
+  },
+  {
+   "section": "epub/text/book-8.xhtml",
+   "start": "As the nature of the universal has given"
+  },
+  {
+   "section": "epub/text/book-8.xhtml",
+   "start": "Do not disturb thyself by thinking of th"
+  },
+  {
+   "section": "epub/text/book-8.xhtml",
+   "start": "Does Panthea or Pergamus now sit by the "
+  },
+  {
+   "section": "epub/text/book-8.xhtml",
+   "start": "If thou canst see sharp, look and judge "
+  },
+  {
+   "section": "epub/text/book-8.xhtml",
+   "start": "In the constitution of the rational anim"
+  },
+  {
+   "section": "epub/text/book-8.xhtml",
+   "start": "If thou takest away thy opinion about th"
+  },
+  {
+   "section": "epub/text/book-8.xhtml",
+   "start": "Hindrance to the perceptions of sense is"
+  },
+  {
+   "section": "epub/text/book-8.xhtml",
+   "start": "It is not fit that I should give myself "
+  },
+  {
+   "section": "epub/text/book-8.xhtml",
+   "start": "Different things delight different peopl"
+  },
+  {
+   "section": "epub/text/book-8.xhtml",
+   "start": "See that thou secure this present time t"
+  },
+  {
+   "section": "epub/text/book-8.xhtml",
+   "start": "Take me and cast me where thou wilt; for"
+  },
+  {
+   "section": "epub/text/book-8.xhtml",
+   "start": "Nothing can happen to any man which is n"
+  },
+  {
+   "section": "epub/text/book-8.xhtml",
+   "start": "If thou art pained by any external thing"
+  },
+  {
+   "section": "epub/text/book-8.xhtml",
+   "start": "Remember that the ruling faculty is invi"
+  },
+  {
+   "section": "epub/text/book-8.xhtml",
+   "start": "Say nothing more to thyself than what th"
+  },
+  {
+   "section": "epub/text/book-8.xhtml",
+   "start": "A cucumber is bitter.⁠—Throw it away.⁠—T"
+  },
+  {
+   "section": "epub/text/book-8.xhtml",
+   "start": "Neither in thy actions be sluggish nor i"
+  },
+  {
+   "section": "epub/text/book-8.xhtml",
+   "start": "He who does not know what the world is, "
+  },
+  {
+   "section": "epub/text/book-8.xhtml",
+   "start": "Dost thou wish to be praised by a man wh"
+  },
+  {
+   "section": "epub/text/book-8.xhtml",
+   "start": "No longer let thy breathing only act in "
+  },
+  {
+   "section": "epub/text/book-8.xhtml",
+   "start": "Generally, wickedness does no harm at al"
+  },
+  {
+   "section": "epub/text/book-8.xhtml",
+   "start": "To my own free will the free will of my "
+  },
+  {
+   "section": "epub/text/book-8.xhtml",
+   "start": "The sun appears to be poured down, and i"
+  },
+  {
+   "section": "epub/text/book-8.xhtml",
+   "start": "He who fears death either fears the loss"
+  },
+  {
+   "section": "epub/text/book-8.xhtml",
+   "start": "Men exist for the sake of one another. T"
+  },
+  {
+   "section": "epub/text/book-8.xhtml",
+   "start": "In one way an arrow moves, in another wa"
+  },
+  {
+   "section": "epub/text/book-8.xhtml",
+   "start": "Enter into every man’s ruling faculty; a"
+  },
+  {
+   "section": "epub/text/book-9.xhtml",
+   "start": "He who acts unjustly acts impiously. For"
+  },
+  {
+   "section": "epub/text/book-9.xhtml",
+   "start": "It would be a man’s happiest lot to depa"
+  },
+  {
+   "section": "epub/text/book-9.xhtml",
+   "start": "Do not despise death, but be well conten"
+  },
+  {
+   "section": "epub/text/book-9.xhtml",
+   "start": "He who does wrong does wrong against him"
+  },
+  {
+   "section": "epub/text/book-9.xhtml",
+   "start": "He often acts unjustly who does not do a"
+  },
+  {
+   "section": "epub/text/book-9.xhtml",
+   "start": "Thy present opinion founded on understan"
+  },
+  {
+   "section": "epub/text/book-9.xhtml",
+   "start": "Wipe out imagination; check desire; exti"
+  },
+  {
+   "section": "epub/text/book-9.xhtml",
+   "start": "Among the animals which have not reason "
+  },
+  {
+   "section": "epub/text/book-9.xhtml",
+   "start": "All things which participate in anything"
+  },
+  {
+   "section": "epub/text/book-9.xhtml",
+   "start": "Both man and God and the universe produc"
+  },
+  {
+   "section": "epub/text/book-9.xhtml",
+   "start": "If thou art able, correct by teaching th"
+  },
+  {
+   "section": "epub/text/book-9.xhtml",
+   "start": "Labour not as one who is wretched, nor y"
+  },
+  {
+   "section": "epub/text/book-9.xhtml",
+   "start": "Today I have got out of all trouble, or "
+  },
+  {
+   "section": "epub/text/book-9.xhtml",
+   "start": "All things are the same, familiar in exp"
+  },
+  {
+   "section": "epub/text/book-9.xhtml",
+   "start": "Things stand outside of us, themselves b"
+  },
+  {
+   "section": "epub/text/book-9.xhtml",
+   "start": "Not in passivity, but in activity lie th"
+  },
+  {
+   "section": "epub/text/book-9.xhtml",
+   "start": "For the stone which has been thrown up i"
+  },
+  {
+   "section": "epub/text/book-9.xhtml",
+   "start": "Penetrate inwards into men’s leading pri"
+  },
+  {
+   "section": "epub/text/book-9.xhtml",
+   "start": "All things are changing: and thou thysel"
+  },
+  {
+   "section": "epub/text/book-9.xhtml",
+   "start": "It is thy duty to leave another man’s wr"
+  },
+  {
+   "section": "epub/text/book-9.xhtml",
+   "start": "Termination of activity, cessation from "
+  },
+  {
+   "section": "epub/text/book-9.xhtml",
+   "start": "Hasten to examine thy own ruling faculty"
+  },
+  {
+   "section": "epub/text/book-9.xhtml",
+   "start": "As thou thyself art a component part of "
+  },
+  {
+   "section": "epub/text/book-9.xhtml",
+   "start": "Quarrels of little children and their sp"
+  },
+  {
+   "section": "epub/text/book-9.xhtml",
+   "start": "Examine into the quality of the form of "
+  },
+  {
+   "section": "epub/text/book-9.xhtml",
+   "start": "Thou hast endured infinite troubles thro"
+  },
+  {
+   "section": "epub/text/book-9.xhtml",
+   "start": "When another blames thee or hates thee, "
+  },
+  {
+   "section": "epub/text/book-9.xhtml",
+   "start": "The periodic movements of the universe a"
+  },
+  {
+   "section": "epub/text/book-9.xhtml",
+   "start": "The universal cause is like a winter tor"
+  },
+  {
+   "section": "epub/text/book-9.xhtml",
+   "start": "Look down from above on the countless he"
+  },
+  {
+   "section": "epub/text/book-9.xhtml",
+   "start": "Let there be freedom from perturbations "
+  },
+  {
+   "section": "epub/text/book-9.xhtml",
+   "start": "Thou canst remove out of the way many us"
+  },
+  {
+   "section": "epub/text/book-9.xhtml",
+   "start": "All that thou seest will quickly perish,"
+  },
+  {
+   "section": "epub/text/book-9.xhtml",
+   "start": "What are these men’s leading principles,"
+  },
+  {
+   "section": "epub/text/book-9.xhtml",
+   "start": "Loss is nothing else than change. But th"
+  },
+  {
+   "section": "epub/text/book-9.xhtml",
+   "start": "The rottenness of the matter which is th"
+  },
+  {
+   "section": "epub/text/book-9.xhtml",
+   "start": "Enough of this wretched life and murmuri"
+  },
+  {
+   "section": "epub/text/book-9.xhtml",
+   "start": "If any man has done wrong, the harm is h"
+  },
+  {
+   "section": "epub/text/book-9.xhtml",
+   "start": "Either all things proceed from one intel"
+  },
+  {
+   "section": "epub/text/book-9.xhtml",
+   "start": "Either the gods have no power or they ha"
+  },
+  {
+   "section": "epub/text/book-9.xhtml",
+   "start": "Epicurus says, In my sickness my convers"
+  },
+  {
+   "section": "epub/text/book-9.xhtml",
+   "start": "When thou art offended with any man’s sh"
+  },
+  {
+   "section": "epub/text/book-10.xhtml",
+   "start": "Wilt thou, then, my soul, never be good "
+  },
+  {
+   "section": "epub/text/book-10.xhtml",
+   "start": "Observe what thy nature requires, so far"
+  },
+  {
+   "section": "epub/text/book-10.xhtml",
+   "start": "Everything which happens either happens "
+  },
+  {
+   "section": "epub/text/book-10.xhtml",
+   "start": "If a man is mistaken, instruct him kindl"
+  },
+  {
+   "section": "epub/text/book-10.xhtml",
+   "start": "Whatever may happen to thee, it was prep"
+  },
+  {
+   "section": "epub/text/book-10.xhtml",
+   "start": "Whether the universe is a concourse of a"
+  },
+  {
+   "section": "epub/text/book-10.xhtml",
+   "start": "The parts of the whole, everything, I me"
+  },
+  {
+   "section": "epub/text/book-10.xhtml",
+   "start": "When thou hast assumed these names, good"
+  },
+  {
+   "section": "epub/text/book-10.xhtml",
+   "start": "Mimi,90 war, astonishment, torpor, slave"
+  },
+  {
+   "section": "epub/text/book-10.xhtml",
+   "start": "A spider is proud when it has caught a f"
+  },
+  {
+   "section": "epub/text/book-10.xhtml",
+   "start": "Acquire the contemplative way of seeing "
+  },
+  {
+   "section": "epub/text/book-10.xhtml",
+   "start": "What need is there of suspicious fear, s"
+  },
+  {
+   "section": "epub/text/book-10.xhtml",
+   "start": "Inquire of thyself as soon as thou wakes"
+  },
+  {
+   "section": "epub/text/book-10.xhtml",
+   "start": "To her who gives and takes back all, to "
+  },
+  {
+   "section": "epub/text/book-10.xhtml",
+   "start": "Short is the little which remains to the"
+  },
+  {
+   "section": "epub/text/book-10.xhtml",
+   "start": "No longer talk at all about the kind of "
+  },
+  {
+   "section": "epub/text/book-10.xhtml",
+   "start": "Constantly contemplate the whole of time"
+  },
+  {
+   "section": "epub/text/book-10.xhtml",
+   "start": "Look at everything that exists, and obse"
+  },
+  {
+   "section": "epub/text/book-10.xhtml",
+   "start": "Consider what men are when they are eati"
+  },
+  {
+   "section": "epub/text/book-10.xhtml",
+   "start": "That is for the good of each thing, whic"
+  },
+  {
+   "section": "epub/text/book-10.xhtml",
+   "start": "“The earth loves the shower”; and “the s"
+  },
+  {
+   "section": "epub/text/book-10.xhtml",
+   "start": "Either thou livest here and hast already"
+  },
+  {
+   "section": "epub/text/book-10.xhtml",
+   "start": "Let this always be plain to thee, that t"
+  },
+  {
+   "section": "epub/text/book-10.xhtml",
+   "start": "What is my ruling faculty now to me? And"
+  },
+  {
+   "section": "epub/text/book-10.xhtml",
+   "start": "He who flies from his master is a runawa"
+  },
+  {
+   "section": "epub/text/book-10.xhtml",
+   "start": "A man deposits seed in a womb and goes a"
+  },
+  {
+   "section": "epub/text/book-10.xhtml",
+   "start": "Constantly consider how all things such "
+  },
+  {
+   "section": "epub/text/book-10.xhtml",
+   "start": "Imagine every man who is grieved at anyt"
+  },
+  {
+   "section": "epub/text/book-10.xhtml",
+   "start": "Severally on the occasion of everything "
+  },
+  {
+   "section": "epub/text/book-10.xhtml",
+   "start": "When thou art offended at any man’s faul"
+  },
+  {
+   "section": "epub/text/book-10.xhtml",
+   "start": "When thou hast seen Satyron97 the Socrat"
+  },
+  {
+   "section": "epub/text/book-10.xhtml",
+   "start": "Let it not be in any man’s power to say "
+  },
+  {
+   "section": "epub/text/book-10.xhtml",
+   "start": "What is that which as to this material ["
+  },
+  {
+   "section": "epub/text/book-10.xhtml",
+   "start": "To him who is penetrated by true princip"
+  },
+  {
+   "section": "epub/text/book-10.xhtml",
+   "start": "The healthy eye ought to see all visible"
+  },
+  {
+   "section": "epub/text/book-10.xhtml",
+   "start": "There is no man so fortunate that there "
+  },
+  {
+   "section": "epub/text/book-10.xhtml",
+   "start": "Accustom thyself as much as possible on "
+  },
+  {
+   "section": "epub/text/book-10.xhtml",
+   "start": "Remember that this which pulls the strin"
+  },
+  {
+   "section": "epub/text/book-11.xhtml",
+   "start": "These are the properties of the rational"
+  },
+  {
+   "section": "epub/text/book-11.xhtml",
+   "start": "Thou wilt set little value on pleasing s"
+  },
+  {
+   "section": "epub/text/book-11.xhtml",
+   "start": "What a soul that is which is ready, if a"
+  },
+  {
+   "section": "epub/text/book-11.xhtml",
+   "start": "Have I done something for the general in"
+  },
+  {
+   "section": "epub/text/book-11.xhtml",
+   "start": "What is thy art? To be good. And how is "
+  },
+  {
+   "section": "epub/text/book-11.xhtml",
+   "start": "At first tragedies were brought on the s"
+  },
+  {
+   "section": "epub/text/book-11.xhtml",
+   "start": "How plain does it appear that there is n"
+  },
+  {
+   "section": "epub/text/book-11.xhtml",
+   "start": "A branch cut off from the adjacent branc"
+  },
+  {
+   "section": "epub/text/book-11.xhtml",
+   "start": "As those who try to stand in thy way whe"
+  },
+  {
+   "section": "epub/text/book-11.xhtml",
+   "start": "There is no nature which is inferior to "
+  },
+  {
+   "section": "epub/text/book-11.xhtml",
+   "start": "If the things do not come to thee, the p"
+  },
+  {
+   "section": "epub/text/book-11.xhtml",
+   "start": "The spherical form of the soul maintains"
+  },
+  {
+   "section": "epub/text/book-11.xhtml",
+   "start": "Suppose any man shall despise me. Let hi"
+  },
+  {
+   "section": "epub/text/book-11.xhtml",
+   "start": "Men despise one another and flatter one "
+  },
+  {
+   "section": "epub/text/book-11.xhtml",
+   "start": "How unsound and insincere is he who says"
+  },
+  {
+   "section": "epub/text/book-11.xhtml",
+   "start": "As to living in the best way, this power"
+  },
+  {
+   "section": "epub/text/book-11.xhtml",
+   "start": "Consider whence each thing is come, and "
+  },
+  {
+   "section": "epub/text/book-11.xhtml",
+   "start": "If any have offended against thee, consi"
+  },
+  {
+   "section": "epub/text/book-11.xhtml",
+   "start": "There are four principal aberrations of "
+  },
+  {
+   "section": "epub/text/book-11.xhtml",
+   "start": "Thy aerial part and all the fiery parts "
+  },
+  {
+   "section": "epub/text/book-11.xhtml",
+   "start": "He who has not one and always the same o"
+  },
+  {
+   "section": "epub/text/book-11.xhtml",
+   "start": "Think of the country mouse and of the to"
+  },
+  {
+   "section": "epub/text/book-11.xhtml",
+   "start": "Socrates used to call the opinions of th"
+  },
+  {
+   "section": "epub/text/book-11.xhtml",
+   "start": "The Lacedæmonians at their public specta"
+  },
+  {
+   "section": "epub/text/book-11.xhtml",
+   "start": "Socrates excused himself to Perdiccas111"
+  },
+  {
+   "section": "epub/text/book-11.xhtml",
+   "start": "In the writings of the Ephesians112 ther"
+  },
+  {
+   "section": "epub/text/book-11.xhtml",
+   "start": "The Pythagoreans bid us in the morning l"
+  },
+  {
+   "section": "epub/text/book-11.xhtml",
+   "start": "Consider what a man Socrates was when he"
+  },
+  {
+   "section": "epub/text/book-11.xhtml",
+   "start": "Neither in writing nor in reading wilt t"
+  },
+  {
+   "section": "epub/text/book-11.xhtml",
+   "start": "A slave thou art: free speech is not for"
+  },
+  {
+   "section": "epub/text/book-11.xhtml",
+   "start": "And virtue they will curse, speaking har"
+  },
+  {
+   "section": "epub/text/book-11.xhtml",
+   "start": "To look for the fig in winter is a madma"
+  },
+  {
+   "section": "epub/text/book-11.xhtml",
+   "start": "When a man kisses his child, said Epicte"
+  },
+  {
+   "section": "epub/text/book-11.xhtml",
+   "start": "The unripe grape, the ripe bunch, the dr"
+  },
+  {
+   "section": "epub/text/book-11.xhtml",
+   "start": "No man can rob us of our free will. Epic"
+  },
+  {
+   "section": "epub/text/book-11.xhtml",
+   "start": "The dispute then, he said, is not about "
+  },
+  {
+   "section": "epub/text/book-11.xhtml",
+   "start": "Socrates used to say, What do you want? "
+  },
+  {
+   "section": "epub/text/book-12.xhtml",
+   "start": "All those things at which thou wishest t"
+  },
+  {
+   "section": "epub/text/book-12.xhtml",
+   "start": "God sees the minds [ruling principles] o"
+  },
+  {
+   "section": "epub/text/book-12.xhtml",
+   "start": "The things are three of which thou art c"
+  },
+  {
+   "section": "epub/text/book-12.xhtml",
+   "start": "I have often wondered how it is that eve"
+  },
+  {
+   "section": "epub/text/book-12.xhtml",
+   "start": "How can it be that the gods after having"
+  },
+  {
+   "section": "epub/text/book-12.xhtml",
+   "start": "Practise thyself even in the things whic"
+  },
+  {
+   "section": "epub/text/book-12.xhtml",
+   "start": "Consider in what condition both in body "
+  },
+  {
+   "section": "epub/text/book-12.xhtml",
+   "start": "Contemplate the formative principles [fo"
+  },
+  {
+   "section": "epub/text/book-12.xhtml",
+   "start": "In the application of thy principles tho"
+  },
+  {
+   "section": "epub/text/book-12.xhtml",
+   "start": "See what things are in themselves, divid"
+  },
+  {
+   "section": "epub/text/book-12.xhtml",
+   "start": "What a power man has to do nothing excep"
+  },
+  {
+   "section": "epub/text/book-12.xhtml",
+   "start": "With respect to that which happens confo"
+  },
+  {
+   "section": "epub/text/book-12.xhtml",
+   "start": "How ridiculous and what a stranger he is"
+  },
+  {
+   "section": "epub/text/book-12.xhtml",
+   "start": "Either there is a fatal necessity and in"
+  },
+  {
+   "section": "epub/text/book-12.xhtml",
+   "start": "Does the light of the lamp shine without"
+  },
+  {
+   "section": "epub/text/book-12.xhtml",
+   "start": "When a man has presented the appearance "
+  },
+  {
+   "section": "epub/text/book-12.xhtml",
+   "start": "If it is not right, do not do it: if it "
+  },
+  {
+   "section": "epub/text/book-12.xhtml",
+   "start": "In everything always observe what the th"
+  },
+  {
+   "section": "epub/text/book-12.xhtml",
+   "start": "Perceive at last that thou hast in thee "
+  },
+  {
+   "section": "epub/text/book-12.xhtml",
+   "start": "First, do nothing inconsiderately, nor w"
+  },
+  {
+   "section": "epub/text/book-12.xhtml",
+   "start": "Consider that before long thou wilt be n"
+  },
+  {
+   "section": "epub/text/book-12.xhtml",
+   "start": "Consider that everything is opinion, and"
+  },
+  {
+   "section": "epub/text/book-12.xhtml",
+   "start": "Any one activity whatever it may be, whe"
+  },
+  {
+   "section": "epub/text/book-12.xhtml",
+   "start": "These three principles thou must have in"
+  },
+  {
+   "section": "epub/text/book-12.xhtml",
+   "start": "Cast away opinion: thou art saved. Who t"
+  },
+  {
+   "section": "epub/text/book-12.xhtml",
+   "start": "When thou art troubled about anything, t"
+  },
+  {
+   "section": "epub/text/book-12.xhtml",
+   "start": "Constantly bring to thy recollection tho"
+  },
+  {
+   "section": "epub/text/book-12.xhtml",
+   "start": "To those who ask, Where hast thou seen t"
+  },
+  {
+   "section": "epub/text/book-12.xhtml",
+   "start": "The safety of life is this, to examine e"
+  },
+  {
+   "section": "epub/text/book-12.xhtml",
+   "start": "There is one light of the sun, though it"
+  },
+  {
+   "section": "epub/text/book-12.xhtml",
+   "start": "What dost thou wish? to continue to exis"
+  },
+  {
+   "section": "epub/text/book-12.xhtml",
+   "start": "How small a part of the boundless and un"
+  },
+  {
+   "section": "epub/text/book-12.xhtml",
+   "start": "How does the ruling faculty make use of "
+  },
+  {
+   "section": "epub/text/book-12.xhtml",
+   "start": "This reflection is most adapted to move "
+  },
+  {
+   "section": "epub/text/book-12.xhtml",
+   "start": "The man to whom that only is good which "
+  },
+  {
+   "section": "epub/text/book-12.xhtml",
+   "start": "Man, thou hast been a citizen in this gr"
+  }
+ ]
+}

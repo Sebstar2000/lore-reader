@@ -192,7 +192,15 @@ export interface PreflightReport {
     /** Headings inside the section where it can be split. */
     splitPoints: { blockKey: string; text: string }[];
   }[];
-  structure: { units: number; note: string; facets: StructureResult[] };
+  structure: {
+    units: number;
+    note: string;
+    /** False when the reader rejected units (LIB-23). */
+    accepted: boolean;
+    /** The units the text will have, with raw block keys for editing their starts. */
+    list: { startKey: string; kind: string; label: string | null; startSeq: number; endSeq: number; text: string }[];
+    facets: StructureResult[];
+  };
   txt: RawBook["txt"] | null;
   warnings: RawBook["warnings"];
   contentVersion: string;
@@ -794,7 +802,13 @@ export class ImportService {
       }),
       structure: {
         units: built.units.length,
-        note: "Structures beyond plain prose (essays and entries, verse, scripts) register with their genres.",
+        note: built.units.length
+          ? "Units are independent pieces (entries, essays, discourses) that can be read, cited and bounded on their own. Reject them, or edit where they start."
+          : choices.units?.accept === false
+            ? "Units were rejected, so the text stays plain prose."
+            : "No units: the text stays plain prose.",
+        accepted: choices.units?.accept !== false,
+        list: unitList(built),
         facets: book.structure,
       },
       txt: raw.txt ?? null,
@@ -912,21 +926,20 @@ export class ImportService {
     const raw = await this.raw(id);
     if (choices.book?.cover === "source" && !raw.cover)
       throw problems.validation([{ path: "edits.cover", code: "invalid-edit" }], "The book has no cover of its own.");
-    if (
-      choices.book?.profile?.policy === "per-unit" &&
-      !detectStructure(raw).some((s) => s.facet === "units" && s.applied)
-    )
-      throw problems.validation(
-        [{ path: "edits.profile.policy", code: "invalid-edit" }],
-        "The per-unit policy needs essays, poems or entries detected as units.",
-      );
+    let built: CanonicalBook;
     try {
-      this.build(row, raw, choices);
+      built = this.build(row, raw, choices).built;
     } catch (e) {
       if (e instanceof InvalidChoiceError)
         throw problems.validation([{ path: e.path, code: "invalid-edit" }], e.message);
       throw e;
     }
+    // The policy needs the units the text will have, after the reader's unit choices (LIB-23).
+    if (choices.book?.profile?.policy === "per-unit" && built.units.length === 0)
+      throw problems.validation(
+        [{ path: "edits.profile.policy", code: "invalid-edit" }],
+        "The per-unit policy needs essays, poems or entries detected as units.",
+      );
     const next = { ...row, choices: JSON.stringify(choices) };
     const report = await this.report(next, revision + 1);
     const changed = this.d.db
@@ -1266,6 +1279,24 @@ export class ImportService {
         b.unitId ?? null,
       );
     }
+    const insUnit = db.prepare(
+      `INSERT INTO units (book_id, content_version, id, kind, label, ordinal, start_seq, end_seq, confidence)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    );
+    const seqOf = new Map(built.blocks.map((b) => [b.id, b.seq]));
+    built.units.forEach((u, i) =>
+      insUnit.run(
+        bookId,
+        cv,
+        u.id,
+        u.kind,
+        u.label ?? null,
+        i,
+        seqOf.get(u.startBlockId)!,
+        seqOf.get(u.endBlockId)!,
+        null,
+      ),
+    );
   }
 
   // ---- Cancel, reconvert, expire ----
@@ -1405,7 +1436,8 @@ export function mergeChoices(
   const e = edits as Record<string, unknown>;
   const out: PreflightChoices = { ...base, sections: { ...base.sections }, splits: [...base.splits] };
   for (const k of Object.keys(e))
-    if (!["title", "sections", "splits", "metadata", "cover", "rights", "profile"].includes(k)) throw bad(`edits.${k}`);
+    if (!["title", "sections", "splits", "units", "metadata", "cover", "rights", "profile"].includes(k))
+      throw bad(`edits.${k}`);
   const book: BookChoices = { ...(base.book ?? {}) };
   if (e["metadata"] !== undefined) {
     const edit = parseMetadataEdit(e["metadata"], "edits.metadata");
@@ -1431,6 +1463,22 @@ export function mergeChoices(
   if (e["splits"] !== undefined) {
     if (!Array.isArray(e["splits"]) || e["splits"].some((x) => typeof x !== "string")) throw bad("edits.splits");
     out.splits = [...new Set(e["splits"] as string[])];
+  }
+  if (e["units"] !== undefined) {
+    // Accept or reject the detected units, or replace their starts with raw block keys (LIB-23).
+    const u = e["units"];
+    if (u === null) delete out.units;
+    else {
+      if (!u || typeof u !== "object" || Array.isArray(u)) throw bad("edits.units");
+      const next: NonNullable<PreflightChoices["units"]> = {};
+      for (const [f, x] of Object.entries(u as Record<string, unknown>)) {
+        if (f === "accept" && typeof x === "boolean") next.accept = x;
+        else if (f === "starts" && Array.isArray(x) && x.every((k) => typeof k === "string") && x.length <= 20_000)
+          next.starts = [...new Set(x as string[])];
+        else throw bad(`edits.units.${f}`);
+      }
+      out.units = next;
+    }
   }
   if (e["sections"] !== undefined) {
     const s = e["sections"];
@@ -1536,4 +1584,22 @@ async function fileSha256(p: string): Promise<string> {
   const hash = createHash("sha256");
   for await (const chunk of createReadStream(p)) hash.update(chunk as Buffer);
   return hash.digest("hex");
+}
+
+/** The report's unit list: each unit with the raw key of its first block (to edit starts) and an opening. */
+function unitList(built: CanonicalBook): PreflightReport["structure"]["list"] {
+  const byId = new Map(built.blocks.map((b) => [b.id, b]));
+  const keyOf = new Map(built.rawKeys);
+  return built.units.map((u) => {
+    const a = byId.get(u.startBlockId)!;
+    const z = byId.get(u.endBlockId)!;
+    return {
+      startKey: keyOf.get(a.id) ?? "",
+      kind: u.kind,
+      label: u.label ?? null,
+      startSeq: a.seq,
+      endSeq: z.seq,
+      text: a.text.slice(0, 80),
+    };
+  });
 }
