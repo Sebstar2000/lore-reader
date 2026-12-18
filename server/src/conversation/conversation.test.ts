@@ -12,6 +12,7 @@ import { chatModel, FakeAdapter, type Scripted } from "../testing/ai.ts";
 import { cookieFor, seedUser, startTestApp, testEnv, type TestEnv } from "../testing/harness.ts";
 import { api, type Client, importBook, type Json, readingBasis } from "../testing/library.ts";
 import { buildEpub } from "../testing/zip.ts";
+import { ConversationStore } from "./store.ts";
 
 const WORDS = "amber basalt cinder drift ember flint garnet harrow ivory jasper kestrel lantern meadow nettle".split(
   " ",
@@ -532,6 +533,11 @@ describe("conversation (M14)", { tags: ["integration"] }, () => {
     });
     expect(r.status).toBe(429);
     expect(Number(r.headers.get("retry-after"))).toBeGreaterThan(0);
+    // The hits are rows, not memory: a store opened afresh on the database (as after a restart) sees them.
+    const since = new Date(t.clock.now().getTime() - 60_000).toISOString();
+    const reopened = new ConversationStore({ db: app.instance.db, clock: t.clock, ids: t.ids });
+    expect(reopened.hits(memberId, since)).toBe(app.conversationStore.hits(memberId, since));
+    expect(reopened.hits(memberId, since)).toBeGreaterThanOrEqual(500);
     app.instance.db.prepare(`DELETE FROM conversation_rate_hits`).run();
   });
 

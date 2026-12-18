@@ -8,7 +8,7 @@
   },
   "recipe": "chat",
   "templates": [
-    "system@a8f632639d88",
+    "system@fb91b94dfa01",
     "boundary@157b88434ed6",
     "voice-author@8a5cd1a66e8f",
     "no-outside@96aa7380424e",
@@ -18,7 +18,7 @@
     "kind": "moment",
     "method": "trigram",
     "budget": 3500,
-    "used": 2589,
+    "used": 2651,
     "tokenizer": "estimate"
   },
   "items": [
@@ -26,7 +26,7 @@
       "layer": 1,
       "kind": "rules",
       "ref": "system+boundary+voice-author+no-outside+policy-health",
-      "tokens": 601
+      "tokens": 663
     },
     {
       "layer": 4,
@@ -34,8 +34,68 @@
       "ref": "excerpt:1",
       "label": 1,
       "from": "13:0",
+      "to": "13:282",
+      "tokens": 113,
+      "sources": [
+        "recent"
+      ]
+    },
+    {
+      "layer": 4,
+      "kind": "excerpt",
+      "ref": "excerpt:2",
+      "label": 2,
+      "from": "14:0",
+      "to": "14:837",
+      "tokens": 316,
+      "sources": [
+        "recent"
+      ]
+    },
+    {
+      "layer": 4,
+      "kind": "excerpt",
+      "ref": "excerpt:3",
+      "label": 3,
+      "from": "15:0",
+      "to": "15:1044",
+      "tokens": 392,
+      "sources": [
+        "recent"
+      ]
+    },
+    {
+      "layer": 4,
+      "kind": "excerpt",
+      "ref": "excerpt:4",
+      "label": 4,
+      "from": "16:0",
+      "to": "16:1499",
+      "tokens": 559,
+      "sources": [
+        "recent"
+      ]
+    },
+    {
+      "layer": 4,
+      "kind": "excerpt",
+      "ref": "excerpt:5",
+      "label": 5,
+      "from": "17:0",
+      "to": "17:1499",
+      "tokens": 559,
+      "sources": [
+        "recent"
+      ]
+    },
+    {
+      "layer": 4,
+      "kind": "excerpt",
+      "ref": "excerpt:6",
+      "label": 6,
+      "from": "18:0",
       "to": "18:32",
-      "tokens": 1960,
+      "tokens": 21,
       "sources": [
         "recent"
       ]
@@ -50,6 +110,6 @@
   "droppedForBudget": 0,
   "lint": [],
   "degraded": [],
-  "tokens": 2589,
-  "textSha": "034603025b226bef"
+  "tokens": 2651,
+  "textSha": "dc5b3b668bb4b480"
 }

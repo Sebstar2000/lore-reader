@@ -4761,6 +4761,7 @@ components:
           inputTokens,
           cachedTokens,
           outputTokens,
+          reasoningTokens,
           tokensExact,
           estimatedCost,
           actualCost,
@@ -4787,6 +4788,11 @@ components:
         inputTokens: { type: [integer, "null"] }
         cachedTokens: { type: [integer, "null"] }
         outputTokens: { type: [integer, "null"] }
+        reasoningTokens:
+          {
+            type: [integer, "null"],
+            description: "Of the output, tokens a thinking model spent reasoning, when reported.",
+          }
         tokensExact: { type: boolean }
         estimatedCost: { type: [number, "null"] }
         actualCost: { type: [number, "null"] }

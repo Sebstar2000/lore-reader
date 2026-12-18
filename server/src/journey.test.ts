@@ -263,7 +263,8 @@ describe("cross-milestone journey", { tags: ["integration"] }, () => {
         .filter((x) => x.kind === "context")
         .map((x) => x.text)
         .join("\n");
-      const m = /^\[(\d+)\](?: \([^)]*\))? (.*)$/m.exec(ctx);
+      // A passage with some words in it: a bare heading is too short to find again after a re-import.
+      const m = /^\[(\d+)\](?: \([^)]*\))? (.{20,})$/m.exec(ctx);
       return { text: m ? `It says "${m[2]!.split(" ").slice(0, 5).join(" ")}" [${m[1]}].` : "Not yet." };
     };
     convId = uid("conv");
@@ -371,7 +372,7 @@ describe("cross-milestone journey", { tags: ["integration"] }, () => {
     await new Promise((r) => setImmediate(r));
     for (const turn of app.conversationStore.turns(convId)) {
       expect(turn.boundaryAt[0]!.contentVersion).toBe(v2);
-      for (const ct of turn.citations) expect(ct.contentVersion).toBe(v2);
+      for (const ct of turn.citations) expect(ct.contentVersion, JSON.stringify(turn.citations)).toBe(v2);
     }
     const tr = (await api(member, "GET", `/api/v1/conversations/${convId}`)).json;
     expect(tr.turns.map((x: Json) => x.collapsed)).toEqual([false, false]);

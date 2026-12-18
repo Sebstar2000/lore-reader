@@ -715,6 +715,7 @@ const en = {
   convLore: "Lore",
   convAboutPassage: "About this passage",
   convThinking: "Answering…",
+  convRewriting: "Rewriting the answer so it keeps to what you've read…",
   convReplyDone: (name: string) => `${name} answered.`,
   convReplyFailed: "The answer didn't finish.",
   convStatus: {

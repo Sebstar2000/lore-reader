@@ -372,9 +372,19 @@ Decided while building (recorded in the M14 pull request):
 - One participant per conversation; kind is always `single`. Collection scope and `unstartedMembers` wait for collections; compare (CONV-20 to CONV-25) is after Release 1, so WEB-34 moves there too.
 - Save to notebook (CONV-42, WEB-33) waits for the generated store at M24.
 - Outside knowledge is off by default (`conversation.outsideKnowledge` instance setting); crisis resources are the `safety.crisisResources` setting.
-- The simulation note shows on a new or empty conversation rather than on the first open of each voice, because the web keeps no durable per-voice browser state.
-- Truncated turns offer "Another answer" (regenerate) rather than a separate "continue" action.
+- The simulation note shows the first time a reader opens each voice, as CONV-34 says: the server records it per reader and voice (`voice_notices`, `POST /api/v1/voices/{voiceId}/notice-seen`, `noticeSeen` on the voice listing).
+- A truncated turn offers Continue (CONV-46): the same reply grows from where it stopped, with the earlier text as the model's own words and the screen seeded with what was already shown, so a term cannot be completed across the join.
 - A turn cut off before any text was released (for example a regeneration after a screen hit that ran out of room) ends `failed` with error `no-answer` and a retry, rather than as an empty "cut off" answer.
 - Reasoning models count thinking against the output limit, so the provider layer adds a thinking allowance to the caller's cap (by reasoning effort: low 1024, medium 4096, high 8192; medium when the catalogue says the model reasons and no effort is set). The binding's maximum output and the model's bound the total. Found in the first live check, where an 800-token answer cap was spent entirely on thinking. OpenRouter is sent its own `reasoning: { effort }` field; other OpenAI-compatible hosts get `reasoning_effort`.
 - The CONV-D2 small-model spike was not run: it needs live calls.
+
+Changed after the external review and the first live check (2026-12-18):
+
+- One authorization for every turn operation: resume, stop, regenerate, continue, transcript and export all check that the reader owns the conversation, still has access to its book and that the turn is not collapsed (`conversation.collapsed`, 409). A deleted book makes its conversations 404 but keeps them (P3): selections and citations are orphaned, stored stream events are deleted, and export still works without the book's text.
+- Admission is one synchronous claim per conversation plus a rate slot, so overlapping sends cannot both start; the database also holds one streaming turn per conversation, one selected reply per reader turn and unique sequence and variant numbers (migration `0012-conversation-integrity`). The provider layer caps a turn at `capSizes.turn` calls, and the turn's usage is read from its call records.
+- Screened release screens what the reader will see: markup is taken out first and the stream screen reads the visible text (citation markers transparent, emphasis removed), so markup can never split or join a future term. Every quote-like span is checked, including unclosed quotations and quotations inside outside knowledge; an overlong one ends the attempt. A verified quotation keeps its handle only when the cited passage holds it. Going back or losing access mid-answer retracts what was released and ends the turn `failed`.
+- One book per conversation for now (`bookIds` has one item). A crisis exchange stays out of later model calls. A non-custom title is hidden while the first question is collapsed.
+- Each grounding passage is one block with its own citation number, so a citation (and "Go to passage") points at the paragraph, not the start of a run. Several handles in one pair of brackets (`[3, 4]`) are read as separate citations, and the prompt asks for `[3][4]`.
+- When a check takes an answer back to write it again, the dock says it is rewriting the answer rather than letting the text vanish.
+- Call records keep a thinking model's reasoning tokens (`reasoningTokens`, migration `0013-call-reasoning`).
 

@@ -8,7 +8,7 @@
   },
   "recipe": "chat",
   "templates": [
-    "system@a8f632639d88",
+    "system@fb91b94dfa01",
     "boundary@157b88434ed6",
     "voice-book@ccde15ebca09",
     "no-outside@96aa7380424e",
@@ -17,8 +17,8 @@
   "budget": {
     "kind": "detail",
     "method": "trigram",
-    "budget": 3626,
-    "used": 1159,
+    "budget": 3687,
+    "used": 1220,
     "tokenizer": "estimate"
   },
   "items": [
@@ -26,7 +26,7 @@
       "layer": 1,
       "kind": "rules",
       "ref": "system+boundary+voice-book+no-outside+policy-health",
-      "tokens": 591
+      "tokens": 652
     },
     {
       "layer": 4,
@@ -34,8 +34,8 @@
       "ref": "excerpt:1",
       "label": 1,
       "from": "1:0",
-      "to": "2:104",
-      "tokens": 118,
+      "to": "1:168",
+      "tokens": 71,
       "sources": [
         "lexical"
       ]
@@ -45,6 +45,18 @@
       "kind": "excerpt",
       "ref": "excerpt:2",
       "label": 2,
+      "from": "2:0",
+      "to": "2:104",
+      "tokens": 47,
+      "sources": [
+        "lexical"
+      ]
+    },
+    {
+      "layer": 4,
+      "kind": "excerpt",
+      "ref": "excerpt:3",
+      "label": 3,
       "from": "6:0",
       "to": "6:100",
       "tokens": 46,
@@ -55,8 +67,8 @@
     {
       "layer": 4,
       "kind": "excerpt",
-      "ref": "excerpt:3",
-      "label": 3,
+      "ref": "excerpt:4",
+      "label": 4,
       "from": "8:0",
       "to": "8:162",
       "tokens": 69,
@@ -67,11 +79,71 @@
     {
       "layer": 4,
       "kind": "excerpt",
-      "ref": "excerpt:4",
-      "label": 4,
+      "ref": "excerpt:5",
+      "label": 5,
       "from": "12:0",
+      "to": "12:142",
+      "tokens": 61,
+      "sources": [
+        "recent"
+      ]
+    },
+    {
+      "layer": 4,
+      "kind": "excerpt",
+      "ref": "excerpt:6",
+      "label": 6,
+      "from": "13:0",
+      "to": "13:104",
+      "tokens": 47,
+      "sources": [
+        "recent"
+      ]
+    },
+    {
+      "layer": 4,
+      "kind": "excerpt",
+      "ref": "excerpt:7",
+      "label": 7,
+      "from": "14:0",
+      "to": "14:95",
+      "tokens": 44,
+      "sources": [
+        "recent"
+      ]
+    },
+    {
+      "layer": 4,
+      "kind": "excerpt",
+      "ref": "excerpt:8",
+      "label": 8,
+      "from": "15:0",
+      "to": "15:97",
+      "tokens": 45,
+      "sources": [
+        "recent"
+      ]
+    },
+    {
+      "layer": 4,
+      "kind": "excerpt",
+      "ref": "excerpt:9",
+      "label": 9,
+      "from": "16:0",
+      "to": "16:144",
+      "tokens": 62,
+      "sources": [
+        "recent"
+      ]
+    },
+    {
+      "layer": 4,
+      "kind": "excerpt",
+      "ref": "excerpt:10",
+      "label": 10,
+      "from": "17:0",
       "to": "17:87",
-      "tokens": 300,
+      "tokens": 41,
       "sources": [
         "recent"
       ]
@@ -86,6 +158,6 @@
   "droppedForBudget": 0,
   "lint": [],
   "degraded": [],
-  "tokens": 1159,
-  "textSha": "377c8b2ac93921ef"
+  "tokens": 1220,
+  "textSha": "aa89f6762f3d2bc7"
 }

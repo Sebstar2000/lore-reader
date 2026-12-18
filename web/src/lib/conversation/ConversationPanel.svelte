@@ -174,6 +174,7 @@
         break;
       case "text":
         reply().text = (reply().text ?? "") + String(d["text"] ?? "");
+        reply().rewriting = false;
         break;
       case "citation":
         reply().citations = [...reply().citations, d as unknown as Citation];
@@ -187,6 +188,8 @@
         break;
       }
       case "reset":
+        // A check took the answer back to write it again: say so, rather than let it simply vanish.
+        if (d["reason"] !== "replay" && reply().text) reply().rewriting = true;
         reply().text = "";
         reply().citations = [];
         reply().labels = [];
@@ -637,7 +640,7 @@
                   {#each layout(t.text, t.labels) as para, j (j)}<p>{@render pieces(t, para)}</p>{/each}
                 </div>
               {:else if t.id === streamingId}
-                <p class="muted">{messages.convThinking}</p>
+                <p class="muted" role="status">{t.rewriting ? messages.convRewriting : messages.convThinking}</p>
               {/if}
               {#if t.author === "voice" && messages.convStatus[t.status]}
                 <p class="status">{messages.convStatus[t.status]}</p>

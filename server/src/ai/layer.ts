@@ -607,6 +607,7 @@ export class ProviderLayer {
         inputTokens: u.inputTokens,
         cachedTokens: u.cachedTokens,
         outputTokens: u.outputTokens,
+        reasoningTokens: u.reasoningTokens ?? null,
         tokensExact: u.exact,
         actualMicros: actual,
         firstTokenMs,

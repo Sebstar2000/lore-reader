@@ -663,6 +663,24 @@ describe("estimates and token counts (AI-15, AI-21)", { tags: ["unit"] }, () => 
     expect(after.tokens).toBeLessThan(first.tokens);
     expect(after.tokens).toBeGreaterThanOrEqual(Math.ceil((50_000 / 4.5) * 1.1));
   });
+
+  it("records a thinking model's reasoning tokens on the call record (AI-24)", async () => {
+    const { ai, fake } = fakeAi(instance, t);
+    fake.script = [
+      {
+        events: [
+          { type: "delta", text: "ok" },
+          {
+            type: "usage",
+            usage: { inputTokens: 20, cachedTokens: 0, outputTokens: 300, reasoningTokens: 290, exact: true },
+          },
+          { type: "end", finishReason: "stop", model: "chat-a" },
+        ],
+      },
+    ];
+    await collect(ai.layer.stream({ role: "chat", purpose: "test" }, { parts, maxOutputTokens: 50 }));
+    expect(ai.records.list({})[0]).toMatchObject({ outputTokens: 300, reasoningTokens: 290 });
+  });
 });
 
 describe("provider test action (AI-28, acceptance 11)", { tags: ["unit"] }, () => {

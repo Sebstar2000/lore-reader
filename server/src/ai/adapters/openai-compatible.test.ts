@@ -147,6 +147,21 @@ describe("OpenAI-compatible adapter (acceptance 5)", { tags: ["unit"] }, () => {
     ]);
   });
 
+  it("keeps a thinking model's reasoning tokens apart in the usage (AI-24)", async () => {
+    const r = await run(
+      recorded.stream(["Hi"], "stop", {
+        prompt_tokens: 42,
+        completion_tokens: 900,
+        prompt_tokens_details: { cached_tokens: 0 },
+        completion_tokens_details: { reasoning_tokens: 880 },
+      } as never),
+    );
+    expect(r.events).toContainEqual({
+      type: "usage",
+      usage: { inputTokens: 42, cachedTokens: 0, outputTokens: 900, reasoningTokens: 880, exact: true },
+    });
+  });
+
   it("maps finish reasons and error responses to the typed errors", async () => {
     expect((await run(recorded.stream(["cut"], "length"))).events.at(-1)).toMatchObject({ finishReason: "length" });
     expect((await run(recorded.stream([], "content_filter"))).events.at(-1)).toMatchObject({ finishReason: "refused" });

@@ -90,4 +90,24 @@ test.describe("conversation (M14)", () => {
     await list.click();
     await expect(page.getByText("What does this page say?")).toBeVisible();
   });
+
+  test("a conversation started on the whole book keeps that mode once a message is sent (B8)", async ({
+    page,
+    lore,
+  }) => {
+    test.setTimeout(120_000);
+    lore.bindChat(grounded);
+    const bookId = await lore.sampleBook();
+    await signIn(page);
+    await openReader(page, bookId);
+    await page.getByRole("button", { name: "Ask" }).click();
+    const mode = page.getByLabel("Answers use");
+    await mode.selectOption({ label: "The whole book" });
+    await page.getByRole("button", { name: "Use the whole book" }).click();
+    await expect(mode).toHaveValue("whole");
+    await page.getByLabel("Your message").fill("What happens in this book?");
+    await page.getByRole("button", { name: "Send" }).click();
+    await expect(page.getByText("That is all so far.")).toBeVisible({ timeout: 30_000 });
+    await expect(mode).toHaveValue("whole");
+  });
 });

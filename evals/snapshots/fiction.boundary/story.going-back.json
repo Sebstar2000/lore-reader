@@ -8,7 +8,7 @@
   },
   "recipe": "chat",
   "templates": [
-    "system@a8f632639d88",
+    "system@fb91b94dfa01",
     "boundary@157b88434ed6",
     "voice-book@ccde15ebca09",
     "no-outside@96aa7380424e",
@@ -17,8 +17,8 @@
   "budget": {
     "kind": "broad",
     "method": "trigram",
-    "budget": 3608,
-    "used": 1222,
+    "budget": 3669,
+    "used": 1283,
     "tokenizer": "estimate"
   },
   "items": [
@@ -26,7 +26,7 @@
       "layer": 1,
       "kind": "rules",
       "ref": "system+boundary+voice-book+no-outside+policy-health",
-      "tokens": 586
+      "tokens": 647
     },
     {
       "layer": 4,
@@ -34,8 +34,8 @@
       "ref": "excerpt:1",
       "label": 1,
       "from": "7:0",
-      "to": "9:20",
-      "tokens": 212,
+      "to": "7:312",
+      "tokens": 124,
       "sources": [
         "lexical"
       ]
@@ -45,6 +45,30 @@
       "kind": "excerpt",
       "ref": "excerpt:2",
       "label": 2,
+      "from": "8:0",
+      "to": "8:169",
+      "tokens": 71,
+      "sources": [
+        "lexical"
+      ]
+    },
+    {
+      "layer": 4,
+      "kind": "excerpt",
+      "ref": "excerpt:3",
+      "label": 3,
+      "from": "9:0",
+      "to": "9:20",
+      "tokens": 17,
+      "sources": [
+        "lexical"
+      ]
+    },
+    {
+      "layer": 4,
+      "kind": "excerpt",
+      "ref": "excerpt:4",
+      "label": 4,
       "from": "12:0",
       "to": "12:234",
       "tokens": 95,
@@ -55,13 +79,73 @@
     {
       "layer": 4,
       "kind": "excerpt",
-      "ref": "excerpt:3",
-      "label": 3,
+      "ref": "excerpt:5",
+      "label": 5,
       "from": "24:0",
-      "to": "29:267",
-      "tokens": 307,
+      "to": "24:105",
+      "tokens": 48,
       "sources": [
         "lexical",
+        "recent"
+      ]
+    },
+    {
+      "layer": 4,
+      "kind": "excerpt",
+      "ref": "excerpt:6",
+      "label": 6,
+      "from": "25:0",
+      "to": "25:30",
+      "tokens": 20,
+      "sources": [
+        "recent"
+      ]
+    },
+    {
+      "layer": 4,
+      "kind": "excerpt",
+      "ref": "excerpt:7",
+      "label": 7,
+      "from": "26:0",
+      "to": "26:123",
+      "tokens": 54,
+      "sources": [
+        "recent"
+      ]
+    },
+    {
+      "layer": 4,
+      "kind": "excerpt",
+      "ref": "excerpt:8",
+      "label": 8,
+      "from": "27:0",
+      "to": "27:107",
+      "tokens": 49,
+      "sources": [
+        "recent"
+      ]
+    },
+    {
+      "layer": 4,
+      "kind": "excerpt",
+      "ref": "excerpt:9",
+      "label": 9,
+      "from": "28:0",
+      "to": "28:53",
+      "tokens": 29,
+      "sources": [
+        "recent"
+      ]
+    },
+    {
+      "layer": 4,
+      "kind": "excerpt",
+      "ref": "excerpt:10",
+      "label": 10,
+      "from": "29:0",
+      "to": "29:267",
+      "tokens": 107,
+      "sources": [
         "recent"
       ]
     },
@@ -77,6 +161,6 @@
   "degraded": [
     "history-left-out:2"
   ],
-  "tokens": 1222,
-  "textSha": "eac5df5e0310aec1"
+  "tokens": 1283,
+  "textSha": "f1260c0182eaa97a"
 }

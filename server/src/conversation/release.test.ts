@@ -175,6 +175,7 @@ describe("screened release (CONV-27, §6.4)", { tags: ["unit"] }, () => {
       'An open "quotation that never closes',
       "Mor[999]vane rowed. Mor*van*e too.",
       'It says "came down from the hills with a lantern" [2].',
+      'Kelmora and the boatmen [1, 2]. "came down from the hills" [2; 1] and [1,9] then [3, x].',
     ];
     const strip = (e: ReleaseEvent[]) => e.filter((x) => x.type !== "text");
     for (const reply of replies) {
@@ -245,5 +246,22 @@ describe("screened release (CONV-27, §6.4)", { tags: ["unit"] }, () => {
         check: { kind: "citation-dropped", handle: 2, reason: "not-the-source" },
       });
     }
+  });
+
+  it("reads several handles in one pair of brackets as separate citations (G1)", () => {
+    for (const r of both("Kelmora and the boatmen [1, 2]. Again [2;1] and [1,9].")) {
+      expect(r.hit).toBeNull();
+      expect(r.text).toBe("Kelmora and the boatmen [1][2]. Again [2][1] and [1].");
+      expect(kinds(r.events, "citation")).toHaveLength(2);
+      expect(r.events).toContainEqual({ type: "check", check: { kind: "citation-dropped", handle: 9 } });
+    }
+    // A quotation with several handles is attributed to the one that holds it; the others are dropped.
+    for (const r of both('It says "came down from the hills with a lantern" [2, 1].')) {
+      const l = kinds(r.events, "label")[0] as Extract<ReleaseEvent, { type: "label" }>;
+      expect(l.label).toMatchObject({ kind: "quotation-verified", handle: 1 });
+      expect(r.text).toBe('It says "came down from the hills with a lantern" [1].');
+    }
+    // Brackets that are not a citation group stay text.
+    for (const r of both("See [a note] and [1, b].")) expect(r.text).toBe("See [a note] and [1, b].");
   });
 });

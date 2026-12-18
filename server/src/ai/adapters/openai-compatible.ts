@@ -123,6 +123,7 @@ interface WireUsage {
   prompt_tokens?: number;
   completion_tokens?: number;
   prompt_tokens_details?: { cached_tokens?: number };
+  completion_tokens_details?: { reasoning_tokens?: number };
 }
 
 function usageOf(u: WireUsage | undefined): Usage | undefined {
@@ -131,6 +132,9 @@ function usageOf(u: WireUsage | undefined): Usage | undefined {
     inputTokens: u.prompt_tokens,
     cachedTokens: u.prompt_tokens_details?.cached_tokens ?? 0,
     outputTokens: u.completion_tokens ?? 0,
+    ...(typeof u.completion_tokens_details?.reasoning_tokens === "number"
+      ? { reasoningTokens: u.completion_tokens_details.reasoning_tokens }
+      : {}),
     exact: true,
   };
 }

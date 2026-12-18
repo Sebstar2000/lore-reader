@@ -95,6 +95,8 @@ export interface Turn {
   createdAt: string;
   /** Client only: a safety message shown with the turn (crisis, withheld, blocked). */
   safety?: { kind: string; message: string; resources?: string };
+  /** Client only: the answer was taken back to be written again within the boundary (BND-27). */
+  rewriting?: boolean;
   /** Client only: the last error, with whether a retry may help. */
   error?: { code: string; message: string; retry: boolean };
 }

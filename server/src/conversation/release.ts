@@ -62,6 +62,12 @@ const maxOutsideChars = 2000;
 
 /** Characters the reader never sees as letters: emphasis marks (WEB-6). Left out of what the screen reads. */
 const invisible = /^[*_]$/;
+/** A citation group: `[3]`, or several handles in one pair of brackets, `[3, 4]` or `[3; 4]`. */
+const group = /^\[(\d{1,4}(?:\s*[,;]\s*\d{1,4}){0,7})\]/;
+/** The start of a group that more text may complete. */
+const groupStart = /^\[(?:\d{1,4}(?:\s*[,;]\s*\d{1,4}){0,7}\s*[,;]?\s*)?$/;
+const handlesOf = (g: string): number[] => g.split(/[,;]/).map((x) => Number(x.trim()));
+const groups = /\[\d{1,4}(?:\s*[,;]\s*\d{1,4}){0,7}\]/g;
 const endTag = "</outside>";
 
 type Pending = ReleaseEvent;
@@ -98,7 +104,7 @@ export class Release {
     if (d.prior) {
       this.shown = d.prior.text.length;
       if (d.screen) {
-        const fed = d.prior.text.replace(/\[\d{1,4}\]/g, "").replace(/[*_]/g, "");
+        const fed = d.prior.text.replace(groups, "").replace(/[*_]/g, "");
         const s = d.screen.push(fed);
         if (s.hit) this.stopped = s.hit;
         else this.skip = fed.length - s.emit.length;
@@ -272,13 +278,13 @@ export class Release {
     const s = this.buf;
     const c = s[0]!;
     if (c === "[") {
-      const m = /^\[(\d{1,4})\]/.exec(s);
+      const m = group.exec(s);
       if (m) {
-        this.cite(Number(m[1]));
+        for (const h of handlesOf(m[1]!)) this.cite(h);
         this.buf = s.slice(m[0].length);
         return "done";
       }
-      if (!final && /^\[\d{0,4}$/.test(s)) return "wait";
+      if (!final && groupStart.test(s)) return "wait";
       this.emit("[");
       this.buf = s.slice(1);
       return "done";
@@ -297,7 +303,7 @@ export class Release {
         }
         const body = s
           .slice(open[0].length, close)
-          .replace(/\s*\[\d{1,4}\]/g, "")
+          .replace(new RegExp(`\\s*${groups.source}`, "g"), "")
           .trim();
         this.buf = s.slice(close + endTag.length);
         if (!this.d.outsideAllowed) {
@@ -337,33 +343,38 @@ export class Release {
         return "hit";
       }
       // The stream ended inside a quotation: an unclosed quotation is paraphrase (CONV-46).
-      this.paraphrase(s.slice(1), undefined, "unclosed");
+      this.paraphrase(s.slice(1), [], "unclosed");
       this.buf = "";
       return "done";
     }
     const after = s.slice(close + 1);
-    const h = /^\s?\[(\d{1,4})\]/.exec(after);
-    if (!h && !final && /^\s?(\[\d{0,4})?$/.test(after)) return "wait";
+    const lead = /^\s?/.exec(after)![0];
+    const rest = after.slice(lead.length);
+    const h = rest.startsWith("[") ? group.exec(rest) : null;
+    if (!h && !final && (rest === "" || (rest.startsWith("[") && groupStart.test(rest)))) return "wait";
     const inner = s.slice(1, close);
-    const handle = h ? Number(h[1]) : undefined;
-    this.buf = after.slice(h ? h[0].length : 0);
+    const handles = h ? handlesOf(h[1]!) : [];
+    this.buf = h ? rest.slice(h[0].length) : after;
     if (!inner.trim()) {
       this.emit(s.slice(0, close + 1));
-      if (handle !== undefined) this.cite(handle);
+      for (const x of handles) this.cite(x);
       return "done";
     }
     const q = this.d.bounded.screenQuote(this.d.boundary, inner);
     if (q.status === "beyond") {
-      this.beyond(inner, handle);
+      this.beyond(inner, handles[0]);
       return "hit";
     }
     if (q.status === "not-found") {
-      this.paraphrase(inner, handle, "not-found");
+      this.paraphrase(inner, handles, "not-found");
       return "done";
     }
-    const e = handle !== undefined ? this.entry(handle) : null;
-    // The handle must name the passage the quotation is from (G1, G2); a wrong one is dropped.
-    const sourced = e !== null && quotedIn(e, q, inner);
+    // The handle must name the passage the quotation is from (G1, G2); a wrong one is dropped. With
+    // several handles, the quotation is attributed to the first that holds it.
+    const sources = handles.filter((x) => {
+      const e = this.entry(x);
+      return e !== null && quotedIn(e, q, inner);
+    });
     const from = this.shown;
     this.emit(`${c}${inner}${closeQuote[c]}`);
     this.event({
@@ -372,30 +383,27 @@ export class Release {
         kind: "quotation-verified",
         from,
         to: this.shown,
-        ...(sourced && handle !== undefined ? { handle: handle + this.base } : {}),
+        ...(sources[0] !== undefined ? { handle: sources[0] + this.base } : {}),
       },
     });
-    if (handle !== undefined) {
-      if (sourced) {
-        this.emit(" ");
-        this.cite(handle);
-      } else this.event({ type: "check", check: { kind: "citation-dropped", handle, reason: "not-the-source" } });
+    if (sources.length) this.emit(" ");
+    for (const x of handles) {
+      if (sources.includes(x)) this.cite(x);
+      else this.event({ type: "check", check: { kind: "citation-dropped", handle: x, reason: "not-the-source" } });
     }
     return "done";
   }
 
-  private paraphrase(inner: string, handle: number | undefined, reason: string): void {
+  private paraphrase(inner: string, handles: readonly number[], reason: string): void {
     this.event({
       type: "check",
-      check: { kind: "quote-relabelled", reason, ...(handle !== undefined ? { handle } : {}) },
+      check: { kind: "quote-relabelled", reason, ...(handles[0] !== undefined ? { handle: handles[0] } : {}) },
     });
     const from = this.shown;
     this.emit(inner);
     this.event({ type: "label", label: { kind: "paraphrase", from, to: this.shown } });
-    if (handle !== undefined) {
-      this.emit(" ");
-      this.cite(handle);
-    }
+    if (handles.length) this.emit(" ");
+    for (const x of handles) this.cite(x);
   }
 
   private entry(handle: number): CitationEntry | null {
