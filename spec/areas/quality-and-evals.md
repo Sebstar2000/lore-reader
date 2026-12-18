@@ -142,7 +142,7 @@ It does not define the boundary rules (owned by [boundary-and-context](boundary-
 
 ### 4.8 CI gates and agent workflow
 
-- **QA-42** MUST: Blocking gates on every pull request, on Linux with the production Node version and a frozen lockfile:
+- **QA-42** MUST: Blocking gates on every pull request before it merges, on Linux with the production Node version and a frozen lockfile. To save compute, the quick gates (static checks, type check, tests, licences, hygiene, docs) run on every push, and the heavy ones (smoke, browser end-to-end, multi-architecture image) run once the pull request is marked ready to merge:
 
 | Gate | What it checks |
 |---|---|
