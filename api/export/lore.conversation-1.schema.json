@@ -1,0 +1,145 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:lore:schema:lore.conversation:1",
+  "title": "Lore Reader conversation export, format lore.conversation, version 1.x",
+  "description": "The lossless JSON export of one conversation (conversation section 7, D25). Readers of a later 1.x version ignore fields they do not know; a 2.0 brings a converter from 1.x. Places are block positions (seq, UTF-16 offset) in a named content version. Collapsed turns are included and marked; a cited passage's text is empty for a book the reader can no longer open.",
+  "type": "object",
+  "required": ["format", "formatVersion", "exportedAt", "conversation", "turns"],
+  "properties": {
+    "format": { "const": "lore.conversation" },
+    "formatVersion": { "type": "string", "pattern": "^1\\.\\d+\\.\\d+$" },
+    "exportedAt": { "type": "string", "format": "date-time" },
+    "conversation": {
+      "type": "object",
+      "required": ["id", "kind", "participants", "scope", "boundaryMode", "title", "createdAt"],
+      "properties": {
+        "id": { "type": "string" },
+        "kind": { "type": "string" },
+        "participants": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["id", "voiceId", "identity", "stance"],
+            "properties": {
+              "id": { "type": "string" },
+              "voiceId": { "type": "string" },
+              "identity": {
+                "type": "object",
+                "required": ["kind", "ref"],
+                "properties": { "kind": { "type": "string" }, "ref": { "type": "string" } }
+              },
+              "stance": { "type": "string" }
+            }
+          }
+        },
+        "scope": {
+          "type": "object",
+          "required": ["bookIds"],
+          "properties": { "bookIds": { "type": "array", "items": { "type": "string" } } }
+        },
+        "boundaryMode": { "type": "string" },
+        "unstartedMembers": { "enum": ["signpost", "exclude"] },
+        "title": { "type": "string" },
+        "titleCustom": { "type": "boolean" },
+        "revision": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "lastActivityAt": { "type": "string", "format": "date-time" }
+      }
+    },
+    "turns": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "seq",
+          "author",
+          "text",
+          "boundaryAt",
+          "boundaryMode",
+          "status",
+          "citations",
+          "labels",
+          "collapsed",
+          "createdAt"
+        ],
+        "properties": {
+          "id": { "type": "string" },
+          "seq": { "type": "integer", "minimum": 1 },
+          "author": { "enum": ["reader", "voice", "lore"] },
+          "participantId": { "type": ["string", "null"] },
+          "replyTo": { "type": ["string", "null"] },
+          "variantIndex": { "type": "integer", "minimum": 0 },
+          "selected": { "type": "boolean" },
+          "text": { "type": "string" },
+          "selection": {
+            "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/anchored", "required": ["exact"] }]
+          },
+          "boundaryAt": {
+            "type": "array",
+            "description": "Where the reader was when the turn was made, per book (BoundaryStamp).",
+            "items": { "type": "object", "required": ["bookId", "contentVersion"] }
+          },
+          "boundaryMode": { "type": "string" },
+          "boundaryLabels": { "type": "object", "additionalProperties": { "type": "string" } },
+          "status": {
+            "enum": ["streaming", "complete", "stopped", "truncated", "blocked", "withheld", "failed", "crisis"]
+          },
+          "citations": {
+            "type": "array",
+            "items": {
+              "allOf": [{ "$ref": "#/$defs/anchored" }],
+              "required": ["handle", "text", "labels"],
+              "properties": {
+                "handle": { "type": "integer", "minimum": 1 },
+                "labels": { "type": "array", "items": { "enum": ["ahead", "not-started"] } },
+                "text": { "type": "string" }
+              }
+            }
+          },
+          "labels": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["kind", "from", "to"],
+              "properties": {
+                "kind": { "type": "string" },
+                "from": { "type": "integer", "minimum": 0 },
+                "to": { "type": "integer", "minimum": 0 },
+                "handle": { "type": "integer" },
+                "date": { "type": "string" }
+              }
+            }
+          },
+          "collapsed": {
+            "type": "boolean",
+            "description": "Made when the reader had read further than they have now."
+          },
+          "usage": { "type": ["object", "null"] },
+          "model": { "type": ["string", "null"] },
+          "createdAt": { "type": "string", "format": "date-time" },
+          "completedAt": { "type": ["string", "null"] }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "point": {
+      "type": "object",
+      "required": ["seq", "offset"],
+      "properties": { "seq": { "type": "integer", "minimum": 0 }, "offset": { "type": "integer", "minimum": 0 } }
+    },
+    "anchored": {
+      "type": "object",
+      "required": ["bookId", "contentVersion", "start", "end"],
+      "properties": {
+        "bookId": { "type": "string" },
+        "contentVersion": { "type": "string" },
+        "start": { "$ref": "#/$defs/point" },
+        "end": { "$ref": "#/$defs/point" },
+        "exact": { "type": "string" },
+        "orphaned": { "type": "boolean" }
+      }
+    }
+  }
+}

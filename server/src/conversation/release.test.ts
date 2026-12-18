@@ -74,18 +74,23 @@ const map: CitationEntry[] = [
 function run(
   chunks: string[],
   outsideAllowed = false,
-): { text: string; events: ReleaseEvent[]; hit: ReleaseHit | null } {
+): { text: string; events: ReleaseEvent[]; hit: ReleaseHit | null; steps: string[] } {
   const screen = bounded.screen(b)!;
   const r = new Release({ bounded, boundary: b, citationMap: map, outsideAllowed, screen: screen() });
   const events: ReleaseEvent[] = [];
+  // What the reader had seen after each step: released text only ever grows.
+  const steps: string[] = [];
+  const shown = (): string => events.map((e) => (e.type === "text" ? e.text : "")).join("");
   for (const c of chunks) {
     const s = r.push(c);
     events.push(...s.events);
-    if (s.hit) return { text: r.released, events, hit: s.hit };
+    steps.push(shown());
+    if (s.hit) return { text: r.released, events, hit: s.hit, steps };
   }
   const s = r.end();
   events.push(...s.events);
-  return { text: r.released, events, hit: s.hit ?? null };
+  steps.push(shown());
+  return { text: r.released, events, hit: s.hit ?? null, steps };
 }
 const both = (s: string, outside = false) => [run([s], outside), run([...s], outside)];
 const kinds = (e: ReleaseEvent[], t: ReleaseEvent["type"]) => e.filter((x) => x.type === t);
@@ -168,6 +173,8 @@ describe("screened release (CONV-27, §6.4)", { tags: ["unit"] }, () => {
       'Before <outside date="2026">a later note</outside> after [9].',
       "They spoke of Morvane by the river.",
       'An open "quotation that never closes',
+      "Mor[999]vane rowed. Mor*van*e too.",
+      'It says "came down from the hills with a lantern" [2].',
     ];
     const strip = (e: ReleaseEvent[]) => e.filter((x) => x.type !== "text");
     for (const reply of replies) {
@@ -182,11 +189,61 @@ describe("screened release (CONV-27, §6.4)", { tags: ["unit"] }, () => {
         const r = run(chunks, true);
         expect(r.hit, JSON.stringify(chunks)).toEqual(whole.hit);
         expect(r.text).not.toContain("Morv");
+        // At every step, what was shown is a prefix of the clean reply: nothing held back leaks early.
+        for (const seen of r.steps) {
+          expect(seen).not.toContain("Morv");
+          if (!whole.hit) expect(whole.text.startsWith(seen), JSON.stringify(chunks)).toBe(true);
+        }
         // After a hit the pipeline retracts what was released (a reset), so only clean replies must match.
         if (whole.hit) continue;
         expect(r.text, JSON.stringify(chunks)).toBe(whole.text);
         expect(strip(r.events), JSON.stringify(chunks)).toEqual(strip(whole.events));
       }
+    }
+  });
+
+  it("screens what the reader sees: markup taken out can never join a future term (B11, CONV-I1)", () => {
+    for (const reply of ["Then Mor[999]vane.", "Then Mor[1]vane.", "Then Mor*van*e.", "Then Mor__vane__."])
+      for (const r of both(reply)) {
+        expect(r.hit, reply).toMatchObject({ kind: "term" });
+        expect(r.text).not.toMatch(/Mor/);
+      }
+  });
+
+  it("checks every quote-like span for text past the boundary (B11, G2)", () => {
+    // An unfinished quotation of future text.
+    for (const r of both('He said "Nobody saw the ferryman')) expect(r.hit).toEqual({ kind: "quote-beyond" });
+    // A future quotation inside allowed outside knowledge.
+    for (const r of both('<outside date="2026">As written, "Nobody saw the ferryman\'s face".</outside>', true))
+      expect(r.hit).toEqual({ kind: "quote-beyond" });
+    // A quotation that never closes within the limit ends the attempt rather than leaking as plain text.
+    const long = `A "${"word ".repeat(300)}`;
+    for (const r of both(long)) {
+      expect(r.hit).toEqual({ kind: "quote-overflow" });
+      expect(r.text).not.toContain("word");
+    }
+  });
+
+  it("drops an overlong outside block through its end tag, even in small chunks (G3)", () => {
+    const reply = `Start. <outside>${"x ".repeat(1100)}TAILSECRET</outside> End.`;
+    for (const r of [run([...reply]), run([reply]), run([...reply], true)]) {
+      expect(r.text).not.toContain("TAILSECRET");
+      expect(r.text).not.toContain("x x");
+      expect(r.text).toBe("Start.  End.");
+    }
+  });
+
+  it("keeps a verified quotation's handle only when it names the quoted passage (G1, G2)", () => {
+    for (const r of both('It says "came down from the hills with a lantern" [2].')) {
+      const l = kinds(r.events, "label")[0] as Extract<ReleaseEvent, { type: "label" }>;
+      expect(l.label.kind).toBe("quotation-verified");
+      expect(l.label.handle).toBeUndefined();
+      expect(kinds(r.events, "citation")).toHaveLength(0);
+      expect(r.text).toBe('It says "came down from the hills with a lantern".');
+      expect(r.events).toContainEqual({
+        type: "check",
+        check: { kind: "citation-dropped", handle: 2, reason: "not-the-source" },
+      });
     }
   });
 });

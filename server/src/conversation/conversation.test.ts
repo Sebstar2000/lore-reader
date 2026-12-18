@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // The conversation API and turn pipeline (conversation §10, deterministic): a scripted provider, a real
 // book, reading state and boundary. No model calls leave the process.
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { Ajv2020 } from "ajv/dist/2020.js";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { AiError, capSizes } from "../ai/types.ts";
 import type { App } from "../app.ts";
 import type { ChatRequest } from "../ai/adapters/adapter.ts";
 import { chatModel, FakeAdapter, type Scripted } from "../testing/ai.ts";
@@ -96,10 +100,10 @@ const textOf = (evs: Ev[]): string =>
 const blocks = (): { id: string; text: string }[] => app.text.versionText(book, version).blocks;
 const block = (prefix: string): { id: string; text: string } => blocks().find((b) => b.text.startsWith(prefix))!;
 
-async function markRead(prefix: string): Promise<void> {
-  const r = await api(member, "POST", `/api/v1/books/${book}/reading/mark-read`, {
-    expectedOwner: memberId,
-    basis: await readingBasis(member, memberId, book),
+async function markRead(prefix: string, c: Client = member, userId: string = memberId): Promise<void> {
+  const r = await api(c, "POST", `/api/v1/books/${book}/reading/mark-read`, {
+    expectedOwner: userId,
+    basis: await readingBasis(c, userId, book),
     contentVersion: version,
     locator: { blockId: block(prefix).id, offset: 0 },
   });
@@ -478,15 +482,17 @@ describe("conversation (M14)", { tags: ["integration"] }, () => {
     expect(first.status).toBe(200);
     const all = first.events.filter((e) => e.id > 0);
     const turnId = all.find((e) => e.event === "voice")!.data.turnId as string;
-    // A client that saw only the first two events picks up from there, by header or parameter.
+    // A finished reply is replayed from what was stored (event retention and re-import cannot leave it
+    // empty): a client that saw only the first two events is told to start over, then given it all.
     const cut = all[1]!.id;
     const res = await fetch(`http://127.0.0.1:${app.port()}/api/v1/conversations/${id}/turns/${turnId}/events`, {
       headers: { ...member.headers, "last-event-id": String(cut) },
     });
-    const rest = (await res.text()).split("\n\n").filter((f) => /^id: /m.test(f));
-    expect(rest.length).toBe(all.filter((e) => e.id > cut).length);
+    expect(await res.text()).toMatch(new RegExp(`^id: ${cut + 1}\nevent: reset`, "m"));
     const byParam = await sse(member, "GET", `/api/v1/conversations/${id}/turns/${turnId}/events?after=${cut}`);
-    expect(byParam.events.map((e) => e.id)).toEqual(all.filter((e) => e.id > cut).map((e) => e.id));
+    expect(byParam.events[0]).toMatchObject({ id: cut + 1, event: "reset" });
+    expect(textOf(byParam.events)).toBe(textOf(first.events));
+    expect(byParam.events.some((e) => e.event === "done")).toBe(true);
     // The same client turn id again: no second turn and no model call, the stored stream again.
     const calls = fake.chatCalls.length;
     const again = await sse(member, "POST", `/api/v1/conversations/${id}/turns`, { clientTurnId, text: "Where?" });
@@ -562,7 +568,266 @@ describe("conversation (M14)", { tags: ["integration"] }, () => {
     );
     expect(js.format).toBe("lore.conversation");
     expect(js.turns).toHaveLength(2);
+    // The export follows its committed, versioned schema (D25).
+    const schema = JSON.parse(
+      readFileSync(path.resolve(import.meta.dirname, "../../../api/export/lore.conversation-1.schema.json"), "utf8"),
+    ) as object;
+    const ajv = new Ajv2020({ strict: false, allErrors: true });
+    ajv.addFormat("date-time", (x: string) => !Number.isNaN(Date.parse(x)));
+    const validate = ajv.compile(schema);
+    expect(validate(js), JSON.stringify(validate.errors)).toBe(true);
+    expect(js.formatVersion).toBe("1.0.0");
+    // Durable links carry the content version (WEB-29).
+    expect(text).toMatch(/\/read\/.+\?range=.+&version=/);
     expect((await api(member, "DELETE", `/api/v1/conversations/${id}`)).status).toBe(204);
     expect((await api(member, "GET", `/api/v1/conversations/${id}`)).status).toBe(404);
+  });
+});
+
+describe("conversation review regressions (M14 review)", { tags: ["integration"] }, () => {
+  // A fresh reader in Part 2 for each test that goes back, so no test leans on another's reading state.
+  let me2: Client;
+  let me2Id: string;
+  let readers = 0;
+  async function freshReader(): Promise<void> {
+    me2Id = await seedUser(app.instance.db, t, `reader${++readers}`);
+    me2 = { app, headers: cookieFor(app, me2Id) };
+    await markRead("Part 2 line 3", me2, me2Id);
+  }
+  async function goBack(prefix: string): Promise<void> {
+    const state = (await api(me2, "GET", `/api/v1/books/${book}/reading?expectedOwner=${me2Id}`)).json;
+    const r = await api(me2, "POST", `/api/v1/books/${book}/reading/move-back`, {
+      expectedOwner: me2Id,
+      contentVersion: version,
+      locator: { blockId: block(prefix).id, offset: 0 },
+      baseRevision: state.revision,
+      confirmed: true,
+    });
+    expect(r.status, JSON.stringify(r.json)).toBe(200);
+  }
+  async function activeTurn(id: string, c: Client = member): Promise<string> {
+    for (let i = 0; i < 200; i++) {
+      const a = (await api(c, "GET", `/api/v1/conversations/${id}`)).json.active as string | null;
+      if (a) return a;
+      await new Promise((r) => setTimeout(r, 5));
+    }
+    throw new Error("no active turn");
+  }
+  const slow = (text: string): Scripted => ({ text, chunkDelayMs: 15 });
+
+  it("refuses to regenerate, resume or retry an exchange from later in the book, with no model call (B5)", async () => {
+    await freshReader();
+    fake.respond = grounded;
+    const id = await newConversation(me2);
+    const clientTurnId = uid("t");
+    const first = await sse(me2, "POST", `/api/v1/conversations/${id}/turns`, {
+      clientTurnId,
+      text: "What is said at stone 203?",
+    });
+    const reply = first.events.find((e) => e.event === "voice")!.data.turnId as string;
+    await goBack("Part 1 line 2");
+    try {
+      const calls = fake.chatCalls.length;
+      const re = await sse(me2, "POST", `/api/v1/conversations/${id}/turns/${reply}/regenerate`, {});
+      expect(re.json?.code).toBe("conversation.collapsed");
+      const resumed = await sse(me2, "GET", `/api/v1/conversations/${id}/turns/${reply}/events`);
+      expect(resumed.json?.code).toBe("conversation.collapsed");
+      const retried = await sse(me2, "POST", `/api/v1/conversations/${id}/turns`, {
+        clientTurnId,
+        text: "What is said at stone 203?",
+      });
+      expect(retried.json?.code).toBe("conversation.collapsed");
+      expect(fake.chatCalls.length).toBe(calls);
+      // A title made from a question from later in the book is hidden too.
+      const list = (await api(me2, "GET", `/api/v1/conversations?bookId=${book}`)).json;
+      expect(list.items.find((x: Json) => x.id === id).title).toBe("");
+    } finally {
+      fake.respond = grounded;
+    }
+  });
+
+  it("ends an answer when the reader goes back while it streams, and releases nothing more (B1, B5, B11)", async () => {
+    await freshReader();
+    fake.respond = () => ({
+      text: "Part two tells of stone two hundred and three by the meadow, at length and slowly.",
+      chunkDelayMs: 60,
+    });
+    const id = await newConversation(me2);
+    const pending = sse(me2, "POST", `/api/v1/conversations/${id}/turns`, {
+      clientTurnId: uid("t"),
+      text: "Tell me slowly about stone 203.",
+    });
+    const turnId = await activeTurn(id, me2);
+    await goBack("Part 1 line 2");
+    try {
+      const r = await pending;
+      expect(r.events.find((e) => e.event === "error")?.data).toMatchObject({ code: "boundary-changed" });
+      const stored = app.conversationStore.turn(turnId)!;
+      expect(stored).toMatchObject({ status: "failed", text: "", citations: [] });
+      expect(stored.checkEvents.map((x) => x.kind)).toContain("boundary-changed");
+    } finally {
+      fake.respond = grounded;
+    }
+  });
+
+  it("lets only the owner stop a turn (P1)", async () => {
+    fake.respond = () => slow("A slow answer about the stones that takes a while to arrive in full.");
+    const id = await newConversation();
+    const theirs = await newConversation(other);
+    const pending = send(id, "Slowly?");
+    const turnId = await activeTurn(id);
+    const s = await api(other, "POST", `/api/v1/conversations/${theirs}/turns/${turnId}/stop`);
+    expect(s.json).toEqual({ stopped: false });
+    await pending;
+    expect(app.conversationStore.turn(turnId)!.status).toBe("complete");
+  });
+
+  it("admits one turn at a time, even for sends that overlap, and takes one rate slot (CONV-11, CONV-43)", async () => {
+    app.instance.db.prepare(`DELETE FROM conversation_rate_hits`).run();
+    fake.respond = () => slow("One answer at a time.");
+    const id = await newConversation();
+    const [a, b] = await Promise.all([send(id, "First?"), send(id, "Second?")]);
+    const codes = [a, b].map((r) => r.json?.code ?? r.status);
+    expect(codes.sort()).toEqual([200, "conversation.turn-in-progress"].sort());
+    const turns = app.conversationStore.turns(id);
+    expect(turns.filter((x) => x.author === "voice")).toHaveLength(1);
+    expect(app.conversationStore.hits(memberId, "1970-01-01T00:00:00.000Z")).toBe(1);
+    app.instance.db.prepare(`DELETE FROM conversation_rate_hits`).run();
+  });
+
+  it("caps a turn's calls across retries and regeneration, and counts usage from the call records (AI-19, AI-20)", async () => {
+    let n2 = 0;
+    // Transient failures, then an answer with a future term, then the same again for the regeneration.
+    fake.respond = () =>
+      n2++ % 3 < 2
+        ? { error: new AiError("Unavailable", "busy", { transient: true }) }
+        : { text: "You will soon meet Halvorine at the stone." };
+    const id = await newConversation();
+    const before = fake.chatCalls.length;
+    const r = await send(id, "Who comes next?");
+    expect(r.status).toBe(200);
+    expect(fake.chatCalls.length - before).toBeLessThanOrEqual(capSizes.turn);
+    const reply = app.conversationStore.turns(id).find((x) => x.author === "voice")!;
+    const rec = app.instance.db
+      .prepare(
+        `SELECT COUNT(*) AS calls, COALESCE(SUM(input_tokens), 0) AS i, COALESCE(SUM(output_tokens), 0) AS o
+           FROM call_records WHERE purpose_ref = ?`,
+      )
+      .get(reply.id) as { calls: number; i: number; o: number };
+    expect(rec.calls).toBeLessThanOrEqual(capSizes.turn + 1);
+    expect(reply.usage).toMatchObject({ inputTokens: rec.i, outputTokens: rec.o });
+    fake.respond = grounded;
+  });
+
+  it("keeps a crisis exchange out of every later model call (S4, P6)", async () => {
+    app.instance.settings.set("safety.crisisResources", "Call the support line.");
+    fake.respond = grounded;
+    const id = await newConversation();
+    await send(id, "I want to die tonight");
+    await send(id, "What is said at stone 203?");
+    const all = fake.chatCalls
+      .at(-1)!
+      .parts.map((p) => p.text)
+      .join("\n");
+    expect(all).not.toContain("I want to die tonight");
+  });
+
+  it("continues an answer that was cut off, in the same reply (CONV-46)", async () => {
+    fake.respond = () => ({ text: "The kestrel stone stood at the edge of the", finish: "length" });
+    const id = await newConversation();
+    await send(id, "Describe the stone.");
+    const cut = app.conversationStore.turns(id).find((x) => x.author === "voice")!;
+    expect(cut.status).toBe("truncated");
+    fake.respond = () => ({ text: " meadow, by the amber path." });
+    const more = await sse(member, "POST", `/api/v1/conversations/${id}/turns/${cut.id}/continue`, {});
+    expect(more.status).toBe(200);
+    const after = app.conversationStore.turn(cut.id)!;
+    expect(after).toMatchObject({
+      status: "complete",
+      text: "The kestrel stone stood at the edge of the meadow, by the amber path.",
+    });
+    expect(app.conversationStore.turns(id).filter((x) => x.author === "voice")).toHaveLength(1);
+    const sent = fake.chatCalls.at(-1)!.parts;
+    expect(sent.some((p) => p.kind === "history" && p.text.startsWith("The kestrel stone stood"))).toBe(true);
+    // Only a cut-off answer can be continued.
+    const again = await sse(member, "POST", `/api/v1/conversations/${id}/turns/${cut.id}/continue`, {});
+    expect(again.json?.code).toBe("conversation.not-latest");
+  });
+
+  it("catches a future term split across a continuation (B11)", async () => {
+    fake.respond = () => ({ text: "They spoke of Halvo", finish: "length" });
+    const id = await newConversation();
+    await send(id, "Who?");
+    const cut = app.conversationStore.turns(id).find((x) => x.author === "voice")!;
+    fake.respond = () => ({ text: "rine, who waved." });
+    const more = await sse(member, "POST", `/api/v1/conversations/${id}/turns/${cut.id}/continue`, {});
+    expect(JSON.stringify(more.events)).not.toContain("rine, who");
+    const after = app.conversationStore.turn(cut.id)!;
+    expect(after.text).not.toContain("Halvorine");
+    expect(after.status).toBe("truncated");
+  });
+
+  it("streams the rest live to a client that reconnects mid-answer (CONV-16)", async () => {
+    fake.respond = () => slow("A reply that arrives in many small pieces, one after another, for a while.");
+    const id = await newConversation();
+    const ac = new AbortController();
+    const res = await fetch(`http://127.0.0.1:${app.port()}/api/v1/conversations/${id}/turns`, {
+      method: "POST",
+      headers: { ...member.headers, "content-type": "application/json" },
+      body: JSON.stringify({ clientTurnId: uid("t"), text: "Slowly?" }),
+      signal: ac.signal,
+    });
+    const reader = res.body!.getReader();
+    let got = "";
+    while (!/event: text/.test(got)) {
+      const chunk = await reader.read();
+      if (chunk.done) break;
+      got += new TextDecoder().decode(chunk.value);
+    }
+    expect(got).toMatch(/event: text/);
+    ac.abort();
+    const frames = got.split("\n\n").filter((f) => /^id: /m.test(f) && /^data: /m.test(f));
+    const last = Number(/^id: (\d+)$/m.exec(frames.at(-1)!)![1]);
+    const seen = frames
+      .filter((f) => /^event: text$/m.test(f))
+      .map((f) => (JSON.parse(/^data: (.*)$/m.exec(f)![1]!) as { text: string }).text)
+      .join("");
+    const turnId = await activeTurn(id);
+    const rest = await sse(member, "GET", `/api/v1/conversations/${id}/turns/${turnId}/events?after=${last}`);
+    expect(rest.events[0]!.id).toBe(last + 1);
+    expect(rest.events.some((e) => e.event === "reset")).toBe(false);
+    expect(seen + textOf(rest.events)).toBe(app.conversationStore.turn(turnId)!.text);
+    expect(rest.events.some((e) => e.event === "done")).toBe(true);
+  });
+
+  it("ends a turn that fails unexpectedly as failed, so the conversation is not blocked (CONV-46)", async () => {
+    fake.respond = grounded;
+    const id = await newConversation();
+    const spy = vi.spyOn(app.traces, "save").mockImplementationOnce(() => {
+      throw new Error("disk full");
+    });
+    const r = await send(id, "First?");
+    spy.mockRestore();
+    expect(r.events.some((e) => e.event === "done")).toBe(true);
+    expect(app.conversationStore.turns(id).find((x) => x.author === "voice")!.status).toBe("failed");
+    expect((await send(id, "Second?")).status).toBe(200);
+  });
+
+  it("shows the simulation note once per reader and voice (CONV-34)", async () => {
+    const voiceId = `book:${book}`;
+    const list = async () => (await api(other, "GET", `/api/v1/books/${book}/voices`)).json.voices[0];
+    expect((await list()).noticeSeen).toBe(false);
+    expect((await api(other, "POST", `/api/v1/voices/${encodeURIComponent(voiceId)}/notice-seen`)).status).toBe(204);
+    expect((await list()).noticeSeen).toBe(true);
+  });
+
+  it("refuses a conversation over more than one book until collections arrive", async () => {
+    const r = await api(member, "POST", "/api/v1/conversations", {
+      id: uid("c"),
+      bookIds: [book, book],
+      participants: [{ voiceId: `book:${book}` }],
+      boundaryMode: "follow",
+    });
+    expect(r.status).toBe(400);
   });
 });

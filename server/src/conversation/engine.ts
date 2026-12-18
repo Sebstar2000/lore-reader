@@ -11,6 +11,10 @@ import { comparePoints, type Locator, type Point } from "@lore/api";
 import type { BoundedData, Voice } from "../boundary/layer.ts";
 import { stampOf } from "../boundary/layer.ts";
 import { withholdMessage, regenerateInstruction } from "../boundary/screen.ts";
+
+/** Asks the model to go on from a reply that was cut off (CONV-46). */
+export const continueInstruction =
+  "Your previous answer was cut off. Continue it exactly where it stopped, without repeating anything; keep the same rules.";
 import type { Boundary, BoundaryMode, BoundaryService, PositionHint } from "../boundary/service.ts";
 import { boundaryModes } from "../boundary/service.ts";
 import type { Assembler, Assembly, Rules } from "../context/assemble.ts";
@@ -20,7 +24,7 @@ import type { TraceStore } from "../context/traces.ts";
 import type { Clock } from "../determinism.ts";
 import type { Logger } from "../log/logger.ts";
 import type { ProviderLayer } from "../ai/layer.ts";
-import { AiError, turnScope, type Part, type TurnScope } from "../ai/types.ts";
+import { AiError, CallCap, capSizes, turnFields, turnScope, type Part, type TurnScope } from "../ai/types.ts";
 import type { BudgetView } from "../ai/budget.ts";
 import type { CallRecords } from "../ai/records.ts";
 import { crisisMatch, crisisMessage } from "./crisis.ts";
@@ -60,7 +64,8 @@ export type ConversationErrorCode =
   | "boundary-unavailable"
   | "not-latest"
   | "conflict"
-  | "position-unresolvable";
+  | "position-unresolvable"
+  | "collapsed";
 
 export class ConversationError extends Error {
   readonly code: ConversationErrorCode;
@@ -115,6 +120,8 @@ export interface VoiceListing {
   unavailableReason: string | null;
   /** Grounding is lexical only until the book is searchable (BND-39). */
   degraded: string[];
+  /** Whether this reader has seen the voice's simulation note (CONV-34). */
+  noticeSeen: boolean;
 }
 
 export const simulationLabel = "AI simulation";
@@ -212,8 +219,8 @@ export interface EngineDeps {
   bounded: BoundedData;
   assembler: Assembler;
   ai: ProviderLayer;
-  /** Call records, to price a turn from every call it made (AI-19). */
-  records: Pick<CallRecords, "costOf">;
+  /** Call records, to count and price a turn from every call it made (AI-19). */
+  records: Pick<CallRecords, "usageOf">;
   traces: TraceStore;
   templates: Templates;
   clock: Clock;
@@ -258,7 +265,6 @@ interface AttemptResult {
   hit: ReleaseHit | null;
   finishReason: string | null;
   model: string | null;
-  usage: { inputTokens: number; outputTokens: number };
   error: { code: string; message: string } | null;
 }
 
@@ -267,6 +273,8 @@ type Prepared = Extract<Awaited<ReturnType<ConversationEngine["prepare"]>>, { cr
 export class ConversationEngine {
   private readonly d: EngineDeps;
   private readonly active = new Map<string, ActiveTurn>();
+  /** Conversations with a turn being admitted: claimed before any await, so two sends cannot both pass (CONV-11). */
+  private readonly claims = new Set<string>();
 
   constructor(d: EngineDeps) {
     this.d = d;
@@ -322,6 +330,7 @@ export class ConversationEngine {
   ): { header: Header; voices: VoiceListing[] } {
     const b = this.resolve(userId, { scope: { bookIds }, boundaryMode: mode, unstartedMembers: "signpost" }, hint);
     const reason = this.providerReason();
+    const seen = this.d.store.noticesSeen(userId);
     const voices: VoiceListing[] = [];
     for (const v of this.d.bounded.voices(b)) {
       const decl = this.declarationOf(v);
@@ -338,9 +347,15 @@ export class ConversationEngine {
         available: reason === null,
         unavailableReason: reason,
         degraded: this.d.searchable(v.bookId) ? [] : ["lexical-only"],
+        noticeSeen: seen.has(v.id),
       });
     }
     return { header: headerOf(b), voices };
+  }
+
+  /** The reader has seen the simulation note for this voice (CONV-34: shown the first time they open it). */
+  noticeSeen(userId: string, voiceId: string): void {
+    this.d.store.noticeSeen(userId, voiceId);
   }
 
   // ---- lifecycle (CONV-10, CONV-14, CONV-15) --------------------------------------------------------
@@ -401,7 +416,8 @@ export class ConversationEngine {
    * and carry no text unless `includeLater` (display only, after a warning; never back into context).
    */
   transcript(userId: string, id: string, opts: { includeLater?: boolean; position?: PositionHint } = {}) {
-    const c = this.get(userId, id);
+    // A book the reader can no longer open answers as missing; their record stays in export (LIB-39).
+    const { c } = this.authorize(userId, id);
     const b = this.resolve(userId, c, opts.position);
     const turns = this.d.store.turns(c.id);
     const view = turns.map((t) => {
@@ -414,7 +430,7 @@ export class ConversationEngine {
     const last = turns.filter((t) => this.d.bounded.containsStamp(b, t.boundaryAt)).at(-1);
     if (last && this.movedOn(b, last)) banners.push({ kind: "read-on", label: b.books[0]?.label ?? "" });
     return {
-      conversation: c,
+      conversation: this.titled(userId, c),
       header: headerOf(b),
       turns: view,
       banners,
@@ -487,7 +503,27 @@ export class ConversationEngine {
 
   /** Conversations with B5-safe previews (CONV-15), newest activity first. */
   list(userId: string, f: { bookId?: string; voiceId?: string; limit?: number; before?: { at: string; id: string } }) {
-    return this.d.store.list(userId, f).map((c) => ({ conversation: c, preview: this.preview(userId, c) }));
+    return this.d.store.list(userId, f).map((c) => {
+      const preview = this.preview(userId, c);
+      return { conversation: this.titled(userId, c), preview };
+    });
+  }
+
+  /**
+   * A title made from the first question shows only while that question is inside the boundary: it can
+   * name something from later in the book (B5). A title the reader typed is theirs and always shows.
+   */
+  private titled(userId: string, c: Conversation): Conversation {
+    if (c.titleCustom || !c.title) return c;
+    const first = this.d.store.turns(c.id).find((t) => t.author === "reader");
+    if (!first) return c;
+    let b: Boundary;
+    try {
+      b = this.resolve(userId, c);
+    } catch {
+      return { ...c, title: "" };
+    }
+    return this.d.bounded.containsStamp(b, first.boundaryAt) ? c : { ...c, title: "" };
   }
 
   /** Rename, or change the boundary mode (CONV-33), against the expected revision. */
@@ -520,7 +556,12 @@ export class ConversationEngine {
       throw new ConversationError("not-latest", "only the latest exchange can be deleted, once its reply has ended");
   }
 
-  /** One conversation as Markdown or JSON (§7 export); collapsed turns are included and marked. */
+  /**
+   * One conversation as Markdown or JSON (§7 export, P4). The reader's own record: their words and the
+   * replies they were given, collapsed turns included and marked, kept after the book is deleted
+   * (LIB-39). Export is not a way to read the book: a cited passage's text is left out for a book the
+   * reader can no longer open, and the reader's own selections stay as their quote selectors.
+   */
   exportOne(userId: string, id: string, format: "markdown" | "json"): string {
     const c = this.get(userId, id);
     let b: Boundary | null = null;
@@ -529,18 +570,29 @@ export class ConversationEngine {
     } catch {
       b = null;
     }
-    const turns = this.d.store.turns(c.id).map((turn) => {
+    const open = new Map(c.scope.bookIds.map((x) => [x, this.d.canAccess(userId, x)]));
+    const turns = this.d.store.turns(c.id).map((stored) => {
+      const turn = {
+        ...stored,
+        citations: stored.citations.map((ct) => (open.get(ct.bookId) ? ct : { ...ct, text: "", orphaned: true })),
+      };
       const links: Record<number, string> = {};
       for (const ct of turn.citations) {
         const r = ct.orphaned ? null : this.locatorRange(ct.bookId, ct.contentVersion, ct.start, ct.end);
-        if (r) links[ct.handle] = `/read/${ct.bookId}?range=${rangeParam(r)}`;
+        // The content version is in the link, so a later edition can tell the passage moved (WEB-29).
+        if (r)
+          links[ct.handle] =
+            `/read/${ct.bookId}?range=${rangeParam(r)}&version=${encodeURIComponent(ct.contentVersion)}`;
       }
       return { turn, collapsed: !b || !this.d.bounded.containsStamp(b, turn.boundaryAt), links };
     });
     const voiceNames = Object.fromEntries(
-      c.participants.map((p) => [p.id, p.identity.kind === "book" ? this.d.bookTitle(p.identity.ref) : p.voiceId]),
+      c.participants.map((p) => [
+        p.id,
+        p.identity.kind === "book" && open.get(p.identity.ref) ? this.d.bookTitle(p.identity.ref) : p.voiceId,
+      ]),
     );
-    const x = { conversation: c, voiceNames, turns, simulationLabel };
+    const x = { conversation: c, voiceNames, turns, simulationLabel, exportedAt: this.d.clock.now().toISOString() };
     return format === "json" ? JSON.stringify(exportJson(x), null, 2) : exportMarkdown(x);
   }
 
@@ -563,7 +615,15 @@ export class ConversationEngine {
 
   // ---- the turn pipeline (CONV-26) --------------------------------------------------------------------
 
-  private rateCheck(userId: string): void {
+  /**
+   * Admits one turn into a conversation (CONV-11, CONV-43): claims the conversation and takes a rate-limit
+   * slot before anything asynchronous, so overlapping sends cannot both pass. The database's one-streaming
+   * index backs the claim. `release` drops the claim once the reply is stored (or the turn is refused);
+   * `refund` gives the slot back when the turn never starts.
+   */
+  private admit(userId: string, conversationId: string): { release: () => void; refund: () => void } {
+    if (this.claims.has(conversationId) || this.d.store.inProgress(conversationId))
+      throw new ConversationError("turn-in-progress", "a reply is still being written");
     const now = this.d.clock.now().getTime();
     const windows = [
       { ms: 60_000, max: this.d.limits.turnsPerMinute },
@@ -577,6 +637,12 @@ export class ConversationEngine {
         throw new ConversationError("rate-limited", "too many turns; try again soon", { retryAt });
       }
     }
+    const hitId = this.d.store.hit(userId);
+    this.claims.add(conversationId);
+    return {
+      release: () => this.claims.delete(conversationId),
+      refund: () => this.d.store.unhit(hitId),
+    };
   }
 
   /** The budget pre-check with a turn cost estimate (RL3, CONV-44); returns the user's input limit. */
@@ -630,20 +696,21 @@ export class ConversationEngine {
     userId: string,
     c: Conversation,
     input: SendInput,
-    opts: { regenerate?: boolean; turn: TurnScope },
+    opts: { regenerate?: boolean; turn: TurnScope; contained?: Turn[] },
   ) {
-    // 2. Input cap, one turn at a time, rate limit and budget pre-check (CONV-43 to CONV-45, RL3).
+    // 2. Input cap and budget pre-check (CONV-44, CONV-45, RL3); one turn at a time and the rate limit
+    // were claimed by `admit` before this.
     if (!opts.regenerate && (input.text.length > this.d.limits.maxInputChars || !input.text.trim()))
       throw new ConversationError("input-too-long", "that message is empty or too long", {
         max: this.d.limits.maxInputChars,
       });
-    if (this.d.store.inProgress(c.id))
-      throw new ConversationError("turn-in-progress", "a reply is still being written");
-    this.rateCheck(userId);
     // 3. The input safety screen comes before any model call (S4).
     const crisis = crisisMatch(input.text);
     // 4. The boundary per book in scope (B1, B2, B7, B12).
     const b = this.resolve(userId, c, input.position);
+    // A regeneration or continuation re-sends earlier turns: each must be inside the boundary now (B5).
+    if (opts.contained?.some((t) => !this.d.bounded.containsStamp(b, t.boundaryAt)))
+      throw new ConversationError("collapsed", "that exchange is from later in the book than where you are now");
     // 5. Availability and policy for the replying participant (B9).
     const p = c.participants[0]!;
     const voice = this.d.bounded.voices(b).find((v) => v.id === p.voiceId);
@@ -651,7 +718,7 @@ export class ConversationEngine {
     if (!voice || !decl) throw new ConversationError("voice-unavailable", "that voice is not available here");
     // 6. The selection, re-resolved from canonical text (CONV-17, CONV-18).
     const selection = this.selectionOf(b, input.selection);
-    if (crisis) return { crisis: true as const, b, p, selection };
+    if (crisis) return { crisis: true as const, b, p, selection, position: input.position };
     const userMaxInputTokens = this.budgetCheck();
     // 7 to 9. Persona instructions, then history and context through the one assembly engine (B3, B5, B10).
     const title = this.d.bookTitle(voice.bookId);
@@ -693,63 +760,110 @@ export class ConversationEngine {
       assembly,
       version: templateVersion(rules),
       keepOutside,
+      position: input.position,
+      turnScope: opts.turn,
     };
   }
 
   /**
+   * The one authorization for a turn operation (send, regenerate, continue, resume, retry, stop): the
+   * conversation is the user's, every book in scope is still theirs to open (P2, BND-7), and the turn,
+   * when named, belongs to the conversation. Another user's ids read as missing (P1).
+   */
+  private authorize(userId: string, conversationId: string, turnId?: string): { c: Conversation; t: Turn | null } {
+    const c = this.get(userId, conversationId);
+    if (!c.scope.bookIds.every((id) => this.d.canAccess(userId, id)))
+      throw new ConversationError("not-found", "no such conversation");
+    if (turnId === undefined) return { c, t: null };
+    const t = this.d.store.turn(turnId);
+    if (!t || t.conversationId !== c.id) throw new ConversationError("not-found", "no such turn");
+    return { c, t };
+  }
+
+  /**
    * Sends a reader turn (CONV-11) and streams the reply. Runs steps 1 to 9 before anything is stored;
-   * their failures throw ConversationError. Then the reader turn and the reply turn are stored (the
-   * reply before its first text) and the reply streams through screened release. The generation goes on
-   * if the client disconnects (CONV-16); listeners receive events as they are released.
+   * their failures throw ConversationError. Then the reader turn and the reply turn are stored together
+   * (the reply before its first text) and the reply streams through screened release. The generation
+   * goes on if the client disconnects (CONV-16); listeners receive events as they are released.
    */
   async send(
     userId: string,
     conversationId: string,
     input: SendInput,
   ): Promise<{ turnId: string; events: AsyncIterable<TurnEvent> }> {
-    const c = this.get(userId, conversationId);
+    const { c } = this.authorize(userId, conversationId);
     const again = this.d.store.byClientId(c.id, input.clientTurnId);
     if (again) {
-      // An idempotent retry: replay the reply's stream (CONV-11).
+      // An idempotent retry: the reply's stream again, under the same checks as resuming it (CONV-11).
       const reply = this.d.store.turns(c.id).find((t) => t.replyTo === again.id && t.selected);
       if (!reply) throw new ConversationError("conflict", "that turn was already sent");
-      return { turnId: reply.id, events: this.resume(userId, reply.id, 0) };
+      return { turnId: reply.id, events: this.openTurn(userId, c.id, reply.id, 0, input.position) };
     }
-    const turn = this.turnOf(userId);
-    const prep = await this.prepare(userId, c, input, { turn });
-    this.d.store.hit(userId);
-    const stamp = stampOf(prep.b);
-    const reader = this.d.store.addTurn(c.id, {
-      author: "reader",
-      clientTurnId: input.clientTurnId,
-      text: input.text,
-      selection: prep.selection,
-      boundaryAt: stamp,
-      boundaryMode: c.boundaryMode,
-      status: "complete",
-      boundaryLabels: labelsOf(prep.b),
-    });
-    if (prep.crisis) return this.crisisReply(userId, c, reader, prep.b);
-    return this.startReply(userId, c, reader, prep, 0, turn);
+    const slot = this.admit(userId, c.id);
+    try {
+      const turn = this.turnOf(userId);
+      const prep = await this.prepare(userId, c, input, { turn });
+      return this.d.store.atomically(() => {
+        const reader = this.d.store.addTurn(c.id, {
+          author: "reader",
+          clientTurnId: input.clientTurnId,
+          text: input.text,
+          selection: prep.selection,
+          boundaryAt: stampOf(prep.b),
+          boundaryMode: c.boundaryMode,
+          status: "complete",
+          boundaryLabels: labelsOf(prep.b),
+        });
+        if (prep.crisis) return this.crisisReply(c, reader, prep.b, 0);
+        return this.startReply(userId, c, reader, prep, { variant: 0 }, turn);
+      });
+    } catch (e) {
+      slot.refund();
+      throw e;
+    } finally {
+      slot.release();
+    }
   }
 
   /** Regenerates the latest voice reply as a new variant, with a fresh boundary (CONV-13). */
-  async regenerate(
+  regenerate(
     userId: string,
     conversationId: string,
     replyTurnId: string,
     position?: PositionHint,
   ): Promise<{ turnId: string; events: AsyncIterable<TurnEvent> }> {
-    const c = this.get(userId, conversationId);
+    return this.again(userId, conversationId, replyTurnId, position, "regenerate");
+  }
+
+  /** Continues a reply that was cut off (CONV-46): the same reply grows from where it stopped. */
+  continue(
+    userId: string,
+    conversationId: string,
+    replyTurnId: string,
+    position?: PositionHint,
+  ): Promise<{ turnId: string; events: AsyncIterable<TurnEvent> }> {
+    return this.again(userId, conversationId, replyTurnId, position, "continue");
+  }
+
+  private async again(
+    userId: string,
+    conversationId: string,
+    replyTurnId: string,
+    position: PositionHint | undefined,
+    how: "regenerate" | "continue",
+  ): Promise<{ turnId: string; events: AsyncIterable<TurnEvent> }> {
+    const { c } = this.authorize(userId, conversationId);
     const ex = this.d.store.latestExchange(c.id);
     const target = ex?.replies.find((r) => r.id === replyTurnId);
     if (!ex || !target || target.author !== "voice")
       throw new ConversationError("not-latest", "only the latest reply can be regenerated");
+    if (how === "continue" && (target.status !== "truncated" || !target.text))
+      throw new ConversationError("not-latest", "only an answer that was cut off can be continued");
     const input: SendInput = {
       clientTurnId: "",
       text: ex.reader.text,
       ...(position ? { position } : {}),
-      ...(ex.reader.selection
+      ...(ex.reader.selection && !ex.reader.selection.orphaned
         ? (() => {
             const s = ex.reader.selection;
             const start = this.d.toLocator(s.bookId, s.start, s.contentVersion);
@@ -758,28 +872,42 @@ export class ConversationEngine {
           })()
         : {}),
     };
-    const turn = this.turnOf(userId);
-    const prep = await this.prepare(userId, c, input, { regenerate: true, turn });
-    if (prep.crisis) return this.crisisReply(userId, c, ex.reader, prep.b);
-    this.d.store.hit(userId);
-    const variant = Math.max(...ex.replies.map((r) => r.variantIndex)) + 1;
-    return this.startReply(userId, c, ex.reader, prep, variant, turn);
+    const slot = this.admit(userId, c.id);
+    try {
+      const turn = this.turnOf(userId, how === "continue" ? target.id : undefined);
+      // The reader turn and the reply are re-sent to the model: both must be inside the boundary now (B5).
+      const prep = await this.prepare(userId, c, input, { regenerate: true, turn, contained: [ex.reader, target] });
+      return this.d.store.atomically(() => {
+        const variant = Math.max(...ex.replies.map((r) => r.variantIndex)) + 1;
+        if (prep.crisis) return this.crisisReply(c, ex.reader, prep.b, variant);
+        if (how === "continue") return this.startReply(userId, c, ex.reader, prep, { continueOf: target }, turn);
+        return this.startReply(userId, c, ex.reader, prep, { variant }, turn);
+      });
+    } catch (e) {
+      slot.refund();
+      throw e;
+    } finally {
+      slot.release();
+    }
   }
 
   /**
    * One turn as one unit of accounting (AI-19, AI-20): the reply's id is allocated before context assembly,
-   * so question classification, retrieval and generation carry the same payer, turn id and cancel signal.
+   * so question classification, retrieval, generation, retries and regeneration carry the same payer, turn
+   * id, call cap and cancel signal.
    */
-  private turnOf(userId: string): TurnRun {
+  private turnOf(userId: string, turnId: string = this.d.store.newId()): TurnRun {
     const abort = new AbortController();
-    const turnId = this.d.store.newId();
-    return { ...turnScope({ payerUserId: userId, turnId, signal: abort.signal }), turnId, abort };
+    const caps = [new CallCap("turn", capSizes.turn)];
+    return { ...turnScope({ payerUserId: userId, turnId, caps, signal: abort.signal }), turnId, abort };
   }
 
   /** Stops a reply: cancels the provider stream and keeps the released text (CONV-12). */
   stop(userId: string, conversationId: string, turnId: string): boolean {
-    this.get(userId, conversationId);
-    const a = this.active.get(turnId);
+    const c = this.get(userId, conversationId);
+    const t = this.d.store.turn(turnId);
+    if (!t || t.conversationId !== c.id) return false;
+    const a = this.active.get(t.id);
     if (!a) return false;
     a.abort.abort();
     return true;
@@ -790,10 +918,69 @@ export class ConversationEngine {
     await this.active.get(turnId)?.done;
   }
 
+  /**
+   * A reply's stream for a client that reconnects or retries (CONV-16), under the same checks as asking:
+   * the user still has the book, and the reply was made inside where they are now (B5). Checked before
+   * the stream opens. A reply still being written streams its released events after `after`, then live
+   * ones; a finished reply is replayed from what was stored, so retention and re-import cannot leave it
+   * empty or stale.
+   */
+  openTurn(
+    userId: string,
+    conversationId: string,
+    turnId: string,
+    after: number,
+    position?: PositionHint,
+  ): AsyncIterable<TurnEvent> {
+    const { c, t } = this.authorize(userId, conversationId, turnId);
+    if (!t || t.author === "reader") throw new ConversationError("not-found", "no such turn");
+    const b = this.resolve(userId, c, position);
+    if (!this.d.bounded.containsStamp(b, t.boundaryAt))
+      throw new ConversationError("collapsed", "that answer is from later in the book than where you are now");
+    if (this.active.has(t.id)) return this.live(t.id, after);
+    return this.replay(t, b, after);
+  }
+
+  /** A finished reply as stream events, from the stored turn; a resumed client is told to start over. */
+  private async *replay(t: Turn, b: Boundary, after: number): AsyncGenerator<TurnEvent> {
+    const base = { participantId: t.participantId, turnId: t.id };
+    const out: [TurnEvent["event"], Record<string, unknown>][] = [];
+    if (after > 0) out.push(["reset", { ...base, reason: "replay" }]);
+    out.push(["boundary", { header: headerOf(b), readerTurnId: t.replyTo }]);
+    if (t.author === "lore") {
+      const resources = this.d.crisisResources();
+      out.push(["safety", { kind: "crisis", turnId: t.id, message: t.text, resources, from: "lore" }]);
+    } else {
+      out.push(["voice", { ...base, phase: "start", simulationLabel }]);
+      if (t.status === "withheld") out.push(["safety", { ...base, kind: "withheld", message: withholdMessage }]);
+      else {
+        for (const ct of t.citations) out.push(["citation", { ...base, ...this.citationView(ct) }]);
+        if (t.text) out.push(["text", { ...base, text: t.text }]);
+        for (const l of t.labels) out.push(["label", { ...base, ...l }]);
+      }
+      if (t.status === "blocked")
+        out.push(["safety", { ...base, kind: "blocked", message: "The AI provider declined to answer this." }]);
+      const usage = t.usage ? { inputTokens: t.usage.inputTokens, outputTokens: t.usage.outputTokens } : null;
+      out.push([
+        "voice",
+        { ...base, phase: "end", status: t.status, finishReason: t.usage?.finishReason ?? null, usage },
+      ]);
+    }
+    out.push([
+      "done",
+      {
+        turns: [
+          { id: t.replyTo, status: "complete" },
+          { id: t.id, status: t.status },
+        ],
+      },
+    ]);
+    let id = after;
+    for (const [event, data] of out) yield { id: ++id, event, data };
+  }
+
   /** Every released event after `after`, then live ones until the turn ends (CONV-16). */
-  async *resume(userId: string, turnId: string, after: number): AsyncGenerator<TurnEvent> {
-    const t = this.d.store.turn(turnId);
-    if (!t || !this.d.store.get(userId, t.conversationId)) throw new ConversationError("not-found", "no such turn");
+  private async *live(turnId: string, after: number): AsyncGenerator<TurnEvent> {
     const queue: TurnEvent[] = [];
     let wake: (() => void) | null = null;
     const a = this.active.get(turnId);
@@ -807,6 +994,7 @@ export class ConversationEngine {
       for (const e of this.d.store.events(turnId, after)) {
         last = e.seq;
         yield { id: e.seq, event: e.event as TurnEvent["event"], data: e.data as Record<string, unknown> };
+        if (e.event === "done") return;
       }
       if (!a) return;
       for (;;) {
@@ -829,16 +1017,16 @@ export class ConversationEngine {
   }
 
   private crisisReply(
-    userId: string,
     c: Conversation,
     reader: Turn,
     b: Boundary,
+    variant: number,
   ): { turnId: string; events: AsyncIterable<TurnEvent> } {
-    const resources = this.d.crisisResources();
-    const msg = crisisMessage(resources);
+    const msg = crisisMessage(this.d.crisisResources());
     const t = this.d.store.addTurn(c.id, {
       author: "lore",
       replyTo: reader.id,
+      variantIndex: variant,
       text: msg,
       boundaryAt: stampOf(b),
       boundaryMode: c.boundaryMode,
@@ -849,20 +1037,7 @@ export class ConversationEngine {
       safetyEvents: [{ kind: "crisis" }],
       completedAt: this.d.clock.now().toISOString(),
     });
-    let seq = 0;
-    const put = (event: TurnEvent["event"], data: Record<string, unknown>): void => {
-      seq++;
-      this.d.store.appendEvent(t.id, seq, event, data);
-    };
-    put("boundary", { header: headerOf(b), readerTurnId: reader.id });
-    put("safety", { kind: "crisis", turnId: t.id, message: msg, resources, from: "lore" });
-    put("done", {
-      turns: [
-        { id: reader.id, status: "complete" },
-        { id: t.id, status: "crisis" },
-      ],
-    });
-    return { turnId: t.id, events: this.resume(userId, t.id, 0) };
+    return { turnId: t.id, events: this.replay(this.d.store.turn(t.id)!, b, 0) };
   }
 
   private startReply(
@@ -870,33 +1045,82 @@ export class ConversationEngine {
     c: Conversation,
     reader: Turn,
     prep: Prepared,
-    variant: number,
+    as: { variant: number } | { continueOf: Turn },
     turn: TurnRun,
   ): { turnId: string; events: AsyncIterable<TurnEvent> } {
-    const reply = this.d.store.addTurn(c.id, {
-      id: turn.turnId,
-      author: "voice",
-      participantId: prep.p.id,
-      replyTo: reader.id,
-      variantIndex: variant,
-      boundaryAt: stampOf(prep.b),
-      boundaryMode: c.boundaryMode,
-      status: "streaming",
-      templateVersion: prep.version,
-      boundaryLabels: labelsOf(prep.b),
-    });
+    let reply: Turn;
+    let after = 0;
+    if ("continueOf" in as) {
+      // The same reply grows: its stamp stays the one it was first made under, which is inside now.
+      reply = as.continueOf;
+      after = this.d.store.lastEventSeq(reply.id);
+      this.d.store.updateTurn(reply.id, { status: "streaming", completedAt: null });
+    } else
+      reply = this.d.store.addTurn(c.id, {
+        id: turn.turnId,
+        author: "voice",
+        participantId: prep.p.id,
+        replyTo: reader.id,
+        variantIndex: as.variant,
+        boundaryAt: stampOf(prep.b),
+        boundaryMode: c.boundaryMode,
+        status: "streaming",
+        templateVersion: prep.version,
+        boundaryLabels: labelsOf(prep.b),
+      });
     const active: ActiveTurn = { abort: turn.abort, listeners: new Set(), done: Promise.resolve() };
     this.active.set(reply.id, active);
-    active.done = this.generate(userId, c, reader, reply, prep, active)
-      .catch((e: unknown) => this.d.log.error("turn failed", { turnId: reply.id, error: (e as Error).message }))
+    const prior = "continueOf" in as ? as.continueOf : null;
+    active.done = this.generate(userId, c, reader, reply, prep, active, prior, after)
+      .catch((e: unknown) => {
+        // Whatever went wrong, the turn ends failed rather than blocking the conversation (CONV-46).
+        this.d.log.error("turn failed", { turnId: reply.id, error: (e as Error).message });
+        if (this.d.store.turn(reply.id)?.status === "streaming")
+          this.d.store.updateTurn(reply.id, { status: "failed", completedAt: this.d.clock.now().toISOString() });
+        let seq = this.d.store.lastEventSeq(reply.id);
+        const end = (event: TurnEvent["event"], data: Record<string, unknown>): void => {
+          seq++;
+          this.d.store.appendEvent(reply.id, seq, event, data);
+          for (const l of active.listeners) l({ id: seq, event, data });
+        };
+        end("error", {
+          turnId: reply.id,
+          code: "provider-error",
+          message: "The answer failed; try again.",
+          retry: true,
+        });
+        end("done", {
+          turns: [
+            { id: reader.id, status: "complete" },
+            { id: reply.id, status: "failed" },
+          ],
+        });
+      })
       .finally(() => {
         this.active.delete(reply.id);
         for (const l of active.listeners) l({ id: Number.MAX_SAFE_INTEGER, event: "done", data: {} });
       });
-    return { turnId: reply.id, events: this.resume(userId, reply.id, 0) };
+    return { turnId: reply.id, events: this.live(reply.id, after) };
   }
 
-  /** Steps 8 to 12 for one reply. */
+  /**
+   * Whether an answer may go on being released: the reader still has every book in scope (BND-7), and the
+   * boundary now still contains the one the answer was made under. Starting again, going back, a narrower
+   * mode or override, a policy change or a new content version all end it (B1, B5, B11).
+   */
+  private stillInBounds(userId: string, c: Conversation, prep: Prepared): "access" | "boundary" | null {
+    if (!c.scope.bookIds.every((id) => this.d.canAccess(userId, id))) return "access";
+    const now = this.d.store.get(userId, c.id);
+    if (!now) return "access";
+    try {
+      const b = this.resolve(userId, now, prep.position);
+      return this.d.bounded.containsStamp(b, stampOf(prep.b)) ? null : "boundary";
+    } catch {
+      return "boundary";
+    }
+  }
+
+  /** Steps 8 to 12 for one reply; `prior` is the cut-off reply a continuation grows (CONV-46). */
   private async generate(
     userId: string,
     c: Conversation,
@@ -904,8 +1128,10 @@ export class ConversationEngine {
     reply: Turn,
     prep: Prepared,
     active: ActiveTurn,
+    prior: Turn | null,
+    after: number,
   ): Promise<void> {
-    let seq = 0;
+    let seq = after;
     const emit = (event: TurnEvent["event"], data: Record<string, unknown>): void => {
       seq++;
       this.d.store.appendEvent(reply.id, seq, event, data);
@@ -924,16 +1150,38 @@ export class ConversationEngine {
     const traceId = this.d.traces.save(userId, assembly, { turnId: reply.id });
     this.d.store.updateTurn(reply.id, { contextTraceId: traceId });
 
+    // What the reply already holds: nothing, or the cut-off text a continuation goes on from.
+    const start = {
+      text: prior?.text ?? "",
+      citations: prior?.citations ?? [],
+      labels: prior?.labels ?? [],
+    };
+    const lastHandle = Math.max(0, ...start.citations.map((x) => x.handle));
+    // Back to the start state after a retraction: the client is told to reset, then shown the prior text again.
+    const retract = (reason: string): void => {
+      emit("reset", { ...base, reason });
+      this.d.store.updateTurn(reply.id, { text: start.text });
+      if (!prior) return;
+      for (const ct of start.citations) emit("citation", { ...base, ...this.citationView(ct) });
+      if (start.text) emit("text", { ...base, text: start.text });
+      for (const l of start.labels) emit("label", { ...base, ...l });
+    };
+
     // 10 and 11. Provider stream through screened release; one regeneration on a hit, then withhold (BND-27).
-    const checks: CheckEvent[] = [];
-    let released = "";
-    let citations: TurnCitation[] = [];
-    let labels: TurnLabel[] = [];
+    const checks: CheckEvent[] = [...(prior?.checkEvents ?? [])];
+    let released = start.text;
+    let citations: TurnCitation[] = [...start.citations];
+    let labels: TurnLabel[] = [...start.labels];
     let result: AttemptResult | null = null;
-    const usage = { inputTokens: 0, outputTokens: 0 };
-    let model: string | null = null;
-    let lost = false;
+    let model: string | null = prior?.model ?? null;
+    let lost: "access" | "boundary" | null = null;
     for (const attempt of [0, 1] as const) {
+      lost = this.stillInBounds(userId, c, prep);
+      if (lost) {
+        active.abort.abort();
+        result = { status: "failed", hit: null, finishReason: null, model, error: null };
+        break;
+      }
       const newScreen = this.d.bounded.screen(prep.b);
       const rel = new Release({
         bounded: this.d.bounded,
@@ -941,17 +1189,30 @@ export class ConversationEngine {
         citationMap: assembly.citationMap,
         outsideAllowed: prep.keepOutside,
         screen: newScreen ? newScreen() : null,
+        ...(prior ? { prior: { text: start.text, lastHandle } } : {}),
       });
-      citations = [];
-      labels = [];
-      const parts: Part[] =
-        attempt === 0 ? assembly.parts : [...assembly.parts, { kind: "system", text: regenerateInstruction }];
+      citations = [...start.citations];
+      labels = [...start.labels];
+      const parts: Part[] = [
+        ...assembly.parts,
+        ...(prior
+          ? [
+              {
+                kind: "history" as const,
+                speaker: "assistant" as const,
+                text: start.text.replace(/\s?\[\d{1,4}\]/g, ""),
+              },
+              { kind: "system" as const, text: continueInstruction },
+            ]
+          : []),
+        ...(attempt === 0 ? [] : [{ kind: "system" as const, text: regenerateInstruction }]),
+      ];
       const onEvents = (evs: ReleaseEvent[]): void => {
-        // Losing access to a book in scope mid-answer (a shelf change, a book made private) ends the
-        // answer: nothing more is released, and what was released is retracted (B3, D26).
+        // Nothing more is released once the reader has lost a book in scope or the boundary moved under
+        // the answer; what was released is retracted (B3, B5, D26).
         if (lost) return;
-        if (!c.scope.bookIds.every((id) => this.d.canAccess(userId, id))) {
-          lost = true;
+        if (evs.some((e) => e.type === "text")) lost = this.stillInBounds(userId, c, prep);
+        if (lost) {
           active.abort.abort();
           return;
         }
@@ -969,24 +1230,8 @@ export class ConversationEngine {
           } else checks.push(ev.check);
         }
       };
-      result = await this.attempt(userId, c, reply, parts, rel, onEvents, active.abort.signal);
-      if (lost) {
-        if (released) emit("reset", { ...base, reason: "access" });
-        released = "";
-        citations = [];
-        labels = [];
-        this.d.store.updateTurn(reply.id, { text: "" });
-        result = {
-          ...result,
-          status: "failed",
-          hit: null,
-          error: { code: "book-unavailable", message: "This book is no longer on your shelves." },
-        };
-        checks.push({ kind: "access-lost" });
-        break;
-      }
-      usage.inputTokens += result.usage.inputTokens;
-      usage.outputTokens += result.usage.outputTokens;
+      result = await this.attempt(userId, c, reply, parts, rel, onEvents, active.abort.signal, prep.turnScope);
+      if (lost) break;
       model = result.model ?? model;
       if (!result.hit) break;
       const hit = result.hit;
@@ -1004,16 +1249,39 @@ export class ConversationEngine {
           ? { kind, termId: hit.termId }
           : hit.kind === "reveal"
             ? { kind, pairId: hit.pairId }
-            : { kind, reason: "quote-beyond" },
+            : { kind, reason: hit.kind },
       );
       this.d.log.info("screen hit", { turnId: reply.id, kind, ...(hit.kind === "term" ? { termId: hit.termId } : {}) });
-      if (released) emit("reset", { ...base, reason: "screen" });
-      released = "";
-      this.d.store.updateTurn(reply.id, { text: "" });
+      if (released !== start.text) retract("screen");
+      released = start.text;
+      citations = [...start.citations];
+      labels = [...start.labels];
       if (last) {
-        emit("safety", { ...base, kind: "withheld", message: withholdMessage });
-        result = { ...result, status: "withheld" };
+        if (prior) {
+          // A continuation that cannot be told without going past the reader keeps what was already said.
+          result = { ...result, status: "truncated", hit: null };
+        } else {
+          emit("safety", { ...base, kind: "withheld", message: withholdMessage });
+          result = { ...result, status: "withheld" };
+        }
       }
+    }
+    if (lost) {
+      if (released !== start.text || prior) emit("reset", { ...base, reason: lost });
+      released = "";
+      citations = [];
+      labels = [];
+      this.d.store.updateTurn(reply.id, { text: "" });
+      result = {
+        ...result!,
+        status: "failed",
+        hit: null,
+        error:
+          lost === "access"
+            ? { code: "book-unavailable", message: "This book is no longer on your shelves." }
+            : { code: "boundary-changed", message: "Where you are in the book changed; ask again." },
+      };
+      checks.push({ kind: lost === "access" ? "access-lost" : "boundary-changed" });
     }
     // Cut off before any text was released (a reasoning model spent the allowance thinking, or a
     // regeneration ran out after a reset): there is no partial answer to show, so it failed.
@@ -1025,7 +1293,10 @@ export class ConversationEngine {
       };
     const r = result!;
     const status: TurnStatus = r.status;
-    const cost = this.costOf(reply.id);
+    // Usage and cost come from the same call records: every call of the turn, failures and retries included.
+    const u = this.d.records.usageOf(reply.id);
+    const usage = { inputTokens: u.inputTokens, outputTokens: u.outputTokens };
+    const cost = u.costMicros === null ? null : u.costMicros / 1_000_000;
     finish(status, {
       text: status === "withheld" ? "" : released,
       citations: status === "withheld" ? [] : citations,
@@ -1051,15 +1322,6 @@ export class ConversationEngine {
     this.d.onTurn?.({ userId, bookIds: c.scope.bookIds, voiceId: prep.voice.id, conversationId: c.id, cost });
   }
 
-  /**
-   * The turn's cost in the instance currency, from the provider layer's call records for the turn
-   * (classification, retrieval embeddings, every generation attempt and retry); null when unknown.
-   */
-  private costOf(turnId: string): number | null {
-    const m = this.d.records.costOf(turnId);
-    return m === null ? null : m / 1_000_000;
-  }
-
   /** One provider stream through one release. */
   private async attempt(
     userId: string,
@@ -1069,8 +1331,8 @@ export class ConversationEngine {
     rel: Release,
     onEvents: (e: ReleaseEvent[]) => void,
     signal: AbortSignal,
+    scope: TurnScope,
   ): Promise<AttemptResult> {
-    const usage = { inputTokens: 0, outputTokens: 0 };
     let finishReason: string | null = null;
     let model: string | null = null;
     const maxOutputTokens = (() => {
@@ -1080,7 +1342,9 @@ export class ConversationEngine {
         return recipes.chat.budget.maxOutputTokens;
       }
     })();
+    // The turn's own scope: the same payer, id and call cap as classification and retrieval (AI-19, AI-20).
     const ctx = {
+      ...turnFields(scope),
       role: "chat" as const,
       purpose: "conversation",
       payerUserId: userId,
@@ -1091,7 +1355,7 @@ export class ConversationEngine {
     const flush = (status: TurnStatus, error: AttemptResult["error"]): AttemptResult => {
       const end = rel.end();
       onEvents(end.events);
-      return { status, hit: end.hit ?? null, finishReason, model, usage, error };
+      return { status, hit: end.hit ?? null, finishReason, model, error };
     };
     try {
       for await (const ev of this.d.ai.stream(ctx, { parts, maxOutputTokens })) {
@@ -1099,11 +1363,8 @@ export class ConversationEngine {
         if (ev.type === "delta") {
           const s = rel.push(ev.text);
           onEvents(s.events);
-          if (s.hit) return { status: "failed", hit: s.hit, finishReason, model, usage, error: null };
-        } else if (ev.type === "usage") {
-          usage.inputTokens += ev.usage.inputTokens;
-          usage.outputTokens += ev.usage.outputTokens;
-        } else {
+          if (s.hit) return { status: "failed", hit: s.hit, finishReason, model, error: null };
+        } else if (ev.type === "end") {
           finishReason = ev.finishReason;
           model = ev.model;
         }
@@ -1123,6 +1384,8 @@ export class ConversationEngine {
           return flush("failed", { code: "budget-exhausted", message: "The AI budget is used up." });
         if (e.code === "NotConfigured")
           return flush("failed", { code: "no-provider", message: "No chat model is set up." });
+        if (e.code === "CapReached")
+          return flush("failed", { code: "turn-cap", message: "This answer needed too many attempts; try again." });
       }
       return flush("failed", { code: "provider-error", message: "The AI provider failed; try again." });
     }

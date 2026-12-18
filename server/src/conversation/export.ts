@@ -16,12 +16,17 @@ export interface ExportInput {
   voiceNames: Record<string, string>;
   turns: ExportTurn[];
   simulationLabel: string;
+  exportedAt: string;
 }
+
+/** The JSON export's format version (D25); its schema is api/export/lore.conversation-1.schema.json. */
+export const CONVERSATION_EXPORT_VERSION = "1.0.0";
 
 export function exportJson(x: ExportInput): unknown {
   return {
     format: "lore.conversation",
-    version: 1,
+    formatVersion: CONVERSATION_EXPORT_VERSION,
+    exportedAt: x.exportedAt,
     conversation: x.conversation,
     turns: x.turns.map(({ turn, collapsed }) => ({ ...turn, collapsed })),
   };

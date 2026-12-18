@@ -388,6 +388,10 @@ Status rules: 401 when there is no valid session; 403 for a known resource the c
 
 `conversation.position-unresolvable` (409): the page on screen sent with a turn or a transcript request does not resolve in the book's current text, or names a book outside the conversation (CONV-17, BND-34). It is refused rather than answered from the stored reading position; an absent range keeps the stored one.
 
+## conversation-collapsed
+
+`conversation.collapsed` (409): the exchange was made when the reader had read further than they have now (B5). Regenerating, continuing, resuming or retrying it would send or show text from later in the book, so it is refused with no model call; it comes back when the reader reaches that point again.
+
 ## conversation-not-latest
 
 `conversation.not-latest` (409): only the latest reply can be regenerated, and only the latest exchange deleted once its reply has ended (CONV-13, CONV-14).

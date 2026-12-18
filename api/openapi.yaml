@@ -1309,6 +1309,17 @@ paths:
                   trace: { $ref: "#/components/schemas/ContextTrace" }
                   snapshot: { type: object }
         default: { $ref: "#/components/responses/Problem" }
+  /api/v1/voices/{voiceId}/notice-seen:
+    post:
+      operationId: voiceNoticeSeen
+      tags: [conversation]
+      x-lore-access: user
+      summary: Record that the caller has seen this voice's simulation note (CONV-34)
+      parameters:
+        - { name: voiceId, in: path, required: true, schema: { type: string } }
+      responses:
+        "204": { description: Recorded. }
+        default: { $ref: "#/components/responses/Problem" }
   /api/v1/books/{bookId}/voices:
     get:
       operationId: listVoices
@@ -1391,7 +1402,14 @@ paths:
               required: [id, bookIds, participants]
               properties:
                 id: { type: string, pattern: "^[A-Za-z0-9_-]{8,64}$" }
-                bookIds: { type: array, minItems: 1, maxItems: 8, items: { type: string } }
+                bookIds:
+                  {
+                    type: array,
+                    minItems: 1,
+                    maxItems: 1,
+                    description: "One book until collection scope arrives.",
+                    items: { type: string },
+                  }
                 participants:
                   type: array
                   items:
@@ -1545,11 +1563,19 @@ paths:
       tags: [conversation]
       x-lore-access: user
       summary: Resume a turn's stream after the last event id (CONV-16)
-      description: The `Last-Event-ID` header or `after` names the last event the client has.
+      description: >-
+        The `Last-Event-ID` header or `after` names the last event the client has. Checked like asking:
+        the book must still be the caller's and the reply inside where they are now, or
+        `conversation.collapsed`. A reply still being written streams the rest live; a finished one is
+        replayed from what was stored, starting with a `reset` event when `after` is above 0. `bookId`,
+        `version` and `range` give the page on screen, as for the transcript.
       parameters:
         - { name: conversationId, in: path, required: true, schema: { type: string } }
         - { name: turnId, in: path, required: true, schema: { type: string } }
         - { name: after, in: query, schema: { type: integer, minimum: 0 } }
+        - { name: bookId, in: query, schema: { type: string } }
+        - { name: version, in: query, schema: { type: string } }
+        - { name: range, in: query, schema: { type: string } }
       responses:
         "200":
           description: An event stream.
@@ -1596,6 +1622,29 @@ paths:
       responses:
         "200":
           description: An event stream.
+          content:
+            text/event-stream:
+              schema: { type: string }
+        default: { $ref: "#/components/responses/Problem" }
+  /api/v1/conversations/{conversationId}/turns/{turnId}/continue:
+    post:
+      operationId: continueTurn
+      tags: [conversation]
+      x-lore-access: user
+      summary: Continue the latest reply after it was cut off; the same reply grows (CONV-46)
+      parameters:
+        - { name: conversationId, in: path, required: true, schema: { type: string } }
+        - { name: turnId, in: path, required: true, schema: { type: string } }
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                position: { $ref: "#/components/schemas/PositionHint" }
+      responses:
+        "200":
+          description: An event stream; its ids continue after the reply's earlier events.
           content:
             text/event-stream:
               schema: { type: string }
@@ -3346,6 +3395,7 @@ components:
           available,
           unavailableReason,
           degraded,
+          noticeSeen,
         ]
       properties:
         id: { type: string }
@@ -3359,6 +3409,9 @@ components:
         available: { type: boolean }
         unavailableReason: { type: [string, "null"] }
         degraded: { type: array, items: { type: string } }
+        noticeSeen:
+          type: boolean
+          description: Whether the caller has seen this voice's simulation note (shown the first time, CONV-34).
     Conversation:
       type: object
       required:

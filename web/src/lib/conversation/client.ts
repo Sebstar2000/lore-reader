@@ -35,6 +35,8 @@ export interface Voice {
   available: boolean;
   unavailableReason: string | null;
   degraded: string[];
+  /** Whether this reader has seen the voice's simulation note (CONV-34). */
+  noticeSeen: boolean;
 }
 
 export interface Conversation {
@@ -205,6 +207,7 @@ export const conversationApi = {
     call<null>("POST", `/api/v1/conversations/${enc(id)}/turns/${enc(turnId)}/select`),
   deleteExchange: (id: string, readerTurnId: string) =>
     call<null>("DELETE", `/api/v1/conversations/${enc(id)}/turns/${enc(readerTurnId)}`),
+  noticeSeen: (voiceId: string) => call<null>("POST", `/api/v1/voices/${enc(voiceId)}/notice-seen`),
   exportUrl: (id: string, format: "markdown" | "json") => `/api/v1/conversations/${enc(id)}/export?format=${format}`,
 };
 
@@ -241,23 +244,27 @@ export class SseParser {
   }
 }
 
-/**
- * Sends a turn (or regenerates one) and reads its stream. Before the stream opens the server answers
- * refusals as problems, which come back as `{ ok: false }`.
- */
-export async function streamTurn(
+/** What a turn's stream came to: whether it reached its end, and the last event the client has. */
+export interface StreamEnd {
+  /** True once the `done` event arrived: the reply is stored in its final state. */
+  ended: boolean;
+  last: number;
+  turnId: string | null;
+}
+
+async function open(
+  method: "GET" | "POST",
   path: string,
   body: unknown,
-  onEvent: (e: StreamEvent) => void,
   signal?: AbortSignal,
-): Promise<Result<void>> {
+): Promise<Result<ReadableStreamDefaultReader<string>>> {
   let res: Response;
   try {
     res = await fetch(path, {
-      method: path.endsWith("/events") ? "GET" : "POST",
+      method,
       credentials: "same-origin",
-      headers: { accept: "text/event-stream", "content-type": "application/json" },
-      ...(path.endsWith("/events") ? {} : { body: JSON.stringify(body) }),
+      headers: { accept: "text/event-stream", ...(method === "POST" ? { "content-type": "application/json" } : {}) },
+      ...(method === "POST" ? { body: JSON.stringify(body ?? {}) } : {}),
       ...(signal ? { signal } : {}),
     });
   } catch {
@@ -265,27 +272,77 @@ export async function streamTurn(
   }
   if (!res.ok || !res.headers.get("content-type")?.startsWith("text/event-stream")) {
     const text = await res.text();
-    const p = (text ? JSON.parse(text) : { code: "server.internal", title: "" }) as Problem;
+    let p: Problem;
+    try {
+      p = (text ? JSON.parse(text) : { code: "server.internal", title: "" }) as Problem;
+    } catch {
+      p = { code: "server.internal", title: "", status: res.status };
+    }
     const retry = Number(res.headers.get("retry-after"));
     if (Number.isFinite(retry) && retry > 0) p.retryAfterSeconds = retry;
     return { ok: false, status: res.status, problem: p };
   }
-  const reader = res.body!.pipeThrough(new TextDecoderStream()).getReader();
-  const parser = new SseParser();
-  try {
-    for (;;) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      for (const e of parser.push(value)) onEvent(e);
+  return { ok: true, data: res.body!.pipeThrough(new TextDecoderStream()).getReader() };
+}
+
+/**
+ * Sends a turn (or regenerates, continues or follows one) and reads its stream (CONV-16). Before the
+ * stream opens the server answers refusals as problems, which come back as `{ ok: false }`. If the
+ * connection drops before the `done` event, it reconnects with the last event id a few times; a reply
+ * that has finished meanwhile is replayed from the start after a `reset` event.
+ */
+export async function streamTurn(
+  path: string,
+  body: unknown,
+  onEvent: (e: StreamEvent) => void,
+  opts: {
+    method?: "GET" | "POST";
+    signal?: AbortSignal;
+    /** Where to pick the stream up again after a drop. */
+    resume?: (turnId: string, after: number) => string;
+    wait?: (ms: number) => Promise<void>;
+  } = {},
+): Promise<Result<StreamEnd>> {
+  const end: StreamEnd = { ended: false, last: 0, turnId: null };
+  const wait = opts.wait ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  let first = await open(opts.method ?? "POST", path, body, opts.signal);
+  if (!first.ok) return first;
+  let reader: ReadableStreamDefaultReader<string> | null = first.data;
+  let attempt = 0;
+  while (reader) {
+    const parser = new SseParser();
+    let progressed = false;
+    try {
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        for (const e of parser.push(value)) {
+          if (e.id > 0) end.last = e.id;
+          const t = e.data["turnId"];
+          if (typeof t === "string" && !end.turnId) end.turnId = t;
+          if (e.event === "done") end.ended = true;
+          progressed = true;
+          onEvent(e);
+        }
+      }
+    } catch {
+      // The connection dropped: picked up again below from the last event id.
     }
-  } catch {
-    // The connection dropped; the caller resumes from the last event id or reloads the transcript.
+    if (end.ended || opts.signal?.aborted || !opts.resume || !end.turnId) break;
+    attempt = progressed ? 0 : attempt + 1;
+    if (attempt > 4) break;
+    await wait(250 * 2 ** attempt);
+    first = await open("GET", opts.resume(end.turnId, end.last), undefined, opts.signal);
+    reader = first.ok ? first.data : null;
+    if (!first.ok) break;
   }
-  return { ok: true, data: undefined };
+  return { ok: true, data: end };
 }
 
 export const turnPath = (id: string) => `/api/v1/conversations/${enc(id)}/turns`;
 export const regeneratePath = (id: string, turnId: string) =>
   `/api/v1/conversations/${enc(id)}/turns/${enc(turnId)}/regenerate`;
+export const continuePath = (id: string, turnId: string) =>
+  `/api/v1/conversations/${enc(id)}/turns/${enc(turnId)}/continue`;
 export const resumePath = (id: string, turnId: string, after: number) =>
   `/api/v1/conversations/${enc(id)}/turns/${enc(turnId)}/events?after=${after}`;

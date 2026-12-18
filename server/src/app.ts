@@ -32,7 +32,7 @@ import { collectBookFiles } from "./library/gc.ts";
 import { LibraryService } from "./library/library.ts";
 import { SampleBooks } from "./library/samples.ts";
 import { CanonicalText } from "./library/text.ts";
-import type { Locator, Point } from "@lore/api";
+import { comparePoints, type Locator, type Point } from "@lore/api";
 import { devLoginConfigProblem, devRoutes } from "./routes/dev.ts";
 import { systemRoutes } from "./routes/system.ts";
 import { notebookRoutes } from "./routes/notebook.ts";
@@ -465,7 +465,8 @@ export async function startApp(opts: AppOptions): Promise<App> {
         };
         const start = at(hint.range.start);
         const end = at(hint.range.end);
-        return start && end ? { start, end } : null;
+        // A reversed range is not a page: refused rather than read as the frontier.
+        return start && end && comparePoints(start, end) <= 0 ? { start, end } : null;
       } catch {
         return null;
       }
@@ -485,7 +486,29 @@ export async function startApp(opts: AppOptions): Promise<App> {
   events.on("book.contentVersionChanged", ({ bookId, from, to }) => {
     setImmediate(() => {
       try {
-        remapConversations({ store: conversationStore, text, bookId, from, to });
+        remapConversations({
+          store: conversationStore,
+          text: {
+            remapPoint: (b, f, t, p, dir) => text.remapPoint(b, f, t, p, dir),
+            // The notebook's anchor remapper, by text and context; points stay block positions (B6).
+            remapRange: (b, f, t, r) => {
+              const range = { start: text.locatorOf(b, r.start, f), end: text.locatorOf(b, r.end, f) };
+              const [res] = text.remap(b, f, t, [{ range, selector: text.makeSelector(b, range, f) }]);
+              if (!res?.range || res.status === "orphaned") return undefined;
+              const blocks = text.view(b, t).blocks;
+              const at = (l: Locator): Point | undefined => {
+                const seq = blocks.findIndex((x) => x.id === l.blockId);
+                return seq < 0 ? undefined : { seq, offset: l.offset };
+              };
+              const start = at(res.range.start);
+              const end = at(res.range.end);
+              return start && end ? { start, end } : undefined;
+            },
+          },
+          bookId,
+          from,
+          to,
+        });
       } catch (e) {
         log.error("conversation remap failed", { bookId, error: (e as Error).message });
       }

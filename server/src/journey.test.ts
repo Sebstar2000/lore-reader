@@ -4,6 +4,7 @@
 // conversations (M14) and ingestion (M15), exercised through the API on one instance.
 // Each milestone tests its own area; this file checks that they act on each other as one system.
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { bookUsersWithData } from "./access/books.ts";
 import type { App } from "./app.ts";
 import { chatModel, FakeAdapter } from "./testing/ai.ts";
 import { cookieFor, seedUser, startTestApp, testEnv, type TestEnv } from "./testing/harness.ts";
@@ -404,9 +405,18 @@ describe("cross-milestone journey", { tags: ["integration"] }, () => {
       n: number;
     };
     expect(terms.n).toBe(0);
-    // M14: its conversations go with it.
+    // M14: its conversations stay as the reader's data (LIB-39, P3, P4): no answer can be grounded on it
+    // any more, their passages are orphaned, the export keeps them without the book's text, and the
+    // reader still counts as having data on the book.
     expect((await api(member, "GET", `/api/v1/conversations/${convId}`)).status).toBe(404);
-    expect(app.conversationStore.turns(convId)).toEqual([]);
+    const kept = app.conversationStore.turns(convId);
+    expect(kept.length).toBeGreaterThan(0);
+    expect(kept.flatMap((x) => x.citations).every((c) => c.orphaned)).toBe(true);
+    const exported = await api(member, "GET", `/api/v1/conversations/${convId}/export?format=json`);
+    expect(exported.status).toBe(200);
+    expect(exported.json.turns.length).toBe(kept.length);
+    expect(exported.json.turns.flatMap((x: Json) => x.citations).every((c: Json) => c.text === "")).toBe(true);
+    expect(bookUsersWithData(app.instance.db, book).has(memberId)).toBe(true);
     // M13: no context for a deleted book, and its traces (which may hold its text) are gone.
     await expect(assembleFor(book, "anything")).rejects.toThrow();
     const traces = app.instance.db

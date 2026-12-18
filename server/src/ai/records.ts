@@ -250,6 +250,20 @@ export class CallRecords {
     return r.unknown ? null : r.cost;
   }
 
+  /**
+   * The tokens and cost of every call for one purpose ref (a conversation turn, AI-19), retries,
+   * failures and regenerations included, so a turn's usage and cost come from the same records.
+   */
+  usageOf(purposeRef: string): { calls: number; inputTokens: number; outputTokens: number; costMicros: number | null } {
+    const r = this.db
+      .prepare(
+        `SELECT COUNT(*) AS calls, COALESCE(SUM(input_tokens), 0) AS input, COALESCE(SUM(output_tokens), 0) AS output
+           FROM call_records WHERE purpose_ref = ?`,
+      )
+      .get(purposeRef) as { calls: number; input: number; output: number };
+    return { calls: r.calls, inputTokens: r.input, outputTokens: r.output, costMicros: this.costOf(purposeRef) };
+  }
+
   /** Totals grouped by day, role, model, purpose or user, including pruned days (AI-25). */
   aggregate(f: RecordFilter, by: Grouping): AggregateRow[] {
     const w = where(f);

@@ -312,7 +312,10 @@
     await paint();
     // A citation's deep link (`?range=`, WEB-29) opens at the passage and highlights it briefly.
     const cited = parseRange(page.url.searchParams.get("range"));
-    if (cited) await goCitation(cited);
+    // A durable link names the edition it was made in; another edition's range would land elsewhere.
+    const edition = page.url.searchParams.get("version");
+    if (cited && edition && edition !== manifest.contentVersion) notice = messages.convEarlierEdition;
+    else if (cited) await goCitation(cited);
   }
 
   /** Go to a cited passage (WEB-29): a deliberate jump, highlighted briefly, with "Back to where I was". */

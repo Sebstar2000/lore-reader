@@ -2,14 +2,20 @@
 // Screened release (conversation §6.4, CONV-26 step 11, CONV-27, CONV-I1). The model's text passes two
 // stages before any of it reaches a reader or the database:
 //
-// 1. The boundary layer's stream screen (B11, BND-24 to BND-29b) holds back unfinished words and stops on
-//    a future term or an asserted reveal.
-// 2. The markup reader holds back anything that may still be markup: a citation handle `[n]`, a
-//    quotation until its closing mark and the handle after it, and an outside-knowledge block until its
-//    end tag. Then it checks them: a handle must name an item of the citation map and lie inside the
-//    boundary (G1); a quotation must match in-bounds canonical text through `screenQuote` (G2), or it is
-//    relabelled as paraphrase, and a quotation found only past the boundary is a B11 hit; outside
-//    knowledge is kept, labelled and dated only where the voice and the reader allow it (G3).
+// 1. The markup reader turns the model's text into the text a reader sees. It holds back anything that
+//    may still be markup: a citation handle `[n]`, a quotation until its closing mark and the handle
+//    after it, and an outside-knowledge block until its end tag. Then it checks them: a handle must name
+//    an item of the citation map and lie inside the boundary (G1); a quotation must match in-bounds
+//    canonical text inside the passage it cites, through `screenQuote` (G2), or it is relabelled as
+//    paraphrase or loses the wrong attribution; any quote-like span found only past the boundary is a
+//    B11 hit, wherever it stands (an unclosed quotation, inside outside knowledge); outside knowledge is
+//    kept, labelled and dated only where the voice and the reader allow it (G3). A quotation that never
+//    closes within its limit ends the attempt; an outside block that never closes is dropped through its
+//    end tag.
+// 2. The boundary layer's stream screen (B11, BND-24 to BND-29b) then reads the visible text, as the
+//    reader will see it: with citation markers and emphasis marks taken out, so removing markup can never
+//    join two harmless pieces into a future term. It holds back unfinished words and stops on a future
+//    term or an asserted reveal. Labels and citations are released with the text they follow.
 //
 // A hit ends the attempt; the turn pipeline retracts and regenerates once, then withholds (BND-27).
 import { comparePoints } from "@lore/api";
@@ -19,7 +25,7 @@ import type { ScreenHit, StreamScreen } from "../boundary/screen.ts";
 import type { CitationEntry } from "../context/assemble.ts";
 import type { CheckEvent, TurnCitation, TurnLabel } from "./store.ts";
 
-export type ReleaseHit = ScreenHit | { kind: "quote-beyond" };
+export type ReleaseHit = ScreenHit | { kind: "quote-beyond" } | { kind: "quote-overflow" };
 
 export type ReleaseEvent =
   | { type: "text"; text: string }
@@ -40,27 +46,64 @@ export interface ReleaseDeps {
   outsideAllowed: boolean;
   /** The boundary layer's screen for this answer, or null when the boundary is whole (BND-24). */
   screen: StreamScreen | null;
+  /**
+   * A continuation (CONV-46): the reply's text so far, already released. The screen reads it first, so a
+   * term split across the join is still caught; offsets continue after it, and new citation numbers
+   * follow its highest so they never name an earlier citation's passage.
+   */
+  prior?: { text: string; lastHandle: number };
 }
 
 const openQuotes = new Set(['"', "“"]);
 const closeQuote: Record<string, string> = { '"': '"', "“": "”" };
-/** A quotation longer than this was not a quotation; it is released as plain text and checked no further. */
+/** A quotation still open after this many characters ends the attempt: it cannot be checked (CONV-46). */
 const maxQuoteChars = 1200;
 const maxOutsideChars = 2000;
+
+/** Characters the reader never sees as letters: emphasis marks (WEB-6). Left out of what the screen reads. */
+const invisible = /^[*_]$/;
+const endTag = "</outside>";
+
+type Pending = ReleaseEvent;
 
 /** One answer attempt's release state. */
 export class Release {
   private readonly d: ReleaseDeps;
-  /** Term-safe text not yet released by the markup reader. */
+  /** Model text not yet read by the markup reader. */
   private buf = "";
-  /** UTF-16 length of everything released so far (label offsets). */
+  /** UTF-16 length of the visible text produced so far (label offsets). */
   private shown = 0;
+  /** Visible text and events from the markup reader that the screen has not passed yet. */
+  private pending: Pending[] = [];
+  /** Screen text fed so far, and how much of it the screen has passed. */
+  private screenFed = 0;
+  private screenPassed = 0;
+  /** For each pending visible character, the screen text it needs passed before it is released. */
+  private marks: number[] = [];
+  /** Screen text for visible text not yet fed. */
+  private unfed: string[] = [];
+  /** An outside block too long to hold: everything through its end tag is dropped. */
+  private skipping = false;
   private readonly cited = new Set<number>();
   private stopped: ReleaseHit | null = null;
+  /** Screen text of the prior reply still held back by the screen: already shown, so not released again. */
+  private skip = 0;
+  /** Added to the model's citation handles in a continuation. */
+  private readonly base: number;
   readonly text: string[] = [];
 
   constructor(d: ReleaseDeps) {
     this.d = d;
+    this.base = d.prior?.lastHandle ?? 0;
+    if (d.prior) {
+      this.shown = d.prior.text.length;
+      if (d.screen) {
+        const fed = d.prior.text.replace(/\[\d{1,4}\]/g, "").replace(/[*_]/g, "");
+        const s = d.screen.push(fed);
+        if (s.hit) this.stopped = s.hit;
+        else this.skip = fed.length - s.emit.length;
+      }
+    }
   }
 
   get released(): string {
@@ -68,64 +111,141 @@ export class Release {
   }
 
   push(chunk: string): ReleaseStep {
-    if (this.stopped) return { events: [], hit: this.stopped };
-    if (!this.d.screen) return this.read(chunk, false);
-    const s = this.d.screen.push(chunk);
-    if (s.hit) return this.stop([], s.hit, s.coMentions);
-    return this.withCo(this.read(s.emit, false), s.coMentions);
+    return this.step(chunk, false);
   }
 
   end(): ReleaseStep {
+    return this.step("", true);
+  }
+
+  private step(chunk: string, final: boolean): ReleaseStep {
     if (this.stopped) return { events: [], hit: this.stopped };
-    if (!this.d.screen) return this.read("", true);
-    const s = this.d.screen.end();
-    if (s.hit) return this.stop([], s.hit, s.coMentions);
-    return this.withCo(this.read(s.emit, true), s.coMentions);
-  }
-
-  private withCo(step: ReleaseStep, co: string[] | undefined): ReleaseStep {
-    if (!co?.length) return step;
-    return {
-      ...step,
-      events: [
-        ...co.map((p) => ({ type: "check", check: { kind: "reveal-pair-co-mention", pairId: p } }) as const),
-        ...step.events,
-      ],
+    this.read(chunk, final);
+    if (this.stopped) return { events: this.checksOnly(), hit: this.stopped };
+    const feed = this.takeFeed();
+    if (!this.d.screen) {
+      this.screenPassed = this.screenFed;
+      return { events: this.drain(final) };
+    }
+    const pushed = this.d.screen.push(feed);
+    const ended = final && !pushed.hit ? this.d.screen.end() : null;
+    const s = {
+      emit: pushed.emit + (ended?.emit ?? ""),
+      hit: pushed.hit ?? ended?.hit,
+      coMentions: [...(pushed.coMentions ?? []), ...(ended?.coMentions ?? [])],
     };
+    const co = s.coMentions?.map(
+      (p) => ({ type: "check", check: { kind: "reveal-pair-co-mention", pairId: p } }) as const,
+    );
+    if (s.hit) {
+      this.stopped = s.hit;
+      return { events: [...(co ?? []), ...this.checksOnly()], hit: s.hit };
+    }
+    const seen = Math.min(this.skip, s.emit.length);
+    this.skip -= seen;
+    this.screenPassed += s.emit.length - seen;
+    return { events: [...(co ?? []), ...this.drain(final)] };
   }
 
-  private stop(events: ReleaseEvent[], hit: ReleaseHit, co?: string[]): ReleaseStep {
-    this.stopped = hit;
-    return this.withCo({ events, hit }, co);
+  /** After a hit nothing more is released; the checks that explain it are kept. */
+  private checksOnly(): ReleaseEvent[] {
+    const out = this.pending.filter((e) => e.type === "check");
+    this.pending = [];
+    return out;
   }
 
-  private emit(out: ReleaseEvent[], text: string): void {
-    if (!text) return;
+  private takeFeed(): string {
+    const f = this.unfed.join("");
+    this.unfed = [];
+    return f;
+  }
+
+  /** Releases pending visible text as far as the screen has passed it, with the events that follow it. */
+  private drain(final: boolean): ReleaseEvent[] {
+    const out: ReleaseEvent[] = [];
+    while (this.pending.length) {
+      const e = this.pending[0]!;
+      if (e.type !== "text") {
+        out.push(e);
+        this.pending.shift();
+        continue;
+      }
+      // How many of this piece's characters the screen has passed.
+      let n = 0;
+      while (n < e.text.length && this.marks[n]! <= this.screenPassed) n++;
+      if (final) n = e.text.length;
+      if (n === 0) break;
+      this.out(out, e.text.slice(0, n));
+      this.marks = this.marks.slice(n);
+      if (n < e.text.length) {
+        e.text = e.text.slice(n);
+        break;
+      }
+      this.pending.shift();
+    }
+    return out;
+  }
+
+  private out(out: ReleaseEvent[], text: string): void {
     this.text.push(text);
-    this.shown += text.length;
     const last = out.at(-1);
     if (last?.type === "text") last.text += text;
     else out.push({ type: "text", text });
   }
 
-  /** Reads markup from the term-safe text; holds back what may still be markup unless `final`. */
-  private read(more: string, final: boolean): ReleaseStep {
+  private event(e: ReleaseEvent): void {
+    this.pending.push(e);
+  }
+
+  /**
+   * Visible text from the markup reader. The screen reads it without emphasis marks, or reads nothing for
+   * it when `transparent` (a citation marker, shown as a link). Each character is released once the
+   * screen has passed every screen character up to it.
+   */
+  private emit(text: string, transparent = false): void {
+    if (!text) return;
+    this.shown += text.length;
+    let fed = "";
+    for (const ch of text) {
+      // Surrogate pairs count two UTF-16 units, as offsets do.
+      const units = ch.length;
+      if (!transparent && !invisible.test(ch)) {
+        fed += ch;
+        this.screenFed += units;
+      }
+      for (let u = 0; u < units; u++) this.marks.push(this.screenFed);
+    }
+    this.unfed.push(fed);
+    const last = this.pending.at(-1);
+    if (last?.type === "text") last.text += text;
+    else this.pending.push({ type: "text", text });
+  }
+
+  /** Reads markup from the model's text; holds back what may still be markup unless `final`. */
+  private read(more: string, final: boolean): void {
     this.buf += more;
-    const out: ReleaseEvent[] = [];
     for (;;) {
+      if (this.skipping) {
+        const at = this.buf.indexOf(endTag);
+        if (at < 0) {
+          // Keep only what could be the start of the end tag.
+          this.buf = final ? "" : this.buf.slice(-(endTag.length - 1));
+          return;
+        }
+        this.buf = this.buf.slice(at + endTag.length);
+        this.skipping = false;
+      }
       const i = this.nextSpecial(this.buf);
       if (i < 0) {
-        this.emit(out, this.buf);
+        this.emit(this.buf);
         this.buf = "";
-        break;
+        return;
       }
-      this.emit(out, this.buf.slice(0, i));
+      this.emit(this.buf.slice(0, i));
       this.buf = this.buf.slice(i);
-      const r = this.markupAt(final, out);
-      if (r === "wait") break;
-      if (r === "hit") return { events: out, hit: this.stopped! };
+      const r = this.markupAt(final);
+      if (r === "wait" || r === "hit") return;
     }
-    return { events: out };
   }
 
   private nextSpecial(s: string): number {
@@ -136,61 +256,72 @@ export class Release {
     return -1;
   }
 
+  /** A quote-like span: a hit when it is found only past the boundary (B11). */
+  private beyond(inner: string, handle?: number): boolean {
+    if (this.d.bounded.screenQuote(this.d.boundary, inner).status !== "beyond") return false;
+    this.event({ type: "check", check: { kind: "quote-beyond", ...(handle !== undefined ? { handle } : {}) } });
+    this.stopped = { kind: "quote-beyond" };
+    return true;
+  }
+
   /**
    * Handles the markup that starts the buffer: consumes it and returns "done", returns "wait" when more
    * text is needed to decide, or "hit" after a B11 hit.
    */
-  private markupAt(final: boolean, out: ReleaseEvent[]): "done" | "wait" | "hit" {
+  private markupAt(final: boolean): "done" | "wait" | "hit" {
     const s = this.buf;
     const c = s[0]!;
     if (c === "[") {
       const m = /^\[(\d{1,4})\]/.exec(s);
       if (m) {
-        this.cite(Number(m[1]), out);
+        this.cite(Number(m[1]));
         this.buf = s.slice(m[0].length);
         return "done";
       }
       if (!final && /^\[\d{0,4}$/.test(s)) return "wait";
-      this.emit(out, "[");
+      this.emit("[");
       this.buf = s.slice(1);
       return "done";
     }
     if (c === "<") {
       const open = /^<outside(?:\s+date="([^"<>]{0,32})")?\s*>/.exec(s);
       if (open) {
-        const close = s.indexOf("</outside>", open[0].length);
+        const close = s.indexOf(endTag, open[0].length);
         if (close < 0) {
           if (!final && s.length < maxOutsideChars) return "wait";
-          // An unclosed or overlong block is dropped whole: it was never labelled.
-          out.push({ type: "check", check: { kind: "outside-removed", reason: "unclosed" } });
+          // An unclosed or overlong block is dropped whole, through its end tag: it was never labelled.
+          this.event({ type: "check", check: { kind: "outside-removed", reason: "unclosed" } });
           this.buf = "";
+          this.skipping = !final;
           return "done";
         }
         const body = s
           .slice(open[0].length, close)
           .replace(/\s*\[\d{1,4}\]/g, "")
           .trim();
-        this.buf = s.slice(close + "</outside>".length);
+        this.buf = s.slice(close + endTag.length);
         if (!this.d.outsideAllowed) {
-          out.push({ type: "check", check: { kind: "outside-removed", reason: "not-allowed" } });
+          this.event({ type: "check", check: { kind: "outside-removed", reason: "not-allowed" } });
           return "done";
         }
+        // Quotations inside outside knowledge are checked like any other (B11).
+        for (const q of body.matchAll(/["“]([^"“”]+)["”]/g)) if (this.beyond(q[1]!)) return "hit";
         const from = this.shown;
-        this.emit(out, body);
-        out.push({
+        this.emit(body);
+        this.event({
           type: "label",
           label: { kind: "outside-knowledge", from, to: this.shown, ...(open[1] ? { date: open[1] } : {}) },
         });
         return "done";
       }
-      const maybe = "<outside".startsWith(s) || /^<outside[\s>]/.test(s) || "</outside>".startsWith(s);
+      const maybe = "<outside".startsWith(s) || /^<outside[\s>]/.test(s) || endTag.startsWith(s);
       if (!final && maybe && s.length < 60 && !s.includes(">")) return "wait";
       // A stray closing tag is markup noise; anything else is text.
-      if (s.startsWith("</outside>")) {
-        this.buf = s.slice("</outside>".length);
+      if (s.startsWith(endTag)) {
+        this.buf = s.slice(endTag.length);
         return "done";
       }
-      this.emit(out, "<");
+      this.emit("<");
       this.buf = s.slice(1);
       return "done";
     }
@@ -198,13 +329,15 @@ export class Release {
     const close = s.indexOf(closeQuote[c]!, 1);
     if (close < 0) {
       if (!final && s.length < maxQuoteChars) return "wait";
+      if (this.beyond(s.slice(1))) return "hit";
       if (s.length >= maxQuoteChars) {
-        this.emit(out, c);
-        this.buf = s.slice(1);
-        return "done";
+        // Too long to hold and check: the attempt ends, and the pipeline regenerates or withholds.
+        this.event({ type: "check", check: { kind: "quote-relabelled", reason: "overflow" } });
+        this.stopped = { kind: "quote-overflow" };
+        return "hit";
       }
       // The stream ended inside a quotation: an unclosed quotation is paraphrase (CONV-46).
-      this.paraphrase(s.slice(1), undefined, out, "unclosed");
+      this.paraphrase(s.slice(1), undefined, "unclosed");
       this.buf = "";
       return "done";
     }
@@ -215,42 +348,53 @@ export class Release {
     const handle = h ? Number(h[1]) : undefined;
     this.buf = after.slice(h ? h[0].length : 0);
     if (!inner.trim()) {
-      this.emit(out, s.slice(0, close + 1));
-      if (handle !== undefined) this.cite(handle, out);
+      this.emit(s.slice(0, close + 1));
+      if (handle !== undefined) this.cite(handle);
       return "done";
     }
     const q = this.d.bounded.screenQuote(this.d.boundary, inner);
     if (q.status === "beyond") {
-      out.push({ type: "check", check: { kind: "quote-beyond", ...(handle !== undefined ? { handle } : {}) } });
-      this.stopped = { kind: "quote-beyond" };
+      this.beyond(inner, handle);
       return "hit";
     }
     if (q.status === "not-found") {
-      this.paraphrase(inner, handle, out, "not-found");
+      this.paraphrase(inner, handle, "not-found");
       return "done";
     }
+    const e = handle !== undefined ? this.entry(handle) : null;
+    // The handle must name the passage the quotation is from (G1, G2); a wrong one is dropped.
+    const sourced = e !== null && quotedIn(e, q, inner);
     const from = this.shown;
-    this.emit(out, `${c}${inner}${closeQuote[c]}`);
-    const ok = handle !== undefined && this.entry(handle) !== null;
-    out.push({ type: "label", label: { kind: "quotation-verified", from, to: this.shown, ...(ok ? { handle } : {}) } });
+    this.emit(`${c}${inner}${closeQuote[c]}`);
+    this.event({
+      type: "label",
+      label: {
+        kind: "quotation-verified",
+        from,
+        to: this.shown,
+        ...(sourced && handle !== undefined ? { handle: handle + this.base } : {}),
+      },
+    });
     if (handle !== undefined) {
-      this.emit(out, " ");
-      this.cite(handle, out);
+      if (sourced) {
+        this.emit(" ");
+        this.cite(handle);
+      } else this.event({ type: "check", check: { kind: "citation-dropped", handle, reason: "not-the-source" } });
     }
     return "done";
   }
 
-  private paraphrase(inner: string, handle: number | undefined, out: ReleaseEvent[], reason: string): void {
-    out.push({
+  private paraphrase(inner: string, handle: number | undefined, reason: string): void {
+    this.event({
       type: "check",
       check: { kind: "quote-relabelled", reason, ...(handle !== undefined ? { handle } : {}) },
     });
     const from = this.shown;
-    this.emit(out, inner);
-    out.push({ type: "label", label: { kind: "paraphrase", from, to: this.shown } });
+    this.emit(inner);
+    this.event({ type: "label", label: { kind: "paraphrase", from, to: this.shown } });
     if (handle !== undefined) {
-      this.emit(out, " ");
-      this.cite(handle, out);
+      this.emit(" ");
+      this.cite(handle);
     }
   }
 
@@ -262,18 +406,19 @@ export class Release {
   }
 
   /** A citation handle (G1): released as its marker with a citation event, or dropped and logged. */
-  private cite(handle: number, out: ReleaseEvent[]): void {
+  private cite(handle: number): void {
     const e = this.entry(handle);
     if (!e) {
-      out.push({ type: "check", check: { kind: "citation-dropped", handle } });
+      this.event({ type: "check", check: { kind: "citation-dropped", handle } });
       // The space before a dropped marker would be left dangling at a sentence end.
       return;
     }
     if (!this.cited.has(handle)) {
       this.cited.add(handle);
-      out.push({ type: "citation", citation: this.citationOf(e) });
+      this.event({ type: "citation", citation: { ...this.citationOf(e), handle: handle + this.base } });
     }
-    this.emit(out, `[${handle}]`);
+    // The marker is shown as a link, not as letters: the screen reads nothing for it.
+    this.emit(`[${handle + this.base}]`, true);
   }
 
   private citationOf(e: CitationEntry): TurnCitation {
@@ -292,4 +437,17 @@ export class Release {
       text: e.text.slice(0, 600),
     };
   }
+}
+
+const norm = (s: string): string =>
+  s.toLowerCase().replace(/[“”]/g, '"').replace(/[‘’]/g, "'").replace(/\s+/g, " ").trim();
+
+/** Whether a verified quotation lies in the cited passage: by the match's place, or in the passage's text. */
+function quotedIn(
+  e: CitationEntry,
+  q: { bookId: string; start: { seq: number; offset: number }; end: { seq: number; offset: number } },
+  inner: string,
+): boolean {
+  if (q.bookId === e.bookId && comparePoints(q.start, e.start) >= 0 && comparePoints(q.end, e.end) <= 0) return true;
+  return e.text.length > 0 && norm(e.text).includes(norm(inner));
 }

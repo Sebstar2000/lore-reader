@@ -17,8 +17,10 @@
     type Conversation,
     type Header,
     type Label,
+    continuePath,
     newId,
     regeneratePath,
+    resumePath,
     type StreamEvent,
     streamTurn,
     type Transcript,
@@ -51,6 +53,10 @@
   let voiceId = $state("");
   let stance = $state("conversation");
   let header = $state<Header | null>(null);
+  /** The mode chosen before the first message: the new conversation is created with it (B8). */
+  let newMode = $state<BoundaryMode>("follow");
+  /** Voices whose simulation note this reader has now seen (CONV-34: shown the first time). */
+  let noticeShown = $state<string | null>(null);
   let conversations = $state<Conversation[]>([]);
   let transcript = $state<Transcript | null>(null);
   let laterShown = $state(false);
@@ -103,6 +109,8 @@
   }
 
   async function openConversation(id: string): Promise<void> {
+    // Consent to show later turns is for one conversation at one place in the book (CONV-31).
+    if (conv?.id !== id) laterShown = false;
     const t = await api.transcript(id, visible(), laterShown);
     if (!t.ok) {
       error = problemMessage(t.problem);
@@ -112,7 +120,20 @@
     dismissedBanner = false;
     view = "chat";
     error = "";
-    if (t.data.active) streamingId = t.data.active;
+    if (t.data.active && t.data.active !== streamingId) void follow(t.data.active);
+  }
+
+  /** Follows a reply still being written, from its first event, as when it was asked (CONV-16). */
+  async function follow(turnId: string): Promise<void> {
+    if (!transcript || busy) return;
+    const reply = transcript.turns.find((x) => x.id === turnId);
+    if (!reply) return;
+    const id = transcript.conversation.id;
+    reply.text = "";
+    reply.citations = [];
+    reply.labels = [];
+    streamingId = turnId;
+    await run(resumePath(id, turnId, 0), undefined, { reader: null, reply }, "GET");
   }
 
   async function reload(): Promise<void> {
@@ -122,6 +143,7 @@
   function startNew(): void {
     transcript = null;
     laterShown = false;
+    newMode = "follow";
     view = "chat";
     error = "";
   }
@@ -185,11 +207,20 @@
     }
   }
 
-  async function run(path: string, body: unknown, pending: { reader: Turn | null; reply: Turn }): Promise<void> {
+  async function run(
+    path: string,
+    body: unknown,
+    pending: { reader: Turn | null; reply: Turn },
+    method: "GET" | "POST" = "POST",
+  ): Promise<void> {
     busy = true;
     error = "";
-    const r = await streamTurn(path, body, (e) =>
-      onEvent(e, { reader: pending.reader ?? pending.reply, reply: pending.reply }),
+    const id = transcript?.conversation.id ?? "";
+    const r = await streamTurn(
+      path,
+      body,
+      (e) => onEvent(e, { reader: pending.reader ?? pending.reply, reply: pending.reply }),
+      { method, resume: (turnId, after) => resumePath(id, turnId, after) },
     );
     busy = false;
     const done = live() ?? pending.reply;
@@ -201,8 +232,10 @@
       if (pending.reader) draft = pending.reader.text ?? "";
       return;
     }
+    // Announced once, and only when the reply has really ended (WEB-28); a lost stream says so.
+    if (!r.data.ended) error = messages.convStreamLost;
     announcement =
-      done.status === "failed" || done.error
+      !r.data.ended || done.status === "failed" || done.error
         ? messages.convReplyFailed
         : messages.convReplyDone(voice?.displayName ?? messages.convTitle);
     await reload();
@@ -235,7 +268,7 @@
     if (!text || busy) return;
     if (!transcript) {
       if (!voice) return;
-      const c = await api.create(bookId, voice.id, stance);
+      const c = await api.create(bookId, voice.id, stance, newMode);
       if (!c.ok) {
         error = problemMessage(c.problem);
         return;
@@ -278,6 +311,15 @@
     await run(regeneratePath(transcript.conversation.id, t.id), v ? { position: v } : {}, { reader: null, reply });
   }
 
+  /** Continues an answer that was cut off (CONV-46): the same reply grows. */
+  async function continueReply(t: Turn): Promise<void> {
+    if (!transcript || busy) return;
+    t.status = "streaming";
+    streamingId = t.id;
+    const v = visible();
+    await run(continuePath(transcript.conversation.id, t.id), v ? { position: v } : {}, { reader: null, reply: t });
+  }
+
   async function stop(): Promise<void> {
     if (conv && streamingId) await api.stop(conv.id, streamingId);
   }
@@ -303,9 +345,13 @@
       confirm = "whole";
       return;
     }
+    laterShown = false;
     if (!conv) {
       const v = await api.voices(bookId, mode);
-      if (v.ok) header = v.data.header;
+      if (v.ok) {
+        header = v.data.header;
+        newMode = mode;
+      }
       return;
     }
     const r = await api.update(conv.id, conv.revision, { boundaryMode: mode });
@@ -313,6 +359,14 @@
     await reload();
   }
   let pendingMode: BoundaryMode = "whole";
+
+  /** The note was shown: it stays for this visit and is not shown again for this voice (CONV-34). */
+  function seen(v: Voice): void {
+    if (v.noticeSeen) return;
+    v.noticeSeen = true;
+    noticeShown = v.id;
+    void api.noticeSeen(v.id);
+  }
 
   async function rename(c: Conversation): Promise<void> {
     const title = renameText.trim();
@@ -525,11 +579,16 @@
             </label>
           {/if}
         </div>
-        <p class="note">{messages.convSimulationNote}</p>
+        {#if voice && (!voice.noticeSeen || noticeShown === voice.id)}
+          <p class="note" {@attach () => void seen(voice)}>{messages.convSimulationNote}</p>
+        {/if}
         {#if voice?.unavailableReason === "no-provider"}<p class="warn" role="status">{messages.convNoProvider}</p>{/if}
         {#if voice?.degraded.includes("lexical-only")}<p class="muted">{messages.convLexical}</p>{/if}
       {/if}
     {:else}
+      {#if voice && !voice.noticeSeen}
+        <p class="note" {@attach () => void seen(voice)}>{messages.convSimulationNote}</p>
+      {/if}
       {#if transcript.banners.length && !dismissedBanner}
         {#each transcript.banners as b, i (i)}
           {#if b.kind === "gone-back"}
@@ -607,8 +666,11 @@
               {/if}
               {#if t === latestReply && !busy && !t.collapsed}
                 <div class="turn-actions">
+                  {#if t.status === "truncated" && t.text}
+                    <button type="button" onclick={() => void continueReply(t)}>{messages.convContinue}</button>
+                  {/if}
                   <button type="button" onclick={() => void regenerate(t)}>
-                    {t.status === "complete" ? messages.convAnother : messages.convRetry}
+                    {t.status === "complete" || t.status === "truncated" ? messages.convAnother : messages.convRetry}
                   </button>
                   {#if latestReader}
                     <button type="button" onclick={() => void deleteExchange(latestReader)}>

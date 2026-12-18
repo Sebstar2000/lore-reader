@@ -12,6 +12,7 @@ import { m0008 } from "./0008-boundary.ts";
 import { m0009 } from "./0009-ingestion.ts";
 import { m0010 } from "./0010-context.ts";
 import { m0011 } from "./0011-conversations.ts";
+import { m0012 } from "./0012-conversation-integrity.ts";
 
 export const migrations: readonly Migration[] = [
   m0001,
@@ -25,4 +26,5 @@ export const migrations: readonly Migration[] = [
   m0009,
   m0010,
   m0011,
+  m0012,
 ];

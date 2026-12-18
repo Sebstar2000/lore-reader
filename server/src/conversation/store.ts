@@ -84,7 +84,8 @@ export interface CheckEvent {
     | "reveal-pair-regenerated"
     | "reveal-pair-withheld"
     | "reveal-pair-co-mention"
-    | "access-lost";
+    | "access-lost"
+    | "boundary-changed";
   handle?: number;
   termId?: string;
   pairId?: string;
@@ -269,6 +270,11 @@ export class ConversationStore {
     return uuid7(this.ids, this.clock.now());
   }
 
+  /** Runs `fn` in one transaction (a reader turn and its reply are stored together). */
+  atomically<T>(fn: () => T): T {
+    return transaction(this.db, fn);
+  }
+
   // ---- conversations ------------------------------------------------------------------------------
 
   /** Owner check included: another user's id reads as missing (P1). */
@@ -403,8 +409,8 @@ export class ConversationStore {
             m: number | null;
           }
         ).m ?? 0;
-      if (t.replyTo && (t.variantIndex ?? 0) > 0)
-        this.db.prepare(`UPDATE turns SET selected = 0 WHERE reply_to = ? AND author = ?`).run(t.replyTo, t.author);
+      // A new reply is the selected one: one selected reply per reader turn (one participant, M14).
+      if (t.replyTo) this.db.prepare(`UPDATE turns SET selected = 0 WHERE reply_to = ?`).run(t.replyTo);
       this.db
         .prepare(
           `INSERT INTO turns (id, conversation_id, seq, client_turn_id, author, participant_id, reply_to, variant_index,
@@ -486,9 +492,17 @@ export class ConversationStore {
    * newest `limit`. The assembler applies B5 with each turn's stamp.
    */
   history(conversationId: string, limit: number): HistoryTurn[] {
-    return this.turns(conversationId)
+    const all = this.turns(conversationId);
+    // A crisis exchange never goes back to a model, the reader's words included (S4, P6).
+    const crisis = new Set(all.filter((t) => t.status === "crisis" && t.replyTo).map((t) => t.replyTo!));
+    return all
       .filter(
-        (t) => t.selected && t.author !== "lore" && t.text && (t.author === "reader" || historyStatuses.has(t.status)),
+        (t) =>
+          t.selected &&
+          t.author !== "lore" &&
+          t.text &&
+          !crisis.has(t.id) &&
+          (t.author === "reader" || historyStatuses.has(t.status)),
       )
       .slice(-limit)
       .map((t) => ({
@@ -568,10 +582,41 @@ export class ConversationStore {
     return r.at;
   }
 
-  hit(userId: string): void {
+  /** Records a turn against the rate limit; returns its row id, so a turn that never starts can take it back. */
+  hit(userId: string): number {
+    return Number(
+      this.db
+        .prepare(`INSERT INTO conversation_rate_hits (user_id, at) VALUES (?, ?)`)
+        .run(userId, this.clock.now().toISOString()).lastInsertRowid,
+    );
+  }
+
+  unhit(rowId: number): void {
+    this.db.prepare(`DELETE FROM conversation_rate_hits WHERE rowid = ?`).run(rowId);
+  }
+
+  /** The last stream event's number for a turn (0 when none). */
+  lastEventSeq(turnId: string): number {
+    return (
+      (this.db.prepare(`SELECT MAX(seq) AS m FROM turn_events WHERE turn_id = ?`).get(turnId) as { m: number | null })
+        .m ?? 0
+    );
+  }
+
+  // ---- the simulation note (CONV-34) --------------------------------------------------------------
+
+  /** Voices whose simulation note this reader has seen. */
+  noticesSeen(userId: string): Set<string> {
+    const rows = this.db.prepare(`SELECT voice_id FROM voice_notices WHERE user_id = ?`).all(userId) as {
+      voice_id: string;
+    }[];
+    return new Set(rows.map((r) => r.voice_id));
+  }
+
+  noticeSeen(userId: string, voiceId: string): void {
     this.db
-      .prepare(`INSERT INTO conversation_rate_hits (user_id, at) VALUES (?, ?)`)
-      .run(userId, this.clock.now().toISOString());
+      .prepare(`INSERT OR IGNORE INTO voice_notices (user_id, voice_id, seen_at) VALUES (?, ?, ?)`)
+      .run(userId, voiceId, this.clock.now().toISOString());
   }
 
   // ---- housekeeping -------------------------------------------------------------------------------
@@ -600,13 +645,25 @@ export class ConversationStore {
     );
   }
 
-  /** A deleted book takes its conversations with it. */
+  /**
+   * A deleted book keeps its readers' conversations (LIB-39, P3, P4): selections and citations on it
+   * become orphaned and stay in export. No new answer can be grounded on it: the book is gone from every
+   * shelf, so the conversation's routes refuse.
+   */
   bookDeleted(bookId: string): void {
-    this.db
-      .prepare(
-        `DELETE FROM conversations WHERE id IN (SELECT conversation_id FROM conversation_books WHERE book_id = ?)`,
-      )
-      .run(bookId);
+    transaction(this.db, () => {
+      for (const t of this.turnsForBook(bookId)) {
+        const selection = t.selection?.bookId === bookId ? { ...t.selection, orphaned: true } : t.selection;
+        const citations = t.citations.map((c) => (c.bookId === bookId ? { ...c, orphaned: true } : c));
+        this.rewriteAnchors(t.id, { boundaryAt: t.boundaryAt, selection, citations });
+      }
+      this.db
+        .prepare(
+          `DELETE FROM turn_events WHERE turn_id IN (SELECT t.id FROM turns t
+             JOIN conversation_books b ON b.conversation_id = t.conversation_id WHERE b.book_id = ?)`,
+        )
+        .run(bookId);
+    });
   }
 
   /** Turns that touch a book, for remapping on a new content version. */

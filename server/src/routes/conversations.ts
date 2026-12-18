@@ -67,6 +67,13 @@ export function conversationProblem(e: unknown): ProblemError | null {
       );
     case "not-latest":
       return p(409, "not-latest", "Only the latest reply", "Only the latest reply can be changed.");
+    case "collapsed":
+      return p(
+        409,
+        "collapsed",
+        "From later in the book",
+        "That answer was written when you had read further. It comes back when you reach that point again.",
+      );
     case "conflict":
       return p(409, "conflict", "Changed elsewhere", "The conversation changed. Reload it and try again.");
     case "boundary-unavailable": {
@@ -194,6 +201,18 @@ export function conversationRoutes(d: { engine: ConversationEngine }): RouteDef[
     },
     {
       method: "POST",
+      path: "/api/v1/voices/{voiceId}/notice-seen",
+      access: "user",
+      operationId: "voiceNoticeSeen",
+      handler: (ctx) => {
+        const id = ctx.params["voiceId"]!;
+        if (id.length > 300) throw problems.validation([{ path: "voiceId", code: "invalid" }]);
+        e.noticeSeen(me(ctx).userId, id);
+        return { status: 204 };
+      },
+    },
+    {
+      method: "POST",
       path: "/api/v1/conversations",
       access: "user",
       operationId: "createConversation",
@@ -204,8 +223,8 @@ export function conversationRoutes(d: { engine: ConversationEngine }): RouteDef[
         const bookIds = b["bookIds"];
         if (
           !Array.isArray(bookIds) ||
-          bookIds.length === 0 ||
-          bookIds.length > 8 ||
+          // One book per conversation until collection scope arrives (collections come later).
+          bookIds.length !== 1 ||
           bookIds.some((x) => typeof x !== "string")
         )
           throw problems.validation([{ path: "bookIds", code: "invalid" }]);
@@ -363,12 +382,22 @@ export function conversationRoutes(d: { engine: ConversationEngine }): RouteDef[
         const raw = ctx.req.headers["last-event-id"] ?? ctx.url.searchParams.get("after") ?? "0";
         const after = Number(Array.isArray(raw) ? raw[0] : raw);
         if (!Number.isInteger(after) || after < 0) throw problems.validation([{ path: "after", code: "invalid" }]);
+        // Authorized before the stream opens: the owner, the turn in this conversation, the book still
+        // theirs and the reply inside where they are now (B5, P1, P2).
+        let events;
         try {
-          e.get(me(ctx).userId, ctx.params["conversationId"]!);
+          const visible = visibleOf(ctx.url.searchParams);
+          events = e.openTurn(
+            me(ctx).userId,
+            ctx.params["conversationId"]!,
+            ctx.params["turnId"]!,
+            after,
+            visible.position,
+          );
         } catch (err) {
           fail(err);
         }
-        return stream(ctx, e.resume(me(ctx).userId, ctx.params["turnId"]!, after));
+        return stream(ctx, events);
       },
     },
     {
@@ -397,6 +426,23 @@ export function conversationRoutes(d: { engine: ConversationEngine }): RouteDef[
         let r;
         try {
           r = await e.regenerate(me(ctx).userId, ctx.params["conversationId"]!, ctx.params["turnId"]!, position);
+        } catch (err) {
+          fail(err);
+        }
+        return stream(ctx, r.events);
+      },
+    },
+    {
+      method: "POST",
+      path: "/api/v1/conversations/{conversationId}/turns/{turnId}/continue",
+      access: "user",
+      operationId: "continueTurn",
+      handler: async (ctx) => {
+        const b = body((await ctx.body()) ?? {});
+        const position = positionOf(b["position"]);
+        let r;
+        try {
+          r = await e.continue(me(ctx).userId, ctx.params["conversationId"]!, ctx.params["turnId"]!, position);
         } catch (err) {
           fail(err);
         }
