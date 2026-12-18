@@ -90,7 +90,7 @@
 
   async function load(): Promise<void> {
     loaded = true;
-    const [v, l] = await Promise.all([api.voices(bookId), api.list(bookId)]);
+    const [v, l] = await Promise.all([api.voices(bookId), api.list(bookId, visible())]);
     if (v.ok) {
       voices = v.data.voices;
       header = v.data.header;
@@ -104,7 +104,7 @@
   }
 
   async function refreshList(): Promise<void> {
-    const l = await api.list(bookId);
+    const l = await api.list(bookId, visible());
     if (l.ok) conversations = l.data.items;
   }
 

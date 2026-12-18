@@ -337,6 +337,15 @@ describe("conversation (M14)", { tags: ["integration"] }, () => {
     expect(seen.turns.map((x: Json) => x.collapsed)).toEqual([false, false]);
     const stored = (await api(member, "GET", `/api/v1/conversations/${id}`)).json;
     expect(stored.turns.map((x: Json) => x.collapsed)).toEqual([true, true]);
+    // The list counts the page on screen the same way: the title and preview show while it is on screen.
+    const listed = (
+      await api(member, "GET", `/api/v1/conversations?bookId=${book}&version=${version}&range=${range}`)
+    ).json.items.find((x: Json) => x.id === id);
+    expect(listed).toMatchObject({ title: "What is on this page?", preview: { later: false } });
+    const bare = (await api(member, "GET", `/api/v1/conversations?bookId=${book}`)).json.items.find(
+      (x: Json) => x.id === id,
+    );
+    expect(bare).toMatchObject({ title: "", preview: { later: true } });
   });
 
   it("refuses a page on screen that does not resolve, and says which part of a page past the tolerance counts (CONV-17, BND-34)", async () => {

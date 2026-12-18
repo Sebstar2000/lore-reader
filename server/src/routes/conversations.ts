@@ -268,12 +268,16 @@ export function conversationRoutes(d: { engine: ConversationEngine }): RouteDef[
           if (!at || !id) throw problems.validation([{ path: "cursor", code: "invalid" }]);
           before = { at, id };
         }
-        const items = e.list(me(ctx).userId, {
-          ...(q.get("bookId") ? { bookId: q.get("bookId")! } : {}),
-          ...(q.get("voiceId") ? { voiceId: q.get("voiceId")! } : {}),
-          limit: limit + 1,
-          ...(before ? { before } : {}),
-        });
+        const items = e.list(
+          me(ctx).userId,
+          {
+            ...(q.get("bookId") ? { bookId: q.get("bookId")! } : {}),
+            ...(q.get("voiceId") ? { voiceId: q.get("voiceId")! } : {}),
+            limit: limit + 1,
+            ...(before ? { before } : {}),
+          },
+          visibleOf(q).position,
+        );
         const page = items.slice(0, limit);
         const last = page.at(-1)?.conversation;
         return {

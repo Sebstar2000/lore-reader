@@ -502,10 +502,17 @@ export class ConversationEngine {
   }
 
   /** Conversations with B5-safe previews (CONV-15), newest activity first. */
-  list(userId: string, f: { bookId?: string; voiceId?: string; limit?: number; before?: { at: string; id: string } }) {
+  list(
+    userId: string,
+    f: { bookId?: string; voiceId?: string; limit?: number; before?: { at: string; id: string } },
+    position?: PositionHint,
+  ) {
     return this.d.store.list(userId, f).map((c) => {
-      const preview = this.preview(userId, c);
-      return { conversation: this.titled(userId, c), preview };
+      // The page on screen counts as it does in the transcript, so a question just asked about it is not
+      // shown as "later" before the reading position has synced (CONV-17).
+      const hint = position && c.scope.bookIds.includes(position.bookId) ? position : undefined;
+      const preview = this.preview(userId, c, hint);
+      return { conversation: this.titled(userId, c, hint), preview };
     });
   }
 
@@ -513,13 +520,13 @@ export class ConversationEngine {
    * A title made from the first question shows only while that question is inside the boundary: it can
    * name something from later in the book (B5). A title the reader typed is theirs and always shows.
    */
-  private titled(userId: string, c: Conversation): Conversation {
+  private titled(userId: string, c: Conversation, hint?: PositionHint): Conversation {
     if (c.titleCustom || !c.title) return c;
     const first = this.d.store.turns(c.id).find((t) => t.author === "reader");
     if (!first) return c;
     let b: Boundary;
     try {
-      b = this.resolve(userId, c);
+      b = this.resolve(userId, c, hint);
     } catch {
       return { ...c, title: "" };
     }
@@ -597,7 +604,7 @@ export class ConversationEngine {
   }
 
   /** The B5-safe preview line for the list (CONV-15). */
-  preview(userId: string, c: Conversation): { text: string | null; later: boolean } {
+  preview(userId: string, c: Conversation, hint?: PositionHint): { text: string | null; later: boolean } {
     const last = this.d.store
       .turns(c.id)
       .filter((t) => t.selected)
@@ -605,7 +612,7 @@ export class ConversationEngine {
     if (!last) return { text: null, later: false };
     let b: Boundary;
     try {
-      b = this.resolve(userId, c);
+      b = this.resolve(userId, c, hint);
     } catch {
       return { text: null, later: true };
     }

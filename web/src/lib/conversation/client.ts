@@ -178,8 +178,14 @@ export interface Visible {
 export const conversationApi = {
   voices: (bookId: string, mode: BoundaryMode = "follow") =>
     call<{ header: Header; voices: Voice[] }>("GET", `/api/v1/books/${enc(bookId)}/voices?mode=${mode}`),
-  list: (bookId: string) =>
-    call<{ items: Conversation[]; nextCursor: string | null }>("GET", `/api/v1/conversations?bookId=${enc(bookId)}`),
+  list: (bookId: string, visible?: Visible | null) => {
+    const q = new URLSearchParams({ bookId });
+    if (visible && visible.bookId === bookId) {
+      q.set("version", visible.contentVersion);
+      q.set("range", formatRange(visible.range));
+    }
+    return call<{ items: Conversation[]; nextCursor: string | null }>("GET", `/api/v1/conversations?${q}`);
+  },
   create: (bookId: string, voiceId: string, stance: string, mode: BoundaryMode = "follow") =>
     call<{ conversation: Conversation; header: Header }>("POST", "/api/v1/conversations", {
       id: newId("c"),

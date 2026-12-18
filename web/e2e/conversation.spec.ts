@@ -71,24 +71,17 @@ test.describe("conversation (M14)", () => {
     await expect(page.getByText("That is all so far.")).toBeVisible();
     await expect(page.locator('[title="Exact quotation"], [aria-label="Exact quotation"]').first()).toBeAttached();
     await axe(page);
-    // The source opens the passage it came from, and the reader can go there.
-    await cite.click();
+    // The conversation is kept and is in the list, named after the first question; it opens again.
+    await page.getByRole("button", { name: "Conversations" }).click();
+    await page.getByRole("button", { name: /^What does this page say\?/ }).click();
+    // The source opens the passage it came from, and the reader can go there. (Going back to an earlier
+    // passage in "Where I am" may then hide the later question's title, so the list is checked first.)
+    const again = page.getByRole("button", { name: /^Source \d+$/ }).first();
+    await again.click();
     const peek = page.getByRole("dialog", { name: /^Source \d+$/ });
     await expect(peek).toBeVisible();
     await peek.getByRole("button", { name: "Go to passage" }).click();
     await expect(peek).toBeHidden();
-    // On smaller windows the panel steps aside to show the passage; the conversation is kept and is in
-    // the list, named after the first question.
-    const list = page.getByRole("button", { name: "Conversations" });
-    if (!(await list.isVisible())) {
-      if (await page.locator(".chrome-hidden").count()) {
-        const box = (await page.locator('iframe[title="Book text"]').boundingBox())!;
-        await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
-      }
-      await page.getByRole("button", { name: "Ask" }).click();
-    }
-    await list.click();
-    await expect(page.getByText("What does this page say?")).toBeVisible();
   });
 
   test("a conversation started on the whole book keeps that mode once a message is sent (B8)", async ({

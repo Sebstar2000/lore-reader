@@ -1359,6 +1359,14 @@ paths:
         - { name: voiceId, in: query, schema: { type: string } }
         - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100 } }
         - { name: cursor, in: query, schema: { type: string } }
+        - name: range
+          in: query
+          description: "The page on screen (`<blockId>.<offset>,<blockId>.<offset>`) in the `bookId` book, so titles and previews of turns about it stay in view (BND-1). Needs `bookId` and `version`."
+          schema: { type: string }
+        - name: version
+          in: query
+          description: "With `range`: the content version the range is in."
+          schema: { type: string }
       responses:
         "200":
           description: A page of conversations.
