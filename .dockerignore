@@ -11,6 +11,8 @@
 !server/LICENSE
 !server/package.json
 !server/src/
+# Persona templates (CONV-3), read at start.
+!server/prompts/
 server/src/**/*.test.ts
 server/src/testing/
 !api/package.json

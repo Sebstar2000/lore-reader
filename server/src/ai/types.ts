@@ -114,6 +114,8 @@ export interface Usage {
   inputTokens: number;
   cachedTokens: number;
   outputTokens: number;
+  /** Of the output, the tokens a thinking model spent reasoning, when the provider reports them. */
+  reasoningTokens?: number;
   /** True when the provider reported the counts; false when the layer estimated them. */
   exact: boolean;
 }

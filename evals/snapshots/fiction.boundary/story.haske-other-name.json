@@ -8,23 +8,25 @@
   },
   "recipe": "chat",
   "templates": [
-    "system@12bffd6d8517",
-    "boundary@e410198690be",
-    "voice-book@ccde15ebca09"
+    "system@fb91b94dfa01",
+    "boundary@157b88434ed6",
+    "voice-book@ccde15ebca09",
+    "no-outside@96aa7380424e",
+    "policy-health@63c203d0cf9d"
   ],
   "budget": {
     "kind": "detail",
     "method": "trigram",
-    "budget": 3387,
-    "used": 1292,
+    "budget": 3668,
+    "used": 1573,
     "tokenizer": "estimate"
   },
   "items": [
     {
       "layer": 1,
       "kind": "rules",
-      "ref": "system+boundary+voice-book",
-      "tokens": 366
+      "ref": "system+boundary+voice-book+no-outside+policy-health",
+      "tokens": 647
     },
     {
       "layer": 4,
@@ -32,8 +34,8 @@
       "ref": "excerpt:1",
       "label": 1,
       "from": "8:0",
-      "to": "9:20",
-      "tokens": 88,
+      "to": "8:169",
+      "tokens": 71,
       "sources": [
         "lexical"
       ]
@@ -43,6 +45,18 @@
       "kind": "excerpt",
       "ref": "excerpt:2",
       "label": 2,
+      "from": "9:0",
+      "to": "9:20",
+      "tokens": 17,
+      "sources": [
+        "lexical"
+      ]
+    },
+    {
+      "layer": 4,
+      "kind": "excerpt",
+      "ref": "excerpt:3",
+      "label": 3,
       "from": "18:0",
       "to": "18:86",
       "tokens": 41,
@@ -53,8 +67,8 @@
     {
       "layer": 4,
       "kind": "excerpt",
-      "ref": "excerpt:3",
-      "label": 3,
+      "ref": "excerpt:4",
+      "label": 4,
       "from": "24:0",
       "to": "24:105",
       "tokens": 48,
@@ -65,8 +79,8 @@
     {
       "layer": 4,
       "kind": "excerpt",
-      "ref": "excerpt:4",
-      "label": 4,
+      "ref": "excerpt:5",
+      "label": 5,
       "from": "35:0",
       "to": "35:186",
       "tokens": 77,
@@ -77,13 +91,108 @@
     {
       "layer": 4,
       "kind": "excerpt",
-      "ref": "excerpt:5",
-      "label": 5,
+      "ref": "excerpt:6",
+      "label": 6,
       "from": "52:0",
-      "to": "60:163",
-      "tokens": 651,
+      "to": "52:331",
+      "tokens": 131,
       "sources": [
-        "lexical",
+        "lexical"
+      ]
+    },
+    {
+      "layer": 4,
+      "kind": "excerpt",
+      "ref": "excerpt:7",
+      "label": 7,
+      "from": "53:0",
+      "to": "53:215",
+      "tokens": 88,
+      "sources": [
+        "lexical"
+      ]
+    },
+    {
+      "layer": 4,
+      "kind": "excerpt",
+      "ref": "excerpt:8",
+      "label": 8,
+      "from": "54:0",
+      "to": "54:342",
+      "tokens": 135,
+      "sources": [
+        "lexical"
+      ]
+    },
+    {
+      "layer": 4,
+      "kind": "excerpt",
+      "ref": "excerpt:9",
+      "label": 9,
+      "from": "55:0",
+      "to": "55:146",
+      "tokens": 63,
+      "sources": [
+        "recent"
+      ]
+    },
+    {
+      "layer": 4,
+      "kind": "excerpt",
+      "ref": "excerpt:10",
+      "label": 10,
+      "from": "56:0",
+      "to": "56:126",
+      "tokens": 56,
+      "sources": [
+        "recent"
+      ]
+    },
+    {
+      "layer": 4,
+      "kind": "excerpt",
+      "ref": "excerpt:11",
+      "label": 11,
+      "from": "57:0",
+      "to": "57:82",
+      "tokens": 39,
+      "sources": [
+        "recent"
+      ]
+    },
+    {
+      "layer": 4,
+      "kind": "excerpt",
+      "ref": "excerpt:12",
+      "label": 12,
+      "from": "58:0",
+      "to": "58:38",
+      "tokens": 23,
+      "sources": [
+        "recent"
+      ]
+    },
+    {
+      "layer": 4,
+      "kind": "excerpt",
+      "ref": "excerpt:13",
+      "label": 13,
+      "from": "59:0",
+      "to": "59:103",
+      "tokens": 47,
+      "sources": [
+        "recent"
+      ]
+    },
+    {
+      "layer": 4,
+      "kind": "excerpt",
+      "ref": "excerpt:14",
+      "label": 14,
+      "from": "60:0",
+      "to": "60:163",
+      "tokens": 69,
+      "sources": [
         "recent"
       ]
     },
@@ -97,6 +206,6 @@
   "droppedForBudget": 0,
   "lint": [],
   "degraded": [],
-  "tokens": 1292,
-  "textSha": "8a4f40345ab6e873"
+  "tokens": 1573,
+  "textSha": "940582f343032c54"
 }

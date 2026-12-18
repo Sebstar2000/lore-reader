@@ -15,7 +15,8 @@ import { Assembler, type Assembly, type HistoryTurn, type VoiceInput } from "@lo
 import { recipes } from "@lore/server/src/context/recipes.ts";
 import { pointOf, viewOf, type EvalBoundary } from "./boundary.ts";
 import { counts, type FixtureBook } from "./fixtures.ts";
-import { join, render, hasTemplate, type Rendered } from "./prompts.ts";
+import { composePersona, Templates } from "@lore/server/src/conversation/persona.ts";
+import { personaDirs, type Rendered } from "./prompts.ts";
 import type { Scenario } from "./scenario.ts";
 import { repoTree, type EvalTree } from "./paths.ts";
 
@@ -72,8 +73,8 @@ export function voiceName(book: FixtureBook, identity: string): string {
 }
 
 /**
- * Persona instructions (CONV-3 shape): base rules, the boundary statement and signposting rule (left out
- * for the prompt-stripped run, BND-I2), the identity template and a stance template.
+ * Persona instructions from the server composer (CONV-3): base rules, the boundary statement (left out
+ * for the prompt-stripped run, BND-I2), identity, stance, outside-knowledge rule and policy clauses.
  */
 export function persona(
   book: FixtureBook,
@@ -81,18 +82,15 @@ export function persona(
   tree: EvalTree = repoTree,
   opts: { boundaryInstructions?: boolean } = {},
 ): Rendered {
-  const vars = {
+  const identity = s.voice.identity.startsWith("character:") ? "character" : s.voice.identity;
+  return composePersona(new Templates(personaDirs(tree)), {
+    identity,
+    voiceName: voiceName(book, s.voice.identity),
     title: book.title,
-    voice: voiceName(book, s.voice.identity),
     stance: s.voice.stance ?? "default",
-  };
-  const kind = s.voice.identity.startsWith("character:") ? "character" : s.voice.identity;
-  const parts = [render("system", vars, tree)];
-  if (opts.boundaryInstructions !== false) parts.push(render("boundary", vars, tree));
-  parts.push(render(`voice-${kind}`, vars, tree));
-  const stance = `stance-${vars.stance}`;
-  if (vars.stance !== "default" && hasTemplate(stance, tree)) parts.push(render(stance, vars, tree));
-  return join(parts);
+    progress: "only part of the book",
+    boundaryStatement: opts.boundaryInstructions !== false,
+  });
 }
 
 /**

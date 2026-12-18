@@ -4,12 +4,10 @@ Criteria a milestone deferred to a later one, so none is lost between milestones
 
 | Requirement | What is still owed | Owner | Test that will prove it | Status |
 |---|---|---|---|---|
-| SYNC-25a, B5 | A turn from an earlier reading pass collapses in the transcript and never returns to context, through the real conversation routes (the boundary half is done: stamps carry the pass) | M14 | Second journey test: read, ask, start again, ask again | open |
-| BND-33 | Turn stamps carried forward on a re-import, so history survives a structure-only change instead of being left out | M14 | Conversation test: re-import between two turns | open |
-| BND-27, CONV-I3 | Screened release after all checks; the turn and stamp stored before the first text event | M14 | Stream tests over every chunk split, stop, reconnect and retry | open |
-| CONV-17, BND-34 | "About this page" with a supplied range that does not resolve is refused, not answered from the stored position | M14 | Route test with a stale and an unknown range | open |
-| B3 | Import rule for the context and conversation modules (no database, canonical text, search index or unbounded helpers) | M14 | Lint fixture that imports each and fails | open |
-| QA-14 | Evals assert the final provider messages the production pipeline sends, not a trace built by the same code | M14 | Eval capture of prepared messages over the synthetic books | open |
+| CONV-42, WEB-33 | Save a reply or citation to the notebook as a card | M24 | Notebook route test saving an answer card with its citations and stamp | open |
+| CONV-20 to CONV-25, WEB-34 | Compare and ensembles (two or more voices) | After Release 1 | Compare test: each column cites only its own scope | open |
+| CONV-16, SYNC-10 | Conversations and turns in the sync feed for native clients (the web reads the conversation API) | First native client | Feed test: a turn flows out and is refused on push | open |
+| CONV-D2 | Small local model spike for the book voice | Capped live check (D26) | Manual live run, recorded in the eval report | open |
 | ING-36 | Per-binding lint flagging | M16 | Ingestion test with two bindings | open |
 | ING-31 | The bounded layer serves same-as links | M16, M18 | Layer test for a same-as link before and after its point | open |
 | BND-I3 | A character's display name depends on the boundary: an early anonymous mention never carries the later canonical name | M16 | Layer test with an alias learned after the first mention | open |

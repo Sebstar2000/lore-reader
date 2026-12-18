@@ -38,6 +38,9 @@ export const bookUserDataQueries: string[] = [
   // Synced user records on the book (M08: reading state and passes; M09 adds annotations to the same table).
   // Preferences are settings, not user data about the book.
   `SELECT 1 FROM sync_records WHERE book_id = ? AND owner_id <> ? AND deleted = 0 AND type <> 'preferences' LIMIT 1`,
+  // Conversations about the book (M14).
+  `SELECT 1 FROM conversation_books b JOIN conversations c ON c.id = b.conversation_id
+     WHERE b.book_id = ? AND c.owner_user_id <> ? AND c.deleted_at IS NULL LIMIT 1`,
 ];
 
 /**
@@ -46,6 +49,8 @@ export const bookUserDataQueries: string[] = [
  */
 export const bookUserListQueries: string[] = [
   `SELECT DISTINCT owner_id AS user_id FROM sync_records WHERE book_id = ? AND deleted = 0 AND type <> 'preferences'`,
+  `SELECT DISTINCT c.owner_user_id AS user_id FROM conversation_books b JOIN conversations c ON c.id = b.conversation_id
+     WHERE b.book_id = ? AND c.deleted_at IS NULL`,
 ];
 
 export function bookUsersWithData(db: DatabaseSync, bookId: string): Set<string> {

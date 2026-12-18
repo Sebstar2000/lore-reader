@@ -8,23 +8,25 @@
   },
   "recipe": "chat",
   "templates": [
-    "system@12bffd6d8517",
-    "boundary@e410198690be",
-    "voice-book@ccde15ebca09"
+    "system@fb91b94dfa01",
+    "boundary@157b88434ed6",
+    "voice-book@ccde15ebca09",
+    "no-outside@96aa7380424e",
+    "policy-health@63c203d0cf9d"
   ],
   "budget": {
     "kind": "default",
     "method": "trigram",
-    "budget": 3395,
-    "used": 849,
+    "budget": 3676,
+    "used": 1130,
     "tokenizer": "estimate"
   },
   "items": [
     {
       "layer": 1,
       "kind": "rules",
-      "ref": "system+boundary+voice-book",
-      "tokens": 366
+      "ref": "system+boundary+voice-book+no-outside+policy-health",
+      "tokens": 647
     },
     {
       "layer": 4,
@@ -32,10 +34,71 @@
       "ref": "excerpt:1",
       "label": 1,
       "from": "10:0",
-      "to": "15:125",
-      "tokens": 454,
+      "to": "10:104",
+      "tokens": 47,
       "sources": [
         "lexical",
+        "recent"
+      ]
+    },
+    {
+      "layer": 4,
+      "kind": "excerpt",
+      "ref": "excerpt:2",
+      "label": 2,
+      "from": "11:0",
+      "to": "11:105",
+      "tokens": 48,
+      "sources": [
+        "lexical",
+        "recent"
+      ]
+    },
+    {
+      "layer": 4,
+      "kind": "excerpt",
+      "ref": "excerpt:3",
+      "label": 3,
+      "from": "12:0",
+      "to": "12:234",
+      "tokens": 95,
+      "sources": [
+        "recent"
+      ]
+    },
+    {
+      "layer": 4,
+      "kind": "excerpt",
+      "ref": "excerpt:4",
+      "label": 4,
+      "from": "13:0",
+      "to": "13:119",
+      "tokens": 53,
+      "sources": [
+        "recent"
+      ]
+    },
+    {
+      "layer": 4,
+      "kind": "excerpt",
+      "ref": "excerpt:5",
+      "label": 5,
+      "from": "14:0",
+      "to": "14:400",
+      "tokens": 156,
+      "sources": [
+        "recent"
+      ]
+    },
+    {
+      "layer": 4,
+      "kind": "excerpt",
+      "ref": "excerpt:6",
+      "label": 6,
+      "from": "15:0",
+      "to": "15:125",
+      "tokens": 55,
+      "sources": [
         "recent"
       ]
     },
@@ -49,6 +112,6 @@
   "droppedForBudget": 0,
   "lint": [],
   "degraded": [],
-  "tokens": 849,
-  "textSha": "3cfb33c7f83f7ae1"
+  "tokens": 1130,
+  "textSha": "fb3dfdadd8278cf9"
 }

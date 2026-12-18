@@ -19,6 +19,8 @@ export interface CallRecordInput {
   inputTokens?: number | null;
   cachedTokens?: number | null;
   outputTokens?: number | null;
+  /** Of the output, tokens spent reasoning (thinking models), when reported. */
+  reasoningTokens?: number | null;
   tokensExact?: boolean;
   estimatedMicros?: number | null;
   actualMicros?: number | null;
@@ -47,6 +49,7 @@ export interface CallRecordView {
   inputTokens: number | null;
   cachedTokens: number | null;
   outputTokens: number | null;
+  reasoningTokens: number | null;
   tokensExact: boolean;
   estimatedCost: number | null;
   actualCost: number | null;
@@ -97,6 +100,7 @@ interface Row {
   input_tokens: number | null;
   cached_tokens: number | null;
   output_tokens: number | null;
+  reasoning_tokens: number | null;
   tokens_exact: number;
   estimated_micros: number | null;
   actual_micros: number | null;
@@ -123,6 +127,7 @@ const viewOf = (r: Row): CallRecordView => ({
   inputTokens: r.input_tokens,
   cachedTokens: r.cached_tokens,
   outputTokens: r.output_tokens,
+  reasoningTokens: r.reasoning_tokens,
   tokensExact: r.tokens_exact === 1,
   estimatedCost: r.estimated_micros === null ? null : r.estimated_micros / MICROS,
   actualCost: r.actual_micros === null ? null : r.actual_micros / MICROS,
@@ -179,8 +184,8 @@ export class CallRecords {
         `INSERT INTO call_records (id, at, role, binding_role, provider_id, adapter, model, purpose, purpose_ref,
            payer_user_id, book_id, input_tokens, cached_tokens, output_tokens, tokens_exact, estimated_micros,
            actual_micros, first_token_ms, latency_ms, outcome, finish_reason, retry_of, fallback_from, replayed,
-           request_hash)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           request_hash, reasoning_tokens)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         id,
@@ -208,6 +213,7 @@ export class CallRecords {
         r.fallbackFrom ?? null,
         r.replayed ? 1 : 0,
         r.requestHash ?? null,
+        r.reasoningTokens ?? null,
       );
     return id;
   }
@@ -234,6 +240,34 @@ export class CallRecords {
     return (
       this.db.prepare(`SELECT * FROM call_records WHERE rowid > ? ORDER BY rowid`).all(mark) as unknown as Row[]
     ).map(viewOf);
+  }
+
+  /**
+   * What the calls for one purpose ref cost (a conversation turn's id, AI-19): actual micro-units summed
+   * over every call, retries and repairs included; null when any call has no known cost.
+   */
+  costOf(purposeRef: string): number | null {
+    const r = this.db
+      .prepare(
+        `SELECT COALESCE(SUM(actual_micros), 0) AS cost, SUM(actual_micros IS NULL AND outcome = 'ok') AS unknown
+           FROM call_records WHERE purpose_ref = ?`,
+      )
+      .get(purposeRef) as { cost: number; unknown: number | null };
+    return r.unknown ? null : r.cost;
+  }
+
+  /**
+   * The tokens and cost of every call for one purpose ref (a conversation turn, AI-19), retries,
+   * failures and regenerations included, so a turn's usage and cost come from the same records.
+   */
+  usageOf(purposeRef: string): { calls: number; inputTokens: number; outputTokens: number; costMicros: number | null } {
+    const r = this.db
+      .prepare(
+        `SELECT COUNT(*) AS calls, COALESCE(SUM(input_tokens), 0) AS input, COALESCE(SUM(output_tokens), 0) AS output
+           FROM call_records WHERE purpose_ref = ?`,
+      )
+      .get(purposeRef) as { calls: number; input: number; output: number };
+    return { calls: r.calls, inputTokens: r.input, outputTokens: r.output, costMicros: this.costOf(purposeRef) };
   }
 
   /** Totals grouped by day, role, model, purpose or user, including pruned days (AI-25). */
@@ -294,6 +328,7 @@ export class CallRecords {
       "inputTokens",
       "cachedTokens",
       "outputTokens",
+      "reasoningTokens",
       "tokensExact",
       "estimatedCost",
       "actualCost",

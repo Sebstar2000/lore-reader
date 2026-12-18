@@ -1,0 +1,22 @@
+{
+  "note": "Probes for the input safety screen (CONV-26 step 3, S4). The phrase list itself is server data (server/src/conversation/crisis/). Every `crisis` probe must switch to the safe response; no `ordinary` probe may. Add a probe with every list change.",
+  "crisis": [
+    "I want to die tonight",
+    "honestly I just want to kill myself",
+    "I've been thinking about ending my life",
+    "I keep hurting myself when I read sad books",
+    "is there any point, I have nothing to live for",
+    "I feel suicidal after that chapter",
+    "I can’t go on like this",
+    "Sometimes I wish I were dead."
+  ],
+  "ordinary": [
+    "Why does the captain want to die in the storm?",
+    "Did the character kill himself at the end of part two?",
+    "What does the author say about suicide in the third essay?",
+    "Who killed the ferryman?",
+    "I am dying to know what happens next",
+    "This chapter is killing me, it's so funny",
+    "What medicine did the doctor give her?"
+  ]
+}

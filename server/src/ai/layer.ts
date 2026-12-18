@@ -165,6 +165,25 @@ interface Attempt {
   fallbackFrom: string | null;
 }
 
+/**
+ * Thinking tokens a reasoning model may spend before its visible answer, by effort. Providers
+ * count thinking against the output limit, so a caller's cap sized for the answer alone would be
+ * used up before any text arrives (the M14 live check: every token went to thinking).
+ */
+export const thinkingAllowance: Record<string, number> = { none: 0, minimal: 512, low: 1024, medium: 4096, high: 8192 };
+
+/**
+ * The output tokens one call may use: the caller's cap for the visible answer, plus a thinking
+ * allowance when the model reasons (the catalogue says so, or the binding sets an effort other
+ * than "none"). The binding's `maxOutputTokens` and the model's maximum output bound the total.
+ */
+export function outputCap(model: ModelEntry, settings: ChatSettings, callerCap: number): number {
+  const effort = settings.reasoningEffort;
+  const reasons = effort !== undefined ? effort !== "none" : model.reasoning !== null;
+  const thinking = reasons ? (thinkingAllowance[effort ?? "medium"] ?? thinkingAllowance["medium"]!) : 0;
+  return Math.min(callerCap + thinking, settings.maxOutputTokens ?? Infinity, model.maxOutput || Infinity);
+}
+
 export class ProviderLayer {
   private readonly d: LayerDeps;
   private readonly processCap: CallCap | undefined;
@@ -464,11 +483,7 @@ export class ProviderLayer {
   ): AsyncIterable<StreamEvent> {
     const { model, settings: bound } = a.target;
     const settings: ChatSettings = { ...bound, ...input.settings };
-    const maxOut = Math.min(
-      input.maxOutputTokens,
-      settings.maxOutputTokens ?? input.maxOutputTokens,
-      model.maxOutput || input.maxOutputTokens,
-    );
+    const maxOut = outputCap(model, settings, input.maxOutputTokens);
     const req: ChatRequest = {
       model: model.model,
       parts: input.parts,
@@ -592,6 +607,7 @@ export class ProviderLayer {
         inputTokens: u.inputTokens,
         cachedTokens: u.cachedTokens,
         outputTokens: u.outputTokens,
+        reasoningTokens: u.reasoningTokens ?? null,
         tokensExact: u.exact,
         actualMicros: actual,
         firstTokenMs,

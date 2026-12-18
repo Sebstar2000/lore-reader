@@ -136,6 +136,10 @@ describe("context assembly (BND-30 to BND-39)", { tags: ["unit"] }, () => {
     expect(a.parts.map((p) => p.kind)).toEqual(["system", "context", "user"]);
     expect(a.parts[0]!.cacheable).toBe(true);
     for (const c of a.citationMap) expect(c.end.seq).toBeLessThanOrEqual(4);
+    // Each passage has its own number, so a citation points at one block, not a run of them.
+    const blocks = a.citationMap.filter((x) => x.kind === "excerpt");
+    expect(blocks.length).toBeGreaterThan(1);
+    for (const c of blocks) expect(c.end.seq).toBe(c.start.seq);
     // Every citation handle in the text is in the map.
     for (const m of a.parts[1]!.text.matchAll(/\[(\d+)\]/g))
       expect(a.citationMap.some((c) => c.handle === Number(m[1]))).toBe(true);

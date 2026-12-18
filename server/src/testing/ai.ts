@@ -11,7 +11,14 @@ import type { TestEnv } from "./harness.ts";
 export type Scripted =
   | { events: StreamEvent[]; delayMs?: number }
   | { error: AiError }
-  | { text: string; finish?: "stop" | "length" | "refused"; model?: string; delayMs?: number };
+  | {
+      text: string;
+      finish?: "stop" | "length" | "refused";
+      model?: string;
+      delayMs?: number;
+      /** A pause before each five-character chunk: an answer that streams for a while. */
+      chunkDelayMs?: number;
+    };
 
 /** A fake adapter: answers chat calls from a script (the last entry repeats) and embeds deterministically. */
 export class FakeAdapter implements Adapter {
@@ -43,7 +50,11 @@ export class FakeAdapter implements Adapter {
       return;
     }
     const chunks = s.text.match(/.{1,5}/gs) ?? [];
-    for (const c of chunks) yield { type: "delta", text: c };
+    for (const c of chunks) {
+      if (s.chunkDelayMs) await new Promise((r) => setTimeout(r, s.chunkDelayMs));
+      if (signal.aborted) throw new AiError("Timeout", "aborted", { transient: false });
+      yield { type: "delta", text: c };
+    }
     yield { type: "usage", usage: { inputTokens: 100, cachedTokens: 0, outputTokens: chunks.length, exact: true } };
     yield { type: "end", finishReason: s.finish ?? "stop", model: s.model ?? req.model };
   }

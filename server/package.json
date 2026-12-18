@@ -17,6 +17,7 @@
     "./src/boundary/view.ts": "./src/boundary/view.ts",
     "./src/config/load.ts": "./src/config/load.ts",
     "./src/context/*": "./src/context/*",
+    "./src/conversation/*": "./src/conversation/*",
     "./src/ingestion/steps.ts": "./src/ingestion/steps.ts",
     "./src/ingestion/text.ts": "./src/ingestion/text.ts",
     "./src/determinism.ts": "./src/determinism.ts",
