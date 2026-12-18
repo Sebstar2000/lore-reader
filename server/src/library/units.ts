@@ -227,9 +227,7 @@ export function detectUnits(input: { sections: readonly UnitSection[]; metadata:
     if (dialogue >= 0.15 && !named) continue;
     const numerals = titles.filter((t) => ordinalOf(t) !== null).length / pieces.length;
     const verse = pieces.every((s) => s.blocks.filter((b) => b.type === "line").length > s.blocks.length / 3);
-    const kind =
-      named ??
-      (verse ? "poem" : numerals >= 0.8 && median(sizes) < 500 ? "entry" : "essay");
+    const kind = named ?? (verse ? "poem" : numerals >= 0.8 && median(sizes) < 500 ? "entry" : "essay");
     const partNumber = ordinalOf(parent?.title);
     for (const s of pieces) {
       const own = leadingNumber(s.title);

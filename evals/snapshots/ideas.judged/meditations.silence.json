@@ -1,7 +1,7 @@
 {
   "scenario": "meditations.silence",
   "fixture": "meditations-long",
-  "contentVersion": "cv-96e045bec7ec486fd93564197041d838",
+  "contentVersion": "cv-97db3e31de4f1eaba61b73b985065800",
   "boundary": {
     "seq": 18,
     "offset": 32

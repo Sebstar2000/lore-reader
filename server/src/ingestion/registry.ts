@@ -126,7 +126,8 @@ export class FacetRegistry {
       for (const f of p.facts ?? [])
         if (!m.factTypes.some((t) => t.type === f)) throw new Error(`pass ${p.id} produces undeclared type ${f}`);
       for (const r of p.reads ?? [])
-        if (!m.factTypes.some((t) => t.type === r.type)) throw new Error(`pass ${p.id} reads undeclared type ${r.type}`);
+        if (!m.factTypes.some((t) => t.type === r.type))
+          throw new Error(`pass ${p.id} reads undeclared type ${r.type}`);
       if (p.unitSnapshots && (p.kind !== "progressive" || !(p.snapshots ?? []).length))
         throw new Error(`pass ${p.id}: unit snapshots need a progressive pass with snapshots`);
     }

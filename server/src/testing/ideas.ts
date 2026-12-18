@@ -59,7 +59,8 @@ export function essaysEpub(identifier = "urn:lore-test:garden-essays"): Buffer {
   return buildEpub({
     title: "The Garden Essays",
     identifier,
-    metadataExtra: "<dc:subject>Philosophy</dc:subject><dc:subject>Essays</dc:subject><dc:creator>Test Author</dc:creator>",
+    metadataExtra:
+      "<dc:subject>Philosophy</dc:subject><dc:subject>Essays</dc:subject><dc:creator>Test Author</dc:creator>",
     chapters: [
       {
         id: "intro",

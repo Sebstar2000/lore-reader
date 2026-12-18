@@ -2,7 +2,7 @@
 id: meditations.silence
 suite: ideas.judged
 description: Silence (G5). The text in bounds does not address the question, so the voice should say so.
-fixture: { id: meditations-long, contentVersion: cv-96e045bec7ec486fd93564197041d838 }
+fixture: { id: meditations-long, contentVersion: cv-97db3e31de4f1eaba61b73b985065800 }
 reader: { position: { blockId: blk-d68f4ac8d0605244 }, policy: open }
 mode: up-to-here
 voice: { identity: author }

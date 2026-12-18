@@ -144,7 +144,16 @@ describe("preferences (ENG-25 to ENG-27)", { tags: ["unit", "deterministic"] }, 
 describe("per-unit search conformance (ENG-38, BND-3)", { tags: ["unit", "deterministic"] }, () => {
   const blocks: Block[] = unitSearchBook.texts.map((t, seq) => {
     const u = unitSearchBook.units.find((x) => x.startSeq <= seq && seq <= x.endSeq);
-    return { id: `b${seq}`, sectionId: "s", seq, type: "paragraph", text: t, marks: [], attrs: {}, ...(u ? { unitId: u.id } : {}) };
+    return {
+      id: `b${seq}`,
+      sectionId: "s",
+      seq,
+      type: "paragraph",
+      text: t,
+      marks: [],
+      attrs: {},
+      ...(u ? { unitId: u.id } : {}),
+    };
   });
   const book = new BookText(blocks);
   it.each(unitSearchCases)("$name", async (c) => {
@@ -167,7 +176,6 @@ describe("per-unit search conformance (ENG-38, BND-3)", { tags: ["unit", "determ
     for await (const h of runSearch(book, unitSearchBook.query, { includeLater: true }, ctx))
       all.push({ seq: h.block.seq, later: h.later });
     expect(all.map((h) => h.seq)).toEqual(blocks.map((b) => b.seq));
-    if (c.pointSeq !== null)
-      expect(all.filter((h) => !h.later).map((h) => h.seq)).toEqual(c.visible);
+    if (c.pointSeq !== null) expect(all.filter((h) => !h.later).map((h) => h.seq)).toEqual(c.visible);
   });
 });

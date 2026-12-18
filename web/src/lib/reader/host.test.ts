@@ -56,9 +56,7 @@ describe("per-unit search conformance in the web host (ENG-38, BND-3)", { tags: 
       .map((_, seq) => seq)
       .filter((seq) => {
         const inUnit = unitSearchBook.units.some((u) => u.startSeq <= seq && seq <= u.endSeq);
-        return inUnit
-          ? ctx.eligible!.some((r) => r.startSeq <= seq && seq <= r.endSeq)
-          : seq <= seqOf(ctx.boundary!);
+        return inUnit ? ctx.eligible!.some((r) => r.startSeq <= seq && seq <= r.endSeq) : seq <= seqOf(ctx.boundary!);
       });
     expect(visible).toEqual(c.visible);
   });

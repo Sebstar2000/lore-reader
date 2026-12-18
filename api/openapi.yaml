@@ -4556,7 +4556,8 @@ components:
             required: [id, kind, label, title, startSeq, endSeq]
             properties:
               id: { type: string }
-              kind: { type: string, description: "poem, essay, story, letter, play, case, entry, dialogue or discourse" }
+              kind:
+                { type: string, description: "poem, essay, story, letter, play, case, entry, dialogue or discourse" }
               label: { type: [string, "null"], description: "From the source numbering, for example IV.3" }
               title: { type: [string, "null"], description: "The title of a unit that is a whole titled section" }
               startSeq: { type: integer }

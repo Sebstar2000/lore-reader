@@ -11,7 +11,16 @@ import { TextView } from "./view.ts";
 
 const blocks: Block[] = unitSearchBook.texts.map((text, seq) => {
   const u = unitSearchBook.units.find((x) => x.startSeq <= seq && seq <= x.endSeq);
-  return { id: `b${seq}`, sectionId: "s", seq, type: "paragraph", text, marks: [], attrs: {}, ...(u ? { unitId: u.id } : {}) };
+  return {
+    id: `b${seq}`,
+    sectionId: "s",
+    seq,
+    type: "paragraph",
+    text,
+    marks: [],
+    attrs: {},
+    ...(u ? { unitId: u.id } : {}),
+  };
 });
 const view = new TextView({
   bookId: "book",

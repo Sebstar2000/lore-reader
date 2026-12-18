@@ -127,7 +127,9 @@ describe("the ideas facet end to end (PHIL-1, PHIL-3)", { tags: ["integration"],
         "payload"
       ] as string,
     ) as { premises: { claimId: string; implicit: boolean }[] };
-    const claimIds = rows(w, `SELECT id FROM facts WHERE run_id = ? AND type = 'ideas.claim'`, runId).map((r) => r["id"]);
+    const claimIds = rows(w, `SELECT id FROM facts WHERE run_id = ? AND type = 'ideas.claim'`, runId).map(
+      (r) => r["id"],
+    );
     expect(claimIds).toContain(arg.premises[0]!.claimId);
     expect(arg.premises[1]).toMatchObject({ implicit: true, claimId: "" });
     // A reported view keeps its thinker as holder (PHIL-4).
@@ -152,10 +154,18 @@ describe("the ideas facet end to end (PHIL-1, PHIL-3)", { tags: ["integration"],
     const sectionEnds = v.sections
       .filter((s) => s.counts)
       .map((s) => Math.max(...v.blocks.filter((b) => b.sectionId === s.id).map((b) => b.seq)));
-    expect(snaps.filter((s) => s["scope_kind"] === "book").map((s) => s["seq"]).sort()).toEqual(sectionEnds.sort());
-    expect(snaps.filter((s) => s["scope_kind"] === "unit").map((s) => s["unit_id"]).sort()).toEqual(
-      m.units.map((u: { id: string }) => u.id).sort(),
-    );
+    expect(
+      snaps
+        .filter((s) => s["scope_kind"] === "book")
+        .map((s) => s["seq"])
+        .sort(),
+    ).toEqual(sectionEnds.sort());
+    expect(
+      snaps
+        .filter((s) => s["scope_kind"] === "unit")
+        .map((s) => s["unit_id"])
+        .sort(),
+    ).toEqual(m.units.map((u: { id: string }) => u.id).sort());
 
     // Concept names add to future terms only when rare; thinker names always (facet contract §4).
     const terms = rows(w, `SELECT term FROM term_contributions WHERE book_id = ? AND source = 'ideas'`, bookId).map(
@@ -253,8 +263,10 @@ describe("rejected output on a real run", { tags: ["integration"], timeout: 60_0
       `SELECT rule, detail FROM ingestion_events WHERE book_id = ? AND kind = 'rejected' AND rule = 'facet'`,
       bookId,
     ).map((r) => String(r["detail"]));
-    expect(events.some((d) => /not the author's own|name that thinker|reported or quoted/.test(d)) ||
-      events.some((d) => /no quote/.test(d))).toBe(true);
+    expect(
+      events.some((d) => /not the author's own|name that thinker|reported or quoted/.test(d)) ||
+        events.some((d) => /no quote/.test(d)),
+    ).toBe(true);
     expect(events.some((d) => /no quote/.test(d))).toBe(true);
     const payloads = rows(w, `SELECT payload FROM facts WHERE facet = 'ideas' AND type = 'ideas.argument'`);
     expect(payloads).toHaveLength(0);

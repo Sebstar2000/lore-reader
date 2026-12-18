@@ -21,7 +21,11 @@ import type { PortableSchema } from "../ai/schema.ts";
 import type { FacetModule } from "../ingestion/registry.ts";
 
 const str = (description: string): PortableSchema => ({ type: "string", description });
-const oneOf = (values: string[], description: string): PortableSchema => ({ type: "string", enum: values, description });
+const oneOf = (values: string[], description: string): PortableSchema => ({
+  type: "string",
+  enum: values,
+  description,
+});
 const obj = (properties: Record<string, PortableSchema>): PortableSchema => ({
   type: "object",
   properties,
@@ -234,13 +238,7 @@ export const ideas: FacetModule = {
 };
 
 const fold = (s: string): string =>
-  s
-    .normalize("NFC")
-    .replace(/[‘’]/g, "'")
-    .replace(/[“”]/g, '"')
-    .replace(/\s+/g, " ")
-    .trim()
-    .toLowerCase();
+  s.normalize("NFC").replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/\s+/g, " ").trim().toLowerCase();
 
 /**
  * The facet's own rules (§4.2 part 3 validation): every quote verbatim; implicit premises unquoted, at

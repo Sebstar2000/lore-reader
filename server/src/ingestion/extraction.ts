@@ -944,7 +944,9 @@ export class ExtractionKind implements KindHandler {
     const policy = new Map(m.entityKinds.map((k) => [k.kind, k.terms ?? "name"]));
     const ref = wordReference(lang);
     const rare = (term: string): boolean =>
-      tokenize(term).some((t) => t.norm.length >= rareRules.minLength && /^\p{L}+$/u.test(t.norm) && !ref?.common(t.norm));
+      tokenize(term).some(
+        (t) => t.norm.length >= rareRules.minLength && /^\p{L}+$/u.test(t.norm) && !ref?.common(t.norm),
+      );
     const adds = (kind: string, term: string): boolean => {
       const p = policy.get(kind) ?? "name";
       return p === "name" || (p === "rare" && rare(term));
@@ -1229,4 +1231,3 @@ function progressiveChunks(v: TextView, blocks: readonly Block[], p: PassDecl, m
   if (cur.length) cuts.push(cur);
   return cuts.flatMap((c) => windows(c, maxChars, 0));
 }
-

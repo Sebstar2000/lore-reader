@@ -1,7 +1,7 @@
 {
  "fixture": "meditations-long",
  "requirement": "QA-19",
- "labelled": "Entry starts: each paragraph of the edition that begins one of Long's numbered sections, found by aligning the edition with Long's numbered text (Project Gutenberg 15877) and checked by hand. Where the edition joins two numbered sections in one paragraph, the joined paragraph is one unit (units are whole blocks).",
+ "labelled": "Entry starts: each paragraph of the edition that begins one of Long's numbered sections, found by aligning the edition with Long's numbered public-domain text and checked by hand. Where the edition joins two numbered sections in one paragraph, the joined paragraph is one unit (units are whole blocks).",
  "units": [
   {
    "section": "epub/text/book-1.xhtml",
