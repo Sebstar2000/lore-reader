@@ -27,6 +27,8 @@ import type {
 } from "../boundary/knowledge.ts";
 import type { TermEntry } from "../boundary/terms.ts";
 import type { TextView } from "../boundary/view.ts";
+import type { RevealPair } from "../boundary/layer.ts";
+import type { FacetRegistry, KnownByEntry } from "./registry.ts";
 import { Lint } from "./steps.ts";
 import { payloadStrings } from "./text.ts";
 
@@ -51,9 +53,10 @@ interface Items {
   aliases: AliasItem[];
   facts: FactItem[];
   snapshots: SnapshotItem[];
+  reveals: RevealPair[];
 }
 
-const empty = (): Items => ({ entities: [], aliases: [], facts: [], snapshots: [] });
+const empty = (): Items => ({ entities: [], aliases: [], facts: [], snapshots: [], reveals: [] });
 
 const idMaps = new WeakMap<TextView, Map<string, number>>();
 function seqOf(v: TextView, blockId: string): number | undefined {
@@ -68,6 +71,7 @@ export class KnowledgeStore {
   private readonly terms: (view: TextView) => readonly TermEntry[];
   private readonly exemptions: (bookId: string) => ReadonlySet<string>;
   private readonly cache = new Map<string, Items>();
+  private readonly facets: FacetRegistry | null;
   /** Told when a book's served knowledge may have changed. */
   onChange: (bookId: string) => void = () => {};
 
@@ -76,7 +80,10 @@ export class KnowledgeStore {
     view: (bookId: string, version: string) => TextView | null;
     terms: (view: TextView) => readonly TermEntry[];
     exemptions: (bookId: string) => ReadonlySet<string>;
+    /** Facet declarations: presence, same-as facts and reveal pairs (M16). */
+    facets?: FacetRegistry;
   }) {
+    this.facets = d.facets ?? null;
     this.db = d.db;
     this.view = d.view;
     this.terms = d.terms;
@@ -116,6 +123,7 @@ export class KnowledgeStore {
     aliases: Record<string, unknown>[];
     facts: Record<string, unknown>[];
     snapshots: Record<string, unknown>[];
+    sameAs: Record<string, unknown>[];
   } {
     return {
       entities: this.db.prepare(`SELECT * FROM entities WHERE run_id = ? ORDER BY id`).all(runId) as Record<
@@ -134,6 +142,9 @@ export class KnowledgeStore {
         string,
         unknown
       >[],
+      sameAs: this.db
+        .prepare(`SELECT * FROM same_as_links WHERE run_id = ? ORDER BY entity_a, entity_b`)
+        .all(runId) as Record<string, unknown>[],
     };
   }
 
@@ -211,6 +222,23 @@ export class KnowledgeStore {
       if (!entities.every((x) => served.has(x))) continue;
       const payload = JSON.parse(String(f["payload"])) as unknown;
       if (lint && lint.hits(payloadStrings(payload), at).length) continue;
+      // Who knows the fact (data model §5): entries whose stamp or citation does not resolve here are
+      // dropped, never served at another point; an entry is never earlier than the fact.
+      let knownBy: FactItem["knownBy"];
+      if (f["known_by"]) {
+        knownBy = [];
+        for (const k of JSON.parse(String(f["known_by"])) as KnownByEntry[]) {
+          const kp = this.point(target, carry, k.learnedAt);
+          const kc = k.citation ? range(k.citation) : null;
+          if (!kp || (k.citation && !kc) || !served.has(k.entityId)) continue;
+          knownBy.push({
+            entityId: k.entityId,
+            learnedAt: comparePoints(kp, at) < 0 ? at : kp,
+            ...(k.mode ? { mode: k.mode } : {}),
+            ...(kc ? { citation: kc } : {}),
+          });
+        }
+      }
       out.facts.push({
         id: String(f["id"]),
         facet: String(f["facet"]),
@@ -222,8 +250,11 @@ export class KnowledgeStore {
         scope: f["scope"] as FactItem["scope"],
         provenance: f["provenance"] as FactItem["provenance"],
         payload,
+        ...(knownBy ? { knownBy } : {}),
+        ...(f["common"] === 1 ? { common: true } : {}),
       });
     }
+    this.derived(run, r.sameAs, out, pt, ranges, within);
     const unchangedThrough = carry ? this.identicalPrefix(carry, target) : null;
     for (const s of r.snapshots) {
       const at = pt(s["as_of_block"], s["as_of_offset"]);
@@ -246,6 +277,91 @@ export class KnowledgeStore {
       });
     }
     return out;
+  }
+
+  /**
+   * What a facet declares on top of its rows (M16): `firstPresent` from presence facts (the earliest of
+   * the registry's and theirs, FIC-2, ING-30), same-as links as identity-reveal facts (FIC-D1), and reveal
+   * pairs from same-as links and from facts the facet says reveal something late (BND-29a, FIC-6). Derived
+   * here, from the items this version serves, so carry-forward, re-import and delete need nothing more.
+   */
+  private derived(
+    run: RunRow,
+    sameAs: Record<string, unknown>[],
+    out: Items,
+    pt: (b: unknown, o: unknown) => Point | null,
+    ranges: (json: unknown) => Citation[] | null,
+    within: (p: Point) => boolean,
+  ): void {
+    const m = this.facets?.get(run.facet);
+    if (!m) return;
+    const byId = new Map(out.entities.map((e) => [e.id, e]));
+    if (m.presence) {
+      const { type, field } = m.presence;
+      for (const f of out.facts) {
+        if (f.type !== type) continue;
+        const id = (f.payload as Record<string, unknown> | null)?.[field];
+        const e = typeof id === "string" ? byId.get(id) : undefined;
+        if (e && (!e.firstPresent || comparePoints(f.learnedAt, e.firstPresent) < 0)) e.firstPresent = f.learnedAt;
+      }
+    }
+    const links: { a: string; b: string; at: Point; citations: Citation[] }[] = [];
+    for (const l of sameAs) {
+      const at = pt(l["learned_block"], l["learned_offset"]);
+      const citations = ranges(l["citations"]);
+      const a = String(l["entity_a"]);
+      const b = String(l["entity_b"]);
+      if (!at || !citations || !within(at) || !byId.has(a) || !byId.has(b)) continue;
+      links.push({ a, b, at, citations });
+    }
+    if (m.sameAsFact)
+      for (const l of links)
+        out.facts.push({
+          id: `fct_sameas_${l.a}_${l.b}`,
+          facet: m.id,
+          type: m.sameAsFact,
+          entities: [l.a, l.b],
+          learnedAt: l.at,
+          citations: l.citations,
+          allCitationsRequired: true,
+          scope: "bounded",
+          provenance: "text",
+          payload: { aId: l.a, bId: l.b },
+          // Both names are in bounds wherever the fact is: each entity is first seen by the reveal.
+          text: `${byId.get(l.a)!.name} and ${byId.get(l.b)!.name} are revealed to be the same.`,
+        });
+    if (m.reveals) {
+      const phrases = m.reveals.links;
+      for (const l of links)
+        out.reveals.push({
+          id: `rvl_${m.id}_${l.a}_${l.b}`,
+          facet: m.id,
+          a: { entityId: l.a },
+          b: { entityId: l.b },
+          links: phrases,
+          roleWords: [],
+          established: l.at,
+        });
+      if (m.reveals.fact)
+        for (const f of out.facts) {
+          if (f.facet !== m.id) continue;
+          const r = m.reveals.fact({
+            type: f.type,
+            payload: (f.payload ?? {}) as Record<string, unknown>,
+            entities: f.entities,
+          });
+          if (!r || !byId.has(r.a) || (typeof r.b === "string" && !byId.has(r.b))) continue;
+          out.reveals.push({
+            id: `rvl_${f.id}`,
+            facet: m.id,
+            a: { entityId: r.a },
+            b: typeof r.b === "string" ? { entityId: r.b } : r.b,
+            links: phrases,
+            roleWords: r.roleWords,
+            established: f.learnedAt,
+          });
+        }
+    }
   }
 
   /**
@@ -299,11 +415,20 @@ export class KnowledgeStore {
         out.aliases.push(...items.aliases);
         out.facts.push(...items.facts);
         out.snapshots.push(...items.snapshots);
+        out.reveals.push(...items.reveals);
       }
     }
     if (this.cache.size >= 32) this.cache.delete(this.cache.keys().next().value!);
     this.cache.set(key, out);
     return out;
+  }
+
+  /**
+   * Reveal pairs the facets derive for a book and version (BND-29a). Unbounded: only the bounded layer's
+   * screen reads them, through the app's `reveals` dependency, and never sends them to a client.
+   */
+  reveals(bookId: string, version: string): readonly RevealPair[] {
+    return this.served(bookId, version).reveals;
   }
 
   /** The layer's knowledge source (B3: the bounded layer is the only reader-facing path to it). */

@@ -79,7 +79,7 @@ Fact types (all cited and stamped, G6):
 | `narrative.appearance` | character, scene | first block of presence in the scene | no | no |
 | `narrative.event` | summary, kind, participants, place, objects | end of earliest citation | yes | yes |
 | `narrative.relationship-state` | from, to, kind, state, change from previous | end of earliest citation | yes | yes |
-| `narrative.quote` | quotation range, speaker, addressees, mode (speech, thought, writing), attribution (`explicit`, `inferred`, `unknown`), confidence | end of quotation | no | no |
+| `narrative.quotation` | quotation range, speaker, addressees, mode (speech, thought, writing), attribution (`explicit`, `inferred`, `unknown`), confidence (M16 builds range, speaker, attribution and confidence; addressees and mode come with the multi-voice cast) | end of quotation, or where the text names the speaker if later | no | no |
 | `narrative.description` | entity, aspect (appearance, trait, history, role) | end of citation | no | yes |
 | `narrative.identity-reveal` | the entities revealed to be one | end of revealing citation | no | yes |
 
@@ -115,7 +115,7 @@ N3 and N4 run in parallel per section once N2 has passed it, keeping names consi
 
 **Cost** (estimate, to be measured): per 100,000 words, about 150 to 300 calls, 1.0 to 1.5 million input and 0.3 to 0.5 million output tokens for N2 to N6; N7 adds about one pass. **Dependencies**: `prose` (or `verse`, `script`); optional `units`, `chronology`.
 
-**4 Boundary.** Shared rule throughout. An entity's displayed name is its latest alias learned at or before the boundary; a reveal past the boundary leaves the two entities unrelated. **Character horizon**: a character voice C at boundary b sees only facts with a `knownBy` entry for C stamped at or before b, `common` facts, C's own `character-state`, C's quotes, and passages of scenes C was in (B10). A secret the character holds but the reader has not reached is out of bounds, so the voice cannot know it. **Future terms**: names and aliases of all narrative entities, each at its own `learnedAt`; words that also occur earlier as ordinary words match only case-sensitively in name position. **Reveal pairs**: each reveal past the boundary contributes a name pair, screened in outputs (FIC-D7).
+**4 Boundary.** Shared rule throughout. An entity's displayed name is its first name, unless that was a description used as a name ("the stranger") and a proper name has been learned at or before the boundary, the latest such (changed at M16 from "its latest alias", which would have swapped a full name for a nickname learned later); a reveal past the boundary leaves the two entities unrelated. **Character horizon**: a character voice C at boundary b sees only facts with a `knownBy` entry for C stamped at or before b, `common` facts, C's own `character-state`, C's quotes, and passages of scenes C was in (B10). A secret the character holds but the reader has not reached is out of bounds, so the voice cannot know it. **Future terms**: names and aliases of all narrative entities, each at its own `learnedAt`; words that also occur earlier as ordinary words match only case-sensitively in name position. **Reveal pairs**: each reveal past the boundary contributes a name pair, screened in outputs (FIC-D7).
 
 **5 Voices.**
 
@@ -129,7 +129,7 @@ A retrospective narrator may know the ending but is still bounded by the reading
 
 **6 Views and tools.** `narrative.card` ("who is this?", R1), `narrative.recap` (R1), `narrative.index` (characters present, R1 SHOULD); after R1 `narrative.knowledge` ("what does she know?", and what the reader knows that she does not), `narrative.relationships` (ego graph) and `narrative.timeline` (telling order and `storyTime`). Tools: "who is this?" from a selection (EXP-18), the voice picker, later a "first appearance" margin cue. No new notebook card kinds.
 
-**7 Audio.** R1: one narrator voice for everything. Later: a multi-voice cast from `narrative.quote` speakers above a confidence threshold, the rest read by the narrator; and pause and ask, opening the voice of whoever speaks at the audio position, bounded by it.
+**7 Audio.** R1: one narrator voice for everything. Later: a multi-voice cast from `narrative.quotation` speakers above a confidence threshold, the rest read by the narrator; and pause and ask, opening the voice of whoever speaks at the audio position, bounded by it.
 
 **8 Policies.**
 - **FIC-P1** Character and narrator voices carry the simulation label and say they are an AI simulation when sincerely asked (S1).
@@ -247,6 +247,19 @@ Characters are simulations and say so when sincerely asked (S1). Admins can swit
 ## 13. Out of scope or later
 
 After R1: mention-only voices, who knows what, relationship map and timeline, roundtables, second reading, multi-voice audio, pause and ask. Later: hot seat, letters, alternate point of view. Non-English quotation conventions (D07). Continuations and fan fiction are a product non-goal.
+
+## Built at M16 (2026-12-18)
+
+Code in `server/src/facets/narrative.ts` (the module) and `server/src/facets/index.ts` (built-in modules, registered by default on every instance), framework additions in `server/src/ingestion/` (see ingestion "Built at M16"), the scripted stand-in model in `server/src/testing/narrative.ts`, tests in `server/src/facets/` and the cost tool `pnpm evals extraction` (`evals/src/extraction.ts`). No migration: facts already had `known_by` and `common`.
+
+- **Passes**: N1 is the framework's quotation detector (FIC-5). N2 is the registry pass over characters, places, objects and groups. N3 is one local pass, `facts`, producing scenes, appearances, events, relationship states and descriptions in one call per section. N4 is the framework's support check for events, relationship states and descriptions (scenes and appearances are structural and unchecked) and its second speaker question. N5 is deterministic: `firstPresent` from appearances, witnessed entries, names and aliases into the term index, and reveal pairs. N6 snapshots are M17.
+- **Entity references** (FIC-D3): payload fields ending in `Id`/`Ids` hold entity handles that the framework resolves to ids, checks for `firstSeen` like the fact's own entities, and adds to the fact's entities. They are never served as text, so free text only ever carries names the lint has passed.
+- **FIC-2**: an entity's `firstPresent` is the earliest of the registry's presence mark and its `narrative.appearance` facts, derived when knowledge is read, so it follows carry-forward and only moves earlier. The test clears the registry's marks and gets the same point.
+- **Who knows what**: the model gives `knownBy` entries with a mode (witnessed, told, read, overheard, inferred) and a citation; an entry is never earlier than its fact. Witnessed entries are added for an event's participants who appear in its scene at or before it. `common` is stored. Entries are server-side only (`FactItem.knownBy`); M18's horizon hook reads them and must keep only entries stamped at or before the boundary.
+- **FIC-1, FIC-6**: identity reveals are served as `narrative.identity-reveal` facts from same-as links, only from the reveal point. Reveal pairs come from every same-as link and from relationship states and descriptions whose `revealWords` the model fills when the text reveals something it hid (a culprit, a secret relationship). They are derived from served knowledge per content version, so they follow re-import and go with the book; recorded pairs in `reveal_pairs` still apply too. Linking phrases are `revealLinks` in the module.
+- **Quotations**: the payload adds `attribution` (`explicit` when the text names the speaker, `inferred`, `unknown`) and `confidence`. Addressees and mode are deferred with the multi-voice cast (after R1).
+- **Done when**: on the flagship fixture every fact has citations and locator stamps that resolve, with the scripted stand-in (`server/src/facets/narrative.test.ts`); the same check runs on a recorded live run once it exists (acceptance ledger). The measured cost per novel needs the capped live run at the end of wave 3 (`pnpm evals extraction --fixture stevenson-jekyll-hyde --mode record --profile <yours> --budget <usd> --max-calls <n>`).
+- **Cost** (D21): the cost model is about 200 calls, 1.4 million input and 0.25 million output tokens per 100,000 words (registry 40 calls, facts 40, support checks 80, speakers 40); support checks are about two thirds of the input, because each checked fact carries up to 4,000 characters of preceding text. The offline run on the flagship fixture measures 1.43 million input tokens per 100,000 words for the prompts actually sent, so at a low-cost tier (about US$0.10 in and US$0.40 out per million) a novel costs about US$0.25, at US$0.30 and US$2.50 about US$1, and at US$1.50 and US$7.50 about US$4. D21's one to two dollars needs a low-cost extraction model; output tokens are the stand-in's until the live run measures them.
 
 ## New terms for the glossary
 

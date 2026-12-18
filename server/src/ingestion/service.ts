@@ -113,6 +113,7 @@ export class IngestionService {
       },
       terms: (v) => d.terms.terms(v),
       exemptions: (b) => d.terms.exemptions(b),
+      facets: this.facets,
     });
     this.jobs = new JobProtocol({
       db: d.db,
@@ -575,6 +576,67 @@ export class IngestionService {
       lintHits: count("lint-hit"),
       estimateError: high > 0 && job.state === "succeeded" ? job.actual.micros / 1_000_000 / high : null,
     };
+  }
+
+  /**
+   * Lint hit rates per facet and extraction model (ING-36): hits per model step over the extraction jobs
+   * that ran, and whether the rate is above the facet's threshold. A flagged binding recalls famous books
+   * from memory more than the facet accepts; the admin and the eval report show it.
+   */
+  lintRates(facet?: string): {
+    facet: string;
+    model: string;
+    jobs: number;
+    modelSteps: number;
+    lintHits: number;
+    rate: number;
+    threshold: number;
+    flagged: boolean;
+  }[] {
+    const jobs = this.db
+      .prepare(
+        `SELECT id, facet, pinned_bindings FROM jobs WHERE kind = ? AND state IN ('succeeded', 'failed') ${facet ? "AND facet = ?" : ""} ORDER BY id`,
+      )
+      .all(...(facet ? [EXTRACT, facet] : [EXTRACT])) as { id: string; facet: string; pinned_bindings: string }[];
+    const acc = new Map<string, { facet: string; model: string; jobs: number; steps: number; hits: number }>();
+    for (const j of jobs) {
+      const model = (JSON.parse(j.pinned_bindings) as Record<string, { modelId?: string } | null>)["extract"]?.modelId;
+      if (!model) continue;
+      const steps = (
+        this.db
+          .prepare(
+            `SELECT COUNT(*) AS n FROM job_steps WHERE job_id = ? AND model_step = 1 AND cached = 0 AND state = 'done'`,
+          )
+          .get(j.id) as { n: number }
+      ).n;
+      const hits = (
+        this.db
+          .prepare(`SELECT COUNT(*) AS n FROM ingestion_events WHERE job_id = ? AND kind = 'lint-hit'`)
+          .get(j.id) as {
+          n: number;
+        }
+      ).n;
+      const key = `${j.facet}\u0000${model}`;
+      const a = acc.get(key) ?? { facet: j.facet, model, jobs: 0, steps: 0, hits: 0 };
+      a.jobs++;
+      a.steps += steps;
+      a.hits += hits;
+      acc.set(key, a);
+    }
+    return [...acc.values()].map((a) => {
+      const threshold = this.facets.get(a.facet)?.lintThreshold ?? 0.1;
+      const rate = a.steps ? a.hits / a.steps : 0;
+      return {
+        facet: a.facet,
+        model: a.model,
+        jobs: a.jobs,
+        modelSteps: a.steps,
+        lintHits: a.hits,
+        rate,
+        threshold,
+        flagged: rate > threshold,
+      };
+    });
   }
 
   /** The registry of a facet's active run: proposals awaiting a decision, and the admin's decisions (ING-29). */

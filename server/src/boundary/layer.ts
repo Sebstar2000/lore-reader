@@ -70,7 +70,10 @@ export interface SnapshotView {
   text: string;
 }
 
-const entityView = (x: EntityItem): EntityView => ({ id: x.id, kind: x.kind, name: x.name });
+const entityView = (x: EntityItem, name = x.name): EntityView => ({ id: x.id, kind: x.kind, name });
+
+/** A name with no capitalised word ("the stranger", "the lamplighter"): a description used as a name. */
+const descriptive = (name: string): boolean => !/(?:^|\s)\p{Lu}/u.test(name);
 const aliasView = (x: AliasItem): AliasView => ({ entityId: x.entityId, text: x.text });
 const factView = (x: FactItem): FactView => ({
   id: x.id,
@@ -473,11 +476,25 @@ export class BoundedData {
           stamp,
           citations,
           flags: this.flags(e, stamp),
-          item: entityView(x),
+          item: entityView(x, this.displayName(e, v, x)),
         });
       }
     }
     return out;
+  }
+
+  /**
+   * The name an entity is shown by at a boundary (BND-I3, FIC-D3): its first name, unless that was a
+   * description used as a name ("the stranger") and the reader has since learned a proper name for it in
+   * bounds, the latest such. A name learned after the boundary is never used.
+   */
+  private displayName(e: BookBoundary, v: TextView, x: EntityItem): string {
+    if (!descriptive(x.name)) return x.name;
+    let best: { text: string; at: Point } | null = null;
+    for (const a of this.aliasesOf(e, v, [x.id]))
+      if (!descriptive(a.item.text) && (!best || comparePoints(a.stamp, best.at) > 0))
+        best = { text: a.item.text, at: a.stamp };
+    return best?.text ?? x.name;
   }
 
   private aliasesOf(e: BookBoundary, v: TextView, entityIds: readonly string[]): Bounded<AliasView>[] {
@@ -629,7 +646,7 @@ export class BoundedData {
           kind: "entity",
           bookId: e.bookId,
           entityId: x.id,
-          name: x.name,
+          name: this.displayName(e, v, x),
           entityKind: x.kind,
           realPerson: x.realPerson ?? null,
           policyRole: x.policyRole ?? null,

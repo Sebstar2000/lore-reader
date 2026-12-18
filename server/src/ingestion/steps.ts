@@ -17,6 +17,7 @@ import type { RegistryOp } from "./entities.ts";
 import { resolveMentions, type KnownEntity, type Mention } from "./entities.ts";
 import type { DetectedQuote } from "./quotes.ts";
 import { checkSpeakers } from "./quotes.ts";
+import type { KnownByEntry } from "./registry.ts";
 import { isEdtf, payloadStrings, resolveCitation, type StepBlock } from "./text.ts";
 
 export type StepKind = "registry" | "local" | "progressive" | "quotes" | "speakers" | "verify";
@@ -77,7 +78,16 @@ export interface PassBundle extends Base {
   registry: RegistryEntry[];
   snapshots: PrevSnapshot[];
   facts: DepFact[];
-  factTypes: { type: string; description: string; schema: PortableSchema; storyTime: boolean; knownBy: boolean }[];
+  factTypes: {
+    type: string;
+    description: string;
+    schema: PortableSchema;
+    storyTime: boolean;
+    knownBy: boolean;
+    knownByModes?: string[];
+    common?: boolean;
+    entityFields?: string[];
+  }[];
   snapshotKinds: { kind: string; description: string }[];
   maxOutputTokens: number;
 }
@@ -155,22 +165,32 @@ export function outputSchema(b: Bundle): PortableSchema {
           citations,
         };
         if (t.storyTime) item["storyTime"] = { type: "string", description: "An EDTF date, or empty." };
-        if (t.knownBy)
+        if (t.knownBy) {
+          const entry: Record<string, PortableSchema> = {
+            entity: { type: "string", description: "The handle of an entity who knows this." },
+            h: { type: "string", description: "The block where the text shows they know it." },
+            quote: { type: "string", description: "An exact short substring of that block." },
+          };
+          if (t.knownByModes?.length) entry["mode"] = { type: "string", enum: t.knownByModes };
           item["knownBy"] = {
             type: "array",
             items: {
               type: "object",
-              properties: { entity: { type: "string" }, h: { type: "string" }, quote: { type: "string" } },
-              required: ["entity", "h", "quote"],
+              properties: entry,
+              required: Object.keys(entry),
               additionalProperties: false,
             },
           };
+        }
+        if (t.common)
+          item["common"] = { type: "boolean", description: "Common knowledge in the story world (everyone knows it)." };
         facts[t.type] = {
           type: "array",
           items: {
             type: "object",
             properties: item,
-            required: ["payload", "entities", "citations"],
+            // Every property is required (strict structured output); empty values mean none.
+            required: Object.keys(item),
             additionalProperties: false,
           },
         };
@@ -380,7 +400,9 @@ export interface StoredFact {
   learnedPoint: Point;
   composite: boolean;
   storyTime: string | null;
-  knownBy: { entityId: string; learnedAt: Locator }[] | null;
+  knownBy: KnownByEntry[] | null;
+  /** Common knowledge in the story world (data model §5). */
+  common?: boolean;
   /** Needs a support verdict before it is stored (ING-25). */
   verify: boolean;
 }
@@ -478,6 +500,39 @@ export function validatePass(
           return rejected.push({ item, rule: "entities", detail: `${e.h} is first seen after the fact is learned` });
         ents.push(e.id);
       }
+      // Entity references in the payload (FIC-D3): handles become ids, each first seen by the stamp.
+      let payload = o["payload"];
+      if (t.entityFields?.length && payload && typeof payload === "object") {
+        const p = { ...(payload as Record<string, unknown>) };
+        for (const f of t.entityFields) {
+          const v = p[f];
+          if (v === undefined) continue;
+          const one = (h: unknown): string | Rejection => {
+            const e = reg.get(str(h).trim());
+            if (!e) return { item, rule: "entities", detail: `unknown entity ${str(h)} in ${f}` };
+            if (comparePoints(e.firstSeen, learned) > 0)
+              return { item, rule: "entities", detail: `${e.h} in ${f} is first seen after the fact is learned` };
+            return e.id;
+          };
+          if (Array.isArray(v)) {
+            const ids: string[] = [];
+            for (const h of v) {
+              const r = one(h);
+              if (typeof r !== "string") return rejected.push(r);
+              if (!ids.includes(r)) ids.push(r);
+            }
+            p[f] = ids;
+          } else if (str(v).trim() === "") p[f] = "";
+          else {
+            const r = one(v);
+            if (typeof r !== "string") return rejected.push(r);
+            p[f] = r;
+          }
+          for (const id of Array.isArray(p[f]) ? (p[f] as string[]) : [p[f] as string])
+            if (id && !ents.includes(id)) ents.push(id);
+        }
+        payload = p;
+      }
       let knownBy: StoredFact["knownBy"] = null;
       if (t.knownBy && Array.isArray(o["knownBy"])) {
         knownBy = [];
@@ -487,12 +542,22 @@ export function validatePass(
           if (!e || "error" in r) return rejected.push({ item, rule: "entities", detail: "knownBy does not resolve" });
           if (comparePoints(e.firstSeen, r.endPoint) > 0)
             return rejected.push({ item, rule: "entities", detail: "knownBy entity is first seen later" });
-          knownBy.push({ entityId: e.id, learnedAt: r.end });
+          const mode = str(k["mode"]);
+          if (t.knownByModes?.length && !t.knownByModes.includes(mode))
+            return rejected.push({ item, rule: "schema", detail: `knownBy mode ${mode || "(none)"} is not declared` });
+          // The reader learns that the character knows no earlier than the fact itself (fiction §4.2).
+          const at = comparePoints(r.endPoint, learned) >= 0 ? r.end : learnedRange.end;
+          knownBy.push({
+            entityId: e.id,
+            learnedAt: at,
+            ...(mode ? { mode } : {}),
+            citation: rangeOf(r),
+          });
         }
       }
       const storyTime = t.storyTime ? str(o["storyTime"]) || null : null;
       if (storyTime && !isEdtf(storyTime)) return rejected.push({ item, rule: "story-time", detail: "not valid EDTF" });
-      const hits = d.lint.hits(payloadStrings(o["payload"]), learned);
+      const hits = d.lint.hits(payloadStrings(payload), learned);
       if (hits.length) {
         for (const h of hits) lintHits.add(h);
         if (d.final)
@@ -506,7 +571,7 @@ export function validatePass(
       facts.push({
         id: `fct_${hashOf([b.facet, t.type, o["payload"], citations]).slice(0, 24)}`,
         type: t.type,
-        payload: o["payload"],
+        payload,
         entities: ents,
         citations,
         learned: learnedRange.end,
@@ -514,6 +579,7 @@ export function validatePass(
         composite,
         storyTime,
         knownBy,
+        ...(t.common && o["common"] === true ? { common: true } : {}),
         verify: d.verify.has(t.type),
       });
     });
@@ -658,6 +724,10 @@ export interface StoredQuote {
   speaker: string | null;
   learned: Locator;
   learnedPoint: Point;
+  /** The model's confidence in the speaker, when one was kept. */
+  confidence?: number;
+  /** Whether the text names the speaker (a cited attribution) rather than the model inferring it. */
+  explicit?: boolean;
 }
 
 /** Speaker assignments, verified (ING-33). Returns the quotes to ask again when not final. */
@@ -700,6 +770,7 @@ export function validateSpeakers(
       speaker: ok ? a.entityId : null,
       learned: later ? a.evidenceLoc! : endLoc,
       learnedPoint: later ? a.evidence! : end,
+      ...(ok ? { confidence: a.confidence, explicit: a.evidence !== null } : {}),
     };
   });
   return { status: "accepted", stored: { quotes: stored }, rejected, hint: [] };

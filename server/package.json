@@ -7,7 +7,9 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./src/accounts/users.ts": "./src/accounts/users.ts",
     "./src/ai/*": "./src/ai/*",
+    "./src/app.ts": "./src/app.ts",
     "./src/library/*": "./src/library/*",
     "./src/boundary/core.ts": "./src/boundary/core.ts",
     "./src/boundary/knowledge.ts": "./src/boundary/knowledge.ts",
@@ -23,6 +25,8 @@
     "./src/determinism.ts": "./src/determinism.ts",
     "./src/instance.ts": "./src/instance.ts",
     "./src/log/logger.ts": "./src/log/logger.ts",
+    "./src/testing/library.ts": "./src/testing/library.ts",
+    "./src/testing/narrative.ts": "./src/testing/narrative.ts",
     "./src/testing/zip.ts": "./src/testing/zip.ts"
   },
   "scripts": {

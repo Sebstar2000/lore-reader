@@ -323,6 +323,8 @@ Code in `server/src/boundary/` (`view.ts`, `core.ts` computation, `service.ts` B
 - **BND-29**: `lintContext(boundary, items)` drops items with a future term and reports them by id with the term id; M13's assembler calls it.
 - **BND-45**: on a generated 300,000-word book with 1,500 names and 30,000 facts, p95 in this sandbox: computation 0.1 ms, a bounded fact or entity query under 5 ms, the future-terms set for a new key under 1 ms, screening about 2 to 3 ms per 1,000 output tokens. The CI test allows three times each target, because other test files share its cores; `BND_PERF=1` runs it alone with the exact targets. Assembly targets belong to M13.
 
+- **Since M16** (BND-29a, BND-I3): the narrative facet's reveal pairs are derived from served knowledge per content version and joined to the recorded ones, so they need no table write and follow re-import and delete. An entity's displayed name in `entities` and `voices` is its first name, or, when that was a description used as a name, the latest proper name learned in bounds.
+
 ### Built at M13 (2026-12-16)
 
 Code in `server/src/context/` (`assemble.ts` the engine, `recipes.ts`, `kinds.ts` question kinds, `tokens.ts`, `traces.ts` kept traces, `dryrun.ts` breakdown and snapshots), `server/src/boundary/lexical.ts`, `server/src/routes/context.ts` and migration `0010-context` (numbered 0009 until M15 merged first); `context/` is a reader-facing module under the static check (BND-20). The eval harness's own recipe is gone: `evals/src/context.ts` calls the engine, and `pnpm evals context` is the scenario side of the trace tool.

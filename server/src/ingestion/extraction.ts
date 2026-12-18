@@ -24,6 +24,7 @@ import { comparePoints, type Block, type Locator, type Point } from "@lore/api";
 import type { ProviderLayer } from "../ai/layer.ts";
 import type { Role } from "../ai/types.ts";
 import { computeBoundary, type Boundary } from "../boundary/core.ts";
+import { factServedText } from "../boundary/knowledge.ts";
 import { BoundedData } from "../boundary/layer.ts";
 import type { TermContribution, TermEntry } from "../boundary/terms.ts";
 import { normaliseTerm } from "../boundary/terms.ts";
@@ -44,7 +45,7 @@ import {
 } from "./jobs.ts";
 import type { KnowledgeStore, RunRow } from "./knowledge.ts";
 import { detectQuotes, type DetectedQuote } from "./quotes.ts";
-import { quotationType, type FacetModule, type FacetRegistry, type PassDecl } from "./registry.ts";
+import { quotationType, type FacetModule, type FacetRegistry, type KnownByEntry, type PassDecl } from "./registry.ts";
 import type { ExecContext, ExecResult, Executor } from "./runner.ts";
 import {
   Lint,
@@ -61,6 +62,7 @@ import {
   type RegistryBundle,
   type RegistryEntry,
   type SpeakersBundle,
+  type StoredFact,
   type StoredQuote,
   type VerifyBundle,
 } from "./steps.ts";
@@ -336,11 +338,11 @@ export class ExtractionKind implements KindHandler {
             : s.kind === "spk"
               ? m.quotations!.cost
               : s.kind === "ver"
-                ? {
+                ? (s.pass!.verifyCost ?? {
                     callsPer100k: 0,
                     inputTokensPer100k: s.pass!.cost.outputTokensPer100k * 3,
                     outputTokensPer100k: s.pass!.cost.outputTokensPer100k / 4,
-                  }
+                  })
                 : s.pass!.cost;
         c = { pass: name, role: s.kind === "ver" ? o.verifyRole : "extract", steps: 0, words: 0, model };
         passCost.set(name, c);
@@ -580,6 +582,9 @@ export class ExtractionKind implements KindHandler {
               schema: d.schema,
               storyTime: d.storyTime === true,
               knownBy: d.knownBy === true,
+              ...(d.knownByModes?.length ? { knownByModes: d.knownByModes } : {}),
+              ...(d.common ? { common: true } : {}),
+              ...(d.entityFields?.length ? { entityFields: d.entityFields } : {}),
             };
           }),
           snapshotKinds: (p.snapshots ?? []).map((k) => ({
@@ -610,7 +615,7 @@ export class ExtractionKind implements KindHandler {
           ...base,
           kind: "verify",
           role: o.verifyRole,
-          promptVersion: `verify-1:${s.pass!.promptVersion}`,
+          promptVersion: `verify-2:${s.pass!.promptVersion}`,
           candidates: (parent?.facts ?? [])
             .filter((f) => f.verify)
             .map((f, i) => {
@@ -630,7 +635,8 @@ export class ExtractionKind implements KindHandler {
               return {
                 id: `f${i + 1}`,
                 type: f.type,
-                statement: JSON.stringify(f.payload),
+                // The fact's words, without entity ids or keys (what a voice would be given).
+                statement: factServedText(f.payload),
                 cited: cites.map((c) => {
                   const blk = v.blocks.find((x) => x.id === c.start.blockId)!;
                   return blk.text.slice(c.start.offset, c.end.blockId === c.start.blockId ? c.end.offset : undefined);
@@ -883,8 +889,19 @@ export class ExtractionKind implements KindHandler {
     const insF = db.prepare(
       `INSERT OR IGNORE INTO facts (run_id, id, section_id, facet, type, payload, entities, learned_block, learned_offset, citations,
          all_citations, scope, provenance, story_time, known_by, common, verified)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'bounded', 'text', ?, ?, 0, ?)`,
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'bounded', 'text', ?, ?, ?, ?)`,
     );
+    // Admin merges apply to every entity reference: the fact's entities, its payload's entity fields and
+    // its knownBy entries.
+    const rootPayload = (type: string, payload: unknown): unknown => {
+      const fields = m.factTypes.find((t) => t.type === type)?.entityFields;
+      if (!fields?.length || !payload || typeof payload !== "object") return payload;
+      const p = { ...(payload as Record<string, unknown>) };
+      for (const f of fields)
+        if (Array.isArray(p[f])) p[f] = [...new Set((p[f] as string[]).map(root))];
+        else if (typeof p[f] === "string" && p[f]) p[f] = root(p[f]);
+      return p;
+    };
     const insertFact = (f: {
       id: string;
       type: string;
@@ -894,23 +911,32 @@ export class ExtractionKind implements KindHandler {
       citations: unknown;
       composite: boolean;
       storyTime: string | null;
-      knownBy: unknown;
+      knownBy: KnownByEntry[] | null;
+      common?: boolean;
       verified: boolean | null;
     }): void => {
+      const known = f.knownBy?.length
+        ? [
+            ...new Map(
+              f.knownBy.map((k) => ({ ...k, entityId: root(k.entityId) })).map((k) => [k.entityId, k]),
+            ).values(),
+          ]
+        : f.knownBy;
       insF.run(
         run.id,
         f.id,
         sectionId,
         m.id,
         f.type,
-        JSON.stringify(f.payload),
+        JSON.stringify(rootPayload(f.type, f.payload)),
         JSON.stringify([...new Set(f.entities.map(root))]),
         f.learned.blockId,
         f.learned.offset,
         JSON.stringify(f.citations),
         f.composite ? 1 : 0,
         f.storyTime ? JSON.stringify({ edtf: f.storyTime }) : null,
-        f.knownBy ? JSON.stringify(f.knownBy) : null,
+        known ? JSON.stringify(known) : null,
+        f.common ? 1 : 0,
         f.verified === null ? null : f.verified ? 1 : 0,
       );
     };
@@ -919,19 +945,47 @@ export class ExtractionKind implements KindHandler {
        VALUES (?, ?, ?, ?, ?, ?, ?, 'book', NULL, ?, ?)`,
     );
     let haveSpeakers = false;
+    // The section's facts first, so the facet's deterministic derivations see them all (fiction N5).
+    const kept: (StoredFact & { verified: boolean | null })[] = [];
+    for (const s of layout.steps) {
+      if (s.sectionId !== sectionId || (s.kind !== "loc" && s.kind !== "prog")) continue;
+      const r = stored.get(s.key) as PassResult | undefined;
+      if (!r) continue;
+      const ver = layout.byKey.has(`ver:${s.key}`)
+        ? (stored.get(`ver:${s.key}`) as { supported: Record<string, boolean> } | undefined)
+        : undefined;
+      for (const f of r.facts)
+        if (!f.verify || ver?.supported[f.id]) kept.push({ ...f, verified: f.verify ? true : null });
+    }
+    if (m.deriveKnownBy && kept.length) {
+      const v = this.d.view(job.bookId, job.contentVersion);
+      const pt = (l: Locator): Point => ({ seq: v.blocks.find((x) => x.id === l.blockId)!.seq, offset: l.offset });
+      const extra = m.deriveKnownBy(
+        kept.map((f) => ({
+          id: f.id,
+          type: f.type,
+          payload: (f.payload ?? {}) as Record<string, unknown>,
+          entities: f.entities,
+          learned: f.learned,
+          learnedPoint: f.learnedPoint,
+          citations: f.citations.map((c) => ({ range: c, start: pt(c.start), end: pt(c.end) })),
+          knownBy: f.knownBy ?? [],
+        })),
+      );
+      for (const f of kept) {
+        const add = extra.get(f.id);
+        if (!add?.length) continue;
+        const have = new Set((f.knownBy ?? []).map((k) => k.entityId));
+        f.knownBy = [...(f.knownBy ?? []), ...add.filter((k) => !have.has(k.entityId))];
+      }
+    }
+    for (const f of kept) insertFact(f);
     for (const s of layout.steps) {
       if (s.sectionId !== sectionId) continue;
       if (s.kind === "loc" || s.kind === "prog") {
         const r = stored.get(s.key) as PassResult | undefined;
         if (s.kind === "prog") db.prepare(`DELETE FROM snapshots WHERE run_id = ? AND step_key = ?`).run(run.id, s.key);
         if (!r) continue;
-        const ver = layout.byKey.has(`ver:${s.key}`)
-          ? (stored.get(`ver:${s.key}`) as { supported: Record<string, boolean> } | undefined)
-          : undefined;
-        for (const f of r.facts) {
-          if (f.verify && !ver?.supported[f.id]) continue;
-          insertFact({ ...f, verified: f.verify ? true : null });
-        }
         for (const sn of r.snapshots)
           insSnap.run(
             run.id,
@@ -1063,7 +1117,14 @@ function quoteFact(
   return {
     id: q.id,
     type: quotationType(facet),
-    payload: { text: q.quote.text, ...(q.quote.label ? { label: q.quote.label } : {}) },
+    // Attribution (fiction §4.2): explicit when the text names the speaker (a script label, or cited
+    // evidence), inferred when the model chose without it, unknown with no speaker kept.
+    payload: {
+      text: q.quote.text,
+      ...(q.quote.label ? { label: q.quote.label } : {}),
+      attribution: q.quote.label ? "explicit" : !q.speaker ? "unknown" : q.explicit ? "explicit" : "inferred",
+      ...(q.speaker && q.confidence !== undefined ? { confidence: q.confidence } : {}),
+    },
     entities: q.speaker ? [q.speaker] : [],
     learned: q.learned,
     citations: q.quote.parts.map((p) => ({
