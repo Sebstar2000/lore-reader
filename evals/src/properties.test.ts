@@ -25,7 +25,9 @@ function frontiers(book: FixtureBook, position: Point): Point[] {
   return [position, { seq: last.seq, offset: last.text.length }, { seq: first.seq, offset: 0 }];
 }
 
-describe("boundary properties (QA-14, BND-I3)", { tags: ["deterministic"] }, () => {
+// Each sweep assembles a context for hundreds of probes. synthetic-apparatus takes about 3 s on a quiet machine and
+// passed 5 s on a busy CI runner, so these get more room than the default 5 s.
+describe("boundary properties (QA-14, BND-I3)", { tags: ["deterministic"], timeout: 30_000 }, () => {
   for (const id of fixtureIds()) {
     it(`hold on ${id} at every sampled point, policy and mode`, async () => {
       const book = loadFixture(id);
