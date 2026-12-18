@@ -69,7 +69,7 @@ Start with [genres/README.md](genres/README.md): the facet contract and how to a
 - [roadmap.md](roadmap.md): ordered milestones M00a to M51: web alpha at M19, household beta at M29, Release 1 at M36
 - [acceptance-ledger.md](acceptance-ledger.md): criteria a milestone deferred to a later one, with the owner and the test that will prove each
 - [decisions/](decisions/README.md): decision records D01 to D25
-- [review/](review/): the independent review ([fable-review.md](review/fable-review.md)), its [proposed edits](review/proposed-edits.md), and [open-decisions.md](review/open-decisions.md), the options and recommendations for every decision the review raised (all now decided; outcomes in D25)
+- [review/](review/): the independent review ([fable-review.md](review/fable-review.md)), its [proposed edits](review/proposed-edits.md), and [open-decisions.md](review/open-decisions.md), the options and recommendations for every decision the review raised (all now decided; outcomes in D25), and the [manual checkpoint review of 2026-12-18](review/checkpoint-2026-12-18.md) of the web alpha before wave 3
 - [PROGRESS.md](PROGRESS.md): how the pack was made, and every owner decision
 - [research/](research/): audits of the previous app (`audit-*`), landscape scans (`landscape-*`), the genre design ([genres.md](research/genres.md)), the checkpoint brief ([checkpoint.md](research/checkpoint.md)) and the brief used by spec writers ([WRITER-BRIEF.md](research/WRITER-BRIEF.md))
 
