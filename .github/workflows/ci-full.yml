@@ -1,6 +1,9 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Heavy gates, run before a pull request merges rather than on every push (QA-42). No live AI calls (QA-5).
 #
+# Forks: adding a label needs triage access, so only maintainers can start these jobs on a pull request, and
+# they run like the quick gates: read-only token, no secrets, after a maintainer approves fork workflows.
+#
 # How to use it: when a pull request is ready to merge, add the `full-ci` label. That runs every job below
 # on the pull request's head, and again on each later push while the label stays on (take it off while
 # iterating). Without the label the jobs are skipped and "Full checks before merge" fails, so a pull request
@@ -25,8 +28,7 @@ concurrency:
 
 jobs:
   web-e2e:
-    # One job per browser, run side by side: a private repository's runner has two cores, so one job ran
-    # every test on a single worker.
+    # One job per browser, run side by side, so the slowest browser sets the wall-clock time.
     name: Web end-to-end (${{ matrix.browser }}; phone and desktop; scripts on and off)
     if: github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'full-ci')
     runs-on: ubuntu-latest
