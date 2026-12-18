@@ -123,34 +123,36 @@ test.describe("reader accessibility (M25)", () => {
     await firstP.click({ clickCount: 3 });
     await page.getByRole("button", { name: "Highlight yellow" }).click();
     await expect(page.getByRole("toolbar", { name: "Selection" })).toHaveCount(0);
+    // Reading positions are sent a few seconds after a move. Wait for that save before reloading: otherwise
+    // the reload races the page-close send and can reopen on the first page, with nothing before it.
+    const positionSaved = page.waitForResponse(
+      (r) => r.request().method() === "POST" && r.url().includes("/reading/reports") && r.ok(),
+      { timeout: 15_000 },
+    );
     await page.keyboard.press("ArrowRight");
     await page.keyboard.press("ArrowRight");
-    // The highlight is saved in the background: reload only once the server has it, or a slow runner
-    // reloads first and there is nothing for [ to find.
-    await expect
-      .poll(
-        async () =>
-          ((await (await page.request.get(`/api/v1/annotations?bookId=${bookId}`)).json()) as { items: unknown[] })
-            .items.length,
-      )
-      .toBe(1);
-    // The skip link leads to the book text; from there the keys read.
+    await positionSaved;
+    await expect(page.getByRole("status").filter({ hasText: /Saving|Not saved/ })).toHaveCount(0);
+    // The skip link leads to the book text; from there the keys read. The reader loads the notebook after it
+    // opens, so wait for that list before [ looks for the highlight in it.
+    const notebookLoaded = page.waitForResponse(
+      (r) => r.request().method() === "GET" && r.url().includes("/api/v1/annotations?bookId=") && r.ok(),
+      { timeout: 15_000 },
+    );
     await page.goto(page.url());
+    await notebookLoaded;
     await expect(page.locator('.stage[aria-busy="false"]')).toHaveCount(1, { timeout: 15_000 });
     await page.keyboard.press("Tab");
     const skip = page.getByRole("link", { name: "Skip to the book text" });
     await expect(skip).toBeFocused();
     await page.keyboard.press("Enter");
     await expect(page.locator("main#book-text")).toBeFocused();
-    // The reader is usable before its annotations arrive; on a slow runner the first [ can come before
-    // them, so press again until the highlight is found.
     const live = page.locator('.reader [aria-live="polite"]');
-    await expect
-      .poll(async () => {
-        await page.keyboard.press("[");
-        return live.textContent();
-      })
-      .toContain("Highlight yellow");
+    // [ moves nothing when it finds no entry, so pressing again is safe while the list is being applied.
+    await expect(async () => {
+      await page.keyboard.press("[");
+      await expect(live).toContainText("Highlight yellow", { timeout: 1000 });
+    }).toPass({ timeout: 10_000 });
     await page.keyboard.press("[");
     await expect(live).toContainText("No more highlights, notes or bookmarks this way");
   });
