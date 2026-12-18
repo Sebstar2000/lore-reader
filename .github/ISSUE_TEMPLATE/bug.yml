@@ -1,0 +1,42 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+name: Bug report
+description: Something in Lore Reader does not work as it should.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for reporting a problem. Please do not paste text from copyrighted books, the names of their characters, or anyone's personal details (see [CONTENT-POLICY.md](https://github.com/Sebstar2000/lore-reader/blob/main/CONTENT-POLICY.md)). Describe a book by its genre and format instead. Report security problems privately (see [SECURITY.md](https://github.com/Sebstar2000/lore-reader/blob/main/SECURITY.md)).
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Import a public-domain EPUB
+        2. Open it in the reader
+        3. ...
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: The commit or image tag you run (`serverVersion` and the source link in `/api/v1/meta`).
+  - type: input
+    id: where
+    attributes:
+      label: Where
+      description: Browser and device, or how the server runs (container, Node version, OS).
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: Relevant server log lines or browser console output. Remove keys, tokens and personal details first.
+      render: text
