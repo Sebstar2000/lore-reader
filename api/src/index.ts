@@ -7,3 +7,4 @@ export * from "./annotations.ts";
 export * from "./language.ts";
 export * from "./speech.ts";
 export * from "./timing.ts";
+export * from "./unit-search.ts";

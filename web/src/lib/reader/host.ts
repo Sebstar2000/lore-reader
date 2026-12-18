@@ -3,6 +3,7 @@
 // public API (WEB-1) and hand them to the engine, which has no network access (ENG-2), and the reader
 // state the host owns: the local reader point, the boundary for search, and which sections are reached.
 import type { EngineManifest, HostLoaders, Locator, PositionReport, ReaderContext, SectionPayload } from "@lore/engine";
+import type { SeqRange } from "@lore/api";
 import { FONT_URLS } from "./font-files.ts";
 
 export type Policy = "progressive" | "per-unit" | "open";
@@ -114,16 +115,18 @@ export class ReaderPoint {
 
   /**
    * The context for a search, bounded at the reader point (BND-2, D-ENG-5). Under a per-unit policy the
-   * boundary is the end of the unit holding the reader point (B2); `unitEnd` gives it.
+   * units in bounds travel with it (ENG-38, BND-3): `eligible` gives the reached units' ranges and the one
+   * holding the point, from `eligibleUnitRanges`.
    */
   searchContext(
     policy: Policy,
     visible: PositionReport["visibleRange"] | undefined,
-    unitEnd?: (at: Locator) => Locator | undefined,
+    eligible?: (at: Locator) => SeqRange[],
   ): ReaderContext {
-    const at = this.readerPoint(visible);
-    const boundary = (policy === "per-unit" && unitEnd?.(at)) || at;
-    return { policy, frontier: this.frontier, boundary };
+    const boundary = this.readerPoint(visible);
+    return policy === "per-unit" && eligible
+      ? { policy, frontier: this.frontier, boundary, eligible: eligible(boundary) }
+      : { policy, frontier: this.frontier, boundary };
   }
 }
 

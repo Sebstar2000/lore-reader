@@ -23,7 +23,7 @@
     SearchHit,
     SelectionEvent,
   } from "@lore/engine";
-  import { HIGHLIGHT_COLOURS, paintable } from "@lore/api";
+  import { eligibleUnitRanges, HIGHLIGHT_COLOURS, paintable, type SeqRange } from "@lore/api";
   import { replaceState } from "$app/navigation";
   import { page } from "$app/state";
   import { bookLang } from "#lib/format.ts";
@@ -141,16 +141,11 @@
   const seqBlock = new Map<number, string>();
   const blockLength = new Map<string, number>();
   const order = (l: Locator): number => (blockSeq.get(l.blockId) ?? 0) * 1e7 + l.offset;
-  /** The end of the unit holding a point, for per-unit search bounds (B2). */
-  function unitEnd(at: Locator): Locator | undefined {
-    const seq = blockSeq.get(at.blockId);
-    if (seq === undefined) return undefined;
-    const unit = (manifest.units ?? []).find((u) => u.startSeq <= seq && seq <= u.endSeq);
-    if (!unit) return undefined;
-    let last: number | undefined;
-    for (const k of seqBlock.keys()) if (k <= unit.endSeq && (last === undefined || k > last)) last = k;
-    const id = last === undefined ? undefined : seqBlock.get(last);
-    return id ? { blockId: id, offset: blockLength.get(id) ?? 0 } : undefined;
+  /** Units reached in the current pass, from the server's reading state (SYNC-28). */
+  let reachedUnits: string[] = $state.raw([]);
+  /** The unit ranges a per-unit search may show: reached units and the one holding the point (ENG-38). */
+  function eligible(at: Locator): SeqRange[] {
+    return eligibleUnitRanges(manifest.units ?? [], reachedUnits, blockSeq.get(at.blockId) ?? null);
   }
   const compact = (): boolean => typeof window !== "undefined" && window.matchMedia("(max-width: 47.99rem)").matches;
 
@@ -352,6 +347,7 @@
 
   /** The server's reading state is the truth; the local point only runs ahead until it answers. */
   function applyState(s: ReadingState, stalled: boolean): void {
+    reachedUnits = s.body.reachedUnits;
     if (!point) return;
     const startLoc = point.start;
     point.frontier = s.body.frontier && blockSeq.has(s.body.frontier.blockId) ? s.body.frontier : startLoc;
@@ -464,7 +460,7 @@
     await engine.clearDecorations("search");
     // Bounded at the reader point (BND-2): the page on screen when reading or re-reading, else the frontier.
     // The engine copies the context when a search starts, so the reading context goes straight back after.
-    await engine.setReaderContext(point.searchContext(policy, position?.visibleRange, unitEnd));
+    await engine.setReaderContext(point.searchContext(policy, position?.visibleRange, eligible));
     try {
       const started = await engine.search(s.query, {
         wholeWord: s.wholeWord,

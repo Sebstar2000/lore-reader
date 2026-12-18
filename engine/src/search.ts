@@ -140,17 +140,30 @@ export async function* runSearch(
   const q = fold(query.normalize("NFC"), !!opts.caseSensitive, !!opts.diacriticSensitive);
   if (!q.text.trim()) return;
   const boundLimit = searchLimit(text, ctx, false);
-  const limit = searchLimit(text, ctx, !!opts.includeLater);
+  const reveal = !!opts.includeLater;
+  // Per-unit (ENG-38, BND-3): a block inside a unit is in bounds when its unit is eligible (reached, or
+  // holding the point), wherever it sits; a block outside units follows the point.
+  const perUnit = ctx.policy === "per-unit" && boundLimit !== null && boundLimit > 0;
+  const eligible = perUnit ? (ctx.eligible ?? []) : [];
+  const inEligible = (seq: number): boolean => eligible.some((r) => r.startSeq <= seq && seq <= r.endSeq);
+  const lastEligible = eligible.reduce((n, r) => Math.max(n, r.endSeq), -1);
   let n = 0;
   for (const block of text.blocks) {
     if (++n % yieldEvery === 0) await new Promise((r) => setTimeout(r, 0));
     const blockStart = text.position({ blockId: block.id, offset: 0 });
-    if (limit !== null && blockStart >= limit) return;
+    // A bounded search never reads past the last place it may show, so it cannot learn about later matches.
+    if (!reveal && boundLimit !== null && blockStart >= boundLimit && block.seq > lastEligible) return;
+    const unitBlock = perUnit && block.unitId !== undefined;
     for (const m of matchBlock(block, q, opts)) {
       const endAt = blockStart + m.end;
-      if (limit !== null && endAt > limit) return;
-      const later = boundLimit !== null && endAt > boundLimit;
-      const limitInBlock = boundLimit === null || later ? null : boundLimit - blockStart;
+      const later = unitBlock ? !inEligible(block.seq) : boundLimit !== null && endAt > boundLimit;
+      if (later && !reveal) {
+        if (unitBlock) break;
+        if (block.seq > lastEligible) return;
+        break;
+      }
+      // A snippet never runs past the point, except inside an eligible unit, which is in bounds in full.
+      const limitInBlock = boundLimit === null || later || unitBlock ? null : boundLimit - blockStart;
       yield { block, ...m, later, limitInBlock };
     }
   }
