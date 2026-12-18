@@ -22,7 +22,7 @@ Foundation document. One meaning per term, used the same way in every spec. If a
 | **Boundary marker** | The visible statement of what a view or the reader shows relative to the boundary ("Showing what you know up to Chapter 7"). |
 | **Boundary mode** | A conversation's choice of boundary: `follow` (default, policy-based), `furthest` (use the frontier), `whole` (the whole book), `up-to-here` (lower an open book to progressive). |
 | **Boundary policy** | A book's rule for what "spoiler" means: `progressive`, `per-unit` or `open`. |
-| **Boundary stamp** | The per-book record of the boundary used for a turn or saved item (content version, policy, point, reached units or whole), stored as `boundaryAt`. |
+| **Boundary stamp** | The per-book record of the boundary used for a turn or saved item (content version, reading pass, policy, point, reached units or whole), stored as `boundaryAt`. A stamp from another reading pass is never contained (SYNC-25a). |
 | **Budget reservation** | An amount held against budgets before a call or job, settled to the actual cost afterwards. |
 | **Call record** | The stored metadata of one provider call (role, model, purpose, tokens, cost, latency, outcome), without content. |
 | **Canonical text** | The one internal structure every book is converted into: sections, blocks, units. |

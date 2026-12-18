@@ -159,7 +159,22 @@ export function layerViolations(book: FixtureBook, p: Probe): string[] {
     if (!within(b, x.stamp)) out.push(`${what} is stamped past the boundary`);
     for (const c of x.citations)
       if (!d.containsRange(b.boundary, b.bookId, c)) out.push(`${what} cites past the boundary`);
+    // The whole served object, not only the fields above: no point anywhere in it lies past the boundary
+    // and none of its text holds a future term (a second copy of citations or a later stamp would leak).
+    const walk = (v: unknown): void => {
+      if (typeof v === "string") strings.add(v);
+      else if (Array.isArray(v)) v.forEach(walk);
+      else if (v && typeof v === "object") {
+        const o = v as Record<string, unknown>;
+        if (Number.isInteger(o["seq"]) && Number.isInteger(o["offset"]) && !within(b, o as unknown as Point))
+          out.push(`${what} carries a point past the boundary`);
+        Object.values(o).forEach(walk);
+      }
+    };
+    walk(x);
   };
+  /** Every string in every served object, screened once at the end (cheaper than per item). */
+  const strings = new Set<string>();
   const entities = d.entities(b.boundary);
   for (const e of entities) {
     placed(`entity ${e.item.id}`, e);
@@ -174,7 +189,7 @@ export function layerViolations(book: FixtureBook, p: Probe): string[] {
   }
   for (const f of d.facts(b.boundary)) {
     placed(`fact ${f.item.id}`, f);
-    leak(`fact ${f.item.id}`, ((f.item.payload as { tokens?: string[] }).tokens ?? []).join(" "));
+    leak(`fact ${f.item.id}`, f.item.text);
   }
   for (const e of entities)
     for (const sn of d.snapshot(b.boundary, "dossier", e.item.id)) {
@@ -183,10 +198,16 @@ export function layerViolations(book: FixtureBook, p: Probe): string[] {
     }
   // A voice is offered only for an entity the layer serves at this boundary (B9, BND-18).
   const served = new Set(entities.map((e) => e.item.id));
+  const truth = new Map((book.truth?.entities ?? []).map((e) => [e.id, e]));
   for (const v of d.voices(b.boundary)) {
     if (v.kind === "entity" && !served.has(v.entityId ?? "")) out.push(`voice ${v.id} is not a served entity`);
+    // A character is a voice only once present, not merely mentioned (B9, BND-18).
+    const t = truth.get(v.entityId ?? "");
+    if (t && b.point !== null && !within(b, t.firstPresent))
+      out.push(`voice ${v.id} is offered before the character is present`);
     leak(`voice ${v.id}`, v.name);
   }
+  leak("a served object (any field)", [...strings].join("\n"));
   for (const t of d.text(b.boundary, b.bookId)) {
     if (!within(b, { seq: t.seq, offset: t.text.length })) out.push(`text block ${t.seq} is past the boundary`);
     leak(`text block ${t.seq}`, t.text);

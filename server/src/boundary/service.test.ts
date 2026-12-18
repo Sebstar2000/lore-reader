@@ -6,7 +6,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Locator } from "@lore/api";
 import type { App } from "../app.ts";
 import { cookieFor, seedUser, startTestApp, testEnv, type TestEnv } from "../testing/harness.ts";
-import { api, type Client, importBook, type Json } from "../testing/library.ts";
+import { api, type Client, importBook, type Json, readingBasis } from "../testing/library.ts";
 import { buildEpub } from "../testing/zip.ts";
 import { BoundaryError } from "./core.ts";
 
@@ -57,6 +57,7 @@ async function read(
   const s = (await api(as(userId), "GET", `/api/v1/books/${bookId}/reading?expectedOwner=${userId}`)).json;
   const r = await api(as(userId), "POST", `/api/v1/books/${bookId}/reading/reports`, {
     expectedOwner: userId,
+    basis: await readingBasis(as(userId), userId, bookId),
     contentVersion: version,
     reports: [{ reportId: `rep-${String(++rid).padStart(8, "0")}`, kind: "span", from, to, via: "reading" }],
     position: {

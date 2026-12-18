@@ -43,6 +43,8 @@ export class BoundaryError extends Error {
 export interface BookBoundary {
   readonly bookId: string;
   readonly contentVersion: string;
+  /** The reading pass the boundary was computed in (SYNC-25a); null before the first reading. */
+  readonly passId: string | null;
   readonly policyApplied: BoundaryPolicy;
   /**
    * `point`: text and knowledge up to `point`. `units`: up to `point` outside units, plus the reached
@@ -111,6 +113,8 @@ export interface BookInput {
   hint: { start: Point; end: Point } | null;
   reachedUnits: readonly string[];
   toleranceChars: number;
+  /** The current reading pass (SYNC-25a); absent or null before the first reading. */
+  passId?: string | null;
   /** Order in a series collection (BND-6). */
   order?: number;
 }
@@ -168,7 +172,13 @@ function bookBoundary(input: BookInput, mode: BoundaryMode): Omit<BookBoundary, 
   const range =
     input.hint ?? input.storedRange ?? (input.position ? { start: input.position, end: input.position } : null);
   const rp = readerPoint(view, frontier, range, input.toleranceChars);
-  const base = { bookId: view.bookId, contentVersion: view.contentVersion, readerPoint: rp, frontier };
+  const base = {
+    bookId: view.bookId,
+    contentVersion: view.contentVersion,
+    passId: input.passId ?? null,
+    readerPoint: rp,
+    frontier,
+  };
   const policy = input.policy;
   const whole = (signpost: boolean): Omit<BookBoundary, "unstarted"> => ({
     ...base,

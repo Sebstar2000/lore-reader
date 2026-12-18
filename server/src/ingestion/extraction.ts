@@ -482,7 +482,7 @@ export class ExtractionKind implements KindHandler {
       ents.map((e) => e.item.id),
     );
     return ents
-      .map((e) => e.item)
+      .map((e) => ({ ...e.item, firstSeen: e.stamp }))
       .sort((a, c) => comparePoints(a.firstSeen, c.firstSeen) || a.id.localeCompare(c.id))
       .map((e, i) => ({
         h: `e${i + 1}`,
@@ -547,19 +547,19 @@ export class ExtractionKind implements KindHandler {
                 snapshots.push({
                   kind,
                   subject: subj === "book" ? "book" : (registry.find((e) => e.id === subj)?.h ?? subj),
-                  asOf: x.item.asOf,
+                  asOf: x.stamp,
                   text: x.item.text,
                 });
         }
         const facts = (m.dependsOn ?? []).length
           ? layer
-              .facts(at)
+              .factPayloads(at)
               .filter((f) => (m.dependsOn ?? []).includes(f.item.facet))
               .map((f) => ({
                 facet: f.item.facet,
                 type: f.item.type,
                 payload: f.item.payload,
-                learnedAt: f.item.learnedAt,
+                learnedAt: f.stamp,
               }))
           : [];
         const b: PassBundle = {

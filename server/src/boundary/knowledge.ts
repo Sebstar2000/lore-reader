@@ -48,7 +48,31 @@ export interface FactItem {
   allCitationsRequired?: boolean;
   scope: "bounded" | "hindsight";
   provenance: "text" | "outside";
+  /** The facet's structured data: server-side only, never served as it is (see `factServedText`). */
   payload: unknown;
+  /** The words a voice may be given for this fact; absent means `factServedText(payload)`. */
+  text?: string;
+}
+
+/**
+ * The served words of a fact payload: its `text` when it has one, otherwise its string values in order.
+ * These are the same strings the hindsight lint checks (ING-28), so nothing reaches a prompt that the
+ * lint did not see: no keys, numbers, ids (`id`, `…Id`, `…Ids` fields) or registry metadata, and never a
+ * serialised object. Facets that want better wording set `text` when they store a fact.
+ */
+const idKey = /^(?:id|ids|.*Ids?)$/;
+
+export function factServedText(payload: unknown): string {
+  if (payload && typeof payload === "object" && typeof (payload as { text?: unknown }).text === "string")
+    return (payload as { text: string }).text;
+  const out: string[] = [];
+  const walk = (v: unknown): void => {
+    if (typeof v === "string") out.push(v);
+    else if (Array.isArray(v)) v.forEach(walk);
+    else if (v && typeof v === "object") for (const [k, x] of Object.entries(v)) if (!idKey.test(k)) walk(x);
+  };
+  walk(payload);
+  return out.join(" · ");
 }
 
 export interface SnapshotItem {

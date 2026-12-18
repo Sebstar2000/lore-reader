@@ -148,6 +148,12 @@ export interface ReadingStateBody {
   bookId: string;
   /** Null until the reader first reads: a book with no reading state is "not started" (B12). */
   passId: string | null;
+  /**
+   * Bumped by "Move my progress back to here"; a new pass starts at 0. Reports, positions and mark-read carry
+   * the pass and generation they were captured under, so one captured before a reset never lands after it
+   * (SYNC-25a). Bodies stored before this field existed read as 0.
+   */
+  generation?: number;
   contentVersion: string | null;
   /** The start of the visible range of the latest position the reader's device reported. */
   position: Locator | null;
@@ -158,6 +164,17 @@ export interface ReadingStateBody {
   reachedUnits: string[];
   /** Percentage of counting text up to the frontier, for display. */
   frontierPercent: number;
+}
+
+/** The pass and generation a report or mark-read was captured under (SYNC-25a). */
+export interface ReadingBasis {
+  passId: string | null;
+  generation: number;
+}
+
+/** The basis of a reading state as a client holds it. */
+export function basisOf(body: ReadingStateBody): ReadingBasis {
+  return { passId: body.passId, generation: body.generation ?? 0 };
 }
 
 export type ReportKind = "span" | "jump";

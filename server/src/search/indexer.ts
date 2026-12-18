@@ -25,7 +25,7 @@ import type { DatabaseSync } from "node:sqlite";
 import type { Clock } from "../determinism.ts";
 import type { Logger } from "../log/logger.ts";
 import type { CanonicalText } from "../library/text.ts";
-import { isAiError } from "../ai/types.ts";
+import { isAiError, queryKey, turnFields, type TurnScope } from "../ai/types.ts";
 import type { EmbeddingSpace, Estimate, ProviderLayer } from "../ai/layer.ts";
 import { estimateRun } from "../ingestion/estimate.ts";
 import {
@@ -652,7 +652,13 @@ export class PassageIndex implements KindHandler {
   async searchUnbounded(
     bookId: string,
     query: string,
-    opts: { limit?: number; payerUserId?: string; within?: (h: Omit<SearchHit, "score">) => boolean } = {},
+    opts: {
+      limit?: number;
+      payerUserId?: string;
+      within?: (h: Omit<SearchHit, "score">) => boolean;
+      /** A conversation turn's accounting and query-vector reuse (AI-19, AI-20). */
+      turn?: TurnScope;
+    } = {},
   ): Promise<SearchResult> {
     const book = this.db.prepare(`SELECT current_content_version AS v FROM books WHERE id = ?`).get(bookId) as
       { v: string | null } | undefined;
@@ -663,13 +669,24 @@ export class PassageIndex implements KindHandler {
     if (s.active.contentVersion !== book.v) return { status: "reindexing", reason: "the book's text changed" };
     const set = this.load(bookId, s.active.contentVersion, s.active.spaceId);
     let q: Float32Array;
+    const key = queryKey(s.active.spaceId, query);
     try {
-      const r = await this.layer.embed(
-        { purpose: "search", bookId, ...(opts.payerUserId ? { payerUserId: opts.payerUserId } : {}) },
-        { texts: [query], inputType: "query", spaceId: s.active.spaceId },
-      );
-      if (r.spaceId !== s.active.spaceId) return { status: "reindexing", reason: "the embedding space changed" };
-      q = r.vectors[0]!;
+      const reused = opts.turn?.queryVectors.get(key);
+      if (reused) q = reused;
+      else {
+        const r = await this.layer.embed(
+          {
+            purpose: "search",
+            bookId,
+            ...(opts.payerUserId ? { payerUserId: opts.payerUserId } : {}),
+            ...turnFields(opts.turn),
+          },
+          { texts: [query], inputType: "query", spaceId: s.active.spaceId },
+        );
+        if (r.spaceId !== s.active.spaceId) return { status: "reindexing", reason: "the embedding space changed" };
+        q = r.vectors[0]!;
+        opts.turn?.queryVectors.set(key, q);
+      }
     } catch (e) {
       if (isAiError(e, "NotConfigured")) return { status: "reindexing", reason: e.message };
       throw e;

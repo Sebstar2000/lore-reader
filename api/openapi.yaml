@@ -2628,7 +2628,10 @@ paths:
       description: >-
         Spans read in order advance the frontier when they start at or before it plus the tolerance; jumps
         never do. Reports are idempotent by id. The position is applied only on the revision the device last
-        saw (active device wins); otherwise `position` is `conflict` and the state is attached.
+        saw (active device wins); otherwise `position` is `conflict` and the state is attached. Everything is
+        captured under a `basis` (the pass and generation the device held); a batch from an earlier pass or
+        before a "Move my progress back" applies nothing: its reports are rejected `stale-basis`, `position`
+        is `stale`, and the current state is attached (SYNC-25a).
       parameters:
         - $ref: "#/components/parameters/BookId"
       requestBody:
@@ -2637,11 +2640,12 @@ paths:
           application/json:
             schema:
               type: object
-              required: [expectedOwner, contentVersion]
+              required: [expectedOwner, contentVersion, basis]
               additionalProperties: false
               properties:
                 expectedOwner: { type: string }
                 contentVersion: { type: string }
+                basis: { $ref: "#/components/schemas/ReadingBasis" }
                 reports:
                   type: array
                   maxItems: 200
@@ -2674,7 +2678,7 @@ paths:
                 additionalProperties: false
                 properties:
                   state: { $ref: "#/components/schemas/ReadingState" }
-                  position: { type: string, enum: [applied, conflict, none, kept] }
+                  position: { type: string, enum: [applied, conflict, none, kept, stale] }
                   results:
                     type: array
                     items:
@@ -2701,12 +2705,13 @@ paths:
           application/json:
             schema:
               type: object
-              required: [expectedOwner, contentVersion, locator]
+              required: [expectedOwner, contentVersion, locator, basis]
               additionalProperties: false
               properties:
                 expectedOwner: { type: string }
                 contentVersion: { type: string }
                 locator: { $ref: "#/components/schemas/Locator" }
+                basis: { $ref: "#/components/schemas/ReadingBasis" }
       responses:
         "200":
           description: The reading state.
@@ -3011,7 +3016,7 @@ components:
           { type: string, description: "import.duplicate: the book you can already open that came from the same file." }
         record:
           $ref: "#/components/schemas/SyncEnvelope"
-          description: "reading.conflict: the current reading state."
+          description: "reading.conflict, reading.stale-basis: the current reading state."
         data:
           {
             $ref: "#/components/schemas/AiDataNotes",
@@ -4502,6 +4507,17 @@ components:
         record: { $ref: "#/components/schemas/SyncEnvelope" }
         reason: { type: string }
         permanent: { type: boolean }
+    ReadingBasis:
+      description: >-
+        The reading pass and its generation a report or mark-read was captured under (SYNC-25a). `passId` is
+        null for a book the device has never seen read; that is accepted only while the book is on its first
+        pass and generation.
+      type: object
+      required: [passId, generation]
+      additionalProperties: false
+      properties:
+        passId: { type: [string, "null"] }
+        generation: { type: integer, minimum: 0 }
     ReadingState:
       allOf:
         - { $ref: "#/components/schemas/SyncEnvelope" }
@@ -4516,6 +4532,7 @@ components:
               properties:
                 bookId: { type: string }
                 passId: { type: [string, "null"] }
+                generation: { type: integer, minimum: 0 }
                 contentVersion: { type: [string, "null"] }
                 position: { oneOf: [{ $ref: "#/components/schemas/Locator" }, { type: "null" }] }
                 visibleRange: { oneOf: [{ $ref: "#/components/schemas/TextRange" }, { type: "null" }] }

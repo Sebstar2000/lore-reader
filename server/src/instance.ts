@@ -76,7 +76,7 @@ export async function openInstance(opts: OpenInstanceOptions): Promise<Instance>
       appVersion: serverVersion,
       schemaVersion: () => schema,
       instanceId: () => instanceId,
-      dataFiles: () => (tableExists(db, "content_versions") ? libraryDataFiles(db) : []),
+      dataFiles: (copy) => (tableExists(copy, "content_versions") ? libraryDataFiles(copy) : []),
     });
     await backups.cleanPartials();
     if (tableExists(db, "instance")) {

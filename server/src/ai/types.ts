@@ -77,6 +77,37 @@ export interface CallContext {
   signal?: AbortSignal;
 }
 
+/**
+ * The calls one conversation turn makes, as one unit of accounting (AI-19, AI-20): question classification,
+ * retrieval, generation, repair and regeneration all carry the same payer, turn id, caps and cancel signal.
+ * A question is embedded once per embedding space per turn, even across the books of a collection.
+ */
+export interface TurnScope {
+  payerUserId?: string;
+  turnId?: string;
+  caps?: CallCap[];
+  signal?: AbortSignal;
+  /** Query vectors already made this turn, by `queryKey(spaceId, text)`. */
+  queryVectors: Map<string, Float32Array>;
+}
+
+export function turnScope(s: Omit<TurnScope, "queryVectors"> = {}): TurnScope {
+  return { ...s, queryVectors: new Map() };
+}
+
+export const queryKey = (spaceId: string, text: string): string => `${spaceId}\u0000${text}`;
+
+/** The call context fields a turn scope fills in. */
+export function turnFields(t: TurnScope | undefined): Pick<CallContext, "payerUserId" | "turnId" | "caps" | "signal"> {
+  if (!t) return {};
+  return {
+    ...(t.payerUserId ? { payerUserId: t.payerUserId } : {}),
+    ...(t.turnId ? { turnId: t.turnId } : {}),
+    ...(t.caps ? { caps: t.caps } : {}),
+    ...(t.signal ? { signal: t.signal } : {}),
+  };
+}
+
 export type FinishReason = "stop" | "length" | "refused" | "error";
 
 export interface Usage {
@@ -132,6 +163,8 @@ export class AiError extends Error {
   readonly category: string | undefined;
   /** Retrying the same request may succeed (rate limits, server errors, network). */
   readonly transient: boolean;
+  /** The request never reached the provider (no connection): it cannot have been billed. */
+  readonly notSent: boolean;
 
   constructor(
     code: AiErrorCode,
@@ -141,6 +174,7 @@ export class AiError extends Error {
       partial?: string | undefined;
       category?: string | undefined;
       transient?: boolean;
+      notSent?: boolean;
     } = {},
   ) {
     super(message);
@@ -150,6 +184,7 @@ export class AiError extends Error {
     this.partial = opts.partial;
     this.category = opts.category;
     this.transient = opts.transient ?? (code === "RateLimited" || code === "Unavailable" || code === "Timeout");
+    this.notSent = opts.notSent ?? false;
   }
 }
 

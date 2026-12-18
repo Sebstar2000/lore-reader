@@ -391,7 +391,73 @@ describe("provider layer edge cases (self-review)", { tags: ["unit"] }, () => {
     setTimeout(() => ac.abort(), 5);
     await expect(run).rejects.toBeInstanceOf(AiError);
     expect(fake.chatCalls).toHaveLength(1);
-    expect(ai.budgets.instance()).toMatchObject({ spent: 0, reserved: 0 });
+    // The request had reached the provider, which may bill it: it counts at its input estimate (D27).
+    expect(ai.budgets.instance().reserved).toBe(0);
+    expect(ai.budgets.instance().spent).toBeGreaterThan(0);
+  });
+
+  it("counts a failed call that never reached the provider as free, one that did at its input estimate", async () => {
+    const { ai, fake } = fakeAi(instance, t, { retry: { retries: 0, baseMs: 1, maxMs: 1 } });
+    fake.script = [{ error: new AiError("Unavailable", "no route", { notSent: true, transient: false }) }];
+    await expect(
+      collect(ai.layer.stream({ role: "chat", purpose: "test" }, { parts, maxOutputTokens: 10 })),
+    ).rejects.toBeInstanceOf(AiError);
+    expect(ai.budgets.instance().spent).toBe(0);
+    fake.script = [{ error: new AiError("Unavailable", "server error", { transient: false }) }];
+    await expect(
+      collect(ai.layer.stream({ role: "chat", purpose: "test" }, { parts, maxOutputTokens: 10 })),
+    ).rejects.toBeInstanceOf(AiError);
+    expect(ai.budgets.instance().spent).toBeGreaterThan(0);
+  });
+
+  it("prices the schema framing the adapter adds, not only the caller's parts (RL3)", async () => {
+    const { ai, providerId, fake } = fakeAi(instance, t);
+    const big = {
+      ...schema,
+      properties: { ...schema.properties, name: { type: "string" as const, description: "x".repeat(3000) } },
+    };
+    fake.script = [{ text: '{"name": "x", "count": 1}' }];
+    const estimated = (): number =>
+      (
+        instance.db.prepare(`SELECT estimated_micros AS e FROM call_records ORDER BY rowid DESC LIMIT 1`).get() as {
+          e: number;
+        }
+      ).e;
+    await ai.layer.structured({ role: "extract", purpose: "test" }, { parts, schema, maxOutputTokens: 20 });
+    const small = estimated();
+    await ai.layer.structured({ role: "extract", purpose: "test" }, { parts, schema: big, maxOutputTokens: 20 });
+    // Sent as a response format (json-schema) or as an instruction (prompt-only), the schema is input.
+    expect(estimated() - small).toBeGreaterThanOrEqual(900);
+    ai.catalogue.put(chatModel("fake:chat-p", { structuredOutput: "prompt" }));
+    ai.providers.bind({ role: "extract", providerId, modelId: "fake:chat-p" }, null);
+    await ai.layer.structured({ role: "extract", purpose: "test" }, { parts, schema: big, maxOutputTokens: 20 });
+    expect(estimated() - small).toBeGreaterThanOrEqual(900);
+    expect(fake.chatCalls.at(-1)!.parts).toHaveLength(parts.length);
+  });
+
+  it("links a repair to its own call when two structured calls interleave (AI-24)", async () => {
+    const { ai, fake } = fakeAi(instance, t);
+    fake.respond = (req) => {
+      const text = req.parts.map((p) => p.text).join(" ");
+      if (text.includes("call A")) return { text: '{"name": "a", "count": 1}', delayMs: 5 };
+      if (text.includes("did not match")) return { text: '{"name": "b", "count": 2}' };
+      return { text: '{"name": "b", "count": -1}', delayMs: 30 };
+    };
+    const call = (who: string) =>
+      ai.layer.structured(
+        { role: "extract", purpose: "test" },
+        { parts: [...parts, { kind: "user", text: `call ${who}` }], schema, maxOutputTokens: 50 },
+      );
+    const b = call("B");
+    const a = call("A");
+    await Promise.all([a, b]);
+    const recs = instance.db.prepare(`SELECT id, retry_of AS retryOf FROM call_records ORDER BY rowid`).all() as {
+      id: string;
+      retryOf: string | null;
+    }[];
+    // A answered first, then B, then B's repair, which must name B's call.
+    expect(recs).toHaveLength(3);
+    expect(recs[2]!.retryOf).toBe(recs[1]!.id);
   });
 
   it("caps output at the binding's maxOutputTokens and treats an empty reply as a failure", async () => {

@@ -13,6 +13,7 @@ import {
   type Envelope,
   type Locator,
   type Point,
+  type ReadingBasis,
   type ReadingStateBody,
   type TextRange,
 } from "@lore/api";
@@ -71,6 +72,16 @@ export const readingProblems = {
       "The server no longer has this content version. Reopen the book.",
     ),
   invalidLocator: () => new ProblemError(400, "reading.invalid-locator", "Invalid locator"),
+  staleBasis: (record: Envelope) => {
+    const e = new ProblemError(
+      409,
+      "reading.stale-basis",
+      "Reading restarted or moved back",
+      "This was captured before the reader started again or moved their progress back. Nothing was applied; the current state is attached.",
+    );
+    e.extensions = { record };
+    return e;
+  },
   remapFailed: () =>
     new ProblemError(
       409,
@@ -98,9 +109,23 @@ function isRange(v: unknown): v is TextRange {
   return !!r && typeof r === "object" && isLocator(r.start) && isLocator(r.end);
 }
 
+function basisFrom(v: unknown): ReadingBasis {
+  const b = v as ReadingBasis | null;
+  const fields: FieldError[] = [];
+  if (!b || typeof b !== "object") fields.push({ path: "basis", code: "required" });
+  else {
+    if (b.passId !== null && (typeof b.passId !== "string" || !b.passId))
+      fields.push({ path: "basis.passId", code: "invalid" });
+    if (!Number.isInteger(b.generation) || b.generation < 0) fields.push({ path: "basis.generation", code: "invalid" });
+  }
+  if (fields.length) throw problems.validation(fields);
+  return { passId: b!.passId, generation: b!.generation };
+}
+
 const emptyState = (bookId: string): ReadingStateBody => ({
   bookId,
   passId: null,
+  generation: 0,
   contentVersion: null,
   position: null,
   visibleRange: null,
@@ -272,9 +297,10 @@ export class ReadingService {
   report(
     w: ReadingWriter,
     bookId: string,
-    req: { contentVersion?: unknown; reports?: unknown; position?: unknown },
-  ): { state: Envelope; results: ReportResult[]; position: "applied" | "conflict" | "none" | "kept" } {
+    req: { contentVersion?: unknown; basis?: unknown; reports?: unknown; position?: unknown },
+  ): { state: Envelope; results: ReportResult[]; position: "applied" | "conflict" | "none" | "kept" | "stale" } {
     const version = this.versionOf(bookId, req.contentVersion);
+    const basis = basisFrom(req.basis);
     const reports = req.reports ?? [];
     if (!Array.isArray(reports) || reports.length > maxReports)
       throw problems.validation([{ path: "reports", code: "invalid" }]);
@@ -295,6 +321,21 @@ export class ReadingService {
       const now = this.clock.now();
       const before = this.current(w, bookId);
       const base = before.env.revision;
+      // A batch captured in an earlier pass, or before "Move my progress back", applies nothing (SYNC-25a):
+      // never rebase reading across a reset. The device gets the current state and moves on from it.
+      if (this.stale(w, bookId, before.body, basis)) {
+        const results: ReportResult[] = (reports as { reportId?: unknown }[]).map((r) => ({
+          reportId: typeof r?.reportId === "string" ? r.reportId : "",
+          status: "rejected",
+          reason: "stale-basis",
+        }));
+        return {
+          state: before.env,
+          results,
+          position: pos ? ("stale" as const) : ("none" as const),
+          changed: before.changed,
+        };
+      }
       const cur = this.text.currentVersion(bookId);
       // Reading state (and the first pass) is created only by reading or by a position, never by a batch
       // of jumps or of nothing (B6): such a request must not make the book count as read.
@@ -388,7 +429,7 @@ export class ReadingService {
 
       // Position (SYNC-29): applied only on the revision the device last saw, so a device that is not the
       // one being read on cannot overwrite a newer position. The client rebases while the book is open.
-      let position: "applied" | "conflict" | "none" | "kept" = "none";
+      let position: "applied" | "conflict" | "none" | "kept" | "stale" = "none";
       if (pos) {
         if (pos.baseRevision !== base) position = "conflict";
         else if (!stateUsable) {
@@ -515,11 +556,14 @@ export class ReadingService {
   // ---- Explicit operations (SYNC-24, SYNC-25, SYNC-25a) ----
 
   /** "Mark as read up to here" (SYNC-24): frontier = max(frontier, point). */
-  markRead(w: Writer, bookId: string, req: { contentVersion?: unknown; locator?: unknown }): Envelope {
+  markRead(w: Writer, bookId: string, req: { contentVersion?: unknown; locator?: unknown; basis?: unknown }): Envelope {
     const version = this.versionOf(bookId, req.contentVersion);
     if (!isLocator(req.locator)) throw problems.validation([{ path: "locator", code: "invalid" }]);
+    const basis = basisFrom(req.basis);
     const loc = req.locator;
     const out = transaction(this.db, () => {
+      const before = this.current(w, bookId);
+      if (this.stale(w, bookId, before.body, basis)) throw readingProblems.staleBasis(before.env);
       const cur = this.text.currentVersion(bookId);
       const point = this.resolve(bookId, loc, version, cur);
       const existed = this.sync.byScope(w.userId, "readingState", bookId) !== undefined;
@@ -571,6 +615,7 @@ export class ReadingService {
       const locator = this.text.locatorOf(bookId, point, cur);
       const next: ReadingStateBody = {
         ...now.body,
+        generation: (now.body.generation ?? 0) + 1,
         frontier: locator,
         frontierPercent: this.text.percentAt(bookId, point, cur),
         position: locator,
@@ -633,6 +678,22 @@ export class ReadingService {
     });
     this.sync.notify(w.userId);
     return out;
+  }
+
+  /**
+   * Whether something captured under `basis` belongs to an earlier pass or generation (SYNC-25a). A device
+   * that never saw the book read sends a null pass: that joins the first pass, so two devices starting the
+   * same book converge, but never a pass begun by "Start again" or a generation after a move back.
+   */
+  private stale(w: Writer, bookId: string, body: ReadingStateBody, basis: ReadingBasis): boolean {
+    const generation = body.generation ?? 0;
+    if (basis.passId !== null) return basis.passId !== body.passId || basis.generation !== generation;
+    if (body.passId === null) return false;
+    if (generation !== 0 || basis.generation !== 0) return true;
+    const passes = this.db
+      .prepare(`SELECT COUNT(*) AS n FROM sync_records WHERE owner_id = ? AND type = 'readingPass' AND book_id = ?`)
+      .get(w.userId, bookId) as { n: number };
+    return passes.n > 1;
   }
 
   private resolve(bookId: string, loc: Locator, version: string, cur: string): Point {

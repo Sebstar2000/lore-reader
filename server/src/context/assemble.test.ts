@@ -63,7 +63,10 @@ const snap = (id: string, asOf: Point, text: string): SnapshotItem => ({
 });
 
 const knowledge: KnowledgeSource = {
-  entities: () => [ent("k", "Kelmora", P(2, 7)), ent("m", "Morvane", P(5, 12), { firstPresent: P(5, 12) })],
+  entities: () => [
+    ent("k", "Kelmora", P(2, 7), { firstPresent: P(2, 7) }),
+    ent("m", "Morvane", P(5, 12), { firstPresent: P(5, 12) }),
+  ],
   aliases: () => [],
   facts: () => [
     fact("f-lantern", end(2), "Kelmora carries a lantern."),
@@ -230,6 +233,26 @@ describe("context assembly (BND-30 to BND-39)", { tags: ["unit"] }, () => {
     expect(L.containsStamp(unitAt(8, ["s1", "s2"]), s1Turn)).toBe(true);
     // Another content version is never contained.
     expect(L.containsStamp(at(end(6)), [{ ...early[0]!, contentVersion: "cv-old" }])).toBe(false);
+  });
+
+  it("never brings back history from another reading pass, even on the same page (SYNC-25a, B5)", async () => {
+    const inA = at(end(4), "follow", { passId: "pass-a" });
+    const inB = at(end(4), "follow", { passId: "pass-b" });
+    const turns: HistoryTurn[] = [
+      { id: "1", speaker: "user", text: "ASKED IN PASS A", stamp: stampOf(inA) },
+      {
+        id: "2",
+        speaker: "user",
+        text: "ASKED BEFORE READING",
+        stamp: stampOf(at(end(0), "follow", { passId: null })),
+      },
+    ];
+    expect(stampOf(inA)[0]!.passId).toBe("pass-a");
+    const L = layer();
+    expect(L.containsStamp(inA, turns[0]!.stamp)).toBe(true);
+    expect(L.containsStamp(inB, turns[0]!.stamp)).toBe(false);
+    const a = await new Assembler({ bounded: L, history: () => turns }).assemble(input(inB, { conversationId: "c" }));
+    expect(a.parts.filter((p) => p.kind === "history").map((p) => p.text)).toEqual(["ASKED BEFORE READING"]);
   });
 
   it("serves persona snapshots and facts for the voice, latest in bounds (CONV-5, BND-38)", async () => {

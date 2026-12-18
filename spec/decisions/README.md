@@ -29,3 +29,5 @@ Short records of choices that shape the pack. Status says whether the owner conf
 | [D23](D23-genres-as-plain-modules.md) | First genres as plain modules; formal facet contract at the third genre | confirmed |
 | [D24](D24-release-1-scope-and-stages.md) | Release 1 in three stages (web alpha, household beta, Apple); scope and cuts | confirmed |
 | [D25](D25-open-recommendations-adopted.md) | Every open recommendation adopted (review parts B2, B3, C, D, E; section 6.3 decided) | confirmed |
+| [D26](D26-review-fixes-and-sequencing.md) | Cross-milestone fixes after the external review; capped live check after M14 | confirmed |
+| [D27](D27-budget-estimates-and-the-spoiler-promise.md) | Budgets enforced on Lore's estimate; the promise names what Lore sends | confirmed |

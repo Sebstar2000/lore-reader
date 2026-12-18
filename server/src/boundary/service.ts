@@ -151,6 +151,7 @@ export class BoundaryService {
       storedRange,
       hint: range,
       reachedUnits: body.reachedUnits ?? [],
+      passId: body.passId ?? null,
       toleranceChars: this.toleranceChars,
       ...(order !== undefined ? { order } : {}),
     };

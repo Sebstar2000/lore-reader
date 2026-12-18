@@ -19,7 +19,7 @@ import { comparePoints, type Point } from "@lore/api";
 import type { Boundary } from "../boundary/service.ts";
 import type { Citation } from "../boundary/knowledge.ts";
 import type { BoundaryStamp, BoundedData, Flags } from "../boundary/layer.ts";
-import type { Part } from "../ai/types.ts";
+import { turnScope, type Part, type TurnScope } from "../ai/types.ts";
 import { KindClassifier, type KindResult } from "./kinds.ts";
 import type { Recipe } from "./recipes.ts";
 import { estimateCount, TokenCache, type CountFn, type CountMethod } from "./tokens.ts";
@@ -85,6 +85,11 @@ export interface AssembleInput {
   recipe: Recipe;
   /** The most input the user's budget allows for this turn (RL3), if the caller computed one. */
   userMaxInputTokens?: number;
+  /**
+   * The turn this context is for (AI-19, AI-20): classification and retrieval calls carry its payer, caps
+   * and cancel signal, and the question is embedded once per space. Absent: a scope for this assembly only.
+   */
+  turn?: TurnScope;
 }
 
 export interface AssemblerDeps {
@@ -235,12 +240,6 @@ function labelOf(f: Flags): string {
   return l.length ? ` (${l.join("; ")})` : "";
 }
 
-function factText(payload: unknown): string {
-  if (payload && typeof payload === "object" && typeof (payload as { text?: unknown }).text === "string")
-    return (payload as { text: string }).text;
-  return JSON.stringify(payload);
-}
-
 /** Cut a long block at a word before `max` characters. */
 function cutBlock(text: string, max: number): string {
   if (text.length <= max) return text;
@@ -281,6 +280,7 @@ export class Assembler {
     const t0 = (this.d.clock ?? performance.now.bind(performance))();
     const { boundary: b, recipe, voice } = input;
     const L = this.d.bounded;
+    const turn = input.turn ?? turnScope();
 
     // 1. Voice and selection.
     const voices = L.voices(b);
@@ -362,7 +362,7 @@ export class Assembler {
               entityIds: f.item.entities,
               score: rankScore(i),
               sources: ["persona"],
-              text: factText(f.item.payload),
+              text: f.item.text,
               flags: f.flags,
             }),
           ),
@@ -411,7 +411,7 @@ export class Assembler {
       for (const e of b.books) {
         if (this.d.searchable && !this.d.searchable(e.bookId)) degraded.push(`lexical-only:${e.bookId}`);
       }
-      const vec = await L.searchPassages(b, query, recipe.retrieve.vector);
+      const vec = await L.searchPassages(b, query, recipe.retrieve.vector, turn);
       vec.forEach((h, i) => {
         for (let s = h.startSeq; s <= h.endSeq; s++) add(h.bookId, s, i, "vector");
       });
@@ -493,7 +493,7 @@ export class Assembler {
               entityIds: f.item.entities,
               score: rankScore(i),
               sources: ["entity"],
-              text: factText(f.item.payload),
+              text: f.item.text,
               flags: f.flags,
             }),
           ),
@@ -546,7 +546,7 @@ export class Assembler {
     const questionTokens = tok(input.question);
     const fixed = rulesTokens + questionTokens + (selection?.tokens ?? 0);
 
-    const kind = await this.classifier.classify(input.question);
+    const kind = await this.classifier.classify(input.question, turn);
     const model = this.d.window?.() ?? null;
     const reservedOutput = Math.min(recipe.budget.maxOutputTokens, model?.maxOutput ?? Infinity);
     const window = (model?.contextWindow ?? recipe.budget.fallbackWindow) - reservedOutput;

@@ -9,7 +9,7 @@ import { chatModel, FakeAdapter } from "./testing/ai.ts";
 import { cookieFor, seedUser, startTestApp, testEnv, type TestEnv } from "./testing/harness.ts";
 import { fakeSource, importerEnv } from "./testing/importers.ts";
 import { demoChapters, demoEpub, demoNarrative, demoResponder } from "./testing/ingestion.ts";
-import { api, type Client, importBook, type Json, upload } from "./testing/library.ts";
+import { api, type Client, importBook, type Json, upload, readingBasis } from "./testing/library.ts";
 import { buildEpub } from "./testing/zip.ts";
 import type { Assembly } from "./context/assemble.ts";
 import { recipes } from "./context/recipes.ts";
@@ -161,6 +161,7 @@ describe("cross-milestone journey", { tags: ["integration"] }, () => {
     expect(await listed(member, "reading=not-started")).toContain(book);
     const m = await api(member, "POST", `/api/v1/books/${book}/reading/mark-read`, {
       expectedOwner: memberId,
+      basis: await readingBasis(member, memberId, book),
       contentVersion: v1,
       locator: { blockId: b[6]!.id, offset: 0 },
     });
@@ -388,6 +389,7 @@ describe("knowledge across the journey (M15 x M04 x M08 x M12)", { tags: ["integ
     const to = { blockId: b[4]!.id, offset: b[4]!.text.length };
     const r = await api(member, "POST", `/api/v1/books/${story}/reading/reports`, {
       expectedOwner: memberId,
+      basis: await readingBasis(member, memberId, story),
       contentVersion: v1,
       reports: [{ reportId: uid("rep-"), kind: "span", from: { blockId: b[0]!.id, offset: 0 }, to, via: "reading" }],
       position: { baseRevision: s.revision, locator: to },
