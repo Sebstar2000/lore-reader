@@ -374,5 +374,7 @@ Decided while building (recorded in the M14 pull request):
 - Outside knowledge is off by default (`conversation.outsideKnowledge` instance setting); crisis resources are the `safety.crisisResources` setting.
 - The simulation note shows on a new or empty conversation rather than on the first open of each voice, because the web keeps no durable per-voice browser state.
 - Truncated turns offer "Another answer" (regenerate) rather than a separate "continue" action.
+- A turn cut off before any text was released (for example a regeneration after a screen hit that ran out of room) ends `failed` with error `no-answer` and a retry, rather than as an empty "cut off" answer.
+- Reasoning models count thinking against the output limit, so the provider layer adds a thinking allowance to the caller's cap (by reasoning effort: low 1024, medium 4096, high 8192; medium when the catalogue says the model reasons and no effort is set). The binding's maximum output and the model's bound the total. Found in the first live check, where an 800-token answer cap was spent entirely on thinking. OpenRouter is sent its own `reasoning: { effort }` field; other OpenAI-compatible hosts get `reasoning_effort`.
 - The CONV-D2 small-model spike was not run: it needs live calls.
 

@@ -1015,6 +1015,14 @@ export class ConversationEngine {
         result = { ...result, status: "withheld" };
       }
     }
+    // Cut off before any text was released (a reasoning model spent the allowance thinking, or a
+    // regeneration ran out after a reset): there is no partial answer to show, so it failed.
+    if (result!.status === "truncated" && !released)
+      result = {
+        ...result!,
+        status: "failed",
+        error: { code: "no-answer", message: "The model ran out of room before answering; try again." },
+      };
     const r = result!;
     const status: TurnStatus = r.status;
     const cost = this.costOf(reply.id);

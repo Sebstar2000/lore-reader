@@ -222,6 +222,27 @@ describe("conversation (M14)", { tags: ["integration"] }, () => {
     expect(system).toContain("Never give a diagnosis");
   });
 
+  it("a regeneration cut off before any text fails with a retry, not an empty cut-off answer", async () => {
+    // The M14 live check: the first answer hit a future term and was retracted; the regeneration
+    // spent its whole output allowance thinking and came back cut off with no text.
+    let n = 0;
+    fake.respond = () =>
+      n++ === 0 ? { text: "You will soon meet Halvorine at the stone." } : { text: "", finish: "length" };
+    const id = await newConversation();
+    const r = await send(id, "Who comes next?");
+    expect(r.events.filter((e) => e.event === "reset").length).toBeGreaterThanOrEqual(1);
+    expect(r.events.find((e) => e.event === "error")!.data).toMatchObject({ code: "no-answer", retry: true });
+    const tr = (await api(member, "GET", `/api/v1/conversations/${id}`)).json;
+    expect(tr.turns[1]).toMatchObject({ status: "failed", text: "" });
+    // A cut-off answer with text keeps its text and says it was cut off.
+    fake.respond = () => ({ text: "The kestrel stone stood at the edge of the meadow", finish: "length" });
+    const id2 = await newConversation();
+    await send(id2, "What is the stone?");
+    const tr2 = (await api(member, "GET", `/api/v1/conversations/${id2}`)).json;
+    expect(tr2.turns[1].status).toBe("truncated");
+    expect(tr2.turns[1].text).toContain("kestrel stone");
+  });
+
   it("never releases a future term: retracts, regenerates once, then withholds (B11, BND-27)", async () => {
     fake.respond = () => ({ text: "You will soon meet Halvorine at the stone." });
     const id = await newConversation();

@@ -135,6 +135,15 @@ function usageOf(u: WireUsage | undefined): Usage | undefined {
   };
 }
 
+function isOpenRouter(baseUrl: string): boolean {
+  try {
+    const host = new URL(baseUrl).hostname;
+    return host === "openrouter.ai" || host.endsWith(".openrouter.ai");
+  } catch {
+    return false;
+  }
+}
+
 function body(t: AdapterTarget, req: ChatRequest): Record<string, unknown> {
   // The same framing the layer priced (framedParts), so the reservation covers what is sent.
   const parts = framedParts(req).messages;
@@ -152,7 +161,12 @@ function body(t: AdapterTarget, req: ChatRequest): Record<string, unknown> {
   };
   if (req.streaming) b["stream_options"] = { include_usage: true };
   if (req.settings.temperature !== undefined) b["temperature"] = req.settings.temperature;
-  if (req.settings.reasoningEffort !== undefined) b["reasoning_effort"] = req.settings.reasoningEffort;
+  if (req.settings.reasoningEffort !== undefined) {
+    // OpenRouter's own field is `reasoning`, which it maps to each provider's thinking budget;
+    // everyone else takes OpenAI's `reasoning_effort`.
+    if (isOpenRouter(t.baseUrl)) b["reasoning"] = { effort: req.settings.reasoningEffort };
+    else b["reasoning_effort"] = req.settings.reasoningEffort;
+  }
   if (responseFormat) b["response_format"] = responseFormat;
   if (t.noStore) b["store"] = false;
   return b;

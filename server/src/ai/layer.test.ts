@@ -10,6 +10,7 @@ import type { Instance } from "../instance.ts";
 import { openTestInstance, seedUser, testEnv, type TestEnv } from "../testing/harness.ts";
 import { chatModel, collect, fakeAi, FakeAdapter } from "../testing/ai.ts";
 import { Cassette } from "./cassette.ts";
+import { outputCap, thinkingAllowance } from "./layer.ts";
 import { createAi } from "./service.ts";
 import { AiError, CallCap, capSizes, SpendCap, type Part } from "./types.ts";
 
@@ -473,6 +474,49 @@ describe("provider layer edge cases (self-review)", { tags: ["unit"] }, () => {
       collect(ai.layer.stream({ role: "chat", purpose: "test" }, { parts, maxOutputTokens: 10 })),
     ).rejects.toMatchObject({ code: "Unavailable", transient: false });
     expect(fake.chatCalls).toHaveLength(1);
+  });
+
+  it("adds a thinking allowance for reasoning models, within the binding's cap (M14 live check)", async () => {
+    const { ai, providerId, fake } = fakeAi(instance, t);
+    ai.catalogue.put(chatModel("fake:thinker", { maxOutput: 65_536 }));
+    // Effort set on the binding: the answer's 800 plus 1024 for low effort, under the binding's 2048.
+    ai.providers.bind(
+      {
+        role: "chat",
+        providerId,
+        modelId: "fake:thinker",
+        settings: { reasoningEffort: "low", maxOutputTokens: 2048 },
+      },
+      null,
+    );
+    fake.script = [{ text: "ok" }];
+    await collect(ai.layer.stream({ role: "chat", purpose: "test" }, { parts, maxOutputTokens: 800 }));
+    expect(fake.chatCalls[0]!.maxOutputTokens).toBe(1824);
+    expect(fake.chatCalls[0]!.settings).toEqual({ reasoningEffort: "low" });
+    // The binding's cap bounds the total, thinking included.
+    ai.providers.bind(
+      {
+        role: "chat",
+        providerId,
+        modelId: "fake:thinker",
+        settings: { reasoningEffort: "high", maxOutputTokens: 2048 },
+      },
+      null,
+    );
+    await collect(ai.layer.stream({ role: "chat", purpose: "test" }, { parts, maxOutputTokens: 800 }));
+    expect(fake.chatCalls[1]!.maxOutputTokens).toBe(2048);
+    // The provider test's tiny reply leaves room to think.
+    const r = await ai.layer.test("chat", undefined);
+    expect(r.ok).toBe(true);
+    expect(fake.chatCalls[2]!.maxOutputTokens).toBe(2048);
+  });
+
+  it("sizes the cap by catalogue reasoning settings and leaves plain models alone", () => {
+    const plain = { ...chatModel("x:plain", { maxOutput: 65_536 }), source: "seed" as const, asOf: "2026-12-01" };
+    expect(outputCap(plain, {}, 800)).toBe(800);
+    expect(outputCap({ ...plain, reasoning: ["low", "high"] }, {}, 800)).toBe(800 + thinkingAllowance["medium"]!);
+    expect(outputCap({ ...plain, reasoning: ["none", "low"] }, { reasoningEffort: "none" }, 800)).toBe(800);
+    expect(outputCap({ ...plain, maxOutput: 1000 }, { reasoningEffort: "low" }, 800)).toBe(1000);
   });
 
   it("records a repair as a retry of the call it repairs", async () => {

@@ -495,7 +495,16 @@ export async function startApp(opts: AppOptions): Promise<App> {
   const shutdown = new AbortController();
   const idempotency = new IdempotencyStore(instance.db, clock);
   const routes = [
-    ...systemRoutes({ instance, config, clock, health, idempotency, startedAt, warnings }),
+    ...systemRoutes({
+      instance,
+      config,
+      clock,
+      health,
+      idempotency,
+      startedAt,
+      warnings,
+      chatAvailable: () => ai.layer.available("chat").ok,
+    }),
     ...accountRoutes({ accounts, config, warnings, budgets: ai.budgets }),
     ...aiRoutes({ ai, passages, capability: (bookId) => ingestion.capability(bookId) }),
     ...ingestionRoutes({ ingestion, db: instance.db }),
@@ -606,7 +615,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
       config: config.paths.configFile,
       database: config.paths.database,
     },
-    features: { aiConversation: false, signIn: true, setupComplete: accounts.setupComplete() },
+    features: { aiConversation: ai.layer.available("chat").ok, signIn: true, setupComplete: accounts.setupComplete() },
     warnings,
     config: redactedSummary(config),
   });

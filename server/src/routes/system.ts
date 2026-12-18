@@ -20,6 +20,8 @@ export interface SystemDeps {
   idempotency: IdempotencyStore;
   startedAt: Date;
   warnings: string[];
+  /** Whether a chat model is bound and usable now. */
+  chatAvailable: () => boolean;
 }
 
 /** What an admin sees of a backup. Paths stay on the server: backups are never downloadable (SRV-52). */
@@ -71,9 +73,9 @@ export function systemRoutes(d: SystemDeps): RouteDef[] {
           serverVersion,
           apiVersions: { min: apiVersions.min, max: apiVersions.max },
           minimumClientVersion,
-          // Passkeys join at M28; conversation arrives with the provider layer (M10, M14).
+          // Passkeys join at M28.
           signInMethods: ["password"],
-          aiConversationConfigured: false,
+          aiConversationConfigured: d.chatAvailable(),
           webSignInUrl: `${derive(d.config).publicOrigin}/sign-in`,
           sourceCodeUrl: sourceCodeUrl(d.config),
         },
