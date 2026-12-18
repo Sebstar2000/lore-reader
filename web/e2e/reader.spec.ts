@@ -251,7 +251,7 @@ test.describe("the web reader (M07)", () => {
     return n;
   }
 
-  test("declining to mark as read keeps the point: a page turn after the jump reveals nothing (WEB-24, SYNC-23)", async ({
+  test("a jump without marking as read keeps the point: a page turn after the jump reveals nothing (WEB-24, SYNC-23)", async ({
     page,
     lore,
     javaScriptEnabled,
@@ -266,7 +266,12 @@ test.describe("the web reader (M07)", () => {
     const toc = page.getByRole("dialog", { name: "Contents" });
     const lastTitle = toc.getByRole("button").filter({ hasNotText: "Close" }).last();
     await expect(lastTitle).toHaveText(/^Section \d+/);
+    const opened = at(page);
     await lastTitle.click();
+    // Nothing interrupts the jump now (SYNC-24); wait for it to land before turning the page.
+    await expect(toc).toBeHidden();
+    await expect.poll(() => at(page)).not.toBe(opened);
+    await expect(page.getByRole("button", { name: "Mark as read up to here" })).toBeAttached();
     await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
     const before = at(page);
     await page.keyboard.press("ArrowRight");
