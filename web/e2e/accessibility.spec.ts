@@ -133,17 +133,26 @@ test.describe("reader accessibility (M25)", () => {
     await page.keyboard.press("ArrowRight");
     await positionSaved;
     await expect(page.getByRole("status").filter({ hasText: /Saving|Not saved/ })).toHaveCount(0);
-    // The skip link leads to the book text; from there the keys read.
+    // The skip link leads to the book text; from there the keys read. The reader loads the notebook after it
+    // opens, so wait for that list before [ looks for the highlight in it.
+    const notebookLoaded = page.waitForResponse(
+      (r) => r.request().method() === "GET" && r.url().includes("/api/v1/annotations?bookId=") && r.ok(),
+      { timeout: 15_000 },
+    );
     await page.goto(page.url());
+    await notebookLoaded;
     await expect(page.locator('.stage[aria-busy="false"]')).toHaveCount(1, { timeout: 15_000 });
     await page.keyboard.press("Tab");
     const skip = page.getByRole("link", { name: "Skip to the book text" });
     await expect(skip).toBeFocused();
     await page.keyboard.press("Enter");
     await expect(page.locator("main#book-text")).toBeFocused();
-    await page.keyboard.press("[");
     const live = page.locator('.reader [aria-live="polite"]');
-    await expect(live).toContainText("Highlight yellow");
+    // [ moves nothing when it finds no entry, so pressing again is safe while the list is being applied.
+    await expect(async () => {
+      await page.keyboard.press("[");
+      await expect(live).toContainText("Highlight yellow", { timeout: 1000 });
+    }).toPass({ timeout: 10_000 });
     await page.keyboard.press("[");
     await expect(live).toContainText("No more highlights, notes or bookmarks this way");
   });
