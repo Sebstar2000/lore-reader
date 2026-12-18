@@ -178,7 +178,7 @@ describe("second journey: reading passes and access (D26, M14)", { tags: ["integ
     tr = (await api(member, "GET", `/api/v1/conversations/${conv}`)).json;
     expect(tr.turns.map((x: Json) => x.collapsed)).toEqual([true, true, false, false]);
     expect(app.conversationStore.turns(conv).at(-1)!.boundaryAt[0]!.passId).toBe(secondPass);
-  });
+  }, 30_000); // Several answers end to end: a loaded CI runner has taken over five seconds.
 
   it("losing access while an answer streams ends it with nothing released (B3, BND-7)", async () => {
     fake.respond = (req) => ({ ...grounded(req), delayMs: 200 });
