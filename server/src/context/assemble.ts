@@ -227,7 +227,7 @@ const rankScore = (rank: number): number => 1 / (rrf + rank);
 
 const headers = {
   persona: "What you know as of the reader's place (cite by number):",
-  grounding: "Passages and facts from the book (cite them by number):",
+  grounding: "Passages and facts from the book, each with its own number (cite them by number; […] marks a gap):",
   empty: "No passages from the book were found for this question.",
   selection: "The reader selected this passage",
 } as const;
@@ -660,38 +660,41 @@ export class Assembler {
         runs.at(-1)!.push(c);
       else runs.push([c]);
     }
+    // One handle per block, so a citation names the paragraph that says it (G1): a contiguous run is
+    // shown together, its blocks numbered one by one; runs are set apart so the model sees the gaps.
     const lines: string[] = [];
     for (const run of runs) {
-      handle++;
-      const first = run[0]!;
-      const lastB = run.at(-1)!;
-      const start = { seq: first.seq!, offset: 0 };
-      const text = run.map((c) => c.text).join("\n\n");
-      citationMap.push({
-        handle,
-        bookId: first.bookId!,
-        contentVersion: first.contentVersion!,
-        start,
-        end: lastB.end!,
-        kind: "excerpt",
-        ids: run.map((c) => c.id),
-        text,
-      });
-      const view = this.blockIds(b, first.bookId!, run);
-      excerpts.push({ handle, bookId: first.bookId!, blockIds: view, start, end: lastB.end!, text });
-      lines.push(`[${handle}]${labelOf(first.flags)} ${text}`);
-      t4.push({
-        kind: "excerpt",
-        id: `excerpt:${handle}`,
-        bookId: first.bookId,
-        stamp: lastB.end!,
-        citations: [{ start, end: lastB.end! }],
-        score: Number(Math.max(...run.map((c) => c.score)).toFixed(6)),
-        tokens: run.reduce((n, c) => n + c.tokens, 0),
-        flags: first.flags,
-        handle,
-        sources: [...new Set(run.flatMap((c) => c.sources))].sort(),
-      });
+      const group: string[] = [];
+      for (const c of run) {
+        handle++;
+        const start = { seq: c.seq!, offset: 0 };
+        citationMap.push({
+          handle,
+          bookId: c.bookId!,
+          contentVersion: c.contentVersion!,
+          start,
+          end: c.end!,
+          kind: "excerpt",
+          ids: [c.id],
+          text: c.text,
+        });
+        const view = this.blockIds(b, c.bookId!, [c]);
+        excerpts.push({ handle, bookId: c.bookId!, blockIds: view, start, end: c.end!, text: c.text });
+        group.push(`[${handle}]${labelOf(c.flags)} ${c.text}`);
+        t4.push({
+          kind: "excerpt",
+          id: `excerpt:${handle}`,
+          bookId: c.bookId,
+          stamp: c.end!,
+          citations: [{ start, end: c.end! }],
+          score: Number(c.score.toFixed(6)),
+          tokens: c.tokens,
+          flags: c.flags,
+          handle,
+          sources: [...new Set(c.sources)].sort(),
+        });
+      }
+      lines.push(group.join("\n\n"));
     }
     for (const c of byScore([...chosen].filter((c) => c.layer === 4 && c.kind !== "block"))) {
       const h = cite(c);
@@ -701,7 +704,8 @@ export class Assembler {
     if (recipe.layers.grounding)
       parts.push({
         kind: "context",
-        text: lines.length ? `${headers.grounding}\n\n${lines.join("\n\n")}` : headers.empty,
+        // A gap between two excerpts is marked, so neighbouring numbers are not read as running text.
+        text: lines.length ? `${headers.grounding}\n\n${lines.join("\n\n[…]\n\n")}` : headers.empty,
       });
 
     const t5: TraceItem[] = [];

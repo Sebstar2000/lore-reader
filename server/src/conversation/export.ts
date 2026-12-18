@@ -1,0 +1,83 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Conversation export (conversation §7): Markdown (a readable transcript with voice names, the
+// simulation label, the boundary per turn, labels and citations as quoted text with deep links) and JSON
+// (every stored field). Collapsed turns are included and marked; trace contents are never exported.
+import type { Conversation, Turn } from "./store.ts";
+
+export interface ExportTurn {
+  turn: Turn;
+  collapsed: boolean;
+  /** Deep links per citation handle (reader route with a range), when the range still resolves. */
+  links: Record<number, string>;
+}
+
+export interface ExportInput {
+  conversation: Conversation;
+  voiceNames: Record<string, string>;
+  turns: ExportTurn[];
+  simulationLabel: string;
+  exportedAt: string;
+}
+
+/** The JSON export's format version (D25); its schema is api/export/lore.conversation-1.schema.json. */
+export const CONVERSATION_EXPORT_VERSION = "1.0.0";
+
+export function exportJson(x: ExportInput): unknown {
+  return {
+    format: "lore.conversation",
+    formatVersion: CONVERSATION_EXPORT_VERSION,
+    exportedAt: x.exportedAt,
+    conversation: x.conversation,
+    turns: x.turns.map(({ turn, collapsed }) => ({ ...turn, collapsed })),
+  };
+}
+
+const quote = (s: string): string =>
+  s
+    .split(/\r?\n/)
+    .map((l) => `> ${l}`)
+    .join("\n");
+
+export function exportMarkdown(x: ExportInput): string {
+  const c = x.conversation;
+  const out: string[] = [`# ${c.title || "Conversation"}`, ""];
+  const voices = c.participants.map((p) => x.voiceNames[p.id] ?? p.voiceId).join(", ");
+  out.push(`Voices: ${voices} (${x.simulationLabel})`, `Started: ${c.createdAt}`, "");
+  for (const { turn: t, collapsed, links } of x.turns) {
+    const who =
+      t.author === "reader"
+        ? "You"
+        : t.author === "lore"
+          ? "Lore"
+          : `${x.voiceNames[t.participantId ?? ""] ?? "Voice"} (${x.simulationLabel})`;
+    const where = Object.values(t.boundaryLabels).join("; ");
+    out.push(`## ${who}`, "");
+    const meta = [
+      where && `Boundary: ${where}`,
+      `Mode: ${t.boundaryMode}`,
+      t.status !== "complete" && `Status: ${t.status}`,
+    ];
+    if (collapsed) meta.push("From later in the book than where you are now");
+    if (t.author === "voice" && !t.selected) meta.push(`Variant ${t.variantIndex + 1}, not selected`);
+    out.push(`_${meta.filter(Boolean).join(" · ")}_`, "");
+    if (t.selection) out.push(quote(t.selection.exact), "");
+    if (t.text) out.push(t.text, "");
+    for (const l of t.labels) {
+      const span = t.text.slice(l.from, l.to);
+      if (l.kind === "paraphrase") out.push(`- Paraphrase (not an exact quotation): ${span}`);
+      if (l.kind === "outside-knowledge") out.push(`- Outside the book${l.date ? ` (as of ${l.date})` : ""}: ${span}`);
+    }
+    for (const ct of t.citations) {
+      const link = links[ct.handle];
+      const tags = ct.labels.length ? ` (${ct.labels.join(", ")})` : "";
+      out.push(`[${ct.handle}]${tags}${ct.orphaned ? " (passage no longer found)" : ""}${link ? ` ${link}` : ""}`, "");
+      if (ct.text) out.push(quote(ct.text), "");
+    }
+  }
+  return (
+    out
+      .join("\n")
+      .replace(/\n{3,}/g, "\n\n")
+      .trimEnd() + "\n"
+  );
+}

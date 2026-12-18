@@ -7,7 +7,8 @@ import type { Problem } from "./problem.ts";
 export const heartbeatMs = 15_000;
 
 export interface SseStream {
-  send(event: string, data: unknown): void;
+  /** `id` overrides the stream's own counter, for events a client may resume from (CONV-16). */
+  send(event: string, data: unknown, id?: number): void;
   error(problem: Problem): void;
   /** Send the final event and close. Safe to call more than once. */
   end(data?: unknown): void;
@@ -34,13 +35,13 @@ export function openSse(res: ServerResponse, opts: SseOptions = {}): SseStream {
   const write = (chunk: string): void => {
     if (!closed) res.write(chunk);
   };
-  const frame = (event: string, data: unknown): void => {
-    id++;
+  const frame = (event: string, data: unknown, explicit?: number): void => {
+    id = explicit ?? id + 1;
     write(`id: ${id}\nevent: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
   };
   const timer = setInterval(() => write(": heartbeat\n\n"), opts.heartbeatMs ?? heartbeatMs);
   const stream: SseStream = {
-    send: (event, data) => frame(event, data),
+    send: (event, data, explicit) => frame(event, data, explicit),
     error: (problem) => frame("error", problem),
     end: (data) => {
       if (closed) return;

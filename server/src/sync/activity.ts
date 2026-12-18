@@ -3,7 +3,7 @@
 // sessions (who, which book, when, how long, how far). Never book text, annotation or note text, or
 // conversation text. A private book shows only that it is private, its owner and its size (P1, P2,
 // SRV-I9): its added entry has no title or id, and reading sessions in it are left out of the log, since
-// their times, duration and medium are more than owner and size. Conversations join at M14. An instance setting switches the log off; sessions read while it is
+// their times, duration and medium are more than owner and size. Conversations (who, which book and voice, when, how many turns, what they cost) are read from the conversation tables, never their text. An instance setting switches the log off; sessions read while it is
 // off never appear in it.
 import type { DatabaseSync } from "node:sqlite";
 import { PRIVATE_SQL, bookStorage } from "../library/storage.ts";
@@ -48,6 +48,18 @@ export type ActivityEntry =
       medium: "reading" | "listening";
       /** Percent of the book's counting text. */
       range: { fromPercent: number; toPercent: number };
+    }
+  | {
+      kind: "conversation";
+      at: string;
+      userId: string;
+      userName: string | null;
+      book: ActivityBook;
+      voiceId: string;
+      startedAt: string;
+      turns: number;
+      /** In the instance currency; null when a price was unknown. */
+      cost: number | null;
     };
 
 export class ActivityLog {
@@ -122,6 +134,33 @@ export class ActivityLog {
       from_percent: number;
       to_percent: number;
     }[];
+    const conversations = this.db
+      .prepare(
+        `SELECT c.id, c.owner_user_id AS user_id, u.display_name AS user_name, c.participants, c.created_at,
+           c.last_activity_at AS at, b.id AS book_id, b.title,
+           (SELECT COUNT(*) FROM turns t WHERE t.conversation_id = c.id AND t.author = 'reader') AS turns,
+           (SELECT SUM(json_extract(t.usage, '$.cost')) FROM turns t WHERE t.conversation_id = c.id) AS cost,
+           (SELECT COUNT(*) FROM turns t WHERE t.conversation_id = c.id AND t.usage IS NOT NULL
+              AND json_extract(t.usage, '$.cost') IS NULL) AS unknown
+         FROM conversations c JOIN users u ON u.id = c.owner_user_id
+         JOIN books b ON b.id = (SELECT MIN(cb.book_id) FROM conversation_books cb WHERE cb.conversation_id = c.id)
+         WHERE c.deleted_at IS NULL AND NOT ${PRIVATE_SQL("b")} AND c.last_activity_at >= ?
+           AND (c.last_activity_at, 'conversation', c.id) < (?, ?, ?)
+         ORDER BY c.last_activity_at DESC, c.id DESC LIMIT ?`,
+      )
+      .all(since, ...after, limit) as {
+      id: string;
+      user_id: string;
+      user_name: string | null;
+      participants: string;
+      created_at: string;
+      at: string;
+      book_id: string;
+      title: string | null;
+      turns: number;
+      cost: number | null;
+      unknown: number;
+    }[];
     const keyed: [Key, ActivityEntry][] = [
       ...added.map((a): [Key, ActivityEntry] => [
         [a.at, "book-added", a.key],
@@ -149,13 +188,27 @@ export class ActivityLog {
           range: { fromPercent: s.from_percent, toPercent: s.to_percent },
         },
       ]),
+      ...conversations.map((c): [Key, ActivityEntry] => [
+        [c.at, "conversation", c.id],
+        {
+          kind: "conversation",
+          at: c.at,
+          userId: c.user_id,
+          userName: c.user_name,
+          book: { id: c.book_id, title: c.title, private: false },
+          voiceId: (JSON.parse(c.participants) as { voiceId: string }[])[0]?.voiceId ?? "",
+          startedAt: c.created_at,
+          turns: c.turns,
+          cost: c.unknown > 0 ? null : Math.round((c.cost ?? 0) * 1e6) / 1e6,
+        },
+      ]),
     ];
     const cmp = (x: Key, y: Key): number => {
       for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i]! < y[i]! ? 1 : -1;
       return 0;
     };
     const page = keyed.sort((x, y) => cmp(x[0], y[0])).slice(0, limit);
-    const full = added.length === limit || sessions.length === limit;
+    const full = added.length === limit || sessions.length === limit || conversations.length === limit;
     return {
       entries: page.map((x) => x[1]),
       nextCursor: full && page.length ? encodeCursor(page.at(-1)![0]) : null,

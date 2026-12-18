@@ -294,14 +294,12 @@ test.describe("the web reader (M07)", () => {
       await expect.poll(() => at(page)).not.toBe(before);
     }
     const ahead = await countThe(page);
+    // One press per page, then wait for the address to follow. Pressing again inside the poll could turn
+    // two pages before the address caught up on a slow runner and run back into the start of the book.
     for (let i = 0; i < 7; i++) {
       const before = at(page);
-      await expect
-        .poll(async () => {
-          await page.keyboard.press("ArrowLeft");
-          return at(page);
-        })
-        .not.toBe(before);
+      await page.keyboard.press("ArrowLeft");
+      await expect.poll(() => at(page), { timeout: 10_000 }).not.toBe(before);
     }
     expect(await countThe(page)).toBeLessThan(ahead);
   });

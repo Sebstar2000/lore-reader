@@ -67,6 +67,8 @@ RUN find /app/node_modules/.pnpm -path '*/onnxruntime-web/dist/*' -type f \
 COPY --from=models /src/models ./models
 COPY server/package.json server/LICENSE ./server/
 COPY server/src ./server/src
+# Persona templates as data (CONV-3, CONV-D5).
+COPY server/prompts ./server/prompts
 COPY --from=web /src/web/build ./web/build
 COPY web/package.json web/LICENSE ./web/
 # The server imports the shared canonical-text types and helpers from the API package (MPL-2.0).

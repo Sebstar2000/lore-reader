@@ -147,6 +147,21 @@ describe("OpenAI-compatible adapter (acceptance 5)", { tags: ["unit"] }, () => {
     ]);
   });
 
+  it("keeps a thinking model's reasoning tokens apart in the usage (AI-24)", async () => {
+    const r = await run(
+      recorded.stream(["Hi"], "stop", {
+        prompt_tokens: 42,
+        completion_tokens: 900,
+        prompt_tokens_details: { cached_tokens: 0 },
+        completion_tokens_details: { reasoning_tokens: 880 },
+      } as never),
+    );
+    expect(r.events).toContainEqual({
+      type: "usage",
+      usage: { inputTokens: 42, cachedTokens: 0, outputTokens: 900, reasoningTokens: 880, exact: true },
+    });
+  });
+
   it("maps finish reasons and error responses to the typed errors", async () => {
     expect((await run(recorded.stream(["cut"], "length"))).events.at(-1)).toMatchObject({ finishReason: "length" });
     expect((await run(recorded.stream([], "content_filter"))).events.at(-1)).toMatchObject({ finishReason: "refused" });
@@ -164,6 +179,36 @@ describe("OpenAI-compatible adapter (acceptance 5)", { tags: ["unit"] }, () => {
       new Response(JSON.stringify({ error: { message: "your prompt was: SECRET TEXT" } }), { status: 400 }),
     );
     expect(e.message).not.toContain("SECRET TEXT");
+  });
+
+  it("sends reasoning effort the way the host expects", async () => {
+    const req = { ...chat, settings: { reasoningEffort: "low" } };
+    await run(recorded.stream(["ok"], "stop"), req);
+    expect(JSON.parse(captured.at(-1)!.body)).toMatchObject({ reasoning_effort: "low" });
+    expect(JSON.parse(captured.at(-1)!.body)).not.toHaveProperty("reasoning");
+    // OpenRouter's own field maps effort onto each provider's thinking budget.
+    const sent: Record<string, unknown>[] = [];
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = (async (_u: unknown, init: RequestInit) => {
+      sent.push(JSON.parse(String(init.body)) as Record<string, unknown>);
+      throw new TypeError("offline");
+    }) as typeof fetch;
+    try {
+      const it = openAiCompatible.stream(
+        { ...target, baseUrl: "https://openrouter.ai/api/v1" },
+        req,
+        AbortSignal.timeout(5000),
+      );
+      await expect(
+        (async () => {
+          for await (const _ of it) void _;
+        })(),
+      ).rejects.toMatchObject({ code: "Unavailable" });
+    } finally {
+      globalThis.fetch = realFetch;
+    }
+    expect(sent[0]).toMatchObject({ reasoning: { effort: "low" } });
+    expect(sent[0]).not.toHaveProperty("reasoning_effort");
   });
 
   it("maps a network failure and a timeout", async () => {

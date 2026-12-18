@@ -37,6 +37,7 @@ tags:
   - name: ai
   - name: boundary
   - name: context
+  - name: conversation
   - name: ingestion
 paths:
   /healthz:
@@ -1307,6 +1308,397 @@ paths:
                   citationMap: { type: array, items: { type: object } }
                   trace: { $ref: "#/components/schemas/ContextTrace" }
                   snapshot: { type: object }
+        default: { $ref: "#/components/responses/Problem" }
+  /api/v1/voices/{voiceId}/notice-seen:
+    post:
+      operationId: voiceNoticeSeen
+      tags: [conversation]
+      x-lore-access: user
+      summary: Record that the caller has seen this voice's simulation note (CONV-34)
+      parameters:
+        - { name: voiceId, in: path, required: true, schema: { type: string } }
+      responses:
+        "204": { description: Recorded. }
+        default: { $ref: "#/components/responses/Problem" }
+  /api/v1/books/{bookId}/voices:
+    get:
+      operationId: listVoices
+      tags: [conversation]
+      x-lore-access: user
+      summary: Voices available under the caller's boundary, with the boundary header (CONV-7 to CONV-9)
+      description: >-
+        A function of the boundary (CONV-I4): voices not yet available are never named, counted or hinted
+        at. The book voice is always listed for a readable book; it is unavailable with a reason when no
+        chat model is set up.
+      parameters:
+        - { name: bookId, in: path, required: true, schema: { type: string } }
+        - { name: mode, in: query, schema: { $ref: "#/components/schemas/BoundaryMode" } }
+      responses:
+        "200":
+          description: The voices and the header.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [header, voices]
+                properties:
+                  header: { $ref: "#/components/schemas/ConversationHeader" }
+                  voices: { type: array, items: { $ref: "#/components/schemas/VoiceListing" } }
+        default: { $ref: "#/components/responses/Problem" }
+  /api/v1/conversations:
+    get:
+      operationId: listConversations
+      tags: [conversation]
+      x-lore-access: user
+      summary: The caller's conversations, newest activity first (CONV-15)
+      description: >-
+        The preview never shows a turn made past the current boundary: such a preview is `{ text: null,
+        later: true }` (B5).
+      parameters:
+        - { name: bookId, in: query, schema: { type: string } }
+        - { name: voiceId, in: query, schema: { type: string } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100 } }
+        - { name: cursor, in: query, schema: { type: string } }
+        - name: range
+          in: query
+          description: "The page on screen (`<blockId>.<offset>,<blockId>.<offset>`) in the `bookId` book, so titles and previews of turns about it stay in view (BND-1). Needs `bookId` and `version`."
+          schema: { type: string }
+        - name: version
+          in: query
+          description: "With `range`: the content version the range is in."
+          schema: { type: string }
+      responses:
+        "200":
+          description: A page of conversations.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, nextCursor]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      allOf:
+                        - { $ref: "#/components/schemas/Conversation" }
+                        - type: object
+                          required: [preview]
+                          properties:
+                            preview:
+                              type: object
+                              required: [text, later]
+                              properties:
+                                text: { type: [string, "null"] }
+                                later: { type: boolean }
+                  nextCursor: { type: [string, "null"] }
+        default: { $ref: "#/components/responses/Problem" }
+    post:
+      operationId: createConversation
+      tags: [conversation]
+      x-lore-access: user
+      summary: Start a conversation with a voice (CONV-10)
+      description: >-
+        The id is client-generated; a retried create returns the same conversation. Every participant is
+        checked for availability under the boundary before anything is stored. One voice per conversation
+        until compare and ensembles (after the first release).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [id, bookIds, participants]
+              properties:
+                id: { type: string, pattern: "^[A-Za-z0-9_-]{8,64}$" }
+                bookIds:
+                  {
+                    type: array,
+                    minItems: 1,
+                    maxItems: 1,
+                    description: "One book until collection scope arrives.",
+                    items: { type: string },
+                  }
+                participants:
+                  type: array
+                  items:
+                    type: object
+                    required: [voiceId]
+                    properties:
+                      voiceId: { type: string }
+                      stance: { type: string }
+                boundaryMode: { $ref: "#/components/schemas/BoundaryMode" }
+      responses:
+        "201":
+          description: The conversation and its header.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [conversation, header]
+                properties:
+                  conversation: { $ref: "#/components/schemas/Conversation" }
+                  header: { $ref: "#/components/schemas/ConversationHeader" }
+        default: { $ref: "#/components/responses/Problem" }
+  /api/v1/conversations/{conversationId}:
+    get:
+      operationId: getConversation
+      tags: [conversation]
+      x-lore-access: user
+      summary: The transcript under the current boundary (CONV-29 to CONV-31)
+      description: >-
+        Turns stamped past the current boundary are `collapsed` and carry no text, citations or labels.
+        `includeLater=true` shows their text for display only, after the client has warned the reader; it
+        never returns them to context. `banners` say when the reader has gone back (with how many turns are
+        hidden) or read on since the last turn. `active` is the turn still being written, if any.
+      parameters:
+        - { name: conversationId, in: path, required: true, schema: { type: string } }
+        - { name: includeLater, in: query, schema: { type: string, enum: ["true", "false"] } }
+        - {
+            name: bookId,
+            in: query,
+            description: "With `range`: the book of the page on screen.",
+            schema: { type: string },
+          }
+        - name: range
+          in: query
+          description: "The page on screen (`<blockId>.<offset>,<blockId>.<offset>`), so turns about it stay in view (BND-1). Needs `bookId` and `version`."
+          schema: { type: string }
+        - name: version
+          in: query
+          description: "With `range`: the content version the range is in."
+          schema: { type: string }
+      responses:
+        "200":
+          description: The transcript.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [conversation, header, turns, banners, active]
+                properties:
+                  conversation: { $ref: "#/components/schemas/Conversation" }
+                  header: { $ref: "#/components/schemas/ConversationHeader" }
+                  turns: { type: array, items: { $ref: "#/components/schemas/TurnView" } }
+                  banners:
+                    type: array
+                    items:
+                      type: object
+                      required: [kind, label]
+                      properties:
+                        kind: { type: string, enum: [gone-back, read-on] }
+                        label: { type: string }
+                        hidden: { type: integer }
+                  active: { type: [string, "null"] }
+        default: { $ref: "#/components/responses/Problem" }
+    patch:
+      operationId: updateConversation
+      tags: [conversation]
+      x-lore-access: user
+      summary: Rename, or change the boundary mode (CONV-15, CONV-33)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [expectedRevision]
+              properties:
+                expectedRevision: { type: integer }
+                title: { type: string, minLength: 1, maxLength: 200 }
+                boundaryMode: { $ref: "#/components/schemas/BoundaryMode" }
+      parameters:
+        - { name: conversationId, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: The conversation and its new header.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [conversation, header]
+                properties:
+                  conversation: { $ref: "#/components/schemas/Conversation" }
+                  header: { $ref: "#/components/schemas/ConversationHeader" }
+        default: { $ref: "#/components/responses/Problem" }
+    delete:
+      operationId: deleteConversation
+      tags: [conversation]
+      x-lore-access: user
+      summary: Delete a conversation and its turns (CONV-14)
+      parameters:
+        - { name: conversationId, in: path, required: true, schema: { type: string } }
+      responses:
+        "204": { description: Deleted. }
+        default: { $ref: "#/components/responses/Problem" }
+  /api/v1/conversations/{conversationId}/turns:
+    post:
+      operationId: sendTurn
+      tags: [conversation]
+      x-lore-access: user
+      summary: Send a reader turn and stream the reply as server-sent events (CONV-11, CONV-26)
+      description: >-
+        Everything that can fail before a model call (rate limit, input length, a turn in progress, crisis
+        screen, boundary, voice availability, selection, budget, context assembly) is answered as a problem
+        before the stream opens, and nothing is stored. Then the stream carries `boundary`, `voice`, `text`,
+        `citation`, `label`, `reset`, `safety`, `error` and `done` events (conversation §6.3) with ids for
+        resuming. Text arrives only after screened release (CONV-27). `clientTurnId` makes a retry safe: the
+        same id replays the stored reply. `position` is the reader's visible range, so the page on screen is
+        in bounds (BND-1); `selection` is re-resolved from the book's text (CONV-17).
+      parameters:
+        - { name: conversationId, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [clientTurnId, text]
+              properties:
+                clientTurnId: { type: string, pattern: "^[A-Za-z0-9_-]{8,64}$" }
+                text: { type: string }
+                selection: { $ref: "#/components/schemas/BookRange" }
+                position: { $ref: "#/components/schemas/PositionHint" }
+      responses:
+        "200":
+          description: An event stream.
+          content:
+            text/event-stream:
+              schema: { type: string }
+        default: { $ref: "#/components/responses/Problem" }
+  /api/v1/conversations/{conversationId}/turns/{turnId}/events:
+    get:
+      operationId: resumeTurn
+      tags: [conversation]
+      x-lore-access: user
+      summary: Resume a turn's stream after the last event id (CONV-16)
+      description: >-
+        The `Last-Event-ID` header or `after` names the last event the client has. Checked like asking:
+        the book must still be the caller's and the reply inside where they are now, or
+        `conversation.collapsed`. A reply still being written streams the rest live; a finished one is
+        replayed from what was stored, starting with a `reset` event when `after` is above 0. `bookId`,
+        `version` and `range` give the page on screen, as for the transcript.
+      parameters:
+        - { name: conversationId, in: path, required: true, schema: { type: string } }
+        - { name: turnId, in: path, required: true, schema: { type: string } }
+        - { name: after, in: query, schema: { type: integer, minimum: 0 } }
+        - { name: bookId, in: query, schema: { type: string } }
+        - { name: version, in: query, schema: { type: string } }
+        - { name: range, in: query, schema: { type: string } }
+      responses:
+        "200":
+          description: An event stream.
+          content:
+            text/event-stream:
+              schema: { type: string }
+        default: { $ref: "#/components/responses/Problem" }
+  /api/v1/conversations/{conversationId}/turns/{turnId}/stop:
+    post:
+      operationId: stopTurn
+      tags: [conversation]
+      x-lore-access: user
+      summary: Stop a reply, keeping the text already released (CONV-12)
+      parameters:
+        - { name: conversationId, in: path, required: true, schema: { type: string } }
+        - { name: turnId, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: Whether a running reply was stopped.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [stopped]
+                properties:
+                  stopped: { type: boolean }
+        default: { $ref: "#/components/responses/Problem" }
+  /api/v1/conversations/{conversationId}/turns/{turnId}/regenerate:
+    post:
+      operationId: regenerateTurn
+      tags: [conversation]
+      x-lore-access: user
+      summary: Regenerate the latest reply as a new variant, with a fresh boundary (CONV-13)
+      parameters:
+        - { name: conversationId, in: path, required: true, schema: { type: string } }
+        - { name: turnId, in: path, required: true, schema: { type: string } }
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                position: { $ref: "#/components/schemas/PositionHint" }
+      responses:
+        "200":
+          description: An event stream.
+          content:
+            text/event-stream:
+              schema: { type: string }
+        default: { $ref: "#/components/responses/Problem" }
+  /api/v1/conversations/{conversationId}/turns/{turnId}/continue:
+    post:
+      operationId: continueTurn
+      tags: [conversation]
+      x-lore-access: user
+      summary: Continue the latest reply after it was cut off; the same reply grows (CONV-46)
+      parameters:
+        - { name: conversationId, in: path, required: true, schema: { type: string } }
+        - { name: turnId, in: path, required: true, schema: { type: string } }
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                position: { $ref: "#/components/schemas/PositionHint" }
+      responses:
+        "200":
+          description: An event stream; its ids continue after the reply's earlier events.
+          content:
+            text/event-stream:
+              schema: { type: string }
+        default: { $ref: "#/components/responses/Problem" }
+  /api/v1/conversations/{conversationId}/turns/{turnId}/select:
+    post:
+      operationId: selectVariant
+      tags: [conversation]
+      x-lore-access: user
+      summary: Choose which variant of a reply enters history (CONV-13)
+      parameters:
+        - { name: conversationId, in: path, required: true, schema: { type: string } }
+        - { name: turnId, in: path, required: true, schema: { type: string } }
+      responses:
+        "204": { description: Selected. }
+        default: { $ref: "#/components/responses/Problem" }
+  /api/v1/conversations/{conversationId}/turns/{turnId}:
+    delete:
+      operationId: deleteTurn
+      tags: [conversation]
+      x-lore-access: user
+      summary: Delete the latest exchange, named by its reader turn (CONV-14)
+      parameters:
+        - { name: conversationId, in: path, required: true, schema: { type: string } }
+        - { name: turnId, in: path, required: true, schema: { type: string } }
+      responses:
+        "204": { description: Deleted. }
+        default: { $ref: "#/components/responses/Problem" }
+  /api/v1/conversations/{conversationId}/export:
+    get:
+      operationId: exportConversation
+      tags: [conversation]
+      x-lore-access: user
+      summary: Export a conversation as Markdown or JSON (conversation §7)
+      description: Collapsed turns are included and marked; trace contents are never exported.
+      parameters:
+        - { name: conversationId, in: path, required: true, schema: { type: string } }
+        - { name: format, in: query, schema: { type: string, enum: [markdown, json] } }
+      responses:
+        "200":
+          description: The export file.
+          content:
+            text/markdown:
+              schema: { type: string }
+            application/json:
+              schema: { type: object }
         default: { $ref: "#/components/responses/Problem" }
   /api/v1/admin/library-settings:
     get:
@@ -2938,6 +3330,214 @@ components:
       properties:
         seq: { type: integer, minimum: -1 }
         offset: { type: integer, minimum: 0 }
+    BoundaryMode:
+      type: string
+      enum: [follow, furthest, whole, up-to-here]
+    BookRange:
+      type: object
+      description: A range in a book's current content version, as locators.
+      required: [bookId, start, end]
+      properties:
+        bookId: { type: string }
+        start: { $ref: "#/components/schemas/Locator" }
+        end: { $ref: "#/components/schemas/Locator" }
+    PositionHint:
+      type: object
+      description: >-
+        The reader's visible range now (BND-1), in the content version it was read in; it never moves the
+        frontier. A range that does not resolve is refused (`conversation.position-unresolvable`), never
+        answered from the stored position instead.
+      required: [bookId, contentVersion, range]
+      properties:
+        bookId: { type: string }
+        contentVersion: { type: string }
+        range:
+          type: object
+          required: [start, end]
+          properties:
+            start: { $ref: "#/components/schemas/Locator" }
+            end: { $ref: "#/components/schemas/Locator" }
+    ConversationHeader:
+      type: object
+      description: The active boundary per book in reader terms, the mode and the overrides the policy allows (CONV-32, B8).
+      required: [mode, books, overrides, simulationLabel]
+      properties:
+        mode: { $ref: "#/components/schemas/BoundaryMode" }
+        books:
+          type: array
+          items:
+            type: object
+            required: [bookId, label, kind, policy, signpostForward]
+            properties:
+              bookId: { type: string }
+              label: { type: string }
+              kind: { type: string }
+              policy: { type: string }
+              signpostForward: { type: boolean }
+              pageUsableTo:
+                description: >-
+                  Present when the page on screen runs past the frontier plus one screen's tolerance: the
+                  place answers stop at, so the client can say which part of the page counts.
+                allOf: [{ $ref: "#/components/schemas/Locator" }]
+        overrides:
+          type: array
+          items:
+            type: object
+            required: [mode, confirm]
+            properties:
+              mode: { $ref: "#/components/schemas/BoundaryMode" }
+              confirm: { type: boolean }
+        simulationLabel: { type: string }
+    VoiceListing:
+      type: object
+      required:
+        [
+          id,
+          bookId,
+          displayName,
+          identityKind,
+          stances,
+          defaultStance,
+          description,
+          simulationLabel,
+          available,
+          unavailableReason,
+          degraded,
+          noticeSeen,
+        ]
+      properties:
+        id: { type: string }
+        bookId: { type: string }
+        displayName: { type: string }
+        identityKind: { type: string }
+        stances: { type: array, items: { type: string } }
+        defaultStance: { type: string }
+        description: { type: string }
+        simulationLabel: { type: string }
+        available: { type: boolean }
+        unavailableReason: { type: [string, "null"] }
+        degraded: { type: array, items: { type: string } }
+        noticeSeen:
+          type: boolean
+          description: Whether the caller has seen this voice's simulation note (shown the first time, CONV-34).
+    Conversation:
+      type: object
+      required:
+        [
+          id,
+          kind,
+          participants,
+          scope,
+          boundaryMode,
+          unstartedMembers,
+          title,
+          titleCustom,
+          revision,
+          createdAt,
+          lastActivityAt,
+        ]
+      properties:
+        id: { type: string }
+        kind: { type: string, enum: [single, compare, ensemble] }
+        participants:
+          type: array
+          items:
+            type: object
+            required: [id, voiceId, identity, stance]
+            properties:
+              id: { type: string }
+              voiceId: { type: string }
+              identity:
+                type: object
+                required: [kind, ref]
+                properties:
+                  kind: { type: string }
+                  ref: { type: string }
+              stance: { type: string }
+        scope:
+          type: object
+          required: [bookIds]
+          properties:
+            bookIds: { type: array, items: { type: string } }
+        boundaryMode: { $ref: "#/components/schemas/BoundaryMode" }
+        unstartedMembers: { type: string, enum: [signpost, exclude] }
+        title: { type: string }
+        titleCustom: { type: boolean }
+        revision: { type: integer }
+        createdAt: { type: string }
+        lastActivityAt: { type: string }
+    TurnCitation:
+      type: object
+      required: [handle, bookId, range, labels, text, orphaned]
+      properties:
+        handle: { type: integer }
+        bookId: { type: string }
+        range:
+          oneOf:
+            - type: "null"
+            - type: object
+              required: [start, end]
+              properties:
+                start: { $ref: "#/components/schemas/Locator" }
+                end: { $ref: "#/components/schemas/Locator" }
+        labels: { type: array, items: { type: string, enum: [ahead, not-started] } }
+        text: { type: string, description: The cited text as the voice was shown it (in bounds when released). }
+        orphaned: { type: boolean }
+    TurnView:
+      type: object
+      required:
+        [
+          id,
+          author,
+          participantId,
+          replyTo,
+          variantIndex,
+          selected,
+          status,
+          collapsed,
+          text,
+          selection,
+          citations,
+          labels,
+          boundaryMode,
+          simulationLabel,
+          createdAt,
+        ]
+      properties:
+        id: { type: string }
+        author: { type: string, enum: [reader, voice, lore] }
+        participantId: { type: [string, "null"] }
+        replyTo: { type: [string, "null"] }
+        variantIndex: { type: integer }
+        selected: { type: boolean }
+        status: { type: string, enum: [streaming, complete, stopped, truncated, blocked, withheld, failed, crisis] }
+        collapsed: { type: boolean }
+        text: { type: [string, "null"] }
+        selection:
+          oneOf:
+            - type: "null"
+            - type: object
+              required: [bookId, range, exact, orphaned]
+              properties:
+                bookId: { type: string }
+                range: { type: [object, "null"] }
+                exact: { type: string }
+                orphaned: { type: boolean }
+        citations: { type: array, items: { $ref: "#/components/schemas/TurnCitation" } }
+        labels:
+          type: array
+          items:
+            type: object
+            required: [kind, from, to]
+            properties:
+              kind: { type: string, enum: [quotation-verified, paraphrase, outside-knowledge, signpost, simulation] }
+              from: { type: integer }
+              to: { type: integer }
+              handle: { type: integer }
+              date: { type: string }
+        boundaryMode: { $ref: "#/components/schemas/BoundaryMode" }
+        simulationLabel: { type: [string, "null"] }
+        createdAt: { type: string }
     ContextTrace:
       type: object
       description: >-
@@ -4169,6 +4769,7 @@ components:
           inputTokens,
           cachedTokens,
           outputTokens,
+          reasoningTokens,
           tokensExact,
           estimatedCost,
           actualCost,
@@ -4195,6 +4796,11 @@ components:
         inputTokens: { type: [integer, "null"] }
         cachedTokens: { type: [integer, "null"] }
         outputTokens: { type: [integer, "null"] }
+        reasoningTokens:
+          {
+            type: [integer, "null"],
+            description: "Of the output, tokens a thinking model spent reasoning, when reported.",
+          }
         tokensExact: { type: boolean }
         estimatedCost: { type: [number, "null"] }
         actualCost: { type: [number, "null"] }
@@ -4559,7 +5165,7 @@ components:
       required: [kind, at, userId, userName, book]
       additionalProperties: false
       properties:
-        kind: { type: string, enum: [book-added, reading-session] }
+        kind: { type: string, enum: [book-added, reading-session, conversation] }
         at: { type: string, format: date-time }
         userId: { type: [string, "null"] }
         userName: { type: [string, "null"] }
@@ -4576,3 +5182,10 @@ components:
           properties:
             fromPercent: { type: number }
             toPercent: { type: number }
+        voiceId: { type: string, description: "Conversation entries: the voice (no conversation text)." }
+        turns: { type: integer, description: "Conversation entries: the reader's turns." }
+        cost:
+          {
+            type: [number, "null"],
+            description: "Conversation entries: cost in the instance currency; null when a price was unknown.",
+          }

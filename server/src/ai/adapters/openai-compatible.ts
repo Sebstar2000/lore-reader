@@ -123,6 +123,7 @@ interface WireUsage {
   prompt_tokens?: number;
   completion_tokens?: number;
   prompt_tokens_details?: { cached_tokens?: number };
+  completion_tokens_details?: { reasoning_tokens?: number };
 }
 
 function usageOf(u: WireUsage | undefined): Usage | undefined {
@@ -131,8 +132,20 @@ function usageOf(u: WireUsage | undefined): Usage | undefined {
     inputTokens: u.prompt_tokens,
     cachedTokens: u.prompt_tokens_details?.cached_tokens ?? 0,
     outputTokens: u.completion_tokens ?? 0,
+    ...(typeof u.completion_tokens_details?.reasoning_tokens === "number"
+      ? { reasoningTokens: u.completion_tokens_details.reasoning_tokens }
+      : {}),
     exact: true,
   };
+}
+
+function isOpenRouter(baseUrl: string): boolean {
+  try {
+    const host = new URL(baseUrl).hostname;
+    return host === "openrouter.ai" || host.endsWith(".openrouter.ai");
+  } catch {
+    return false;
+  }
 }
 
 function body(t: AdapterTarget, req: ChatRequest): Record<string, unknown> {
@@ -152,7 +165,12 @@ function body(t: AdapterTarget, req: ChatRequest): Record<string, unknown> {
   };
   if (req.streaming) b["stream_options"] = { include_usage: true };
   if (req.settings.temperature !== undefined) b["temperature"] = req.settings.temperature;
-  if (req.settings.reasoningEffort !== undefined) b["reasoning_effort"] = req.settings.reasoningEffort;
+  if (req.settings.reasoningEffort !== undefined) {
+    // OpenRouter's own field is `reasoning`, which it maps to each provider's thinking budget;
+    // everyone else takes OpenAI's `reasoning_effort`.
+    if (isOpenRouter(t.baseUrl)) b["reasoning"] = { effort: req.settings.reasoningEffort };
+    else b["reasoning_effort"] = req.settings.reasoningEffort;
+  }
   if (responseFormat) b["response_format"] = responseFormat;
   if (t.noStore) b["store"] = false;
   return b;

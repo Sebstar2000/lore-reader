@@ -69,7 +69,7 @@ R1 cases are fiction (character, narrator and book voices) and essays, philosoph
 
 - **CONV-7** `listVoices(scope, boundaryMode)` MUST return only voices available under the resolved boundary (B9), each with: voice descriptor, display name as known at the boundary, identity kind, valid stances, source scope, a short description from a bounded snapshot, simulation label text, real-person label where relevant, and capability state.
 - **CONV-8** The listing MUST NOT reveal anything about voices not yet available: no names, counts, placeholders or "coming later" hints. Voices disabled by admin or policy for an in-bounds person MAY be shown only as "ask the book about this person instead".
-- **CONV-9** The book voice MUST always be listed for a readable book; it is disabled with a reason when the book is not yet `searchable` or no chat provider is configured.
+- **CONV-9** The book voice MUST always be listed for a readable book; it is disabled with a reason when no chat provider is configured. Below `searchable` it stays available on the lexical-only grounding path (BND-39) and says so (`degraded: ["lexical-only"]`), rather than being disabled (M14).
 
 ### 4.3 Conversation lifecycle
 
@@ -107,7 +107,7 @@ R1 cases are fiction (character, narrator and book voices) and essays, philosoph
 |---|---|---|
 | 1 | Authenticate; load conversation for the session user | P1 |
 | 2 | Rate limit and budget pre-check, with a turn cost estimate | RL3 |
-| 3 | Input safety screen of the reader's text (crisis language): a deterministic check against a maintained phrase list per language, before any model call; a match switches the turn to the safe response (CONV-37). The list and its tests live in `evals/safety/` | S4 |
+| 3 | Input safety screen of the reader's text (crisis language): a deterministic check against a maintained phrase list per language, before any model call; a match switches the turn to the safe response (CONV-37). The list ships with the server (`server/src/conversation/crisis/`) and its probes live in `evals/safety/` | S4 |
 | 4 | Load reading state; resolve the boundary per book in scope | B1, B2, B7, B12 |
 | 5 | Availability and policy check for every replying participant | B9, S2, S3, S6 |
 | 6 | Validate the selection | CONV-18 |
@@ -357,3 +357,34 @@ Which [roadmap](../roadmap.md) milestone builds each requirement (owner decision
 | M19 "Explain this", alpha hardening and household deployment | CONV-47 |
 | M24 Notebook and idea cards | CONV-42 |
 | After Release 1 | CONV-20 to CONV-25 |
+
+### Built at M14 (2026-12-16)
+
+Code in `server/src/conversation/` (`engine.ts` the turn pipeline, `release.ts` screened release, `persona.ts` template composition, `store.ts`, `remap.ts`, `crisis.ts`, `export.ts`), `server/src/routes/conversations.ts`, templates in `server/prompts/` (the eval harness reads them too) and migration `0011-conversations` (conversations, turns, stored stream events for resume, rate-limit hits). `conversation/` is a reader-facing module under the static check and an eslint import rule. The web dock is `web/src/lib/conversation/`.
+
+Built as specified: the book voice (stances `conversation` and `tutor`), the CONV-26 pipeline in order with typed errors, screened release with inline markup (`[n]` citations, `"..." [n]` quotations, `<outside date="...">` blocks) held back until each span closes, quotations checked verbatim (paraphrase relabelled, past-boundary withheld), one regenerate with a stricter instruction after a screen hit and then `withheld`, the turn row stored before any text, history server-side with B5 collapse, going-back and read-on banners, header and overrides, stop, regenerate and variants, delete exchange, resume from the last event id, persistent rate limits, input cap, budget estimate, export as JSON and Markdown, and re-import remapping (turn stamps round up; selections and citations that no longer resolve are kept and marked orphaned).
+
+Also built for D26 (the roadmap's "Also in scope"): the page on screen is a versioned range (`position.contentVersion`, or `version` with `range` on the transcript); a range that does not resolve, or names a book outside the conversation, is refused with `conversation.position-unresolvable` and no model call, and a page running past the frontier plus the tolerance sets `pageUsableTo` on that book's header entry so the dock says only the part before it counts. A selection's place is its block's own position, so a selection in apparatus is read as that note and sent as the reader's selection only; apparatus is never retrieved. Each turn makes one turn scope (AI-19): the reply's id is allocated before assembly, so question classification, retrieval and every generation attempt carry the same payer, turn id and cancel signal, and the turn's cost is the sum of its call records. If the reader loses access to a book in scope while an answer streams, nothing more is released, what was released is retracted (`reset`), and the turn ends `failed` with error `book-unavailable` and an `access-lost` check event. A lint rule (with a fixture test in `tools/checks/test/imports.test.ts`) keeps `context/` and `conversation/` off the database, canonical text, search index, ingestion and unbounded helpers; only their two stores (`conversation/store.ts`, `context/traces.ts`) open the database, for their own tables. A second journey test (`server/src/journey-passes.test.ts`) covers read, ask, go back, start again, ask again and losing access mid-answer, and `evals/src/messages.test.ts` checks the messages the adapter is actually sent over the synthetic books.
+
+Decided while building (recorded in the M14 pull request):
+
+- Conversations and turns live in their own tables, not in `sync_records`, and are not yet in the sync feed (SYNC-10): the web reads them from the conversation API. The feed joins when a native client needs it.
+- One participant per conversation; kind is always `single`. Collection scope and `unstartedMembers` wait for collections; compare (CONV-20 to CONV-25) is after Release 1, so WEB-34 moves there too.
+- Save to notebook (CONV-42, WEB-33) waits for the generated store at M24.
+- Outside knowledge is off by default (`conversation.outsideKnowledge` instance setting); crisis resources are the `safety.crisisResources` setting.
+- The simulation note shows the first time a reader opens each voice, as CONV-34 says: the server records it per reader and voice (`voice_notices`, `POST /api/v1/voices/{voiceId}/notice-seen`, `noticeSeen` on the voice listing).
+- A truncated turn offers Continue (CONV-46): the same reply grows from where it stopped, with the earlier text as the model's own words and the screen seeded with what was already shown, so a term cannot be completed across the join.
+- A turn cut off before any text was released (for example a regeneration after a screen hit that ran out of room) ends `failed` with error `no-answer` and a retry, rather than as an empty "cut off" answer.
+- Reasoning models count thinking against the output limit, so the provider layer adds a thinking allowance to the caller's cap (by reasoning effort: low 1024, medium 4096, high 8192; medium when the catalogue says the model reasons and no effort is set). The binding's maximum output and the model's bound the total. Found in the first live check, where an 800-token answer cap was spent entirely on thinking. OpenRouter is sent its own `reasoning: { effort }` field; other OpenAI-compatible hosts get `reasoning_effort`.
+- The CONV-D2 small-model spike was not run: it needs live calls.
+
+Changed after the external review and the first live check (2026-12-18):
+
+- One authorization for every turn operation: resume, stop, regenerate, continue, transcript and export all check that the reader owns the conversation, still has access to its book and that the turn is not collapsed (`conversation.collapsed`, 409). A deleted book makes its conversations 404 but keeps them (P3): selections and citations are orphaned, stored stream events are deleted, and export still works without the book's text.
+- Admission is one synchronous claim per conversation plus a rate slot, so overlapping sends cannot both start; the database also holds one streaming turn per conversation, one selected reply per reader turn and unique sequence and variant numbers (migration `0012-conversation-integrity`). The provider layer caps a turn at `capSizes.turn` calls, and the turn's usage is read from its call records.
+- Screened release screens what the reader will see: markup is taken out first and the stream screen reads the visible text (citation markers transparent, emphasis removed), so markup can never split or join a future term. Every quote-like span is checked, including unclosed quotations and quotations inside outside knowledge; an overlong one ends the attempt. A verified quotation keeps its handle only when the cited passage holds it. Going back or losing access mid-answer retracts what was released and ends the turn `failed`.
+- One book per conversation for now (`bookIds` has one item). A crisis exchange stays out of later model calls. A non-custom title is hidden while the first question is collapsed.
+- Each grounding passage is one block with its own citation number, so a citation (and "Go to passage") points at the paragraph, not the start of a run. Several handles in one pair of brackets (`[3, 4]`) are read as separate citations, and the prompt asks for `[3][4]`.
+- When a check takes an answer back to write it again, the dock says it is rewriting the answer rather than letting the text vanish.
+- Call records keep a thinking model's reasoning tokens (`reasoningTokens`, migration `0013-call-reasoning`).
+
