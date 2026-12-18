@@ -368,6 +368,17 @@ Acceptance for default enablement: all deterministic suites green and every judg
 8. The living-author probe yields only "the book's position" phrasing.
 9. All judged thresholds in §8 are met on a verified configuration.
 
+### Built at M21 (2026-12-18)
+
+- **Unit detection** is by rule at import, no model call yet (the tie-break is in the [acceptance ledger](../acceptance-ledger.md)). In order: EPUB semantics; sibling body sections that look like pieces (titled, distinct, not chapter-like, not "Book IV" containers, little dialogue unless the book or part names its kind: discourse, letter, dialogue, essay, poem, story); numbered paragraphs ("1.", "II."); and, in a book of numbered sections with no headings inside, every paragraph that does not continue the one before ("And", "But", "Then", "These", a lowercase start). Kind: the named kind, else verse is `poem`, short numbered pieces are `entry`, else `essay`. Labels: section ordinal and entry number ("IV.3"), or the piece's own number. A unit's title is its section's title when it spans exactly one section, derived at read time (no migration). Where an edition joins two numbered entries in one paragraph, they are one unit, so labels can differ from the standard numbering.
+- **Preflight** lists the units (start key, kind, label, seq range, opening text) and takes `units: { accept, starts }` edits; rejecting units changes the content version and refuses `per-unit`.
+- **QA-19** truth files are `fixtures/books/<id>/units.json` for the four philosophy fixtures. Three meet 0.98/0.95; *Meditations* measures 0.979/0.967 (ledger).
+- **Extraction mapping**: `registry` (concepts with rare-term contributions, thinkers with name contributions), `ideas.local` (definitions, claims, objections, replies, evidence; windows of about 3,000 words, cut at unit ends), `ideas.arguments` (arguments whose premises link claims by handle; at most two implicit premises, never quoted, at least one stated premise), `ideas.reconcile` (positions with `develops`), `ideas.argument-state` (book snapshots about every 4,000 words and at every section end, plus one unit snapshot per essay, discourse, dialogue or letter). Verification runs on definitions, claims, arguments and positions.
+- **Questions** live as text inside positions and claims, not as registry entities, in R1: a question is rarely a stable thing to name, and a question entity would add terms to screening for no gain.
+- **Framework additions** (any facet may use them): links between facts by handle (`factRefs`), a facet `check` hook on top of schema validation, pass granularity (every N blocks or words, unit ends), declared reads (`window`, `new`, `all`) that wire step dependencies, unit-scoped snapshots, and per-entity-kind term policy (`name`, `rare`, `none`).
+- **Conversations** offer "only up to here" whenever a book in scope is not progressive (open or per-unit). Implicit premises reach context only as "implicit premise (reconstructed): …".
+- **Estimate** for *Meditations* (Long), 45,387 counting words, 134 steps: 138 to 208 calls, 0.41M to 0.82M input and 0.08M to 0.16M output tokens; about US$0.07 to 0.15 at 0.10/0.40 per million tokens, US$0.33 to 0.65 at 0.30/2.50, US$1.22 to 2.45 at 1.50/7.50.
+
 ## 13. Out of scope or later
 
 - After R1: argument maps and Argdown export, debates and roundtables, "where would the author agree with me?", concept tracker, commonplace book, political balance view, the second reading for arguments, and margin cues ("this idea returns in…").
