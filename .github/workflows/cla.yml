@@ -57,15 +57,24 @@ jobs:
           SIGN_PHRASE='I have read the CLA Document and I hereby sign the CLA'
           DOC_URL="$SERVER_URL/$REPO/blob/main/CLA.md"
           MARKER='<!-- lore-reader-cla -->'
-          # The copyright holder, AI assistants committing on the holder's behalf, and bots.
-          is_allowlisted() { case "$1" in Sebstar2000|claude|Claude|*\[bot\]) return 0 ;; esac; return 1; }
+          OWNER=Sebstar2000
+          # The copyright holder and bots.
+          is_allowlisted() { case "$1" in "$OWNER"|*\[bot\]) return 0 ;; esac; return 1; }
 
-          head_sha=$(gh api "repos/$REPO/pulls/$PR" --jq .head.sha)
+          pr_json=$(gh api "repos/$REPO/pulls/$PR")
+          head_sha=$(jq -r .head.sha <<<"$pr_json")
+          pr_author=$(jq -r .user.login <<<"$pr_json")
 
           # Who wrote the commits. A commit whose email is not linked to a GitHub account has no
           # login; it cannot sign, so it blocks until the author links the address or rewrites it.
           commits=$(gh api "repos/$REPO/pulls/$PR/commits?per_page=100")
-          authors=$(jq -r '[.[] | (.author.login // ("unlinked:" + .commit.author.name))] | unique | .[]' <<<"$commits")
+          # Commits from an AI assistant (Claude's commit address belongs to the GitHub account
+          # "claude", and anyone can write that address into a commit) count as the work of the
+          # person who opened the pull request, so that person signs for them. Only the copyright
+          # holder's own pull requests carry them without a signature.
+          authors=$(jq -r --arg by "$pr_author" \
+            '[.[] | (.author.login // ("unlinked:" + .commit.author.name))
+                  | if ascii_downcase == "claude" then $by else . end] | unique | .[]' <<<"$commits")
 
           # Current signatures (the branch and file already exist).
           file_json=$(gh api "repos/$REPO/contents/$FILE?ref=$BRANCH")
