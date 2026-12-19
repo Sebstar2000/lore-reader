@@ -382,8 +382,12 @@ export class ExtractionKind implements KindHandler {
               ? m.quotations!.cost
               : s.kind === "ver"
                 ? {
-                    callsPer100k: 0,
-                    inputTokensPer100k: s.pass!.cost.outputTokensPer100k * 3,
+                    // About one call per verified fact (one horizon each), a fact being about 60 output
+                    // tokens of the pass; each carries the text before it (verifyBeforeChars).
+                    callsPer100k: Math.ceil(s.pass!.cost.outputTokensPer100k / 60),
+                    inputTokensPer100k:
+                      Math.ceil(s.pass!.cost.outputTokensPer100k / 60) *
+                      Math.ceil((verifyBeforeChars + 600) / layerCharsPerToken),
                     outputTokensPer100k: s.pass!.cost.outputTokensPer100k / 4,
                   }
                 : s.pass!.cost;
@@ -608,7 +612,7 @@ export class ExtractionKind implements KindHandler {
                 learnedAt: f.stamp,
               }))
           : [];
-        facts.push(...this.ownFacts(layer, at, m, s));
+        facts.push(...this.ownFacts(v, layer, at, m, s));
         const b: PassBundle = {
           ...base,
           kind: s.kind === "loc" ? "local" : "progressive",
@@ -653,6 +657,10 @@ export class ExtractionKind implements KindHandler {
       }
       case "ver": {
         const parent = this.storedOf(job, s.parent!) as PassResult | undefined;
+        const linkedText = new Map<string, string>();
+        const linkedAt = this.boundaryAt(v, s.horizon);
+        for (const f of layer.factPayloads(linkedAt, { facet: m.id }))
+          linkedText.set(f.item.id, describeLinked(f.item.payload));
         const b: VerifyBundle = {
           ...base,
           kind: "verify",
@@ -674,10 +682,18 @@ export class ExtractionKind implements KindHandler {
                 .filter((x) => x.sectionId === sec && x.seq <= first.seq)
                 .map((x) => (x.seq === first.seq ? x.text.slice(0, first.c.start.offset) : x.text))
                 .join("\n");
+              // Typed and readable: entities by name and kind as known at the fact's stamp, linked facts
+              // by what they say, and no internal ids (they mean nothing to the verifier).
+              const known = this.registryAt(layer, this.boundaryAt(v, f.learnedPoint), m);
               return {
                 id: `f${i + 1}`,
                 type: f.type,
-                statement: JSON.stringify(f.payload),
+                horizon: `${f.learnedPoint.seq}:${f.learnedPoint.offset}`,
+                statement: JSON.stringify(readableIds(f.payload, linkedText)),
+                entities: f.entities.map((id) => {
+                  const e = known.find((x) => x.id === id);
+                  return e ? `${e.name} (${e.kind})` : "an entity not yet named";
+                }),
                 cited: cites.map((c) => {
                   const blk = v.blocks.find((x) => x.id === c.start.blockId)!;
                   return blk.text.slice(c.start.offset, c.end.blockId === c.start.blockId ? c.end.offset : undefined);
@@ -694,7 +710,7 @@ export class ExtractionKind implements KindHandler {
   }
 
   /** Facts of the facet's own earlier passes that a pass reads (PassDecl.reads), with handles to cite. */
-  private ownFacts(layer: BoundedData, at: Boundary, m: FacetModule, s: StepInfo): DepFact[] {
+  private ownFacts(v: TextView, layer: BoundedData, at: Boundary, m: FacetModule, s: StepInfo): DepFact[] {
     const reads = s.pass?.reads ?? [];
     if (!reads.length) return [];
     const scope = new Map(reads.map((r) => [r.type, r.scope]));
@@ -716,6 +732,13 @@ export class ExtractionKind implements KindHandler {
         learnedAt: f.stamp,
         h: `f${i + 1}`,
         id: f.item.id,
+        support: f.citations.map((c) => ({
+          range: {
+            start: { blockId: v.blocks[c.start.seq]!.id, offset: c.start.offset },
+            end: { blockId: v.blocks[c.end.seq]!.id, offset: c.end.offset },
+          },
+          endPoint: c.end,
+        })),
       }));
   }
 
@@ -1169,17 +1192,33 @@ function quoteFact(
   };
 }
 
+/** Verify candidates split by horizon, then into calls of at most verifyChunk. */
+function verifyGroups(cs: VerifyBundle["candidates"]): VerifyBundle["candidates"][] {
+  const by = new Map<string, VerifyBundle["candidates"]>();
+  for (const c of cs) {
+    const g = by.get(c.horizon) ?? [];
+    g.push(c);
+    by.set(c.horizon, g);
+  }
+  const out: VerifyBundle["candidates"][] = [];
+  for (const g of by.values()) for (let i = 0; i < g.length; i += verifyChunk) out.push(g.slice(i, i + verifyChunk));
+  return out;
+}
+
 /** The runner side of extraction: one structured call per bundle (two when asked again). */
 export const extractionExecutor: Executor = {
   kind: EXTRACT,
   async run(bundle: unknown, ctx: ExecContext): Promise<ExecResult> {
     let b = bundle as Bundle;
-    if (b.kind === "verify" && b.candidates.length > verifyChunk) {
-      // In bounded calls (see verifyChunk); the verdicts are joined into one answer.
+    const groups = b.kind === "verify" ? verifyGroups(b.candidates) : [];
+    if (b.kind === "verify" && groups.length > 1) {
+      // One call per horizon (ING-25): candidates sent together share one stamp, so the verifier judging
+      // an early statement never sees a later candidate or its citation. Large groups go in bounded calls
+      // (see verifyChunk); the verdicts are joined into one answer.
       const verdicts: unknown[] = [];
       const out: ExecResult = { raw: null, calls: 0, tokensIn: 0, tokensOut: 0 };
-      for (let i = 0; i < b.candidates.length; i += verifyChunk) {
-        const r = await extractionExecutor.run({ ...b, candidates: b.candidates.slice(i, i + verifyChunk) }, ctx);
+      for (const candidates of groups) {
+        const r = await extractionExecutor.run({ ...b, candidates }, ctx);
         verdicts.push(...((r.raw as { verdicts?: unknown[] })?.verdicts ?? []));
         out.calls += r.calls;
         out.tokensIn += r.tokensIn;
@@ -1230,4 +1269,24 @@ function progressiveChunks(v: TextView, blocks: readonly Block[], p: PassDecl, m
   }
   if (cur.length) cuts.push(cur);
   return cuts.flatMap((c) => windows(c, maxChars, 0));
+}
+
+/** What a linked fact says, for the verifier: its statement or conclusion, never its id. */
+function describeLinked(payload: unknown): string {
+  const p = (payload ?? {}) as Record<string, unknown>;
+  for (const k of ["statement", "conclusion", "text"]) if (typeof p[k] === "string") return p[k] as string;
+  return "a linked item";
+}
+
+/** A payload with internal ids replaced by what they stand for (or a neutral word when unknown). */
+function readableIds(v: unknown, linked: ReadonlyMap<string, string>): unknown {
+  if (typeof v === "string") {
+    if (/^fct_[0-9a-f]+$/.test(v)) return linked.get(v) ?? "a linked item";
+    if (/^ent_[0-9a-z]+$/.test(v)) return "an entity";
+    return v;
+  }
+  if (Array.isArray(v)) return v.map((x) => readableIds(x, linked));
+  if (v && typeof v === "object")
+    return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, readableIds(x, linked)]));
+  return v;
 }

@@ -45,6 +45,11 @@ export interface DepFact {
   /** The handle a pass may cite (`f3`) and the fact it stands for: facts of the facet's own earlier passes. */
   h?: string;
   id?: string;
+  /**
+   * The fact's own citations, with their end points. A fact that links this one by handle takes them on
+   * as its own required support, so its stamp and its eligibility follow everything it rests on.
+   */
+  support?: { range: TextRange; endPoint: Point }[];
 }
 
 interface Base {
@@ -96,7 +101,17 @@ export interface SpeakersBundle extends Base {
 
 export interface VerifyBundle extends Base {
   kind: "verify";
-  candidates: { id: string; type: string; statement: string; cited: string[]; before: string }[];
+  candidates: {
+    id: string;
+    type: string;
+    /** The fact's stamp: candidates are sent together only when this is the same (ING-25). */
+    horizon: string;
+    statement: string;
+    /** The fact's entities, by name and kind as known at its stamp. */
+    entities: string[];
+    cited: string[];
+    before: string;
+  }[];
 }
 
 export type Bundle = RegistryBundle | PassBundle | SpeakersBundle | VerifyBundle;
@@ -327,12 +342,15 @@ export function requestParts(b: Bundle, hint?: string[]): Part[] {
         {
           kind: "system",
           cacheable: true,
-          text: "For each statement, say whether the cited text and the text before it support everything it states. A statement that says anything they do not support is not supported. Reply with JSON only.",
+          text: "For each statement, say whether the cited text and the text before it support everything it states, including who holds a view: a view given to a named holder must be attributed to that holder by the text, and a person merely mentioned is not its holder; a view given to the author must be the author's own, not one the text reports. A statement that says anything they do not support is not supported. Reply with JSON only.",
         },
         {
           kind: "user",
           text: b.candidates
-            .map((c) => `${c.id} (${c.type}): ${c.statement}\nText before: ${c.before}\nCited: ${c.cited.join(" / ")}`)
+            .map(
+              (c) =>
+                `${c.id} (${c.type}): ${c.statement}${c.entities.length ? `\nNames: ${c.entities.join("; ")}` : ""}\nText before: ${c.before}\nCited: ${c.cited.join(" / ")}`,
+            )
             .join("\n\n"),
         },
       );
@@ -462,7 +480,7 @@ export function validatePass(
   },
 ): Outcome<PassResult> {
   const handles = new Map(b.facts.filter((f) => f.h && f.id).map((f) => [f.h!, f.id!]));
-  const stepText = b.blocks.map((x) => x.text).join("\n");
+  const byId = new Map(b.facts.filter((f) => f.id).map((f) => [f.id!, f]));
   const reg = new Map(b.registry.map((e) => [e.h, e]));
   const rejected: Rejection[] = [];
   const facts: StoredFact[] = [];
@@ -480,10 +498,12 @@ export function validatePass(
       if (errs.length) return rejected.push({ item, rule: "schema", detail: errs.slice(0, 3).join("; ") });
       let payload: unknown = o["payload"];
       const refPaths = d.factRefs?.get(t.type) ?? [];
+      const linked: { range: TextRange; endPoint: Point }[] = [];
       if (refPaths.length) {
         const r = rewriteRefs(payload, refPaths, handles);
         if ("error" in r) return rejected.push({ item, rule: "refs", detail: r.error });
         payload = r.value;
+        for (const id of r.ids) linked.push(...(byId.get(id)?.support ?? []));
       }
       const cs = Array.isArray(o["citations"]) ? (o["citations"] as unknown[]) : [];
       if (cs.length === 0) return rejected.push({ item, rule: "citations", detail: "no citation" });
@@ -498,8 +518,12 @@ export function validatePass(
       }
       const ends = resolved.map((r) => r.endPoint).sort(comparePoints);
       const composite = d.composite.has(t.type);
-      const learned = composite ? ends[ends.length - 1]! : ends[0]!;
-      const learnedRange = resolved.find((r) => comparePoints(r.endPoint, learned) === 0)!;
+      // A linked fact's support is this fact's support too: the stamp is never before what it rests on.
+      const own = composite ? ends[ends.length - 1]! : ends[0]!;
+      const learned = linked.reduce((m, x) => (comparePoints(x.endPoint, m) > 0 ? x.endPoint : m), own);
+      const learnedRange =
+        resolved.find((r) => comparePoints(r.endPoint, learned) === 0) ??
+        linked.find((x) => comparePoints(x.endPoint, learned) === 0)!.range;
       if (comparePoints(learned, b.horizon) > 0)
         return rejected.push({ item, rule: "learned-at", detail: "after the step's input horizon" });
       const ents: string[] = [];
@@ -523,13 +547,20 @@ export function validatePass(
         }
       }
       if (d.check) {
+        // The facet checks quotes against the fact's own support only: each cited block up to the end of
+        // its citation, for citations at or before the stamp. Text later in the window, even in the same
+        // paragraph, is not the fact's to quote.
+        const support = resolved
+          .filter((r) => comparePoints(r.endPoint, learned) <= 0)
+          .map((r) => b.blocks.find((x) => x.blockId === r.end.blockId)!.text.slice(0, r.end.offset))
+          .join("\n");
         const why = d.check({
           type: t.type,
           payload: o["payload"],
           entityKinds: (Array.isArray(o["entities"]) ? (o["entities"] as unknown[]) : []).map(
             (h) => reg.get(str(h))?.kind ?? "",
           ),
-          text: stepText,
+          text: support,
         });
         if (why) return rejected.push({ item, rule: "facet", detail: why });
       }
@@ -545,7 +576,7 @@ export function validatePass(
             detail: `names what the text has not yet introduced: ${hits.join(", ")}`,
           });
       }
-      const citations = resolved.map(rangeOf);
+      const citations = [...resolved.map(rangeOf), ...linked.map((x) => x.range)];
       facts.push({
         id: `fct_${hashOf([b.facet, t.type, payload, citations]).slice(0, 24)}`,
         type: t.type,
@@ -766,8 +797,9 @@ export function rewriteRefs(
   payload: unknown,
   paths: readonly string[],
   handles: ReadonlyMap<string, string>,
-): { value: unknown } | { error: string } {
+): { value: unknown; ids: string[] } | { error: string } {
   const value = structuredClone(payload);
+  const ids: string[] = [];
   let error: string | null = null;
   const walk = (node: unknown, parts: string[]): void => {
     if (error || node === null || typeof node !== "object") return;
@@ -785,8 +817,11 @@ export function rewriteRefs(
     if (typeof h !== "string" || h === "") return;
     const id = handles.get(h);
     if (!id) error = `${key} names ${h}, which is not a fact this step was given`;
-    else rec[key] = id;
+    else {
+      rec[key] = id;
+      ids.push(id);
+    }
   };
   for (const p of paths) walk(value, p.split("."));
-  return error ? { error } : { value };
+  return error ? { error } : { value, ids };
 }

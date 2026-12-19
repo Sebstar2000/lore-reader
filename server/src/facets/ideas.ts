@@ -53,7 +53,7 @@ const common =
 
 export const ideas: FacetModule = {
   id: "ideas",
-  version: "1.0.0",
+  version: "1.1.0",
   extractionVersion: 1,
   entityKinds: [
     {
@@ -124,23 +124,27 @@ export const ideas: FacetModule = {
     },
     {
       type: "ideas.objection",
-      description: "an objection the text raises or anticipates, and whether it is answered",
+      // No answered/conceded status: a reply can come later, so whether an objection is answered is read
+      // from the replies in bounds, never stored on the objection.
+      description: "an objection the text raises or anticipates",
+      verify: true,
       schema: obj({
         target: str("The claim or argument it is against, paraphrased."),
         statement: str("The objection, paraphrased."),
         raisedBy: oneOf(["author-anticipates", "thinker"], "Who raises it."),
-        status: oneOf(["answered", "unanswered", "conceded"], "As of this passage."),
         quote,
       }),
     },
     {
       type: "ideas.reply",
       description: "the text's answer to an objection, cited where the answer is",
+      verify: true,
       schema: obj({ objection: str("The objection answered, paraphrased."), statement: str("The reply."), quote }),
     },
     {
       type: "ideas.evidence",
       description: "an example, analogy, anecdote or authority offered in support",
+      verify: true,
       schema: obj({
         supports: str("The claim or argument it supports, paraphrased."),
         kind: oneOf(
