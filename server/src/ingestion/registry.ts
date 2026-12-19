@@ -22,6 +22,11 @@ export interface FactTypeDecl {
   composite?: boolean;
   storyTime?: boolean;
   knownBy?: boolean;
+  /**
+   * Payload fields that hold handles of facts the pass was given ("premises[].claimId"): the framework
+   * rewrites each handle to that fact's id, and rejects the item when a handle is not one it was given.
+   */
+  factRefs?: string[];
 }
 
 export interface SnapshotKindDecl {
@@ -34,6 +39,12 @@ export interface EntityKindDecl {
   description: string;
   /** Optional per-kind fields (data model §5), linted like fact payloads. */
   payloadSchema?: PortableSchema;
+  /**
+   * What the kind's names and aliases add to the future-terms set (facet contract §4): `name` (the
+   * default) adds each one; `rare` only those with a word of six letters or more outside the language's
+   * common-word list (ING-35), so a concept called "virtue" never hides the word; `none` adds nothing.
+   */
+  terms?: "name" | "rare" | "none";
 }
 
 export interface PassDecl {
@@ -48,8 +59,32 @@ export interface PassDecl {
   snapshots?: string[];
   cost: CostModel;
   maxOutputTokens?: number;
-  /** Progressive step boundary (ING-16): section ends (default) or every N blocks. */
-  granularity?: { everyBlocks: number };
+  /**
+   * Progressive step boundaries (ING-16): section ends always; also every N blocks, at least every N
+   * words, and at the end of each unit of the listed kinds.
+   */
+  granularity?: { everyBlocks?: number; everyWords?: number; unitEnds?: string[] };
+  /** Local passes: windows of at most about this many words (smaller than the context allows, ING-22). */
+  windowWords?: number;
+  /**
+   * Facts of this facet the pass is given, each with a handle it may cite (ING-21 within a facet). The
+   * step waits for the local steps that produce them in its section. `window`: facts cited in the step's
+   * own blocks; `new`: learned since the previous progressive step; `all`: every one in bounds at the
+   * step's horizon.
+   */
+  reads?: { type: string; scope: "window" | "new" | "all" }[];
+  /**
+   * Progressive snapshot passes: also one unit-scoped step for each unit of these kinds, which sees only
+   * that unit's text (no earlier snapshots, no registry), so the per-unit policy has a summary to serve
+   * that draws on nothing the reader skipped (data model §8, BND-12).
+   */
+  unitSnapshots?: string[];
+  /**
+   * Every step of this pass must yield a valid book-subject snapshot (unit steps: one for their unit), or
+   * the step is invalid and tried again. A run that ends without them fails instead of reaching `full`
+   * with gaps (PHIL-3).
+   */
+  snapshotRequired?: boolean;
 }
 
 export interface FacetModule {
@@ -76,6 +111,12 @@ export interface FacetModule {
   terms?: (fact: { type: string; payload: unknown }) => string[];
   /** Entity kinds that are voices (BND-18). */
   voiceKinds?: string[];
+  /**
+   * The facet's own rules on one candidate fact, after the framework's (schema, citations, learnedAt,
+   * lint): return why it is rejected, or null. Pure: it sees the payload, the kinds of the entities it
+   * names and the text of the step's blocks, never stored knowledge (ING-I2).
+   */
+  check?: (fact: { type: string; payload: unknown; entityKinds: string[]; text: string }) => string | null;
 }
 
 export class FacetRegistry {
@@ -87,9 +128,15 @@ export class FacetRegistry {
       if (!t.type.startsWith(`${m.id}.`)) throw new Error(`fact type ${t.type} is not in the ${m.id} namespace`);
     for (const k of m.entityKinds)
       if (!k.kind.startsWith(`${m.id}.`)) throw new Error(`entity kind ${k.kind} is not in the ${m.id} namespace`);
-    for (const p of m.passes)
+    for (const p of m.passes) {
       for (const f of p.facts ?? [])
         if (!m.factTypes.some((t) => t.type === f)) throw new Error(`pass ${p.id} produces undeclared type ${f}`);
+      for (const r of p.reads ?? [])
+        if (!m.factTypes.some((t) => t.type === r.type))
+          throw new Error(`pass ${p.id} reads undeclared type ${r.type}`);
+      if (p.unitSnapshots && (p.kind !== "progressive" || !(p.snapshots ?? []).length))
+        throw new Error(`pass ${p.id}: unit snapshots need a progressive pass with snapshots`);
+    }
     this.modules.set(m.id, m);
   }
 

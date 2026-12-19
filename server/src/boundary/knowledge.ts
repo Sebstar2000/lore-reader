@@ -69,7 +69,11 @@ export function factServedText(payload: unknown): string {
   const walk = (v: unknown): void => {
     if (typeof v === "string") out.push(v);
     else if (Array.isArray(v)) v.forEach(walk);
-    else if (v && typeof v === "object") for (const [k, x] of Object.entries(v)) if (!idKey.test(k)) walk(x);
+    // A reconstructed premise is never served as the text's words (PHIL-5).
+    else if (v && typeof v === "object" && (v as { implicit?: unknown }).implicit === true) {
+      const st = (v as { statement?: unknown }).statement;
+      if (typeof st === "string") out.push(`implicit premise (reconstructed): ${st}`);
+    } else if (v && typeof v === "object") for (const [k, x] of Object.entries(v)) if (!idKey.test(k)) walk(x);
   };
   walk(payload);
   return out.join(" · ");

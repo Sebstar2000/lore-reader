@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 // The Engine API's shapes (spec/areas/reading-engine.md §6). Locators, ranges and blocks are the
 // foundation's (data model §2); DOM positions never leave the engine (ENG-I1).
+import type { SeqRange } from "@lore/api";
 import type { Block, Locator, SectionRole, TextRange, TimingEntry } from "@lore/api";
 import type { EnginePreferences } from "./preferences.ts";
 import type { SearchDone, SearchHit, SearchOptions } from "./search.ts";
@@ -74,6 +75,12 @@ export interface ReaderContext {
   policy?: "open" | "progressive" | "per-unit";
   frontier?: Locator;
   boundary?: Locator;
+  /**
+   * Per-unit only: the unit block ranges in bounds (reached units and the unit holding the point, from
+   * `eligibleUnitRanges` in `@lore/api`). Inside a unit, only these are searched; outside units the
+   * boundary point applies (ENG-38, BND-3).
+   */
+  eligible?: SeqRange[];
 }
 
 export interface OpenOptions {

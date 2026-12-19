@@ -198,6 +198,7 @@ Split from M00 on 2026-12-13 (owner decision): gates that test a server, storage
 - **Scope**: the `units` and `ideas` module; argument-state snapshots; open policy with signposting and "only up to here".
 - **Delivers**: PHIL-1 to PHIL-6, PHIL-I1, PHIL-I2.
 - **Done when**: *Meditations* (Long) reaches `full` and signposting appears for later material.
+- **Built at M21 (2026-12-18)**: units, ideas, argument-state snapshots, open-policy signposting and "only up to here" are built and tested with a scripted model; ENG-38 per-unit search eligibility landed here. Reaching `full` on *Meditations* with a live model is in the batched end-of-wave-3 live session ([acceptance ledger](acceptance-ledger.md)); see [Built at M21](genres/philosophy-and-essays.md#built-at-m21-2026-12-18).
 
 ### M22: Author voice, stances and real-person policy
 - **Read**: [philosophy-and-essays](genres/philosophy-and-essays.md), [conversation](areas/conversation.md), [server-and-admin](areas/server-and-admin.md) (content and voice policy).

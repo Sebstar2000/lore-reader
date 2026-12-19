@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // The server process: boot, serve, and shut down gracefully (SRV-1, SRV-5, SRV-14).
+import { releaseFacets } from "./facets/index.ts";
 import type { AddressInfo } from "node:net";
 import type { Server } from "node:http";
 import type { Config } from "./config/load.ts";
@@ -314,7 +315,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     ai,
     terms,
     config: config.ingestion,
-    ...(opts.facets ? { facets: opts.facets } : {}),
+    facets: opts.facets ?? releaseFacets,
     backup: (reason) => instance.backups.backupNow("pre-destructive", reason),
   });
   const passages = new PassageIndex({

@@ -159,7 +159,9 @@ export function headerOf(b: Boundary): Header {
   if (behind || b.mode === "furthest") overrides.push({ mode: "furthest", confirm: false });
   const progressive = b.books.some((e) => e.policyApplied !== "open");
   overrides.push({ mode: "whole", confirm: progressive && b.mode !== "whole" });
-  if (b.books.some((e) => e.policyApplied === "open") || b.mode === "up-to-here")
+  // "Only up to here" is offered wherever the policy serves more than the point: open books, and units
+  // reached out of order under per-unit (PHIL-2, B8).
+  if (b.books.some((e) => e.policyApplied !== "progressive") || b.mode === "up-to-here")
     overrides.push({ mode: "up-to-here", confirm: false });
   return {
     mode: b.mode,

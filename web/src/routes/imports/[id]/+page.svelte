@@ -16,7 +16,8 @@
   const m = $derived(report?.metadata);
   const fields = $derived(form?.fields ?? {});
   const roles = ["front", "body", "part", "back", "notes"];
-  const unitsApplied = $derived(report?.structure.facets.some((f) => f.facet === "units" && f.applied) ?? false);
+  // The units the text will have after the reader's choices, not the raw detection (LIB-23).
+  const unitsApplied = $derived((report?.structure.units ?? 0) > 0);
   const chosenLabel = $derived(
     report?.profile.available.find((p) => p.id === report.profile.profileId)?.label ?? messages.profileNone,
   );
@@ -165,6 +166,35 @@
         </select>
       </label>
     </fieldset>
+
+    {#if report.structure.list.length > 0 || !report.structure.accepted}
+      <fieldset>
+        <legend>{messages.preflightUnits}</legend>
+        <input type="hidden" name="unitsShown" value="1" />
+        <p class="hint">{messages.unitsHint}</p>
+        <label>
+          <input type="checkbox" name="unitsAccept" checked={report.structure.accepted} />
+          {messages.unitsKeep}
+        </label>
+        {#if report.structure.list.length === 0}
+          <p class="hint">{messages.unitsNone}</p>
+        {:else}
+          <details>
+            <summary>{messages.unitsList(report.structure.list.length)}</summary>
+            <ol class="units">
+              {#each report.structure.list as u (u.startKey)}
+                <li>
+                  <label>
+                    <input type="checkbox" name="unitStart" value={u.startKey} checked />
+                    {messages.unitStart(u.label, u.kind, u.text)}
+                  </label>
+                </li>
+              {/each}
+            </ol>
+          </details>
+        {/if}
+      </fieldset>
+    {/if}
 
     <fieldset>
       <legend>{messages.preflightSections}</legend>

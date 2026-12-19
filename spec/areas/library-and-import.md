@@ -355,7 +355,7 @@ Which [roadmap](../roadmap.md) milestone builds each requirement (owner decision
 How M04 met its requirements, and the parts that arrive with later milestones because the things they act on do not exist yet.
 
 - **LIB-8** is met by the import API taking one file per request: a client uploading several files sends one request each, and each produces its own import record.
-- **LIB-9** units are empty until the structure-detection hook (LIB-18, M05) and the `units` facet (M21) produce them.
+- **LIB-9** units are empty until the structure-detection hook (LIB-18, M05) and the `units` facet (M21) produce them. Built at M21: units are detected at import and stored with the canonical text (see [philosophy-and-essays, Built at M21](../genres/philosophy-and-essays.md#built-at-m21-2026-12-18)); preflight lists them and accepts `units` edits (LIB-23), and `per-unit` is offered once a book has units.
 - **LIB-11**: PNG and JPEG are re-encoded; GIF is re-encoded as PNG (first frame); other raster formats (WebP, TIFF, BMP) are dropped with a warning, since there is no permissive pure-JavaScript re-encoder for them yet.
 - **LIB-23**: M04's preflight edits cover the title, section roles, merges, splits at headings, exclusions and visibility (chosen at upload). Structures and unit boundaries (M05, M21), other metadata, cover and rights (M05), profile, facets and policy (M05) and collection memberships (M23) are added with those milestones.
 - **LIB-25**: the profile is written from M05. **LIB-26** applies to importer jobs, which start at M20.

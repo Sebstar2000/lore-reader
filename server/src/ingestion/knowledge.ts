@@ -271,7 +271,9 @@ export class KnowledgeStore {
     const b = to.blocks.filter((x) => to.counts(x.seq));
     let last = -1;
     for (let i = 0; i < a.length && i < b.length; i++) {
-      if (a[i]!.id !== b[i]!.id) break;
+      // Same blocks and the same unit membership (a unit id names its membership): a moved unit boundary
+      // ends the prefix, so per-unit data from the old version is not served for the new one.
+      if (a[i]!.id !== b[i]!.id || a[i]!.unitId !== b[i]!.unitId) break;
       last = a[i]!.seq;
     }
     return a.length === 0 ? -1 : last;

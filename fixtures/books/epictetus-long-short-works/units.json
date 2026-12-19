@@ -1,0 +1,943 @@
+{
+ "fixture": "epictetus-long-short-works",
+ "requirement": "QA-19",
+ "labelled": "One entry per numbered chapter of the Enchiridion and per numbered fragment, as the edition's sections mark them; the editor's introduction to the fragments is not a unit.",
+ "units": [
+  {
+   "section": "epub/text/the-enchiridion.xhtml#the-enchiridion-1",
+   "start": "I"
+  },
+  {
+   "section": "epub/text/the-enchiridion.xhtml#the-enchiridion-2",
+   "start": "II"
+  },
+  {
+   "section": "epub/text/the-enchiridion.xhtml#the-enchiridion-3",
+   "start": "III"
+  },
+  {
+   "section": "epub/text/the-enchiridion.xhtml#the-enchiridion-4",
+   "start": "IV"
+  },
+  {
+   "section": "epub/text/the-enchiridion.xhtml#the-enchiridion-5",
+   "start": "V"
+  },
+  {
+   "section": "epub/text/the-enchiridion.xhtml#the-enchiridion-6",
+   "start": "VI"
+  },
+  {
+   "section": "epub/text/the-enchiridion.xhtml#the-enchiridion-7",
+   "start": "VII"
+  },
+  {
+   "section": "epub/text/the-enchiridion.xhtml#the-enchiridion-8",
+   "start": "VIII"
+  },
+  {
+   "section": "epub/text/the-enchiridion.xhtml#the-enchiridion-9",
+   "start": "IX"
+  },
+  {
+   "section": "epub/text/the-enchiridion.xhtml#the-enchiridion-10",
+   "start": "X"
+  },
+  {
+   "section": "epub/text/the-enchiridion.xhtml#the-enchiridion-11",
+   "start": "XI"
+  },
+  {
+   "section": "epub/text/the-enchiridion.xhtml#the-enchiridion-12",
+   "start": "XII"
+  },
+  {
+   "section": "epub/text/the-enchiridion.xhtml#the-enchiridion-13",
+   "start": "XIII"
+  },
+  {
+   "section": "epub/text/the-enchiridion.xhtml#the-enchiridion-14",
+   "start": "XIV"
+  },
+  {
+   "section": "epub/text/the-enchiridion.xhtml#the-enchiridion-15",
+   "start": "XV"
+  },
+  {
+   "section": "epub/text/the-enchiridion.xhtml#the-enchiridion-16",
+   "start": "XVI"
+  },
+  {
+   "section": "epub/text/the-enchiridion.xhtml#the-enchiridion-17",
+   "start": "XVII"
+  },
+  {
+   "section": "epub/text/the-enchiridion.xhtml#the-enchiridion-18",
+   "start": "XVIII"
+  },
+  {
+   "section": "epub/text/the-enchiridion.xhtml#the-enchiridion-19",
+   "start": "XIX"
+  },
+  {
+   "section": "epub/text/the-enchiridion.xhtml#the-enchiridion-20",
+   "start": "XX"
+  },
+  {
+   "section": "epub/text/the-enchiridion.xhtml#the-enchiridion-21",
+   "start": "XXI"
+  },
+  {
+   "section": "epub/text/the-enchiridion.xhtml#the-enchiridion-22",
+   "start": "XXII"
+  },
+  {
+   "section": "epub/text/the-enchiridion.xhtml#the-enchiridion-23",
+   "start": "XXIII"
+  },
+  {
+   "section": "epub/text/the-enchiridion.xhtml#the-enchiridion-24",
+   "start": "XXIV"
+  },
+  {
+   "section": "epub/text/the-enchiridion.xhtml#the-enchiridion-25",
+   "start": "XXV"
+  },
+  {
+   "section": "epub/text/the-enchiridion.xhtml#the-enchiridion-26",
+   "start": "XXVI"
+  },
+  {
+   "section": "epub/text/the-enchiridion.xhtml#the-enchiridion-27",
+   "start": "XXVII"
+  },
+  {
+   "section": "epub/text/the-enchiridion.xhtml#the-enchiridion-28",
+   "start": "XXVIII"
+  },
+  {
+   "section": "epub/text/the-enchiridion.xhtml#the-enchiridion-29",
+   "start": "XXIX20"
+  },
+  {
+   "section": "epub/text/the-enchiridion.xhtml#the-enchiridion-30",
+   "start": "XXX"
+  },
+  {
+   "section": "epub/text/the-enchiridion.xhtml#the-enchiridion-31",
+   "start": "XXXI"
+  },
+  {
+   "section": "epub/text/the-enchiridion.xhtml#the-enchiridion-32",
+   "start": "XXXII"
+  },
+  {
+   "section": "epub/text/the-enchiridion.xhtml#the-enchiridion-33",
+   "start": "XXXIII"
+  },
+  {
+   "section": "epub/text/the-enchiridion.xhtml#the-enchiridion-34",
+   "start": "XXXIV"
+  },
+  {
+   "section": "epub/text/the-enchiridion.xhtml#the-enchiridion-35",
+   "start": "XXXV"
+  },
+  {
+   "section": "epub/text/the-enchiridion.xhtml#the-enchiridion-36",
+   "start": "XXXVI"
+  },
+  {
+   "section": "epub/text/the-enchiridion.xhtml#the-enchiridion-37",
+   "start": "XXXVII"
+  },
+  {
+   "section": "epub/text/the-enchiridion.xhtml#the-enchiridion-38",
+   "start": "XXXVIII"
+  },
+  {
+   "section": "epub/text/the-enchiridion.xhtml#the-enchiridion-39",
+   "start": "XXXIX"
+  },
+  {
+   "section": "epub/text/the-enchiridion.xhtml#the-enchiridion-40",
+   "start": "XL"
+  },
+  {
+   "section": "epub/text/the-enchiridion.xhtml#the-enchiridion-41",
+   "start": "XLI"
+  },
+  {
+   "section": "epub/text/the-enchiridion.xhtml#the-enchiridion-42",
+   "start": "XLII33"
+  },
+  {
+   "section": "epub/text/the-enchiridion.xhtml#the-enchiridion-43",
+   "start": "XLIII"
+  },
+  {
+   "section": "epub/text/the-enchiridion.xhtml#the-enchiridion-44",
+   "start": "XLIV"
+  },
+  {
+   "section": "epub/text/the-enchiridion.xhtml#the-enchiridion-45",
+   "start": "XLV"
+  },
+  {
+   "section": "epub/text/the-enchiridion.xhtml#the-enchiridion-46",
+   "start": "XLVI"
+  },
+  {
+   "section": "epub/text/the-enchiridion.xhtml#the-enchiridion-47",
+   "start": "XLVII"
+  },
+  {
+   "section": "epub/text/the-enchiridion.xhtml#the-enchiridion-48",
+   "start": "XLVIII"
+  },
+  {
+   "section": "epub/text/the-enchiridion.xhtml#the-enchiridion-49",
+   "start": "XLIX"
+  },
+  {
+   "section": "epub/text/the-enchiridion.xhtml#the-enchiridion-50",
+   "start": "L"
+  },
+  {
+   "section": "epub/text/the-enchiridion.xhtml#the-enchiridion-51",
+   "start": "LI"
+  },
+  {
+   "section": "epub/text/the-enchiridion.xhtml#the-enchiridion-52",
+   "start": "LII"
+  },
+  {
+   "section": "epub/text/the-enchiridion.xhtml#the-enchiridion-53",
+   "start": "LIII"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-1",
+   "start": "I"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-2",
+   "start": "II"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-3",
+   "start": "III"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-4",
+   "start": "IV"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-5",
+   "start": "V"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-6",
+   "start": "VI"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-7",
+   "start": "VII"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-8",
+   "start": "VIII"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-9",
+   "start": "IX"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-10",
+   "start": "X"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-11",
+   "start": "XI"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-12",
+   "start": "XII"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-13",
+   "start": "XIII"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-14",
+   "start": "XIV"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-15",
+   "start": "XV"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-16",
+   "start": "XVI"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-17",
+   "start": "XVII"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-18",
+   "start": "XVIII"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-19",
+   "start": "XIX"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-20",
+   "start": "XX"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-21",
+   "start": "XXI"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-22",
+   "start": "XXII"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-23",
+   "start": "XXIII"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-24",
+   "start": "XXIV"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-25",
+   "start": "XXV"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-26",
+   "start": "XXVI"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-27",
+   "start": "XXVII"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-28",
+   "start": "XXVIII"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-29",
+   "start": "XXIX"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-30",
+   "start": "XXX"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-31",
+   "start": "XXXI"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-32",
+   "start": "XXXII"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-33",
+   "start": "XXXIII"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-34",
+   "start": "XXXIV"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-35",
+   "start": "XXXV"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-36",
+   "start": "XXXVI"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-37",
+   "start": "XXXVII"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-38",
+   "start": "XXXVIII"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-39",
+   "start": "XXXIX"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-40",
+   "start": "XL"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-41",
+   "start": "XLI"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-42",
+   "start": "XLII"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-43",
+   "start": "XLIII"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-44",
+   "start": "XLIV"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-45",
+   "start": "XLV"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-46",
+   "start": "XLVI"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-47",
+   "start": "XLVII"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-48",
+   "start": "XLVIII"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-49",
+   "start": "XLIX"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-50",
+   "start": "L"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-51",
+   "start": "LI"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-52",
+   "start": "LII"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-53",
+   "start": "LIII"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-54",
+   "start": "LIV"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-55",
+   "start": "LV"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-56",
+   "start": "LVI"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-57",
+   "start": "LVII"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-58",
+   "start": "LVIII"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-59",
+   "start": "LIX"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-60",
+   "start": "LX"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-61",
+   "start": "LXI"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-62",
+   "start": "LXII"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-63",
+   "start": "LXIII"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-64",
+   "start": "LXIV"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-65",
+   "start": "LXV"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-66",
+   "start": "LXVI"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-67",
+   "start": "LXVII"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-68",
+   "start": "LXVIII"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-69",
+   "start": "LXIX"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-70",
+   "start": "LXX"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-71",
+   "start": "LXXI"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-72",
+   "start": "LXXII"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-73",
+   "start": "LXXIII"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-74",
+   "start": "LXXIV"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-75",
+   "start": "LXXV"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-76",
+   "start": "LXXVI"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-77",
+   "start": "LXXVII"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-78",
+   "start": "LXXVIII"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-79",
+   "start": "LXXIX"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-80",
+   "start": "LXXX"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-81",
+   "start": "LXXXI"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-82",
+   "start": "LXXXII"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-83",
+   "start": "LXXXIII"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-84",
+   "start": "LXXXIV72"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-85",
+   "start": "LXXXV"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-86",
+   "start": "LXXXVI74"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-87",
+   "start": "LXXXVII"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-88",
+   "start": "LXXXVIII"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-89",
+   "start": "LXXXIX"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-90",
+   "start": "XC"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-91",
+   "start": "XCI"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-92",
+   "start": "XCII"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-93",
+   "start": "XCIII"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-94",
+   "start": "XCIV75"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-95",
+   "start": "XCV"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-96",
+   "start": "XCVI"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-97",
+   "start": "XCVII"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-98",
+   "start": "XCVIII"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-99",
+   "start": "XCIX"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-100",
+   "start": "C"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-101",
+   "start": "CI"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-102",
+   "start": "CII"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-103",
+   "start": "CIII"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-104",
+   "start": "CIV"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-105",
+   "start": "CV"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-106",
+   "start": "CVI"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-107",
+   "start": "CVII"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-108",
+   "start": "CVIII"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-109",
+   "start": "CIX"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-110",
+   "start": "CX"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-111",
+   "start": "CXI"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-112",
+   "start": "CXII"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-113",
+   "start": "CXIII"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-114",
+   "start": "CXIV"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-115",
+   "start": "CXV"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-116",
+   "start": "CXVI"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-117",
+   "start": "CXVII"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-118",
+   "start": "CXVIII"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-119",
+   "start": "CXIX"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-120",
+   "start": "CXX"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-121",
+   "start": "CXXI"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-122",
+   "start": "CXXII"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-123",
+   "start": "CXXIII"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-124",
+   "start": "CXXIV"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-125",
+   "start": "CXXV"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-126",
+   "start": "CXXVI"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-127",
+   "start": "CXXVII"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-128",
+   "start": "CXXVIII"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-129",
+   "start": "CXXIX"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-130",
+   "start": "CXXX"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-131",
+   "start": "CXXXI"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-132",
+   "start": "CXXXII"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-133",
+   "start": "CXXXIII"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-134",
+   "start": "CXXXIV"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-135",
+   "start": "CXXXV"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-136",
+   "start": "CXXXVI"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-137",
+   "start": "CXXXVII"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-138",
+   "start": "CXXXVIII"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-139",
+   "start": "CXXXIX"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-140",
+   "start": "CXL"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-141",
+   "start": "CXLI"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-142",
+   "start": "CXLII"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-143",
+   "start": "CXLIII"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-144",
+   "start": "CXLIV"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-145",
+   "start": "CXLV"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-146",
+   "start": "CXLVI"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-147",
+   "start": "CXLVII"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-148",
+   "start": "CXLVIII"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-149",
+   "start": "CXLIX"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-150",
+   "start": "CL"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-151",
+   "start": "CLI"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-152",
+   "start": "CLII"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-153",
+   "start": "CLIII"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-154",
+   "start": "CLIV"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-155",
+   "start": "CLV"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-156",
+   "start": "CLVI"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-157",
+   "start": "CLVII"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-158",
+   "start": "CLVIII"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-159",
+   "start": "CLIX"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-160",
+   "start": "CLX"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-161",
+   "start": "CLXI"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-162",
+   "start": "CLXII"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-163",
+   "start": "CLXIII"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-164",
+   "start": "CLXIV"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-165",
+   "start": "CLXV"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-166",
+   "start": "CLXVI"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-167",
+   "start": "CLXVII"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-168",
+   "start": "CLXVIII"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-169",
+   "start": "CLXIX"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-170",
+   "start": "CLXX"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-171",
+   "start": "CLXXI"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-172",
+   "start": "CLXXII"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-173",
+   "start": "CLXXIII"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-174",
+   "start": "CLXXIV"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-175",
+   "start": "CLXXV"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-176",
+   "start": "CLXXVI"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-177",
+   "start": "CLXXVII"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-178",
+   "start": "CLXXVIII"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-179",
+   "start": "CLXXIX"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-180",
+   "start": "CLXXX"
+  },
+  {
+   "section": "epub/text/fragments.xhtml#fragments-181",
+   "start": "CLXXXI"
+  }
+ ]
+}

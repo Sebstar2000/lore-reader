@@ -54,7 +54,8 @@ export interface Manifest {
   converter: { id: string; version: string };
   normalisationVersion: number;
   sections: ManifestSection[];
-  units: { id: string; kind: string; label: string | null; startSeq: number; endSeq: number }[];
+  /** A unit that is a whole section (an essay, a discourse) carries the section's title (units export, §4.1). */
+  units: { id: string; kind: string; label: string | null; title: string | null; startSeq: number; endSeq: number }[];
   assets: { id: string; mediaType: string; size: number; width: number | null; height: number | null }[];
   stats: { sections: number; blocks: number; words: number; countingLength: number };
 }
@@ -231,6 +232,10 @@ export class CanonicalText {
     )
       .filter((a) => figureIds.has(a.id))
       .map((a) => ({ id: a.id, mediaType: a.media_type, size: a.size, width: a.width, height: a.height }));
+    const withTitles = units.map((u) => {
+      const s = l.sections.find((x) => x.firstSeq === u.startSeq && x.lastSeq === u.endSeq);
+      return { ...u, title: s?.title ?? null };
+    });
     const sections = l.sections.map((s) => ({
       ...s,
       unitIds: units.filter((u) => u.startSeq <= s.lastSeq && u.endSeq >= s.firstSeq).map((u) => u.id),
@@ -242,7 +247,7 @@ export class CanonicalText {
       converter: { id: cv.converter_id, version: cv.converter_version },
       normalisationVersion: cv.normalisation_version,
       sections,
-      units,
+      units: withTitles,
       assets,
       stats: JSON.parse(cv.stats) as Manifest["stats"],
     };

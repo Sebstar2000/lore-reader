@@ -352,6 +352,7 @@ export function buildTermIndex(
   }
   const entries = new Map<string, TermEntry>();
   const rare = reference ? rareWords(view, reference) : [];
+  const rareNorms = new Set(rare.map((r) => normaliseTerm(r.term)));
   for (const c of [...deterministicNames(view), ...contributions, ...rare]) {
     const normalised = normaliseTerm(c.term);
     if (!normalised || entries.has(normalised)) continue;
@@ -367,8 +368,10 @@ export function buildTermIndex(
       firstOutside: null,
       units: [],
       frequency: 0,
-      // A rare term is a lower-case word by definition: it matches in any case.
-      common: c.kind !== "rare" && words.every((w) => lower.has(w)),
+      // A rare term is a lower-case word by definition: it matches in any case. That holds when a facet
+      // also contributes the word (a concept's name): the contribution keeps its entity, and the word
+      // keeps matching in any case, so extraction never turns screening off for it.
+      common: c.kind !== "rare" && !rareNorms.has(normalised) && words.every((w) => lower.has(w)),
     });
   }
   const list = [...entries.values()];
