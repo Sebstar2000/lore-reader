@@ -7,6 +7,19 @@
 // A source is added only where its terms allow automated access, checked against its current terms when
 // the adapter is written, and only when the owner asks for it (LIB-57, D25).
 import type { SourceClient } from "./http.ts";
+import type { ContributorRole } from "../library/types.ts";
+
+/** Metadata from the source's catalogue record, merged over the file's own (see ImportOptions.preset). */
+export interface SourceMetadata {
+  /** Replaces the file's contributors when not empty. */
+  contributors: { name: string; role: ContributorRole; sortName: string }[];
+  /** Used when the file has no description. */
+  description: string | null;
+  /** Added after the file's own subjects. */
+  subjects: string[];
+  /** Used when the file names no language. */
+  language: string | null;
+}
 
 /** One catalogue entry, as cached and searched. */
 export interface CatalogEntry {
@@ -27,6 +40,8 @@ export interface FetchedBook {
   fileName: string;
   /** Identifiers recorded on the book in place of the ones in the file (LIB-28a). */
   identifiers: { scheme: string; value: string }[];
+  /** What the source's catalogue record says about the book, if it has one. */
+  metadata?: SourceMetadata;
   /** Provenance (LIB-55). */
   provenance: {
     sourceUrl: string;

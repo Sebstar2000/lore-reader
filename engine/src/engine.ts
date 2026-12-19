@@ -175,6 +175,12 @@ interface OpenState {
   position: PositionReport | null;
   /** The point the layout keeps on screen through reflows (ENG-23, ENG-I6). */
   anchor: Locator;
+  /**
+   * Text the reader is acting on (a tapped decoration, a selection): a reflow keeps it on screen too, so a
+   * host panel that narrows the page (a two-page spread becoming one page) never hides what it is about.
+   * Cleared by the next movement.
+   */
+  focus: Locator | undefined;
   /** When the previous report was made, for dwell (D-ENG-3). */
   reportedAt: number;
   backStack: Locator[];
@@ -428,6 +434,7 @@ export class InProcessEngine implements Engine {
       quietUntil: 0,
       faces: new WeakSet(),
       selectionKey: null,
+      focus: undefined,
       cleanup: [],
       strings,
       assistiveUntil: 0,
@@ -453,7 +460,10 @@ export class InProcessEngine implements Engine {
         text,
         blockEl: (id) => blockEls.get(id),
         blocksInOrder: () => ordered,
-        activated: (id, group) => this.events.emit("decorationActivated", { id, group }),
+        activated: (id, group) => {
+          state.focus = state.decorations.anchorOf(group, id) ?? state.focus;
+          this.events.emit("decorationActivated", { id, group });
+        },
         columnLeft: (x) => layout.columnLeft(x),
       },
       choosePainter(win, this.options.painter),
@@ -869,6 +879,11 @@ export class InProcessEngine implements Engine {
   private reflow(s: OpenState): void {
     if (!s.position) return;
     this.place(s, s.anchor);
+    // The anchor's page no longer shows the text the reader is acting on (the spread became one page):
+    // show that text's page instead. The anchor stays, so widening again restores the original view.
+    const f = s.focus;
+    const v = f && !s.text.check(f) ? s.layout.visible() : null;
+    if (f && v && (s.text.compare(f, v.start) < 0 || s.text.compare(f, v.end) >= 0)) this.showAt(s, f);
     this.report(s, "reflow");
   }
 
@@ -968,7 +983,10 @@ export class InProcessEngine implements Engine {
       ...(hit?.locator ? { locator: hit.locator } : {}),
     });
     const top = hit?.decorations[0];
-    if (top) this.events.emit("decorationActivated", top);
+    if (top) {
+      if (hit?.locator) s.focus = hit.locator;
+      this.events.emit("decorationActivated", top);
+    }
   }
 
   private onSelection(s: OpenState): void {
@@ -986,6 +1004,7 @@ export class InProcessEngine implements Engine {
     const key = JSON.stringify(r);
     if (key === s.selectionKey) return;
     s.selectionKey = key;
+    s.focus = r.start;
     this.events.emit("selection", this.info(s, r));
   }
 
@@ -1156,6 +1175,7 @@ export class InProcessEngine implements Engine {
     if (movement !== "reflow" && movement !== "jump" && movement !== "open" && movement !== "restore") {
       s.anchor = loc;
     }
+    if (movement !== "reflow") s.focus = undefined;
     s.reportedAt = t;
     const sectionChanged = previous?.sectionId !== section.id;
     s.position = report;

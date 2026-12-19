@@ -15,6 +15,7 @@
 import { gunzipSync } from "node:zlib";
 import { type CatalogEntry, type FetchedBook, type ImporterAdapter, ImporterRefusal } from "./adapter.ts";
 import { csvRows } from "./csv.ts";
+import { parseGutenbergRecord } from "./gutenberg-record.ts";
 import { stripGutenbergEpub } from "./gutenberg-strip.ts";
 import { type SourceClient, SourceError } from "./http.ts";
 import type { ArchiveLimits } from "../library/zip.ts";
@@ -140,11 +141,13 @@ export function gutenbergAdapter(o: GutenbergOptions): ImporterAdapter {
         );
       }
       const modified = /<dcterms:modified>([^<]*)<\/dcterms:modified>/.exec(record)?.[1];
+      const metadata = parseGutenbergRecord(record);
       return {
         bytes: stripped.bytes,
         fileName: `gutenberg-${id}.epub`,
         // The source's id first (the source identity, LD1), then any ISBN the file declared (LIB-28a).
         identifiers: [{ scheme: "gutenberg", value: id }, ...stripped.isbns.map((v) => ({ scheme: "isbn", value: v }))],
+        ...(metadata ? { metadata } : {}),
         provenance: {
           sourceUrl,
           edition:

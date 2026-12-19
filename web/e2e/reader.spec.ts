@@ -69,15 +69,14 @@ test.describe("the web reader (M07)", () => {
     await expect(text(page).locator("main p").first()).toBeVisible({ timeout: 15_000 });
     await expect.poll(() => at(page)).toBe(third);
 
-    // The scrubber jumps near the end; that is past the reader's point, so the reader is asked (WEB-24).
+    // The scrubber jumps near the end, past the reader's point: nothing interrupts, and the footer offers
+    // "Mark as read up to here" (WEB-24, SYNC-24).
     await chrome(page);
     const scrubber = page.getByRole("slider", { name: "Position in book" });
     const max = Number(await scrubber.getAttribute("max"));
     await scrubber.fill(String(max - 1));
-    const ask = page.getByRole("dialog", { name: "Mark as read up to here?" });
-    await expect(ask).toBeVisible();
-    await ask.getByRole("button", { name: "Just looking" }).click();
-    await expect(ask).toBeHidden();
+    await expect(page.getByRole("button", { name: "Mark as read up to here" })).toBeVisible();
+    await expect(page.getByRole("region", { name: "Mark as read up to here?" })).toBeHidden();
 
     // Read to the end with the keyboard in pages, then in scrolling mode. Focus leaves the scrubber first,
     // where arrow keys move the slider (a jump) rather than turn the page.
@@ -147,10 +146,10 @@ test.describe("the web reader (M07)", () => {
     const last = toc.getByRole("button").filter({ hasNotText: "Close" }).last();
     await last.click();
     await expect(toc).toBeHidden();
-    // A jump far ahead asks; answering yes moves the reader's point, so titles up to here are reached.
-    const ask = page.getByRole("dialog", { name: "Mark as read up to here?" });
-    await expect(ask).toBeVisible();
-    await ask.getByRole("button", { name: "Mark as read" }).click();
+    // After a jump far ahead, "Mark as read up to here" moves the reader's point, so titles up to here are
+    // reached.
+    await chrome(page);
+    await page.getByRole("button", { name: "Mark as read up to here" }).click();
     await chrome(page);
     await expect(page.getByRole("button", { name: "Back to where I was" })).toBeVisible();
   });
@@ -252,7 +251,7 @@ test.describe("the web reader (M07)", () => {
     return n;
   }
 
-  test("declining to mark as read keeps the point: a page turn after the jump reveals nothing (WEB-24, SYNC-23)", async ({
+  test("a jump without marking as read keeps the point: a page turn after the jump reveals nothing (WEB-24, SYNC-23)", async ({
     page,
     lore,
     javaScriptEnabled,
@@ -263,15 +262,22 @@ test.describe("the web reader (M07)", () => {
     await openReader(page, bookId);
     const atStart = await countThe(page);
     await chrome(page);
+    const frame = page.locator('iframe[title="Book text"]');
+    const width = (await frame.boundingBox())!.width;
     await page.getByRole("button", { name: "Contents" }).click();
     const toc = page.getByRole("dialog", { name: "Contents" });
     const lastTitle = toc.getByRole("button").filter({ hasNotText: "Close" }).last();
     await expect(lastTitle).toHaveText(/^Section \d+/);
+    const opened = at(page);
     await lastTitle.click();
-    await page
-      .getByRole("dialog", { name: "Mark as read up to here?" })
-      .getByRole("button", { name: "Just looking" })
-      .click();
+    // Nothing interrupts the jump now (SYNC-24); wait for it to land before turning the page.
+    await expect(toc).toBeHidden();
+    await expect.poll(() => at(page)).not.toBe(opened);
+    await expect(page.getByRole("button", { name: "Mark as read up to here" })).toBeAttached();
+    // On wide windows the contents dock beside the text; closing them widens the text again and the
+    // engine reflows on the next frame. A turn before that reflow can land back on the same spread.
+    await expect.poll(async () => (await frame.boundingBox())!.width).toBe(width);
+    await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
     await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
     const before = at(page);
     await page.keyboard.press("ArrowRight");
