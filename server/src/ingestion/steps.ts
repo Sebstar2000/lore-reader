@@ -262,8 +262,20 @@ const rules =
   "exact short quote from that block. Reply with JSON only.";
 
 function textPart(blocks: readonly StepBlock[]): string {
-  return blocks.map((x) => `[${x.h}]${x.speaker ? ` (${x.speaker})` : ""} ${x.text}`).join("\n");
+  // Unit starts are marked, so the model can keep each unit's items to that unit (a reader may reach one
+  // unit and not the next under per-unit, BND-3).
+  const out: string[] = [];
+  blocks.forEach((x, i) => {
+    if (x.unitId && x.unitId !== blocks[i - 1]?.unitId) out.push(unitMark);
+    else if (!x.unitId && i > 0 && blocks[i - 1]!.unitId) out.push(unitEndMark);
+    out.push(`[${x.h}]${x.speaker ? ` (${x.speaker})` : ""} ${x.text}`);
+  });
+  return out.join("\n");
 }
+
+const unitMark =
+  "--- A new unit begins here (an essay, entry, letter or discourse): cite and describe each item within one unit only. ---";
+const unitEndMark = "--- The unit ends here. ---";
 
 function registryPart(reg: readonly RegistryEntry[]): string {
   if (reg.length === 0) return "Known entities: none yet.";
@@ -397,7 +409,8 @@ export interface Rejection {
     | "speaker"
     | "registry"
     | "refs"
-    | "facet";
+    | "facet"
+    | "units";
   detail: string;
 }
 
@@ -518,6 +531,13 @@ export function validatePass(
       }
       const ends = resolved.map((r) => r.endPoint).sort(comparePoints);
       const composite = d.composite.has(t.type);
+      // A fact served when any one citation is in bounds must not draw on two units: a reader who reached
+      // one would get the other's content. Composite facts need every citation in bounds, so they may.
+      if (!composite) {
+        const unitOf = (r: { end: Locator }) => b.blocks.find((x) => x.blockId === r.end.blockId)?.unitId ?? "";
+        if (new Set(resolved.map(unitOf)).size > 1)
+          return rejected.push({ item, rule: "units", detail: "citations from more than one unit" });
+      }
       // A linked fact's support is this fact's support too: the stamp is never before what it rests on.
       const own = composite ? ends[ends.length - 1]! : ends[0]!;
       const learned = linked.reduce((m, x) => (comparePoints(x.endPoint, m) > 0 ? x.endPoint : m), own);

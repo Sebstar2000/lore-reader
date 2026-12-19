@@ -66,7 +66,7 @@ import {
   type StoredQuote,
   type VerifyBundle,
 } from "./steps.ts";
-import { toStepBlocks, windows } from "./text.ts";
+import { toStepBlocks, unitWindows, windows } from "./text.ts";
 
 export const EXTRACT = "extract";
 
@@ -203,7 +203,7 @@ export class ExtractionKind implements KindHandler {
         if (p.kind === "local") {
           const maxChars = p.windowWords ? Math.min(o.maxChars, p.windowWords * 6) : o.maxChars;
           for (const { s, blocks } of sections)
-            windows(blocks, maxChars).forEach((w, i) => {
+            unitWindows(blocks, maxChars).forEach((w, i) => {
               const info: StepInfo = {
                 key: `loc:${p.id}:${s.id}:${i}`,
                 kind: "loc",
@@ -719,7 +719,16 @@ export class ExtractionKind implements KindHandler {
     return layer
       .factPayloads(at, { facet: m.id, types: [...scope.keys()] })
       .filter((f) => {
-        const sc = s.unitId ? "window" : scope.get(f.item.type);
+        // A unit-scoped step reads only facts resting wholly inside its unit, up to its horizon: a fact
+        // with any support elsewhere (a premise in a skipped unit) would carry that into the unit's summary,
+        // and the summary's own citations could not show it.
+        if (s.unitId) {
+          const u = v.unit(s.unitId)!;
+          return f.citations.every(
+            (c) => c.start.seq >= u.startSeq && c.end.seq <= u.endSeq && comparePoints(c.end, s.horizon) <= 0,
+          );
+        }
+        const sc = scope.get(f.item.type);
         if (sc === "window") return f.citations.some((c) => c.start.seq <= last && c.end.seq >= first);
         if (sc === "new") return comparePoints(f.stamp, s.before) > 0;
         return true;

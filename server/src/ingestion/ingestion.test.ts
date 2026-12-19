@@ -230,7 +230,9 @@ describe("resume (M15 done-when 2, RL4)", { tags: ["integration"] }, () => {
     // Exactly the unfinished model steps were sent to the model, each once.
     const total = (
       w.app.instance.db
-        .prepare(`SELECT COUNT(*) AS n FROM job_steps WHERE job_id = ? AND model_step = 1 AND step_key NOT LIKE 'ver:%'`)
+        .prepare(
+          `SELECT COUNT(*) AS n FROM job_steps WHERE job_id = ? AND model_step = 1 AND step_key NOT LIKE 'ver:%'`,
+        )
         .get(job.id) as { n: number }
     ).n;
     expect(w.calls.filter((k) => k !== "verify").length).toBe(total - modelDone);

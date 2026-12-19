@@ -5,7 +5,9 @@
 // points, and no apparatus attributed to the author. No live model calls.
 import { afterEach, describe, expect, it } from "vitest";
 import { comparePoints, type Locator } from "@lore/api";
+import type { ChatRequest } from "../ai/types.ts";
 import type { App } from "../app.ts";
+import { computeBoundary } from "../boundary/core.ts";
 import { chatModel, FakeAdapter } from "../testing/ai.ts";
 import { cookieFor, startTestApp, testEnv, type TestEnv } from "../testing/harness.ts";
 import { essays, essaysEpub, ideasResponder, introduction, type IdeasOptions } from "../testing/ideas.ts";
@@ -23,6 +25,8 @@ interface World {
   t: TestEnv;
   app: App;
   calls: string[];
+  /** Every request the fake model received, in order. */
+  requests: ChatRequest[];
   adminId: string;
   admin: Client;
 }
@@ -40,7 +44,11 @@ async function world(o: IdeasOptions = {}): Promise<World> {
   const t = testEnv(env);
   const fake = new FakeAdapter();
   const r = ideasResponder(o);
-  fake.respond = r.respond;
+  const requests: ChatRequest[] = [];
+  fake.respond = (req) => {
+    requests.push(req);
+    return r.respond(req);
+  };
   // No `facets` option: the release facets register by default.
   const app = await startTestApp(t, { ai: { adapters: { "openai-compatible": fake }, sleep: async () => {} } });
   const adminId = (app.instance.db.prepare(`SELECT id FROM users WHERE username = 'admin'`).get() as { id: string }).id;
@@ -57,7 +65,7 @@ async function world(o: IdeasOptions = {}): Promise<World> {
   app.ai.providers.bind({ role: "embed", providerId: p.id, modelId: "fake:embed" }, null);
   for (const role of ["extract", "judge"] as const)
     app.ai.providers.bind({ role, providerId: p.id, modelId: "fake:chat-a" }, null);
-  const w = { t, app, calls: r.calls, adminId, admin: { app, headers: cookieFor(app, adminId) } };
+  const w = { t, app, calls: r.calls, requests, adminId, admin: { app, headers: cookieFor(app, adminId) } };
   worlds.push(w);
   return w;
 }
@@ -226,6 +234,88 @@ describe("the ideas facet end to end (PHIL-1, PHIL-3)", { tags: ["integration"],
     for (const f of facts) expect(f.flags.forward).toBe(comparePoints(f.stamp, point) > 0);
   });
 });
+
+describe(
+  "per-unit: a jump straight to a later essay (BND-3, review 2)",
+  { tags: ["integration"], timeout: 60_000 },
+  () => {
+    it("serves only what rests wholly inside the reached essay, and its summary saw nothing else", async () => {
+      const w = await world();
+      const { bookId } = await importEssays(w);
+      await extract(w, bookId);
+      const v = w.app.text.view(bookId);
+      const unit = v.units[1]!;
+      const inUnit = (seq: number): boolean => seq >= unit.startSeq && seq <= unit.endSeq;
+      const end = v.blockEnd(unit.endSeq);
+      const b = computeBoundary({
+        userId: w.adminId,
+        mode: "follow",
+        now: new Date(0),
+        scope: "book",
+        members: [
+          {
+            view: v,
+            policy: "per-unit",
+            frontier: end,
+            position: end,
+            storedRange: null,
+            hint: null,
+            reachedUnits: [unit.id],
+            toleranceChars: 0,
+          },
+        ],
+      });
+      // Every served fact's stored support (not only the citations the layer kept) lies in the essay.
+      const seqOf = new Map(v.blocks.map((x) => [x.id, x.seq]));
+      const facts = w.app.bounded.factPayloads(b, { facet: "ideas" });
+      expect(facts.length).toBeGreaterThan(0);
+      for (const f of facts) {
+        const stored = JSON.parse(
+          String(rows(w, `SELECT citations FROM facts WHERE id = ? LIMIT 1`, f.item.id)[0]!["citations"]),
+        ) as { start: { blockId: string }; end: { blockId: string } }[];
+        for (const c of stored) {
+          expect(inUnit(seqOf.get(c.start.blockId)!), f.item.type).toBe(true);
+          expect(inUnit(seqOf.get(c.end.blockId)!), f.item.type).toBe(true);
+        }
+      }
+      // An argument that also rests on the first essay is held back.
+      const args = rows(w, `SELECT id, citations FROM facts WHERE facet = 'ideas' AND type = 'ideas.argument'`);
+      const spanning = args.filter((a) =>
+        (JSON.parse(String(a["citations"])) as { end: { blockId: string } }[]).some(
+          (c) => !inUnit(seqOf.get(c.end.blockId)!),
+        ),
+      );
+      expect(spanning.length).toBeGreaterThan(0);
+    for (const a of spanning) expect(facts.map((f) => f.item.id)).not.toContain(a["id"]);
+      // The essay's own summary is served; the book summary is not (the first essay was skipped).
+      const snaps = w.app.bounded.snapshot(b, "ideas.argument-state", "book");
+      expect(snaps.map((s) => [s.item.scopeKind, s.item.unitId])).toEqual([["unit", unit.id]]);
+      // The model writing that summary was given only this essay's text and facts resting in it.
+      const unitParas = new Set(essays[1]!.paras);
+      const unitRequests = w.requests.filter((r) => {
+        const props = (r.schema as { properties?: Record<string, { properties?: object }> }).properties ?? {};
+        return "snapshots" in props && Object.keys(props["facts"]?.properties ?? {}).length === 0;
+      });
+      const mine = unitRequests.filter((r) =>
+        r.parts.some((p) => p.kind === "user" && p.text.includes(essays[1]!.paras[0]!)),
+      );
+      expect(mine.length).toBeGreaterThan(0);
+      for (const r of mine) {
+        const known = r.parts
+          .filter((p) => p.text.startsWith("Known facts:"))
+          .map((p) => p.text)
+          .join("\n");
+        for (const e of essays.filter((_, i) => i !== 1)) for (const para of e.paras) expect(known).not.toContain(para);
+        const user = r.parts
+          .filter((p) => p.kind === "user")
+          .map((p) => p.text)
+          .join("\n");
+        for (const line of user.split("\n").filter((l) => l.startsWith("[b")))
+          expect(unitParas.has(line.replace(/^\[b\d+\] /, ""))).toBe(true);
+      }
+    });
+  },
+);
 
 describe("the ideas facet's own rules", { tags: ["unit"] }, () => {
   const text = "We are disturbed not by events but by our judgements about them. Ostrel says pain is evil.";

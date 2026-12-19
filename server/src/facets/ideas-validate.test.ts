@@ -6,7 +6,7 @@
 // database, no model.
 import { describe, expect, it } from "vitest";
 import { extractionExecutor } from "../ingestion/extraction.ts";
-import type { ExecContext } from "../ingestion/jobs.ts";
+import type { ExecContext } from "../ingestion/runner.ts";
 import { Lint, validatePass, type DepFact, type PassBundle, type VerifyBundle } from "../ingestion/steps.ts";
 import type { StepBlock } from "../ingestion/text.ts";
 import { checkIdeasFact, ideas } from "./ideas.ts";
@@ -94,7 +94,9 @@ describe("ideas outputs through the validator (ING-25)", { tags: ["unit"] }, () 
       },
       opts,
     ) as unknown as Stored;
-    expect(r.rejected).toEqual([{ item: "ideas.objection[0]", rule: "facet", detail: expect.stringMatching(/verbatim/) }]);
+    expect(r.rejected).toEqual([
+      { item: "ideas.objection[0]", rule: "facet", detail: expect.stringMatching(/verbatim/) },
+    ]);
     expect(r.stored.facts).toHaveLength(1);
   });
 
@@ -202,10 +204,16 @@ describe("verification by horizon (ING-25)", { tags: ["unit"] }, () => {
       call: { purpose: "extract", jobId: "j" },
       layer: {
         structured: async (_c: unknown, req: { parts: { kind: string; text: string }[] }) => {
-          const user = req.parts.filter((p) => p.kind === "user").map((p) => p.text).join("\n");
+          const user = req.parts
+            .filter((p) => p.kind === "user")
+            .map((p) => p.text)
+            .join("\n");
           const ids = [...user.matchAll(/^(f\d+) \(/gm)].map((m) => m[1]!);
           seen.push(ids);
-          return { value: { verdicts: ids.map((id) => ({ id, supported: true })) }, usage: { inputTokens: 1, outputTokens: 1 } };
+          return {
+            value: { verdicts: ids.map((id) => ({ id, supported: true })) },
+            usage: { inputTokens: 1, outputTokens: 1 },
+          };
         },
       },
     } as unknown as ExecContext;
