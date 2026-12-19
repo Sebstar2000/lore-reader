@@ -5,8 +5,8 @@
 // each run across its own threads.
 //
 // Protocol: the parent sends { id, texts } (texts already prefixed for queries) and gets back
-// { id, vectors, tokens } with one L2-normalised [CLS] vector per text, or { id, error }. One message is
-// one inference batch, so the parent can stop between batches.
+// { id, vectors, tokens } with one L2-normalised [CLS] vector per text, or { id, error, permanent }. The
+// parent sends one batch at a time and replaces a worker that is cancelled or does not answer.
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { parentPort, workerData } from "node:worker_threads";
@@ -22,7 +22,8 @@ export interface EmbedJob {
   texts: string[];
 }
 export type EmbedReply =
-  { id: number; vectors: Float32Array[]; tokens: number; threads: number } | { id: number; error: string };
+  | { id: number; vectors: Float32Array[]; tokens: number; threads: number }
+  | { id: number; error: string; permanent: boolean };
 
 const maxTokens = 512;
 
@@ -129,7 +130,14 @@ if (parentPort && data?.loreEmbed) {
           r.vectors.map((v) => v.buffer as ArrayBuffer),
         );
       } catch (e) {
-        port.postMessage({ id: job.id, error: e instanceof Error ? e.message : String(e) } satisfies EmbedReply);
+        // A model file that is missing or unreadable will not appear on a retry; anything else might pass.
+        const code = (e as NodeJS.ErrnoException | undefined)?.code;
+        const permanent = code === "ENOENT" || code === "EACCES" || code === "EISDIR";
+        port.postMessage({
+          id: job.id,
+          error: e instanceof Error ? e.message : String(e),
+          permanent,
+        } satisfies EmbedReply);
       }
     });
   });

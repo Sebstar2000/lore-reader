@@ -51,7 +51,23 @@ describe("provider admin routes", { tags: ["integration"] }, () => {
       data: { trainsOnInputs: string };
     }[];
     const openRouter = models.filter((m) => m.id.startsWith("openrouter:"));
-    expect(openRouter.map((m) => m.model)).toContain("google/gemini-4-hydrogen");
+    expect(openRouter.map((m) => m.id).sort()).toEqual([
+      "openrouter:anthropic/claude-haiku-5.5",
+      "openrouter:anthropic/claude-sonnet-5.5",
+      "openrouter:deepseek/deepseek-v4.1-flash",
+      "openrouter:google/gemini-4-hydrogen",
+      "openrouter:openai/gpt-6-luna",
+    ]);
+    // Only Hydrogen declares structured output and reasoning; the rest use prompt-only JSON.
+    const caps = Object.fromEntries(
+      (openRouter as unknown as { id: string; structuredOutput: string; reasoning: string[] | null }[]).map((m) => [
+        m.id,
+        [m.structuredOutput, m.reasoning !== null],
+      ]),
+    );
+    expect(caps["openrouter:google/gemini-4-hydrogen"]).toEqual(["json-schema", true]);
+    for (const [id, c] of Object.entries(caps))
+      if (id !== "openrouter:google/gemini-4-hydrogen") expect(c).toEqual(["prompt", false]);
     for (const m of openRouter) {
       expect(m.roles).toContain("chat");
       expect(m.prices.input).toBeGreaterThan(0);
@@ -77,6 +93,9 @@ describe("provider admin routes", { tags: ["integration"] }, () => {
       prices: { input: 1, output: 5 },
     });
     expect(edit.status).toBe(200);
+    // Seeding again (every start does) keeps the admin's edit.
+    app.ai.catalogue.seed();
+    expect(app.ai.catalogue.get(modelId)).toMatchObject({ source: "admin", prices: { input: 1, output: 5 } });
   });
 
   it("requires an acknowledgement to bind a provider whose data notes need one, refuses embed fallbacks, and is admin-only", async () => {

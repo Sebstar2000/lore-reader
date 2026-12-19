@@ -114,8 +114,11 @@ test.describe("reading state and preferences on the server (M08)", () => {
     await expect(ask).toBeHidden();
     await readOn();
     await expect(ask).toBeVisible();
-    await ask.getByRole("button", { name: "Not now" }).click();
+    // From the keyboard: Escape on the panel is "Not now", and focus goes back to the book.
+    await ask.getByRole("button", { name: "Not now" }).focus();
+    await page.keyboard.press("Escape");
     await expect(ask).toBeHidden();
+    expect(await page.evaluate(() => document.activeElement?.tagName)).toBe("IFRAME");
     await page.waitForTimeout(3500);
     expect(JSON.stringify(stored(lore, bookId)!.frontier)).toBe(frontier);
 
@@ -140,6 +143,16 @@ test.describe("reading state and preferences on the server (M08)", () => {
     await readOn();
     await page.waitForTimeout(1000);
     await expect(ask).toBeHidden();
+    // A mark the server cannot take (it stays unavailable through the client's retries) says so and moves
+    // nothing (SYNC-24).
+    const before = JSON.stringify(stored(lore, bookId)!.frontier);
+    await page.route("**/reading/mark-read", (r) =>
+      r.fulfill({ status: 503, contentType: "application/json", body: "{}" }),
+    );
+    await page.getByRole("button", { name: "Mark as read up to here" }).click();
+    await expect(page.getByText(/Lore could not save that/)).toBeVisible({ timeout: 20_000 });
+    await page.unroute("**/reading/mark-read");
+    expect(JSON.stringify(stored(lore, bookId)!.frontier)).toBe(before);
     await page.getByRole("button", { name: "Mark as read up to here" }).click();
     await expect(page.getByText("Your progress now reaches this page.")).toBeVisible();
     await expect.poll(() => stored(lore, bookId)!.frontierPercent, { timeout: 10_000 }).toBeGreaterThan(80);

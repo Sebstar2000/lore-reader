@@ -6,12 +6,16 @@
 // - a jump only starts watching when it lands in a later section than the frontier's (a fling or a search
 //   hit inside the chapter being read never asks); sustained reading past the frontier (the server applied
 //   spans that did not advance it) starts watching too;
-// - the offer appears once the reader has turned a few pages forward there, or stayed there a while, and
-//   is still past the frontier; going back to it (for example "Back to where I was") cancels;
+// - the offer appears once the reader has moved a few screens forward there, or stayed there a while, and
+//   is still past the frontier. A screen counts once the page on screen starts at or after the end of the
+//   one that started the count: one page turn in paged mode, a whole viewport of scrolling in scroll mode
+//   (small scrolls add up, they do not each count). Going back behind the frontier cancels; another jump
+//   starts over, waiting time included;
 // - it asks at most once per section, and never when the reader chose "Don't ask again". The footer's
 //   "Mark as read up to here" stays available either way.
 //
 // Pure apart from the timer, so it is tested without a browser.
+import type { Locator } from "@lore/api";
 import type { PositionReport } from "@lore/engine";
 
 export interface OfferDeps {
@@ -22,6 +26,8 @@ export interface OfferDeps {
   /** The section index of the frontier, and of a section (reading order). */
   frontierSection: () => number;
   sectionIndex: (sectionId: string) => number;
+  /** Reading order of a point. */
+  order: (l: Locator) => number;
   /** Show the offer for where the reader is now. */
   show: (r: PositionReport) => void;
   setTimer?: (fn: () => void, ms: number) => unknown;
@@ -29,12 +35,13 @@ export interface OfferDeps {
 }
 
 export class MarkReadOffer {
-  /** Forward page turns past the frontier before offering. */
+  /** Screens moved forward past the frontier before offering. */
   static readonly turns = 3;
   /** Or this long spent past the frontier. */
   static readonly dwellMs = 45_000;
 
-  private watching: { turns: number; timer: unknown } | null = null;
+  /** Screens counted so far, and where the next one is reached (the end of the last counted screen). */
+  private watching: { turns: number; next: number; timer: unknown } | null = null;
   private latest: PositionReport | null = null;
   private readonly asked = new Set<string>();
   private readonly d: OfferDeps;
@@ -54,13 +61,18 @@ export class MarkReadOffer {
       this.cancel();
       return;
     }
-    if (r.movement === "jump" && r.pastFrontier && !this.watching) {
-      if (this.d.sectionIndex(r.sectionId) > this.d.frontierSection()) this.watch();
+    if (r.movement === "jump") {
+      // Somewhere new: any count or wait so far belonged to the place the reader left.
+      this.cancel();
+      if (r.pastFrontier && this.d.sectionIndex(r.sectionId) > this.d.frontierSection()) this.watch();
       return;
     }
-    if (this.watching && r.movement === "read" && r.readingSpan) {
-      this.watching.turns++;
-      if (this.watching.turns >= MarkReadOffer.turns) this.fire();
+    const w = this.watching;
+    if (!w || r.movement !== "read") return;
+    if (this.d.order(r.visibleRange.start) >= w.next) {
+      w.turns++;
+      w.next = this.d.order(r.visibleRange.end);
+      if (w.turns >= MarkReadOffer.turns) this.fire();
     }
   }
 
@@ -78,7 +90,7 @@ export class MarkReadOffer {
   private watch(): void {
     if (!this.d.enabled() || !this.latest || this.asked.has(this.latest.sectionId)) return;
     const timer = this.setTimer(() => this.fire(), MarkReadOffer.dwellMs);
-    this.watching = { turns: 0, timer };
+    this.watching = { turns: 0, next: this.d.order(this.latest.visibleRange.end), timer };
   }
 
   private fire(): void {

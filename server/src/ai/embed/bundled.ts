@@ -23,8 +23,10 @@ export const bundledModel = manifest;
 export const defaultModelsDir = path.resolve(import.meta.dirname, "../../../../models");
 
 export const queryPrefix = "Represent this sentence for searching relevant passages: ";
-/** Texts per message to the worker: cancellation is checked between messages. */
+/** Texts per message to the worker. */
 const batchSize = 16;
+/** A batch of 16 takes seconds; two minutes means the worker is stuck, even on a slow machine. */
+const defaultBatchTimeoutMs = 120_000;
 
 export function modelDir(modelsDir: string): string {
   return path.join(modelsDir, manifest.name);
@@ -47,16 +49,22 @@ export function bundledEmbedder(opts: {
   threads?: number;
   /** Told once, after the first batch, how many threads ONNX Runtime actually uses. */
   onStarted?: (info: { threads: number; requested: number }) => void;
+  /** Longest wait for one batch before the worker is treated as hung and replaced. */
+  batchTimeoutMs?: number;
+  /** Tests only: another worker script speaking the same protocol. */
+  workerUrl?: URL;
 }): BundledEmbedder {
   const dir = modelDir(opts.modelsDir);
   const threads = opts.threads && opts.threads > 0 ? opts.threads : defaultThreads();
+  const batchTimeoutMs = opts.batchTimeoutMs ?? defaultBatchTimeoutMs;
   let tokenizer: WordPiece | undefined;
   let worker: Worker | undefined;
   let nextId = 1;
   let started = false;
   /** Bumped by close(): requests made before it stop at their next batch. */
   let generation = 0;
-  const pending = new Map<number, { resolve: (r: EmbedReply) => void; reject: (e: unknown) => void }>();
+  /** Batches waiting for a reply, each settled exactly once: by its reply, or when its worker is retired. */
+  const pending = new Map<number, { worker: Worker; settle: (r: EmbedReply | AiError) => void }>();
 
   const tok = (): WordPiece => {
     if (!tokenizer) {
@@ -69,9 +77,18 @@ export function bundledEmbedder(opts: {
     return tokenizer;
   };
 
-  const failAll = (e: unknown): void => {
-    for (const p of pending.values()) p.reject(e);
-    pending.clear();
+  /**
+   * Stop using a worker: fail the batches it holds with `error` and terminate it. A reply it sends later
+   * finds no pending batch and is ignored; the next batch starts a new worker.
+   */
+  const retire = (w: Worker, error: AiError): void => {
+    if (worker === w) worker = undefined;
+    for (const [id, p] of pending) {
+      if (p.worker !== w) continue;
+      pending.delete(id);
+      p.settle(error);
+    }
+    void w.terminate();
   };
 
   // The model runs in a worker thread, so inference never blocks the server's event loop. The worker
@@ -79,49 +96,57 @@ export function bundledEmbedder(opts: {
   const spawn = (): Worker => {
     if (worker) return worker;
     if (!modelInstalled(opts.modelsDir)) throw notInstalled();
-    const w = new Worker(new URL("./embed-worker.ts", import.meta.url), {
+    const w = new Worker(opts.workerUrl ?? new URL("./embed-worker.ts", import.meta.url), {
       workerData: { loreEmbed: true, dir, threads } satisfies EmbedWorkerData,
     });
     w.unref();
     w.on("message", (m: EmbedReply) => {
       const p = pending.get(m.id);
-      if (!p) return;
+      if (!p || p.worker !== w) return;
       pending.delete(m.id);
-      if (pending.size === 0) w.unref();
-      p.resolve(m);
+      if (![...pending.values()].some((x) => x.worker === w)) w.unref();
+      p.settle(m);
     });
-    // A worker that dies fails what it was running; one replaced by close() already did.
-    w.on("error", (e: Error) => {
-      if (worker !== w) return;
-      worker = undefined;
-      failAll(new AiError("Unavailable", `the bundled embedding model failed: ${e.message}`));
-    });
-    w.on("exit", () => {
-      if (worker !== w) return;
-      worker = undefined;
-      failAll(new AiError("Unavailable", "the bundled embedding model stopped"));
-    });
+    // A worker that dies fails what it was running as a transient error, so the layer and the job retry.
+    w.on("error", (e: Error) =>
+      retire(w, new AiError("Unavailable", `the bundled embedding model failed: ${e.message}`)),
+    );
+    w.on("exit", () => retire(w, new AiError("Unavailable", "the bundled embedding model stopped")));
     worker = w;
     return w;
   };
 
-  const runBatch = (texts: string[]): Promise<{ vectors: Float32Array[]; tokens: number }> =>
+  const runBatch = (texts: string[], signal: AbortSignal): Promise<{ vectors: Float32Array[]; tokens: number }> =>
     new Promise((resolve, reject) => {
       const w = spawn();
       const id = nextId++;
+      // Cancelled or hung mid-batch: the worker cannot be interrupted, so it is replaced (the queue must
+      // not wait on it).
+      const onAbort = (): void =>
+        retire(w, new AiError("Timeout", "the embedding request was cancelled", { transient: false }));
+      const timer = setTimeout(
+        () => retire(w, new AiError("Timeout", "the bundled embedding model did not answer in time")),
+        batchTimeoutMs,
+      );
+      signal.addEventListener("abort", onAbort, { once: true });
       pending.set(id, {
-        resolve: (r) => {
-          if ("error" in r)
-            reject(new AiError("Unavailable", `the bundled embedding model failed: ${r.error}`, { transient: false }));
-          else {
-            if (!started) {
-              started = true;
-              opts.onStarted?.({ threads: r.threads, requested: threads });
-            }
-            resolve({ vectors: r.vectors, tokens: r.tokens });
+        worker: w,
+        settle: (r) => {
+          clearTimeout(timer);
+          signal.removeEventListener("abort", onAbort);
+          if (r instanceof AiError) return reject(r);
+          if ("error" in r) {
+            // A missing or unreadable model is permanent; anything else may pass on a retry.
+            return reject(
+              new AiError("Unavailable", `the bundled embedding model failed: ${r.error}`, { transient: !r.permanent }),
+            );
           }
+          if (!started) {
+            started = true;
+            opts.onStarted?.({ threads: r.threads, requested: threads });
+          }
+          resolve({ vectors: r.vectors, tokens: r.tokens });
         },
-        reject,
       });
       w.ref();
       w.postMessage({ id, texts } satisfies EmbedJob);
@@ -147,7 +172,7 @@ export function bundledEmbedder(opts: {
         for (let i = 0; i < texts.length; i += batchSize) {
           if (signal.aborted) throw new AiError("Timeout", "the embedding request was cancelled", { transient: false });
           if (gen !== generation) throw closedError();
-          const r = await runBatch(texts.slice(i, i + batchSize));
+          const r = await runBatch(texts.slice(i, i + batchSize), signal);
           vectors.push(...r.vectors);
           tokens += r.tokens;
         }
@@ -161,11 +186,12 @@ export function bundledEmbedder(opts: {
       return job;
     },
     async close() {
-      const w = worker;
-      worker = undefined;
       generation++;
-      failAll(closedError());
-      await w?.terminate();
+      const w = worker;
+      if (w) {
+        retire(w, closedError());
+        await w.terminate();
+      }
     },
   };
 }

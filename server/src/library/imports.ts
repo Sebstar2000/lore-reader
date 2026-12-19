@@ -41,6 +41,7 @@ import { looksLikeText } from "./txt.ts";
 import type { SourceMetadata } from "../importers/adapter.ts";
 import {
   applyEdit,
+  nameKey,
   type BookMetadata,
   parseMetadataEdit,
   type Provenance,
@@ -1498,11 +1499,22 @@ export function writeProfile(
   );
 }
 
+/** Who a contributor is, whatever order the name is written in: folded words, sorted. */
+function personKey(name: string): string {
+  return nameKey(name.replace(/\([^)]*\)/g, " "))
+    .split(" ")
+    .filter(Boolean)
+    .sort()
+    .join(" ");
+}
+
 /**
- * Fill what a source's catalogue record knows and the file does not: its contributors (names in reading
- * order, and translators or editors the file leaves out) replace the file's, its summary is used when the
- * file has none, its subject headings follow the file's, and its language fills a gap. Every field it
- * sets is marked as coming from the importer (LIB-31).
+ * Fill what a source's catalogue record knows and the file does not. Contributors merge by role and
+ * person: a file contributor the record also names takes the record's reading-order name and sort name;
+ * file contributors the record does not name stay; record contributors the file lacks (a translator, an
+ * editor) are added after them. The summary is used when the file has none, the record's subject headings
+ * follow the file's, and its language fills a gap. Each field it changes is marked as from the importer
+ * (LIB-31); the reader's own edits are applied after this and still win.
  */
 export function mergeSourceMetadata(
   md: { meta: BookMetadata; provenance: Provenance },
@@ -1512,8 +1524,26 @@ export function mergeSourceMetadata(
   const provenance = { ...md.provenance };
   const mark = (f: keyof Provenance): void => void (provenance[f] = { kind: "importer" });
   if (src.contributors.length > 0) {
-    meta.contributors = src.contributors.slice(0, 50).map((c) => ({ ...c }));
-    mark("contributors");
+    const fromRecord = new Map<string, SourceMetadata["contributors"][number]>();
+    for (const c of src.contributors) {
+      for (const k of [personKey(c.name), personKey(c.sortName)]) fromRecord.set(`${c.role}:${k}`, c);
+    }
+    const used = new Set<SourceMetadata["contributors"][number]>();
+    const merged = meta.contributors.map((c) => {
+      const hit = [c.name, c.sortName ?? ""]
+        .filter(Boolean)
+        .map((n) => fromRecord.get(`${c.role}:${personKey(n)}`))
+        .find((x) => x !== undefined && !used.has(x));
+      if (!hit) return { ...c };
+      used.add(hit);
+      return { name: hit.name, role: c.role, sortName: hit.sortName };
+    });
+    for (const c of src.contributors) if (!used.has(c)) merged.push({ ...c });
+    const next = merged.slice(0, 50);
+    if (JSON.stringify(next) !== JSON.stringify(meta.contributors)) {
+      meta.contributors = next;
+      mark("contributors");
+    }
   }
   if (!meta.description && src.description) {
     meta.description = src.description.slice(0, 5000);

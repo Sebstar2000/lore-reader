@@ -197,4 +197,26 @@ describe("reading progress across resets and closing (SYNC-25a, SYNC-29)", { tag
     await again.p.flush();
     expect((again.p as unknown as { position: unknown }).position).toBeNull();
   });
+
+  it("mark as read says whether the server accepted it, refused it as stale, or never answered (SYNC-24)", async () => {
+    const marked = { ...stateOf("pass-a", 4), body: { ...stateOf("pass-a", 4).body, frontier: loc("b9") } };
+    const accepted = setup([() => json(200, marked)]);
+    expect(await accepted.p.markRead(loc("b9"))).toBe("accepted");
+    expect(accepted.states.at(-1)!.body.frontier).toEqual(loc("b9"));
+
+    // Started again elsewhere: the server's current state is taken, and nothing was marked.
+    const fresh = stateOf("pass-b", 7);
+    const stale = setup([() => json(409, { code: "reading.stale-basis", record: fresh })]);
+    expect(await stale.p.markRead(loc("b9"))).toBe("conflict");
+    expect(stale.states.at(-1)).toEqual(fresh);
+    expect(stale.p.state.body.frontier).toBeNull();
+
+    // Offline, or an answer that could not be read: nothing changes.
+    const offline = setup([() => Promise.reject(new Error("offline"))]);
+    expect(await offline.p.markRead(loc("b9"))).toBe("failed");
+    expect(offline.states).toEqual([]);
+    const refused = setup([() => json(400, { code: "invalid" })]);
+    expect(await refused.p.markRead(loc("b9"))).toBe("failed");
+    expect(refused.p.state.revision).toBe(3);
+  });
 });

@@ -227,6 +227,9 @@ const en = {
   readerMarkReadNever: "Don't ask again",
   readerMarkReadHere: "Mark as read up to here",
   readerMarkedRead: "Your progress now reaches this page.",
+  readerMarkReadConflict:
+    "Your progress changed in another tab or on another device, so nothing was marked. This is where it stands now.",
+  readerMarkReadFailed: "Lore could not save that, so your progress has not moved. Try again when you are back online.",
   readerMoveBack: "Move my progress back to here",
   readerMoveBackTitle: "Move your progress back to here?",
   readerMoveBackBody:

@@ -109,6 +109,7 @@
     ahead: isAhead,
     frontierSection: () => (frontierSection ? (sectionNumber.get(frontierSection) ?? 0) : 0),
     sectionIndex: (id) => sectionNumber.get(id) ?? 0,
+    order: (l) => order(l),
     show: (r) => {
       markRead = r;
       announcement = messages.readerMarkReadTitle;
@@ -395,24 +396,50 @@
     }
   }
 
-  /** Mark as read up to the page on screen (SYNC-24): from the offer, or the footer's link. */
-  function markReadHere(r: PositionReport): void {
-    if (!point) return;
-    point.markReadTo(r.locator);
-    frontierSection = blockSection.get(point.frontier.blockId) ?? frontierSection;
-    frontierOrder = order(point.frontier);
-    sendContext(point.context(policy, r.visibleRange));
-    void progress?.markRead(r.locator);
-    notice = messages.readerMarkedRead;
+  /**
+   * Mark as read up to the page on screen (SYNC-24), from the offer or the footer's link. The frontier,
+   * the reading context and hidden titles change only when the server has accepted it.
+   */
+  let marking = $state(false);
+  let offerPanel = $state<HTMLElement | undefined>();
+  async function markReadHere(r: PositionReport): Promise<void> {
+    if (!progress || marking) return;
+    marking = true;
+    notice = "";
+    try {
+      const result = await progress.markRead(r.locator);
+      notice =
+        result === "accepted"
+          ? messages.readerMarkedRead
+          : result === "conflict"
+            ? messages.readerMarkReadConflict
+            : messages.readerMarkReadFailed;
+    } finally {
+      marking = false;
+    }
   }
+
+  // Escape on one of the offer's buttons answers "Not now".
+  $effect(() => {
+    const el = offerPanel;
+    if (!el) return;
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.key === "Escape") answerMarkRead("no");
+    };
+    el.addEventListener("keydown", onKey);
+    return () => el.removeEventListener("keydown", onKey);
+  });
 
   function answerMarkRead(answer: "yes" | "no" | "never"): void {
     // The page on screen now, which may be further on than where the offer was made.
     const here = position ?? markRead;
-    if (answer === "yes" && here) markReadHere(here);
+    if (answer === "yes" && here) void markReadHere(here);
     if (answer === "never") void setPrefs({ offerMarkRead: false });
+    // The panel never takes focus; if the reader went to it, focus goes back to the book, not to nothing.
+    const hadFocus = !!offerPanel?.contains(document.activeElement);
     markRead = null;
     offer.cancel();
+    if (hadFocus) stage?.querySelector("iframe")?.focus();
   }
 
   $effect(() => {
@@ -1126,7 +1153,12 @@
         {#if canGoBack}<button type="button" class="link" onclick={() => void back()}>
             {messages.readerBackToWhere}
           </button>{/if}
-        {#if ahead && position}<button type="button" class="link" onclick={() => position && markReadHere(position)}>
+        {#if ahead && position}<button
+            type="button"
+            class="link"
+            disabled={marking}
+            onclick={() => position && void markReadHere(position)}
+          >
             {messages.readerMarkReadHere}
           </button>{/if}
         {#if behind}<button type="button" class="link" onclick={() => (moveBackAsk = true)}>
@@ -1298,7 +1330,7 @@
   </Panel>
 
   {#if markRead}
-    <section class="offer" aria-labelledby="mark-title">
+    <section class="offer" aria-labelledby="mark-title" bind:this={offerPanel}>
       <h2 id="mark-title">{messages.readerMarkReadTitle}</h2>
       <p>{messages.readerMarkReadBody}</p>
       <div class="actions">
@@ -1593,6 +1625,9 @@
     margin-inline: auto;
     z-index: 5;
     max-inline-size: min(30rem, calc(100% - 2rem));
+    /* Long translations and large text scroll inside the panel instead of covering the page. */
+    max-block-size: min(50vh, 20rem);
+    overflow-y: auto;
     padding: 0.75rem 1rem;
     border: 1px solid var(--border);
     border-radius: 0.75rem;

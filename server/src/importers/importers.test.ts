@@ -149,6 +149,9 @@ describe("Project Gutenberg importer (M20)", { tags: ["integration"] }, () => {
     const bookId = done.json.result.bookId as string;
     const book = (await api(w.member, "GET", `/api/v1/books/${bookId}`)).json;
     expect(book.rights).toMatchObject({ label: "public-domain", source: "Project Gutenberg", sourceId: "575" });
+    // The confirmed book keeps what the record filled in.
+    expect(JSON.stringify(book)).toContain("Francis Bacon");
+    expect(JSON.stringify(book)).toContain("Test subject heading");
     expect(book.importedFrom).toMatchObject({
       source: "gutenberg",
       sourceBookId: "575",
