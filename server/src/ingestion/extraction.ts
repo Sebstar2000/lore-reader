@@ -331,7 +331,11 @@ export class ExtractionKind implements KindHandler {
 
   /** Counting block ids from the start of the book to `p`: what a step's inputs can depend on. */
   private prefixIds(v: TextView, p: Point): string {
-    return hashOf(v.blocks.filter((b) => b.seq <= p.seq && v.counts(b.seq)).map((b) => b.id));
+    // Unit membership counts: a step's inputs carry each block's unit, so a unit-only edit is a cache miss
+    // and the plan must not predict a hit for it.
+    return hashOf(
+      v.blocks.filter((b) => b.seq <= p.seq && v.counts(b.seq)).map((b) => (b.unitId ? `${b.id}@${b.unitId}` : b.id)),
+    );
   }
 
   // ---- Plan ---------------------------------------------------------------------------------------
@@ -425,7 +429,7 @@ export class ExtractionKind implements KindHandler {
         o.model,
         o.verifyRole,
         this.prefixIds(v, s.horizon),
-        s.blocks.map((b) => b.id),
+        s.blocks.map((b) => (b.unitId ? `${b.id}@${b.unitId}` : b.id)),
       ]);
       steps.push({ key: s.key, deps: s.deps, model: s.model, prefixKey });
       const depsCached = s.deps.every((d) => cached.has(d));

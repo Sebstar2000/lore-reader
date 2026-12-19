@@ -219,10 +219,14 @@ export function detectUnits(input: { sections: readonly UnitSection[]; metadata:
     const sizes = pieces.map((s) => words(s.blocks));
     // Each piece must hold its own text: a run of near-empty dividers is not a collection.
     if (titled < 0.8 || distinct < 0.8 || chapters >= 0.5 || median(sizes) > 6000 || median(sizes) < 15) continue;
-    // "Book IV", "Part 2": containers that group pieces, not pieces themselves.
-    if (titles.filter((t) => CONTAINER_TITLE.test(t)).length / pieces.length >= 0.5) continue;
     const parent = parentOf.get(pieces[0]!.key) ?? null;
     const named = kindWord(parent?.title) ?? kindWord(metadata.title);
+    // "Book IV", "Part 2": containers that group pieces, not pieces themselves. The named-kind exception
+    // applies here too ("Letters" with sections "Book I" to "Book IV" that hold no sections of their own),
+    // but never to a container that holds sections: its children are the pieces.
+    const holdsSections = pieces.some((p) => sections.some((x) => parentOf.get(x.key)?.key === p.key));
+    if (titles.filter((t) => CONTAINER_TITLE.test(t)).length / pieces.length >= 0.5 && (!named || holdsSections))
+      continue;
     // A novel's titled chapters are not pieces: dialogue density rules them out unless the book or the
     // part names its pieces (discourses quote their interlocutors as much as a novel does).
     if (dialogue >= 0.15 && !named) continue;
@@ -230,6 +234,9 @@ export function detectUnits(input: { sections: readonly UnitSection[]; metadata:
     const verse = pieces.every((s) => s.blocks.filter((b) => b.type === "line").length > s.blocks.length / 3);
     const kind = named ?? (verse ? "poem" : numerals >= 0.8 && median(sizes) < 500 ? "entry" : "essay");
     const partNumber = ordinalOf(parent?.title);
+    // A set whose largest piece dwarfs the rest (three short texts and a long one) is less likely a set of
+    // like pieces: lower the confidence and say so, so the reader checks the starts in preflight.
+    const uneven = Math.max(...sizes) > 20 * median(sizes);
     for (const s of pieces) {
       const own = leadingNumber(s.title);
       const n = own !== null ? numberOf(own) : null;
@@ -237,15 +244,24 @@ export function detectUnits(input: { sections: readonly UnitSection[]; metadata:
       found.set(s.key, {
         section: s,
         units: [sectionUnit(s, kind, label)],
-        confidence: named || numerals >= 0.8 ? 0.8 : 0.7,
+        confidence: (named || numerals >= 0.8 ? 0.8 : 0.7) - (uneven ? 0.1 : 0),
         evidence: "heuristic",
-        how: `${pieces.length} sibling ${kind === "entry" ? "entries" : `${kind}s`} with their own titles`,
+        how: `${pieces.length} sibling ${kind === "entry" ? "entries" : `${kind}s`} with their own titles${uneven ? ", of very uneven length" : ""}`,
       });
     }
   }
 
-  // 2. Numbered paragraphs, restarting in each section.
+  // 2. Numbered paragraphs, restarting in each section. A short numbered list inside one section is a
+  // list, not a collection: entries need a numbering that restarts in a second section, or a long run.
+  const numberedRuns = new Map<string, number>();
   for (const s of sections) {
+    if (s.role !== "body" || found.has(s.key)) continue;
+    const n = s.blocks.filter((b) => b.type === "paragraph" && NUMBERED.test(b.text)).length;
+    if (n >= 3) numberedRuns.set(s.key, n);
+  }
+  for (const s of sections) {
+    if (!numberedRuns.has(s.key)) continue;
+    if (numberedRuns.size < 2 && numberedRuns.get(s.key)! < 8) continue;
     if (s.role !== "body" || found.has(s.key)) continue;
     const paras = s.blocks.filter((b) => b.type === "paragraph" && b.text.trim());
     const numbered = paras

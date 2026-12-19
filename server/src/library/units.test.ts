@@ -109,14 +109,57 @@ describe("unit detection rules", { tags: ["unit"] }, () => {
     expect(d.confidence).toBeGreaterThanOrEqual(0.6);
   });
 
-  it("leaves a novel's titled chapters as prose", () => {
-    const sections: UnitSection[] = Array.from({ length: 6 }, (_, i) => ({
+  // Chapters long enough to pass the size floor, so only the dialogue rule decides (review: weak test).
+  const narration =
+    "The road ran down through the wet fields towards the harbour, and the light was failing over the water.";
+  const speech =
+    "“Come in,” said Wren, “and shut the door behind you, because the wind is rising off the sea tonight.”";
+  const chapters = (lines: string[]): UnitSection[] =>
+    Array.from({ length: 6 }, (_, i) => ({
       key: `c${i}`,
-      title: `A Chapter Title ${i}`,
+      title: `The ${["Harbour", "Lantern", "Ferry", "Storm", "Market", "Return"][i]}`,
       level: 1,
       role: "body",
-      blocks: [para(`c${i}h`, "Title", "heading"), para(`c${i}a`, "“Come in,” said Wren. “Shut the door.”")],
+      blocks: [para(`c${i}h`, "Title", "heading"), ...lines.map((t, j) => para(`c${i}p${j}`, t))],
     }));
+
+  it("leaves a novel's titled chapters as prose, by their dialogue", () => {
+    expect(
+      detectUnits({ sections: chapters([narration, speech, speech, narration]), metadata: { identifiers: [] } }).units,
+    ).toEqual([]);
+    // The control without dialogue is read as essays: the dialogue rule is what decided above.
+    expect(
+      detectUnits({ sections: chapters([narration, narration, narration]), metadata: { identifiers: [] } }).units,
+    ).toHaveLength(6);
+  });
+
+  it("lowers confidence for a set with one piece far longer than the rest", () => {
+    const even = chapters([narration, narration, narration]);
+    const uneven = even.map((s, i) =>
+      i === 5 ? { ...s, blocks: [...s.blocks, ...Array.from({ length: 400 }, (_, j) => para(`x${j}`, narration))] } : s,
+    );
+    const a = detectUnits({ sections: even, metadata: { identifiers: [] } });
+    const b = detectUnits({ sections: uneven, metadata: { identifiers: [] } });
+    expect(b.confidence).toBeLessThan(a.confidence);
+  });
+
+  it("does not read a short numbered list in one section as entries", () => {
+    const sections: UnitSection[] = [
+      {
+        key: "s1",
+        title: "On Rules",
+        level: 1,
+        role: "body",
+        blocks: [
+          para("s1h", "On Rules", "heading"),
+          para("s1a", "There are three rules for the road, and the walker should keep them in mind."),
+          para("s1b", "1. Keep to the path."),
+          para("s1c", "2. Close the gates."),
+          para("s1d", "3. Leave nothing behind."),
+          para("s1e", "These rules are older than the road itself, and wiser than most who walk it."),
+        ],
+      },
+    ];
     expect(detectUnits({ sections, metadata: { identifiers: [] } }).units).toEqual([]);
   });
 

@@ -110,10 +110,10 @@ Fact types (payload sketches; all carry citations and `learnedAt` per G6):
 | `ideas.definition` | concept, statement (paraphrase), definedBy (author or thinker), form (`explicit`, `stipulative`, `from-use`) | end of the earliest citation |
 | `ideas.claim` | statement, holder (author, or a thinker), mode (`asserts`, `reports`, `supposes`, `quotes`), kind (`descriptive`, `normative`, `precept`, `principle`, `distinction`) | earliest citation |
 | `ideas.argument` | conclusion, premises [{ statement, claimId?, implicit }], form label (optional), holder | end of the **last** cited explicit premise or conclusion (composite rule, allowed by the ingestion validator for "the last citation the facet's rule requires") |
-| `ideas.objection` | target (claim or argument), statement, raisedBy (`author-anticipates`, or a thinker), status (`answered`, `unanswered`, `conceded`) | earliest citation |
+| `ideas.objection` | target (claim or argument), statement, raisedBy (`author-anticipates`, or a thinker). No stored status: whether it is answered is read from the replies in bounds (Built at M21) | earliest citation |
 | `ideas.reply` | objection id, statement | its own citation, so a late reply never stamps the objection late |
 | `ideas.evidence` | supports (claim or argument), kind (`example`, `anecdote`, `analogy`, `authority`, `observation`, `thought-experiment`, `study`) | earliest citation |
-| `ideas.position` | question, holder, statement, develops (earlier position id, relation `refines`, `extends`, `reverses`) | earliest citation |
+| `ideas.position` | question, holder, statement, develops (earlier position id, relation `refines`, `extends`, `reverses`) | end of the last citation, the earlier position's included (composite, Built at M21) |
 
 Rules:
 
@@ -377,7 +377,16 @@ Acceptance for default enablement: all deterministic suites green and every judg
 - **Questions** live as text inside positions and claims, not as registry entities, in R1: a question is rarely a stable thing to name, and a question entity would add terms to screening for no gain.
 - **Framework additions** (any facet may use them): links between facts by handle (`factRefs`), a facet `check` hook on top of schema validation, pass granularity (every N blocks or words, unit ends), declared reads (`window`, `new`, `all`) that wire step dependencies, unit-scoped snapshots, and per-entity-kind term policy (`name`, `rare`, `none`).
 - **Conversations** offer "only up to here" whenever a book in scope is not progressive (open or per-unit). Implicit premises reach context only as "implicit premise (reconstructed): …".
-- **Estimate** for *Meditations* (Long), 45,387 counting words, 134 steps: 138 to 208 calls, 0.41M to 0.82M input and 0.08M to 0.16M output tokens; about US$0.07 to 0.15 at 0.10/0.40 per million tokens, US$0.33 to 0.65 at 0.30/2.50, US$1.22 to 2.45 at 1.50/7.50.
+- **Estimate** for *Meditations* (Long), 45,387 counting words, 134 steps, after the review fixes: 995 to 1,494 calls (verification is one call per stamp), 1.6M to 3.2M input and 0.18M to 0.35M output tokens; about US$0.23 to 0.46 at 0.10/0.40 per million tokens, US$0.92 to 1.83 at 0.30/2.50, US$3.70 to 7.40 at 1.50/7.50. Verification dominates; recalibrate from the live run (ING-15).
+- **Review fixes (2026-12-19)**, rules any facet now gets:
+  - A fact's quotes must come from its own support: each cited block up to its citation's end, for citations at or before its stamp. A fact that links another by handle takes on that fact's citations as required support, so its stamp and its per-unit eligibility follow everything it rests on.
+  - A fact served when any one citation is in bounds may not cite two units; composite facts (all citations required) may.
+  - Local windows hold whole units, packed while they fit; prompts mark where each unit begins. A unit-scoped summary reads only facts resting wholly inside its unit, and an oversized unit's windows chain their summaries.
+  - Verification sends candidates together only when they share one stamp (ING-25), with entities named as known at that stamp and no internal ids. Objections, replies and evidence are verified too.
+  - Snapshot passes may require a book snapshot from every step (`snapshotRequired`): a run without them fails rather than reaching `full`.
+  - Concept terms use the term index's own rare-word classifier, and a rare word a facet also contributes keeps matching in any case.
+- **Ideas data changes**: objections carry no answered/conceded status (a later reply would be read early; whether an objection is answered comes from the replies in bounds); a position that develops an earlier one links it by handle (`previous`) and is composite, so the history is a chain of stable versions.
+- **Units after review**: a unit id hashes its first and last block, so a moved boundary gives a new id and nothing keyed by the old one (reach, unit summaries, the served prefix) carries over; reach crosses a revision only when every block of the new unit lay in a reached unit. Search eligibility everywhere is the reached units plus the unit of the stored position (never the page end). Semantic kinds are read with prefixes removed, out to the section's own element. Edited starts must be in the body and keep the kind of the unit they fall in. The policy in effect (chosen, inherited or proposed) is checked against the final build at preflight and at confirmation. A book summary inside a reached unit is refused when unread text outside units lies before it.
 
 ## 13. Out of scope or later
 

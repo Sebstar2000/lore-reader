@@ -159,6 +159,10 @@ export const ideas: FacetModule = {
       type: "ideas.position",
       description: "where a holder stands on a question the book takes up, and how that develops",
       verify: true,
+      // A position that develops an earlier one links it by handle, so the change history is a chain of
+      // stable versions; it rests on that predecessor too, so it needs the predecessor in bounds.
+      composite: true,
+      factRefs: ["previous"],
       schema: obj({
         question: str("The question, as a short paraphrase (Is pain an evil?)."),
         holder,
@@ -167,6 +171,7 @@ export const ideas: FacetModule = {
           ["new", "refines", "extends", "reverses"],
           "How it relates to this holder's earlier position on the same question in the known facts: new if none.",
         ),
+        previous: str("The handle of that earlier position in the known facts (f3), or empty when new."),
       }),
     },
   ],
@@ -268,6 +273,11 @@ export function checkIdeasFact(f: {
       return "a thinker's claim is reported or quoted, never asserted in the author's voice";
     if (p["holder"] === "author" && (p["mode"] === "reports" || p["mode"] === "quotes"))
       return "a reported or quoted view is not the author's own";
+  }
+  if (f.type === "ideas.position") {
+    const prev = typeof p["previous"] === "string" ? p["previous"] : "";
+    if ((p["develops"] === "new") !== (prev === ""))
+      return "a position develops an earlier one exactly when it names it (previous)";
   }
   if (f.type === "ideas.argument") {
     const premises = Array.isArray(p["premises"]) ? (p["premises"] as Record<string, unknown>[]) : [];

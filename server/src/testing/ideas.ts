@@ -221,7 +221,7 @@ export function ideasResponder(o: IdeasOptions = {}): { respond: (req: ChatReque
             : [];
       }
       if (types.includes("ideas.position")) {
-        const earlier = known.some((f) => f.type === "ideas.position");
+        const earlier = known.filter((f) => f.type === "ideas.position").at(-1);
         const b = blocks[0]!;
         facts["ideas.position"] = [
           {
@@ -230,6 +230,7 @@ export function ideasResponder(o: IdeasOptions = {}): { respond: (req: ChatReque
               holder: "author",
               statement: b.text,
               develops: earlier ? "refines" : "new",
+              previous: earlier?.h ?? "",
             },
             entities: [],
             citations: [{ h: b.h, quote: firstWords(b.text) }],

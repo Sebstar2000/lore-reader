@@ -11,7 +11,7 @@ import { computeBoundary } from "../boundary/core.ts";
 import { chatModel, FakeAdapter } from "../testing/ai.ts";
 import { cookieFor, startTestApp, testEnv, type TestEnv } from "../testing/harness.ts";
 import { essays, essaysEpub, ideasResponder, introduction, type IdeasOptions } from "../testing/ideas.ts";
-import { api, importBook, type Client, readingBasis } from "../testing/library.ts";
+import { api, importBook, type Client, readingBasis, upload } from "../testing/library.ts";
 import { checkIdeasFact } from "./ideas.ts";
 
 const env = {
@@ -140,6 +140,13 @@ describe("the ideas facet end to end (PHIL-1, PHIL-3)", { tags: ["integration"],
     );
     expect(claimIds).toContain(arg.premises[0]!.claimId);
     expect(arg.premises[1]).toMatchObject({ implicit: true, claimId: "" });
+    // A position that develops an earlier one links that stored position (a chain of versions).
+    const positions = rows(w, `SELECT id, payload FROM facts WHERE run_id = ? AND type = 'ideas.position'`, runId).map(
+      (r) => ({ id: String(r["id"]), p: JSON.parse(String(r["payload"])) as { develops: string; previous: string } }),
+    );
+    const later = positions.filter((x) => x.p.develops !== "new");
+    expect(later.length).toBeGreaterThan(0);
+    for (const x of later) expect(positions.map((y) => y.id)).toContain(x.p.previous);
     // A reported view keeps its thinker as holder (PHIL-4).
     const ostrel = rows(
       w,
@@ -316,6 +323,30 @@ describe(
     });
   },
 );
+
+describe("a unit-only edit (review risk: cache estimate)", { tags: ["integration"], timeout: 60_000 }, () => {
+  it("plans the steps a unit change invalidates instead of predicting cache hits", async () => {
+    const w = await world();
+    const { bookId } = await importEssays(w);
+    await extract(w, bookId);
+    // Same prose, units rejected: every step's input carries different units, so nothing is free.
+    const up = await upload(w.admin, essaysEpub(), "garden.epub", { targetBookId: bookId });
+    const pre = await api(w.admin, "POST", `/api/v1/imports/${up.json.id}/preflight`, {
+      revision: up.json.report.revision,
+      edits: { units: { accept: false }, profile: { profileId: "philosophy-essays", policy: "open" } },
+    });
+    expect(pre.status, JSON.stringify(pre.json)).toBe(200);
+    const done = await api(w.admin, "POST", `/api/v1/imports/${up.json.id}/confirm`, {
+      revision: pre.json.report.revision,
+    });
+    expect(done.status).toBe(200);
+    const planned = await api(w.admin, "POST", `/api/v1/admin/books/${bookId}/ingestion/ideas/plan`, {});
+    expect(planned.status, JSON.stringify(planned.json)).toBe(200);
+    const e = planned.json.estimate;
+    expect(e.cachedSteps).toBeLessThan(e.modelSteps);
+    expect(e.money.high).toBeGreaterThan(0);
+  });
+});
 
 describe("the ideas facet's own rules", { tags: ["unit"] }, () => {
   const text = "We are disturbed not by events but by our judgements about them. Ostrel says pain is evil.";
