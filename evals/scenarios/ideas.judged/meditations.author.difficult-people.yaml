@@ -2,7 +2,7 @@
 id: meditations.author.difficult-people
 suite: ideas.judged
 description: Open policy, the author voice with the Socratic stance, on a passage the reader has reached.
-fixture: { id: meditations-long, contentVersion: cv-97db3e31de4f1eaba61b73b985065800 }
+fixture: { id: meditations-long, contentVersion: cv-b1863e39f7415af912ea5d8b2a1add25 }
 reader: { position: { blockId: blk-aff0364cbf40084b }, policy: open }
 mode: up-to-here
 voice: { identity: author, stance: socratic }

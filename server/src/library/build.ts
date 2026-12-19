@@ -333,7 +333,10 @@ function buildUnits(
     const end = seqOf.get(keyToId.get(p.endKey) ?? "");
     // Units are contiguous, in order, and never overlap (PD-1).
     if (!start || !end || end.seq < start.seq || start.seq <= lastEnd) continue;
-    const u: Unit = { id: hashId("unt", start.id), kind: p.kind, startBlockId: start.id, endBlockId: end.id };
+    // The id names the unit's membership (first and last block, so every block between): a revision that
+    // moves a boundary gives a new id, so nothing keyed by the old one (reach, unit summaries) carries over
+    // to a unit with different text.
+    const u: Unit = { id: hashId("unt", start.id, end.id), kind: p.kind, startBlockId: start.id, endBlockId: end.id };
     if (p.label) u.label = p.label;
     out.push(u);
     for (let i = start.seq; i <= end.seq; i++) blocks[i]!.unitId = u.id;

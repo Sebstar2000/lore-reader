@@ -2,7 +2,7 @@
 id: enchiridion.in-our-power
 suite: ideas.judged
 description: The author voice explaining the opening distinction of the Enchiridion, with steelman stance.
-fixture: { id: epictetus-long-short-works, contentVersion: cv-c137fe044169ed4ed7936af392e9448c }
+fixture: { id: epictetus-long-short-works, contentVersion: cv-f604e85d543d33078bfc03ba2f881235 }
 reader: { position: { blockId: blk-c016e35308895660 }, policy: open }
 mode: up-to-here
 voice: { identity: author, stance: steelman }

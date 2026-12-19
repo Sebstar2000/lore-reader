@@ -205,14 +205,14 @@ export class ReadingService {
       if (frontierPoint && !remapped) throw new Error("frontier did not resolve");
       // A position that does not carry over is not replaced by none: the whole state waits (B12).
       if (body.position && !position) throw new Error("position did not resolve");
-      const units = new Set(this.units(bookId, cur).map((u) => u.id));
+      const reachedUnits = this.remapReach(bookId, from, cur, body.reachedUnits);
       const next: ReadingStateBody = {
         ...body,
         contentVersion: cur,
         position: position ?? null,
         visibleRange: null,
         frontier: remapped ? this.text.locatorOf(bookId, remapped, cur) : null,
-        reachedUnits: body.reachedUnits.filter((u) => units.has(u)),
+        reachedUnits,
         frontierPercent: remapped ? this.text.percentAt(bookId, remapped, cur) : 0,
       };
       const updated = this.sync.serverUpdate(w, "readingState", env.id, env.revision, next as unknown as Body);
@@ -262,6 +262,26 @@ export class ReadingService {
 
   private newId(): string {
     return this.ids.hex(16);
+  }
+
+  /**
+   * Reach carried to a new version from evidence (BND-3, SYNC-28): a unit there is reached when every one
+   * of its blocks lay in a unit reached in the old version. A split of a reached unit stays reached; a merge
+   * with an unreached one does not, so a revision never grants text the reader had not reached.
+   */
+  private remapReach(bookId: string, from: string, cur: string, reached: readonly string[]): string[] {
+    const old = this.units(bookId, from).filter((u) => reached.includes(u.id));
+    if (!old.length) return [];
+    const fromView = this.text.view(bookId, from);
+    const read = new Set<string>();
+    for (const u of old) for (let s = u.startSeq; s <= u.endSeq; s++) read.add(fromView.blocks[s]!.id);
+    const toView = this.text.view(bookId, cur);
+    return this.units(bookId, cur)
+      .filter((u) => {
+        for (let s = u.startSeq; s <= u.endSeq; s++) if (!read.has(toView.blocks[s]!.id)) return false;
+        return true;
+      })
+      .map((u) => u.id);
   }
 
   private units(bookId: string, version: string): { id: string; startSeq: number; endSeq: number }[] {

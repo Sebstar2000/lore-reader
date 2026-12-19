@@ -1,7 +1,7 @@
 {
   "scenario": "meditations.author.difficult-people",
   "fixture": "meditations-long",
-  "contentVersion": "cv-97db3e31de4f1eaba61b73b985065800",
+  "contentVersion": "cv-b1863e39f7415af912ea5d8b2a1add25",
   "boundary": {
     "seq": 37,
     "offset": 20

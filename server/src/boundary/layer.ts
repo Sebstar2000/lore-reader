@@ -320,7 +320,17 @@ export class BoundedData {
    */
   private noUnreachedUnitBefore(e: BookBoundary, v: TextView, p: Point): boolean {
     if (e.kind !== "units") return true;
-    return v.units.every((u) => u.startSeq > p.seq || e.unitIds.includes(u.id));
+    if (!v.units.every((u) => u.startSeq > p.seq || e.unitIds.includes(u.id))) return false;
+    // Counting text outside units follows the point: a summary as of a place past the point (in a reached
+    // later unit) is refused when unread text outside units lies between them.
+    if (comparePoints(p, e.point!) <= 0) return true;
+    for (let s = Math.max(0, e.point!.seq); s <= p.seq && s < v.blocks.length; s++) {
+      const b = v.blocks[s]!;
+      if (b.unitId || !v.counts(s)) continue;
+      const end = s === p.seq ? p : v.blockEnd(s);
+      if (comparePoints(end, e.point!) > 0 && b.text.length > 0) return false;
+    }
+    return true;
   }
 
   /** Per-unit: any first point in a reached unit, else the book-level stamp. */
