@@ -80,11 +80,28 @@ const factsCost: CostModel = {
   outputTokensPer100k: 110_000,
   perCall: { inputTokens: 2_200, outputTokens: 200 },
 };
-/** N4 support checks: about 25 checked facts a section, each with up to 4,000 characters before it. */
+/**
+ * N4 support checks: about 38 claims a section (facts, appearances, model-given knownBy entries and
+ * "common" flags), each with up to 4,000 characters before it.
+ */
 const verifyCost: CostModel = {
-  callsPer100k: 80,
-  inputTokensPer100k: 900_000,
-  outputTokensPer100k: 30_000,
+  callsPer100k: 120,
+  inputTokensPer100k: 1_400_000,
+  outputTokensPer100k: 45_000,
+  perCall: { inputTokens: 300, outputTokens: 50 },
+};
+/** N5 knowledge updates: the section text, the registry and up to 30 earlier facts; few updates back. */
+const knowledgeCost: CostModel = {
+  callsPer100k: 40,
+  inputTokensPer100k: 260_000,
+  outputTokensPer100k: 20_000,
+  perCall: { inputTokens: 1_800, outputTokens: 150 },
+};
+/** Their checks: a handful of updates a section. */
+const knowledgeVerifyCost: CostModel = {
+  callsPer100k: 20,
+  inputTokensPer100k: 120_000,
+  outputTokensPer100k: 4_000,
   perCall: { inputTokens: 300, outputTokens: 50 },
 };
 /** Speakers: the section text as context, then the quotations (about 40% of a novel's words). */
@@ -211,6 +228,13 @@ const factsInstructions = [
   "When an event reveals who really did something hidden (a culprit, a secret deed), set revealedId and",
   "revealWords; a relationship or description the text has kept hidden until here also gets revealWords.",
   "Never state anything the cited text does not support, and never anticipate what happens later.",
+].join(" ");
+
+const knowledgeInstructions = [
+  "Read this section for one thing only: where a character comes to know one of the earlier facts listed",
+  "(they are told it, read it, overhear it, see it happen or work it out), or where it becomes common",
+  "knowledge in the story's world. Record each as an update naming the fact's handle, cited where the text",
+  "shows it. Do not record facts again, and leave updates empty when the section shows no such learning.",
 ].join(" ");
 
 // ---- Derivations (N5) ---------------------------------------------------------------------------------
@@ -401,6 +425,19 @@ export const narrative: FacetModule = {
       cost: factsCost,
       verifyCost,
       maxOutputTokens: 8_000,
+    },
+    {
+      // Later learning (fiction §4.2 "Who knows what"): who learns an earlier fact, and when it becomes
+      // common knowledge, each cited where the text shows it.
+      id: "knowledge",
+      kind: "progressive",
+      promptVersion: "n5-1",
+      instructions: knowledgeInstructions,
+      facts: [],
+      updates: { types: ["narrative.event", "narrative.relationship-state", "narrative.description"], verify: true },
+      cost: knowledgeCost,
+      verifyCost: knowledgeVerifyCost,
+      maxOutputTokens: 3_000,
     },
   ],
   quotations: { speakerKinds: ["narrative.character"], promptVersion: "spk-1", cost: speakersCost },

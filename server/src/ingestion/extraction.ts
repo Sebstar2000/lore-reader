@@ -45,7 +45,14 @@ import {
 } from "./jobs.ts";
 import type { KnowledgeStore, RunRow } from "./knowledge.ts";
 import { detectQuotes, type DetectedQuote } from "./quotes.ts";
-import { quotationType, type FacetModule, type FacetRegistry, type KnownByEntry, type PassDecl } from "./registry.ts";
+import {
+  knowledgeUpdateType,
+  quotationType,
+  type FacetModule,
+  type FacetRegistry,
+  type KnownByEntry,
+  type PassDecl,
+} from "./registry.ts";
 import type { ExecContext, ExecResult, Executor } from "./runner.ts";
 import {
   Lint,
@@ -191,7 +198,7 @@ export class ExtractionKind implements KindHandler {
         });
       }
     const verifies = (p: PassDecl): boolean =>
-      (p.facts ?? []).some((t) => m.factTypes.find((x) => x.type === t)?.verify === true);
+      p.updates?.verify === true || (p.facts ?? []).some((t) => m.factTypes.find((x) => x.type === t)?.verify === true);
     const addVer = (parent: StepInfo, pass: PassDecl): void => {
       if (!verifies(pass)) return;
       steps.push({ ...parent, key: `ver:${parent.key}`, kind: "ver", parent: parent.key, deps: [parent.key] });
@@ -272,6 +279,15 @@ export class ExtractionKind implements KindHandler {
             words: words(blocks),
           });
       }
+    // A pass with knowledge updates reads the facts of every local step up to its own section, once checked.
+    const order = new Map(sections.map(({ s }, i) => [s.id, i]));
+    for (const st of steps) {
+      if (st.kind !== "prog" || !st.pass?.updates) continue;
+      const upTo = order.get(st.sectionId)!;
+      for (const x of steps)
+        if ((x.kind === "loc" || (x.kind === "ver" && x.parent?.startsWith("loc:"))) && order.get(x.sectionId)! <= upTo)
+          st.deps.push(x.key);
+    }
     const layout: Layout = {
       steps,
       byKey: new Map(steps.map((s) => [s.key, s])),
@@ -499,6 +515,68 @@ export class ExtractionKind implements KindHandler {
       }));
   }
 
+  /**
+   * Earlier facts a knowledge-update step may name (`PassDecl.updates`): checked facts of the declared
+   * types from local steps up to this step's section, learned by its horizon, about entities its text
+   * names; the most recent `max`, by handle in reading order, with names as of the horizon.
+   */
+  private updatable(
+    job: JobView,
+    s: StepInfo,
+    layer: BoundedData,
+    at: Boundary,
+    m: FacetModule,
+    u: NonNullable<PassDecl["updates"]>,
+  ): NonNullable<PassBundle["updatable"]> {
+    const layout = this.layoutOf(job);
+    const ents = layer.entities(at, { kinds: m.entityKinds.map((k) => k.kind) });
+    const names = new Map(ents.map((e) => [e.item.id, e.item.name]));
+    const aliases = layer.aliases(
+      at,
+      ents.map((e) => e.item.id),
+    );
+    const text = ` ${normaliseTerm(s.blocks.map((b) => b.text).join(" "))} `;
+    const named = new Set(
+      [
+        ...ents.map((e) => [e.item.id, e.item.name] as const),
+        ...aliases.map((a) => [a.item.entityId, a.item.text] as const),
+      ]
+        .filter(([, n]) => normaliseTerm(n) && text.includes(` ${normaliseTerm(n)} `))
+        .map(([id]) => id),
+    );
+    const found: StoredFact[] = [];
+    for (const key of s.deps) {
+      const st = layout.byKey.get(key);
+      if (st?.kind !== "loc") continue;
+      const r = this.storedOf(job, key) as PassResult | undefined;
+      const ver = layout.byKey.has(`ver:${key}`)
+        ? (this.storedOf(job, `ver:${key}`) as { supported: Record<string, boolean> } | undefined)
+        : undefined;
+      for (const f of r?.facts ?? []) {
+        if (!u.types.includes(f.type) || (f.verify && !ver?.supported[f.id])) continue;
+        if (comparePoints(f.learnedPoint, s.horizon) > 0 || !f.entities.some((e) => named.has(e))) continue;
+        found.push(f);
+      }
+    }
+    const picked = [...new Map(found.map((f) => [f.id, f])).values()]
+      .sort((a, b) => comparePoints(b.learnedPoint, a.learnedPoint))
+      .slice(0, u.max ?? 30)
+      .sort((a, b) => comparePoints(a.learnedPoint, b.learnedPoint) || a.id.localeCompare(b.id));
+    return picked.map((f, i) => {
+      const t = m.statement?.({ type: f.type, payload: (f.payload ?? {}) as Record<string, unknown> }) ?? null;
+      const template = t ?? factServedText(f.payload);
+      return {
+        k: `k${i + 1}`,
+        id: f.id,
+        type: f.type,
+        statement: template.replace(/\{\{([^{}]+)\}\}/gu, (_, id: string) => names.get(id) ?? "someone"),
+        template,
+        modes: m.factTypes.find((x) => x.type === f.type)?.knownByModes ?? [],
+        learnedPoint: f.learnedPoint,
+      };
+    });
+  }
+
   private bundle(job: JobView, s: StepInfo): Bundle {
     const m = this.module(job.facet);
     const o = job.options as JobOptions;
@@ -592,6 +670,12 @@ export class ExtractionKind implements KindHandler {
             description: m.snapshotKinds?.find((x) => x.kind === k)?.description ?? k,
           })),
           maxOutputTokens: p.maxOutputTokens ?? 4000,
+          ...(p.updates
+            ? {
+                updatable: this.updatable(job, s, layer, at, m, p.updates),
+                updates: { type: knowledgeUpdateType(m.id), verify: p.updates.verify === true },
+              }
+            : {}),
         };
         return b;
       }
@@ -633,6 +717,18 @@ export class ExtractionKind implements KindHandler {
         const fill = (t: string, name: (id: string) => string): string =>
           t.replace(/\{\{([^{}]+)\}\}/gu, (_, id: string) => name(id));
         const statementOf = (f: StoredFact, name: (id: string) => string): string => {
+          if (f.type === knowledgeUpdateType(m.id)) {
+            // A knowledge update: who learns which earlier fact, or that it became common knowledge.
+            const p = (f.payload ?? {}) as { entityIds?: string[]; mode?: string; public?: boolean; about?: string };
+            const about = fill(p.about ?? "", name);
+            const who = (p.entityIds ?? []).map(name).join(", ");
+            return [
+              who && `${who} learns this here${p.mode ? ` (${p.mode})` : ""}: ${about}`,
+              p.public && `This becomes common knowledge in the story's world here: ${about}`,
+            ]
+              .filter(Boolean)
+              .join(" ");
+          }
           const t = m.statement?.({ type: f.type, payload: (f.payload ?? {}) as Record<string, unknown> });
           return t ? fill(t, name) : factServedText(f.payload);
         };
@@ -799,6 +895,11 @@ export class ExtractionKind implements KindHandler {
           if (f.knownBy?.length)
             knownBy[f.id] = f.knownBy.map((k, j) => !k.citation || verdicts[`f${i + 1}k${j + 1}`] === true);
           if (f.common) common[f.id] = verdicts[`f${i + 1}c`] === true;
+          (knownBy[f.id] ?? []).forEach((ok, j) => {
+            if (!ok) this.event(job, key, f.id, "unverified", "known-by", `knownBy entry ${j + 1} not supported`);
+          });
+          if (common[f.id] === false)
+            this.event(job, key, f.id, "unverified", "common", "common knowledge not supported");
         });
         return {
           status: "accepted",
@@ -942,7 +1043,8 @@ export class ExtractionKind implements KindHandler {
     // Admin merges apply to every entity reference: the fact's entities, its payload's entity fields and
     // its knownBy entries.
     const rootPayload = (type: string, payload: unknown): unknown => {
-      const fields = m.factTypes.find((t) => t.type === type)?.entityFields;
+      const fields =
+        type === knowledgeUpdateType(m.id) ? ["entityIds"] : m.factTypes.find((t) => t.type === type)?.entityFields;
       if (!fields?.length || !payload || typeof payload !== "object") return payload;
       const p = { ...(payload as Record<string, unknown>) };
       for (const f of fields)

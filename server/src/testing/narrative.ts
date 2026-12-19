@@ -19,6 +19,11 @@ export interface CastMember {
   sameAs?: { other: string; at: string };
   /** Characters the text shows knowing an event in the block containing `at`, and how. */
   knows?: { at: string; mode: string }[];
+  /**
+   * Later learning: in the block containing `at`, this entity learns the first earlier fact whose statement
+   * names `about` (a knowledge update), and how; `public` makes it common knowledge instead.
+   */
+  learns?: { at: string; mode: string; about: string; public?: boolean }[];
 }
 
 interface Block {
@@ -75,6 +80,8 @@ const snippet = (t: string): string => {
 export interface ResponderOptions {
   /** Plant this name in event summaries on a step's first answer (a model recalling the book, ING-36). */
   plant?: string;
+  /** The verifier rejects every claim whose statement matches (to test what verification removes). */
+  reject?: RegExp;
 }
 
 export function narrativeResponder(
@@ -188,6 +195,32 @@ export function narrativeResponder(
       return reply("registry", { mentions: { "narrative.character": list } });
     }
 
+    if ("updates" in props) {
+      const blocks = blocksOf(userText);
+      const ctx = req.parts
+        .filter((p) => p.kind === "context")
+        .map((p) => p.text)
+        .join("\n");
+      const earlier = [...ctx.matchAll(/^(k\d+) \([^)]*\): (.*)$/gm)].map((m) => ({ k: m[1]!, statement: m[2]! }));
+      const updates: unknown[] = [];
+      cast.forEach((c, i) => {
+        for (const l of c.learns ?? []) {
+          const b = blocks.find((x) => x.text.includes(l.at));
+          const fact = earlier.find((f) => f.statement.includes(l.about));
+          if (!b || !fact || !handleOf(reg, i)) continue;
+          updates.push({
+            fact: fact.k,
+            entities: l.public ? [] : [handleOf(reg, i)],
+            mode: l.mode,
+            public: l.public === true,
+            h: b.h,
+            quote: l.at,
+          });
+        }
+      });
+      return reply("knowledge", { facts: {}, updates });
+    }
+
     if ("facts" in props) {
       const blocks = blocksOf(userText);
       const step = blocks[0] ? (regOrder.get(blocks[0].text) ?? 0) : 0;
@@ -258,8 +291,10 @@ export function narrativeResponder(
     }
 
     if ("verdicts" in props) {
-      const ids = [...userText.matchAll(/^(\S+) \(/gm)].map((m) => m[1]!);
-      return reply("verify", { verdicts: ids.map((id) => ({ id, supported: true })) });
+      const lines = [...userText.matchAll(/^(\S+) \([^)]*\)+: (.*)$/gm)].map((m) => ({ id: m[1]!, text: m[2]! }));
+      return reply("verify", {
+        verdicts: lines.map((l) => ({ id: l.id, supported: !o.reject?.test(l.text) })),
+      });
     }
 
     if ("speakers" in props) {
@@ -291,10 +326,15 @@ export const syntheticCast: CastMember[] = [
   {
     names: ["Toverin Haske", "Haske", "Master Haske"],
     lateNames: [{ name: "Red Callow", at: "Toverin Haske was Red Callow" }],
+    // Scripted only to exercise "became common knowledge" (a dated `commonAt`).
+    learns: [{ at: "The magistrate dined with Haske every Sunday", mode: "told", about: "Haske", public: true }],
   },
-  { names: ["Fenwick Orrow", "Fenwick"], knows: [{ at: "He did not dig", mode: "witnessed" }] },
+  { names: ["Fenwick Orrow", "Fenwick"], knows: [{ at: "He did not dig", mode: "inferred" }] },
   { names: ["the Grey Factor"] },
-  { names: ["Dorran Corran", "Dorran"] },
+  {
+    names: ["Dorran Corran", "Dorran"],
+    learns: [{ at: "she told him everything", mode: "told", about: "Ilsabet" }],
+  },
   { names: ["Aunt Merriwen", "Merriwen Corran", "Aunt Merriwen Corran"], presentFrom: "Aunt Merriwen Corran arrived" },
 ];
 syntheticCast[2]!.sameAs = { other: "the Grey Factor", at: '"Me," said Fenwick Orrow' };

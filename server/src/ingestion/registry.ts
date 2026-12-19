@@ -98,6 +98,14 @@ export interface PassDecl {
   maxOutputTokens?: number;
   /** Progressive step boundary (ING-16): section ends (default) or every N blocks. */
   granularity?: { everyBlocks: number };
+  /**
+   * Progressive passes only: knowledge updates (data model §5). The step sees earlier facts of these types
+   * (the most recent `max` about entities its text names, default 30) by handle, and may record, cited,
+   * that an entity learns one (with a declared knownBy mode) or that it becomes common knowledge. Stored as
+   * `<facet>.knowledge-update` facts and folded into the fact they name when served. With `verify`, each
+   * update is checked at its own point (ING-25).
+   */
+  updates?: { types: string[]; max?: number; verify?: boolean };
 }
 
 export interface FacetModule {
@@ -176,6 +184,13 @@ export class FacetRegistry {
     for (const p of m.passes)
       for (const f of p.facts ?? [])
         if (!m.factTypes.some((t) => t.type === f)) throw new Error(`pass ${p.id} produces undeclared type ${f}`);
+    for (const p of m.passes) {
+      if (p.updates && p.kind !== "progressive")
+        throw new Error(`pass ${p.id}: knowledge updates need a progressive pass`);
+      for (const t of p.updates?.types ?? [])
+        if (!m.factTypes.some((x) => x.type === t && x.knownBy))
+          throw new Error(`pass ${p.id} updates ${t}, which has no knownBy`);
+    }
     this.modules.set(m.id, m);
   }
 

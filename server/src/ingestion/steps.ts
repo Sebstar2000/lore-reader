@@ -90,6 +90,21 @@ export interface PassBundle extends Base {
   }[];
   snapshotKinds: { kind: string; description: string }[];
   maxOutputTokens: number;
+  /** Earlier facts this step may record knowledge updates for (`PassDecl.updates`), by handle k1, k2, ... */
+  updatable?: {
+    k: string;
+    id: string;
+    type: string;
+    /** The fact's statement with names at the step's horizon, as the model is shown it. */
+    statement: string;
+    /** The fact's typed statement with `{{entityId}}` placeholders, kept for verification. */
+    template: string;
+    modes: string[];
+    /** Where the reader learns the fact: an update cannot come before it. */
+    learnedPoint: Point;
+  }[];
+  /** The fact type knowledge updates are stored as, and whether they are verified. */
+  updates?: { type: string; verify: boolean };
 }
 
 export interface SpeakersBundle extends Base {
@@ -198,6 +213,25 @@ export function outputSchema(b: Bundle): PortableSchema {
       const props: Record<string, PortableSchema> = {
         facts: { type: "object", properties: facts, additionalProperties: false },
       };
+      if (b.updatable?.length) {
+        const modes = [...new Set(b.updatable.flatMap((u) => u.modes))];
+        const item: Record<string, PortableSchema> = {
+          fact: { type: "string", enum: b.updatable.map((u) => u.k), description: "The earlier fact's handle." },
+          entities: {
+            type: "array",
+            items: { type: "string", description: "An entity handle such as e2." },
+            description: "Who learns it here (empty if it only becomes common knowledge).",
+          },
+          ...(modes.length ? { mode: { type: "string", enum: modes } } : {}),
+          public: { type: "boolean", description: "It becomes common knowledge in the story world here." },
+          h: { type: "string", description: "The block that shows it." },
+          quote: { type: "string", description: "An exact short substring of that block." },
+        };
+        props["updates"] = {
+          type: "array",
+          items: { type: "object", properties: item, required: Object.keys(item), additionalProperties: false },
+        };
+      }
       if (b.snapshotKinds.length)
         props["snapshots"] = {
           type: "array",
@@ -213,7 +247,12 @@ export function outputSchema(b: Bundle): PortableSchema {
             additionalProperties: false,
           },
         };
-      return { type: "object", properties: props, required: ["facts"], additionalProperties: false };
+      return {
+        type: "object",
+        properties: props,
+        required: ["facts", ...(props["updates"] ? ["updates"] : [])],
+        additionalProperties: false,
+      };
     }
     case "speakers":
       return {
@@ -318,6 +357,14 @@ export function requestParts(b: Bundle, hint?: string[]): Part[] {
         parts.push({
           kind: "context",
           text: `Known facts:\n${b.facts.map((f) => `${f.type}: ${JSON.stringify(f.payload)}`).join("\n")}`,
+        });
+      if (b.updatable?.length)
+        parts.push({
+          kind: "context",
+          text:
+            "Earlier facts. Under updates, record each place where the text below shows a character learning one " +
+            "of them (and how), or it becoming common knowledge in the story world (public); cite the block that " +
+            `shows it, and record nothing else there:\n${b.updatable.map((u) => `${u.k} (${u.type}): ${u.statement}`).join("\n")}`,
         });
       parts.push({ kind: "user", text: textPart(b.blocks) });
       break;
@@ -582,6 +629,69 @@ export function validatePass(
         ...(t.common && o["common"] === true ? { common: true } : {}),
         verify: d.verify.has(t.type),
       });
+    });
+  }
+  // Knowledge updates (data model §5): an earlier fact by handle, who learns it and how, or "public".
+  const ups = raw && typeof raw === "object" ? (raw as Record<string, unknown>)["updates"] : undefined;
+  const byK = new Map((b.updatable ?? []).map((u) => [u.k, u]));
+  for (const [i, u] of (b.updates && Array.isArray(ups) ? (ups as Record<string, unknown>[]) : []).entries()) {
+    total++;
+    const item = `update[${i}]`;
+    const target = byK.get(str(u?.["fact"]));
+    if (!target) {
+      rejected.push({ item, rule: "schema", detail: `unknown fact ${str(u?.["fact"])}` });
+      continue;
+    }
+    const r = resolveCitation(b.blocks, { h: str(u["h"]), quote: str(u["quote"]) });
+    if ("error" in r) {
+      rejected.push({ item, rule: "citations", detail: r.error });
+      continue;
+    }
+    if (comparePoints(r.endPoint, b.horizon) > 0) {
+      rejected.push({ item, rule: "learned-at", detail: "after the step's input horizon" });
+      continue;
+    }
+    if (comparePoints(r.endPoint, target.learnedPoint) < 0) {
+      rejected.push({ item, rule: "learned-at", detail: "before the reader learns the fact" });
+      continue;
+    }
+    const ents: string[] = [];
+    let bad: string | null = null;
+    for (const h of Array.isArray(u["entities"]) ? (u["entities"] as unknown[]) : []) {
+      const e = reg.get(str(h));
+      if (!e) bad = `unknown entity ${str(h)}`;
+      else if (comparePoints(e.firstSeen, r.endPoint) > 0) bad = `${e.h} is first seen later`;
+      else if (!ents.includes(e.id)) ents.push(e.id);
+    }
+    const mode = str(u["mode"]);
+    const isPublic = u["public"] === true;
+    if (!bad && ents.length && target.modes.length && !target.modes.includes(mode))
+      bad = `knownBy mode ${mode || "(none)"} is not declared`;
+    if (!bad && ents.length === 0 && !isPublic) bad = "names no one and is not public";
+    if (bad) {
+      rejected.push({ item, rule: bad.includes("mode") ? "schema" : "entities", detail: bad });
+      continue;
+    }
+    const payload = {
+      factId: target.id,
+      entityIds: ents,
+      ...(ents.length && mode ? { mode } : {}),
+      public: isPublic,
+      about: target.template,
+    };
+    const citations = [rangeOf(r)];
+    facts.push({
+      id: `fct_${hashOf([b.facet, b.updates!.type, payload, citations]).slice(0, 24)}`,
+      type: b.updates!.type,
+      payload,
+      entities: ents,
+      citations,
+      learned: r.end,
+      learnedPoint: r.endPoint,
+      composite: false,
+      storyTime: null,
+      knownBy: null,
+      verify: b.updates!.verify,
     });
   }
   const snaps = raw && typeof raw === "object" ? (raw as Record<string, unknown>)["snapshots"] : undefined;

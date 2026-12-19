@@ -9,6 +9,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { comparePoints, type Point } from "@lore/api";
 import type { App } from "../app.ts";
 import { computeBoundary, type Boundary } from "../boundary/core.ts";
+import type { KnownByEntry } from "../ingestion/registry.ts";
 import { factServedText } from "../boundary/knowledge.ts";
 import type { TextView } from "../boundary/view.ts";
 import { chatModel, FakeAdapter } from "../testing/ai.ts";
@@ -267,6 +268,12 @@ describe(
       w.app.ingestion.knowledge.invalidate(bookId);
       expect(firstPresent()).toEqual(was);
       expect(was!.seq).toBe(arrives.seq);
+      // A wrong early registry mark (present at the first mention) changes nothing either: checked
+      // appearances are authoritative.
+      db.prepare(`UPDATE entities SET present_block = first_block, present_offset = first_offset`).run();
+      w.app.ingestion.knowledge.invalidate(bookId);
+      expect(firstPresent()).toEqual(was);
+      expect(voiced({ seq: arrives.seq - 1, offset: 0 })).not.toContain("Aunt Merriwen");
     });
 
     it("stores quotations from the detector, who knows what, and witnessed entries (FIC-5)", async () => {
@@ -296,10 +303,65 @@ describe(
       expect(witnessed.length).toBeGreaterThan(10);
       for (const f of items)
         for (const k of f.knownBy ?? []) expect(comparePoints(k.learnedAt, f.learnedAt)).toBeGreaterThanOrEqual(0);
-      // Entity references are ids, never served as text.
+      // Later learning (a knowledge update by fact id): Dorran is told an earlier fact about Ilsabet where
+      // the text says so, as its own cited entry, while the fact itself keeps its earlier stamp.
+      const dorran = w.app.bounded.entities(whole).find((e) => e.item.name.startsWith("Dorran"))!.item.id;
+      const toldAt = endOf(view, "she told him everything");
+      const learned = items.filter((f) => f.knownBy?.some((k) => k.entityId === dorran && k.mode === "told"));
+      expect(learned.length).toBe(1);
+      const entry = learned[0]!.knownBy!.find((k) => k.entityId === dorran)!;
+      expect(entry.learnedAt.seq).toBe(toldAt.seq);
+      expect(comparePoints(learned[0]!.learnedAt, entry.learnedAt)).toBeLessThan(0);
+      expect(items.some((f) => f.type === "narrative.knowledge-update")).toBe(false);
+      // A dated "became common knowledge": commonAt where the text shows it, not a flag from the start.
+      const publicAt = endOf(view, "The magistrate dined with Haske every Sunday");
+      const pub = items.filter((f) => f.commonAt);
+      expect(pub.length).toBe(1);
+      expect(pub[0]!.commonAt!.seq).toBe(publicAt.seq);
+      expect(pub[0]!.common).toBeUndefined();
+      // One entry per entity and mode, the earliest.
+      for (const f of items) {
+        const keys = (f.knownBy ?? []).map((k) => `${k.entityId}/${k.mode ?? ""}`);
+        expect(new Set(keys).size).toBe(keys.length);
+      }
+      // Entity references are ids, never served as text; served text names entities as of the boundary.
       const ev = w.app.bounded.facts(whole, { types: ["narrative.event"] })[0]!;
-      expect(ev.item.text).not.toMatch(/ent_/);
+      expect(ev.item.text).not.toMatch(/ent_|\{\{/);
+      expect(ev.item.text).toMatch(/Taking part: /);
       expect(factServedText({ participantIds: ["ent_x"], summary: "s" })).toBe("s");
+    });
+
+    it("checks knownBy entries as claims of their own and keeps only those upheld (ING-25)", async () => {
+      const run = async (reject?: RegExp) => {
+        const w = await world(syntheticCast);
+        if (reject) w.options.reject = reject;
+        const { bookId } = await extracted(w, synthetic(), "lamplighter.txt");
+        const view = w.app.text.view(bookId);
+        const db = w.app.instance.db;
+        const rows = db.prepare(`SELECT known_by FROM facts WHERE type = 'narrative.event'`).all() as {
+          known_by: string | null;
+        }[];
+        // The model's own entry for Fenwick (inferred, citing "He did not dig"); derived entries are witnessed.
+        const cited = rows.filter((r) =>
+          ((r.known_by ? JSON.parse(r.known_by) : []) as KnownByEntry[]).some((k) => {
+            if (!k.citation || k.mode !== "inferred") return false;
+            const blk = view.blocks.find((b) => b.id === k.citation!.start.blockId)!;
+            return blk.text.slice(k.citation.start.offset, k.citation.end.offset) === "He did not dig";
+          }),
+        ).length;
+        const unverified = (
+          db.prepare(`SELECT COUNT(*) AS n FROM ingestion_events WHERE rule = 'known-by'`).get() as { n: number }
+        ).n;
+        return { events: rows.length, cited, unverified };
+      };
+      const all = await run();
+      expect(all.cited).toBeGreaterThan(0);
+      expect(all.unverified).toBe(0);
+      const without = await run(/^Fenwick Orrow knows this/);
+      expect(without.unverified).toBeGreaterThan(0);
+      expect(without.cited).toBe(0);
+      // The facts themselves stand: only the unsupported entries go.
+      expect(without.events).toBe(all.events);
     });
 
     it("reports lint hit rates per extraction model and flags one that recalls the book (ING-36)", async () => {
