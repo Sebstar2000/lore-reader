@@ -146,6 +146,7 @@ export class Runner {
       ...(lease.payerUserId ? { payerUserId: lease.payerUserId } : {}),
       caps: [cap],
       spend: [spend],
+      pinned: lease.pinned,
       signal: abort.signal,
     };
     try {
@@ -191,24 +192,34 @@ export class Runner {
     halt: (e: unknown) => boolean,
   ): Promise<boolean> {
     const p = this.o.protocol;
-    const before = spend.spentMicros;
-    const cost = (r: Partial<ExecResult>[]): StepCost => ({
-      calls: r.reduce((n, x) => n + (x.calls ?? 0), 0),
-      tokensIn: r.reduce((n, x) => n + (x.tokensIn ?? 0), 0),
-      tokensOut: r.reduce((n, x) => n + (x.tokensOut ?? 0), 0),
-      micros: spend.spentMicros - before,
-    });
-    const done: ExecResult[] = [];
+    // This step's own meter beside the job's shared cap: parallel steps settle into the same job total, so
+    // a step's cost is what its own calls settled, never a difference of the shared total (M28a review).
+    const meter = new SpendCap(Number.POSITIVE_INFINITY);
+    const stepCall: Omit<CallContext, "role"> = { ...call, spend: [spend, meter] };
+    let charged = 0;
+    const unsent = (r: Partial<ExecResult>[]): StepCost => {
+      const c = {
+        calls: r.reduce((n, x) => n + (x.calls ?? 0), 0),
+        tokensIn: r.reduce((n, x) => n + (x.tokensIn ?? 0), 0),
+        tokensOut: r.reduce((n, x) => n + (x.tokensOut ?? 0), 0),
+        micros: meter.spentMicros - charged,
+      };
+      charged = meter.spentMicros;
+      return c;
+    };
     try {
       const inp = p.input(lease.token, key);
       if (inp.cached) return false;
-      const first = await executor.run(inp.bundle, { layer: this.o.layer, call });
-      done.push(first);
-      const r = p.submitStep(lease.token, key, first.raw, cost(done));
+      const first = await executor.run(inp.bundle, { layer: this.o.layer, call: stepCall });
+      const r = p.submitStep(lease.token, key, first.raw, unsent([first]));
       if (r.status === "regenerate") {
-        const before2 = spend.spentMicros;
-        const second = await executor.run(inp.bundle, { layer: this.o.layer, call, hint: r.hint, previous: first.raw });
-        p.submitStep(lease.token, key, second.raw, { ...cost([second]), micros: spend.spentMicros - before2 }, true);
+        const second = await executor.run(inp.bundle, {
+          layer: this.o.layer,
+          call: stepCall,
+          hint: r.hint,
+          previous: first.raw,
+        });
+        p.submitStep(lease.token, key, second.raw, unsent([second]), true);
       }
       return false;
     } catch (e) {
@@ -219,13 +230,9 @@ export class Runner {
       const retryable = isAiError(e) ? e.transient || e.code === "SchemaInvalid" : isJobError(e, "validation_failed");
       this.o.log.warn("step failed", { jobId: lease.jobId, step: key, code, error: (e as Error).message });
       try {
-        // The costs of a failed attempt still count against the job (ING-15).
-        const r = p.stepFailed(
-          lease.token,
-          key,
-          { code, message: (e as Error).message, retryable },
-          done.length ? undefined : cost([]),
-        );
+        // The costs of a failed attempt still count against the job (ING-15), including a failed
+        // regeneration after the first answer was submitted: whatever this step settled and has not reported.
+        const r = p.stepFailed(lease.token, key, { code, message: (e as Error).message, retryable }, unsent([]));
         return r.jobFailed;
       } catch (e2) {
         if (halt(e2)) return true;

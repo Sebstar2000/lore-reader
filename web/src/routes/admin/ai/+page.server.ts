@@ -113,17 +113,20 @@ export const actions: Actions = {
     const current = await api<AiSettings>(event, "GET", "/api/v1/admin/ai");
     if (!current.ok) return refused(current.problem);
     const existing = current.data.bindings.find((b) => b.role === role);
+    // The acknowledgement counts only for the target whose notes were shown: if the admin switched the
+    // provider or model after reading them, the API asks again with the new target's notes (AI-36).
+    const acked = f.get("ack") === "on" && text(f.get("ackProvider")) === target && text(f.get("ackModel")) === modelId;
     const r = await api(event, "PUT", `/api/v1/admin/ai/bindings/${role}`, {
       providerId: target === "builtin" ? null : target,
       modelId,
       settings: existing?.settings ?? {},
       fallbacks: existing?.fallbacks ?? [],
-      ...(f.get("ack") === "on" ? { acknowledgeDataPolicy: true } : {}),
+      ...(acked ? { acknowledgeDataPolicy: true } : {}),
     });
     if (r.ok) return { notice: messages.aiBindSaved(messages.aiRole[role]!) };
     if (r.problem.code === "ai.data-ack-required") {
       const data = (r.problem as Problem & { data?: AiModel["data"] }).data ?? null;
-      return fail(409, { ack: { role, data }, values });
+      return fail(409, { ack: { role, data, provider: target, model: modelId }, values });
     }
     const wrongTarget = (r.problem.fields ?? []).some(
       (x) => x.path.endsWith("providerId") || x.path.endsWith("modelId"),

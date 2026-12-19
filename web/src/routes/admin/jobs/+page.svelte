@@ -9,7 +9,7 @@
 
   let { data, form: result } = $props();
   const form = $derived(result as { message?: string; notice?: string; jobId?: string } | null);
-  const searchWaiting = $derived(data.waiting.filter((j) => j.kind === "passages").length);
+  const searchShown = $derived(data.waiting.filter((j) => j.kind === "passages" && j.preview));
 
   const what = (j: IngestionJob): string =>
     j.kind === "passages"
@@ -17,6 +17,7 @@
       : j.kind === "terms"
         ? messages.jobKindTerms
         : messages.jobKindFacet(j.facet || j.kind);
+  const errorText = (code: string): string => messages.aiErrors[code] ?? messages.jobErrorOther(code);
   const title = (j: IngestionJob) => data.titles[j.bookId] ?? null;
   const actual = (j: IngestionJob): string => {
     const cost = formatMoney(j.actual.micros / 1_000_000, j.estimate?.money.currency ?? data.currency);
@@ -52,9 +53,10 @@
   {#if data.waiting.length === 0}
     <p>{messages.jobsWaitingNone}</p>
   {/if}
-  {#if searchWaiting > 1}
-    <form method="POST" action="?/approveSearch">
-      <Button>{messages.jobsApproveAllEmbed}</Button>
+  {#if searchShown.length > 1}
+    <form method="POST" action="?/approveShown">
+      {#each searchShown as j (j.id)}<input type="hidden" name="job" value="{j.id}:{j.preview!.revision}" />{/each}
+      <Button>{messages.jobsApproveAllEmbed(searchShown.length)}</Button>
     </form>
   {/if}
   {#each data.waiting as j (j.id)}
@@ -63,13 +65,38 @@
       {#if j.estimate}
         {@const e = j.estimate}
         <p>{messages.jobEstimate(formatMoneyRange(e.money.low, e.money.high, e.money.currency))}</p>
-        <p>{messages.jobCalls(e.calls.low, e.calls.high)} · {messages.jobDuration(e.durationSeconds.high)}</p>
+        <p>
+          {messages.jobCalls(e.calls.low, e.calls.high)} · {messages.jobDuration(
+            e.durationSeconds.low,
+            e.durationSeconds.high,
+          )}
+        </p>
+        <p>{messages.jobTokens(e.tokensIn.low, e.tokensIn.high, e.tokensOut.low, e.tokensOut.high)}</p>
         {#if e.unknownPrices.length > 0}<Alert>{messages.jobUnknownPrices}</Alert>{/if}
         {#if e.notConfigured.length > 0}<Alert>{messages.jobNotConfigured}</Alert>{/if}
       {/if}
-      {#if j.sendsTo}<p class="sends">{messages.jobSendsText(j.sendsTo)}</p>{/if}
+      {#if !j.preview}
+        <Alert>{messages.jobNoPreview}</Alert>
+      {:else}
+        {@const remote = j.preview.destinations.filter((d) => !d.local)}
+        {#if remote.length > 0}
+          <p class="sends">{messages.jobSendsText}</p>
+          <ul class="sends">
+            {#each remote as d (`${d.role}-${d.providerId}-${d.modelId}`)}
+              <li>
+                <span translate="no">{d.provider ?? ""}</span> (<span translate="no">
+                  {d.model}
+                </span>){messages.jobSendsFor(messages.aiRole[d.role] ?? d.role, d.fallback)}
+              </li>
+            {/each}
+          </ul>
+        {:else}
+          <p>{messages.jobStaysLocal}</p>
+        {/if}
+      {/if}
       <form method="POST" action="?/approve">
         <input type="hidden" name="id" value={j.id} />
+        <input type="hidden" name="revision" value={j.preview?.revision ?? ""} />
         <div class="field">
           <label for="ceiling-{j.id}">{messages.jobCeiling}{@render bookName(j)}</label>
           <p class="hint" id="ceiling-{j.id}-hint">
@@ -86,7 +113,7 @@
           />
         </div>
         <div class="row">
-          <Button>{messages.jobApprove}{@render bookName(j)}</Button>
+          {#if j.preview}<Button>{messages.jobApprove}{@render bookName(j)}</Button>{/if}
           <Button variant="quiet" formaction="?/cancel">{messages.jobCancel}{@render bookName(j)}</Button>
         </div>
       </form>
@@ -130,7 +157,7 @@
           · {what(j)} · {messages.jobState[j.state] ?? j.state}
           {#if j.finishedAt}· {messages.jobFinished(formatDate(j.finishedAt))}{/if}
           <br />{actual(j)}
-          {#if j.error}<br />{messages.jobError(j.error.message)}{/if}
+          {#if j.error}<br />{messages.jobError(errorText(j.error.code))}{/if}
         </li>
       {/each}
     </ul>
@@ -155,8 +182,13 @@
   .card p {
     margin-block: 0 0.5rem;
   }
-  .sends {
+  p.sends {
     font-weight: 600;
+    margin-block-end: 0.25rem;
+  }
+  ul.sends {
+    margin-block: 0 0.75rem;
+    padding-inline-start: 1.25rem;
   }
   .field {
     display: flex;

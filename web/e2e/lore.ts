@@ -107,11 +107,9 @@ export const test = base.extend<Options & { lore: Lore; axe: (page: Page) => Pro
         // A provider test asks for a plain reply; extraction steps always carry a schema.
         fake.respond = (req) => (req.schema ? demo(req) : { text: "ready" });
         // Hosted models' data notes are usually "opt-out", which needs the admin's acknowledgement (AI-36).
-        app.ai.catalogue.put(
-          chatModel("fake:chat-a", {
-            data: { trainsOnInputs: "opt-out", retention: "30 days", checkedAt: "2026-12-01" },
-          }),
-        );
+        const data = { trainsOnInputs: "opt-out" as const, retention: "30 days", checkedAt: "2026-12-01" };
+        app.ai.catalogue.put(chatModel("fake:chat-a", { data }));
+        app.ai.catalogue.put(chatModel("fake:chat-b", { data }));
       },
       planFacet: (bookId) => {
         const job = app.ingestion.schedule(bookId, "narrative", { by: adminId() });

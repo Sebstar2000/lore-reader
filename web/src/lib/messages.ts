@@ -861,6 +861,10 @@ const en = {
   aiTestCost: (cost: string) => `The test cost ${cost}.`,
   aiTestStructured: "Structured answers work.",
   aiTestFailed: (role: string, message: string) => `${role}: the test failed. ${message}`,
+  aiFallbacks: "If it is unavailable, Lore tries:",
+  aiFallbackItem: (model: string, provider: string) => `${model} through ${provider}`,
+  aiAckCovers: "Your acknowledgement covers the model and provider chosen above, and the fallbacks listed.",
+  aiDataNotes: (notes: string) => `Notes: ${notes}`,
 
   adminBudget: "AI budget",
   budgetIntro:
@@ -873,7 +877,10 @@ const en = {
   budgetLimit: "Monthly limit",
   budgetLimitHint: "Use 0 to allow no paid calls.",
   budgetCurrency: "Currency",
-  budgetCurrencyHint: "Three letters, matching the model prices in Lore's catalogue (USD for the built-in list).",
+  budgetCurrencyHint:
+    "Three letters, matching the model prices in Lore's catalogue (USD for the built-in list). Changing it only relabels amounts: Lore doesn't convert prices or what was already spent.",
+  budgetHistoryUnavailable: "This month's spending by job can't be shown right now.",
+  budgetRefusalsUnavailable: "Stopped calls can't be shown right now.",
   budgetEnabled: "Stop paid calls when the limit is reached",
   budgetSave: "Save",
   budgetSaved: "Saved.",
@@ -894,7 +901,7 @@ const en = {
 
   adminJobs: "AI jobs and approvals",
   jobsIntro:
-    "Preparing a book with a paid model waits for your approval, with its cost estimated first. Jobs that cost nothing, such as search on the built-in model, start by themselves.",
+    "A job whose cost could go above the automatic approval limit waits here for you, with its cost estimated first. The limit is zero unless an admin raised it, so free jobs, such as search on the built-in model, start by themselves.",
   jobsWaiting: "Waiting for approval",
   jobsWaitingNone: "Nothing is waiting.",
   jobsRunning: "Running and queued",
@@ -910,13 +917,25 @@ const en = {
     low === high
       ? plural(high, { one: "# model call", other: "# model calls" })
       : plural(high, { one: `${num(low)} to # model call`, other: `${num(low)} to # model calls` }),
-  jobDuration: (seconds: number) =>
-    seconds < 60
-      ? "under a minute"
-      : plural(Math.round(seconds / 60), { one: "about # minute", other: "about # minutes" }),
-  jobUnknownPrices: "Some prices are unknown, so the real cost may be higher than shown.",
+  jobDuration: (low: number, high: number) => {
+    const lo = Math.round(low / 60);
+    const hi = Math.round(high / 60);
+    if (hi < 1) return "under a minute";
+    if (lo === hi || lo < 1) return plural(hi, { one: "up to # minute", other: "up to # minutes" });
+    return plural(hi, { one: `${num(lo)} to # minute`, other: `${num(lo)} to # minutes` });
+  },
+  jobTokens: (inLow: number, inHigh: number, outLow: number, outHigh: number) =>
+    `${num(inLow)} to ${num(inHigh)} tokens sent, ${num(outLow)} to ${num(outHigh)} tokens back`,
+  jobUnknownPrices:
+    "A model this job uses has no price in Lore's catalogue, so Lore can't cap its spending and will refuse its calls. Choose a model with known prices on the AI providers page, or add the prices to the catalogue.",
   jobNotConfigured: "No model is chosen for part of this job, so it can't run until one is.",
-  jobSendsText: (provider: string) => `Approving sends this book's full text to ${provider}.`,
+  jobSendsText: "Approving sends this book's full text to:",
+  jobSendsFor: (role: string, fallback: boolean) =>
+    fallback ? `: ${role}, only if the main model is unavailable` : `: ${role}`,
+  jobStaysLocal: "The book's text stays on this machine.",
+  jobNoPreview: "Lore couldn't work out where this job would send text, so it can't be approved now. Reload the page.",
+  jobPlanChanged:
+    "The job's plan, cost or the models it would use changed since this page loaded, so nothing was approved. Check it again below.",
   jobCeiling: "Spending cap (optional)",
   jobCeilingHint: (currency: string) =>
     `In ${currency}. Lore stops the job before it spends more. Empty allows the high estimate plus one more call.`,
@@ -924,7 +943,13 @@ const en = {
   jobCancel: "Cancel job",
   jobApproved: "Approved. The job starts shortly.",
   jobCancelled: "Job cancelled.",
-  jobsApproveAllEmbed: "Approve all waiting search jobs",
+  jobsApproveAllEmbed: (n: number) =>
+    plural(n, { one: "Approve the # search job shown", other: "Approve the # search jobs shown" }),
+  jobsApprovedSome: (approved: number, skipped: number) =>
+    `${plural(approved, { one: "# job approved", other: "# jobs approved" })}; ${plural(skipped, {
+      one: "# was not, because it changed or can't run. Check it below.",
+      other: "# were not, because they changed or can't run. Check them below.",
+    })}`,
   jobsApprovedAll: (n: number) => plural(n, { one: "# job approved.", other: "# jobs approved." }),
   jobProgress: (done: number, total: number) => `${num(done)} of ${num(total)} steps done`,
   jobState: {
@@ -939,6 +964,23 @@ const en = {
   jobActualOfEstimate: (actual: string, estimate: string) => `Cost ${actual} (estimated ${estimate})`,
   jobAuto: "Started by itself.",
   jobError: (message: string) => `Error: ${message}`,
+  jobErrorOther: (code: string) => `The job stopped (${code}).`,
+  aiErrors: {
+    NotConfigured: "No usable model is set up for this, or its setup changed after approval.",
+    BudgetExceeded: "The monthly AI budget is used up.",
+    CapReached: "A spending or call cap was reached.",
+    PolicyBlocked: "Lore's data policy blocked the call: acknowledge the provider's data notes first.",
+    RateLimited: "The provider is limiting requests. Try again later.",
+    Unavailable: "The provider didn't answer properly.",
+    Timeout: "The provider didn't answer in time.",
+    AuthFailed: "The provider refused the key.",
+    Refused: "The provider refused the request.",
+    Truncated: "The answer was cut off by the length limit.",
+    SchemaInvalid: "The model's answer wasn't in the shape Lore asked for.",
+    ContextTooLong: "The request is longer than the model can take.",
+    stalled: "No step could run.",
+    "runner-error": "Something went wrong while running the job.",
+  } as Record<string, string>,
   jobFinished: (date: string) => `Finished ${date}`,
   jobInvalidCeiling: "Enter a cap of 0 or more, or leave it empty.",
 

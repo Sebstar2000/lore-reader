@@ -15,7 +15,7 @@
       notice?: string;
       test?: AiTestResult;
       bindRole?: string;
-      ack?: { role: string; data: AiModel["data"] | null };
+      ack?: { role: string; data: AiModel["data"] | null; provider: string; model: string };
       values?: { provider: string; model: string };
       add?: { fields: Record<string, string>; values: { name: string; baseUrl: string; noStore: boolean } };
     } | null,
@@ -56,7 +56,12 @@
         {#if t.structuredOk}{messages.aiTestStructured}{/if}
       </Alert>
     {:else}
-      <Alert>{messages.aiTestFailed(messages.aiRole[t.role] ?? t.role, t.error?.message ?? "")}</Alert>
+      <Alert>
+        {messages.aiTestFailed(
+          messages.aiRole[t.role] ?? t.role,
+          (t.error && messages.aiErrors[t.error.code]) ?? messages.aiErrors["Unavailable"]!,
+        )}
+      </Alert>
     {/if}
   {/if}
 
@@ -197,7 +202,20 @@
             providerName(b.providerId),
           )}
         </p>
-        {#if !data.available[role]}<Alert>{messages.aiUnavailable}</Alert>{/if}
+        {#if b.fallbacks.length > 0}
+          <p>{messages.aiFallbacks}</p>
+          <ul class="chain">
+            {#each b.fallbacks as fb (`${fb.providerId}-${fb.modelId}`)}
+              <li translate="no">
+                {messages.aiFallbackItem(
+                  data.models.find((m) => m.id === fb.modelId)?.model ?? fb.modelId,
+                  providerName(fb.providerId),
+                )}
+              </li>
+            {/each}
+          </ul>
+        {/if}
+        {#if !data.available[role]?.ok}<Alert>{messages.aiUnavailable}</Alert>{/if}
       {:else}
         <p>{messages.aiNotBound}</p>
       {/if}
@@ -228,11 +246,15 @@
         {#if form?.ack?.role === role}
           <section class="ack" aria-labelledby="ack-{role}">
             <h4 id="ack-{role}">{messages.aiDataAckTitle}</h4>
+            <input type="hidden" name="ackProvider" value={form.ack.provider} />
+            <input type="hidden" name="ackModel" value={form.ack.model} />
             {#if form.ack.data}
               <p>{messages.aiTrains[form.ack.data.trainsOnInputs] ?? messages.aiTrains["unknown"]}</p>
               {#if form.ack.data.retention}<p>{messages.aiRetention(form.ack.data.retention)}</p>{/if}
-              {#if form.ack.data.checkedAt}<p>{messages.aiCheckedOn(form.ack.data.checkedAt)}</p>{/if}
+              {#if form.ack.data.checkedAt}<p>{messages.aiCheckedOn(formatDate(form.ack.data.checkedAt))}</p>{/if}
+              {#if form.ack.data.notes}<p>{messages.aiDataNotes(form.ack.data.notes)}</p>{/if}
             {/if}
+            {#if (b?.fallbacks.length ?? 0) > 0}<p>{messages.aiAckCovers}</p>{/if}
             <label class="check">
               <input type="checkbox" name="ack" required />
               {messages.aiDataAckLabel}
@@ -312,6 +334,10 @@
     background: var(--surface);
     color: var(--text);
     max-inline-size: 100%;
+  }
+  .chain {
+    margin-block: 0 0.5rem;
+    padding-inline-start: 1.25rem;
   }
   .row {
     display: flex;

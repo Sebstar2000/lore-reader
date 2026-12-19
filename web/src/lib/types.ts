@@ -299,7 +299,12 @@ export interface AiModel {
   model: string;
   roles: AiRole[];
   prices: { input: number | null; output: number | null };
-  data: { trainsOnInputs: "no" | "opt-out" | "yes" | "unknown"; retention: string | null; checkedAt: string | null };
+  data: {
+    trainsOnInputs: "no" | "opt-out" | "yes" | "unknown";
+    retention: string | null;
+    checkedAt: string | null;
+    notes?: string;
+  };
 }
 
 export interface AiBudget {
@@ -315,7 +320,8 @@ export interface AiBudget {
 export interface AiSettings {
   providers: AiProvider[];
   bindings: AiBinding[];
-  roles: Record<AiRole, boolean>;
+  /** Whether each role can be called now, and why not (the API's availability check). */
+  roles: Record<AiRole, { ok: boolean; reason?: string }>;
   budget: AiBudget;
   warnings: string[];
 }
@@ -358,4 +364,18 @@ export interface IngestionJob {
   progress: { done: number; total: number; cached: number };
   createdAt: string;
   finishedAt: string | null;
+}
+
+export interface ApprovalPreview {
+  jobId: string;
+  revision: string;
+  destinations: {
+    role: AiRole;
+    fallback: boolean;
+    providerId: string | null;
+    provider: string | null;
+    modelId: string;
+    model: string;
+    local: boolean;
+  }[];
 }

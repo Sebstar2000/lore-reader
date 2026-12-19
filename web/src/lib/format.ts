@@ -89,19 +89,3 @@ export function formatMoneyRange(low: number, high: number, currency: string): s
     ? formatMoney(low, currency)
     : messages.range(formatMoney(low, currency), formatMoney(high, currency));
 }
-
-/**
- * Whether a provider's address is on this machine or the household network, where book text does not
- * leave the house (D27: the full-text notice is not shown for local models).
- */
-export function isLocalAddress(baseUrl: string): boolean {
-  let h: string;
-  try {
-    h = new URL(baseUrl).hostname.replace(/^\[|\]$/g, "").toLowerCase();
-  } catch {
-    return false;
-  }
-  if (h === "localhost" || h.endsWith(".local") || h === "::1" || /^127\./.test(h)) return true;
-  if (/^10\./.test(h) || /^192\.168\./.test(h) || /^172\.(1[6-9]|2\d|3[01])\./.test(h)) return true;
-  return /^f[cd][0-9a-f]{2}:/.test(h);
-}

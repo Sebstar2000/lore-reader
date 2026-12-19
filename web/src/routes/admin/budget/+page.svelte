@@ -8,7 +8,11 @@
 
   let { data, form: result } = $props();
   const form = $derived(
-    result as { message?: string; saved?: boolean; values?: { limit: string; currency: string } } | null,
+    result as {
+      message?: string;
+      saved?: boolean;
+      values?: { limit: string; currency: string; enabled: boolean };
+    } | null,
   );
   const b = $derived(data.budget);
   const money = (n: number) => formatMoney(n, b.currency);
@@ -67,14 +71,16 @@
       />
     </div>
     <label class="check">
-      <input type="checkbox" name="enabled" defaultChecked={b.enabled} />
+      <input type="checkbox" name="enabled" checked={form?.values?.enabled ?? b.enabled} />
       {messages.budgetEnabled}
     </label>
     <Button>{messages.budgetSave}</Button>
   </form>
 
   <h2>{messages.budgetByRole}</h2>
-  {#if data.byRole.length === 0}
+  {#if data.byRole === null}
+    <Alert>{messages.budgetHistoryUnavailable}</Alert>
+  {:else if data.byRole.length === 0}
     <p>{messages.budgetNothing}</p>
   {:else}
     <table>
@@ -98,7 +104,9 @@
   {/if}
 
   <h2>{messages.budgetRefusals}</h2>
-  {#if data.refusals.length === 0}
+  {#if data.refusals === null}
+    <Alert>{messages.budgetRefusalsUnavailable}</Alert>
+  {:else if data.refusals.length === 0}
     <p>{messages.budgetRefusalsNone}</p>
   {:else}
     <ul>
