@@ -5,7 +5,7 @@
 // points, and no apparatus attributed to the author. No live model calls.
 import { afterEach, describe, expect, it } from "vitest";
 import { comparePoints, type Locator } from "@lore/api";
-import type { ChatRequest } from "../ai/types.ts";
+import type { ChatRequest } from "../ai/adapters/adapter.ts";
 import type { App } from "../app.ts";
 import { computeBoundary } from "../boundary/core.ts";
 import { chatModel, FakeAdapter } from "../testing/ai.ts";
@@ -286,7 +286,7 @@ describe(
         ),
       );
       expect(spanning.length).toBeGreaterThan(0);
-    for (const a of spanning) expect(facts.map((f) => f.item.id)).not.toContain(a["id"]);
+      for (const a of spanning) expect(facts.map((f) => f.item.id)).not.toContain(a["id"]);
       // The essay's own summary is served; the book summary is not (the first essay was skipped).
       const snaps = w.app.bounded.snapshot(b, "ideas.argument-state", "book");
       expect(snaps.map((s) => [s.item.scopeKind, s.item.unitId])).toEqual([["unit", unit.id]]);
@@ -344,22 +344,46 @@ describe("the ideas facet's own rules", { tags: ["unit"] }, () => {
 });
 
 describe("rejected output on a real run", { tags: ["integration"], timeout: 60_000 }, () => {
-  it("drops misattributed claims and quoted implicit premises with a recorded reason", async () => {
-    const w = await world({ misattribute: true, quoteImplicit: true });
+  it("keeps a thinker's view off the author when the model attributes it wrongly (PHIL-4)", async () => {
+    const w = await world({ misattribute: true });
     const { bookId } = await importEssays(w);
     await extract(w, bookId);
+    const job = w.app.ingestion.jobs.latest(bookId, "extract", "ideas")!;
+    expect(job.state, JSON.stringify(job.error)).toBe("succeeded");
+    // The verifier, given the cited attribution, refuses it, so the wrong claim is not stored.
+    const claims = rows(w, `SELECT payload FROM facts WHERE facet = 'ideas' AND type = 'ideas.claim'`).map((r) =>
+      JSON.parse(String(r["payload"])),
+    ) as { statement: string; holder: string }[];
+    expect(claims.length).toBeGreaterThan(0);
+    expect(claims.filter((c) => c.statement.includes("Ostrel"))).toEqual([]);
+    expect(claims.every((c) => c.holder === "author")).toBe(true);
+  });
+
+  it("drops an argument whose implicit premise is quoted, with the reason recorded (PHIL-5)", async () => {
+    const w = await world({ quoteImplicit: true });
+    const { bookId } = await importEssays(w);
+    await extract(w, bookId);
+    // Every argument step's only item is rejected, so those steps are invalid and the run fails (ING-20).
+    const job = w.app.ingestion.jobs.latest(bookId, "extract", "ideas")!;
+    expect(job.state).toBe("failed");
+    expect(job.error).toMatchObject({ code: "validation_failed" });
     const events = rows(
       w,
-      `SELECT rule, detail FROM ingestion_events WHERE book_id = ? AND kind = 'rejected' AND rule = 'facet'`,
+      `SELECT detail FROM ingestion_events WHERE book_id = ? AND kind = 'rejected' AND rule = 'facet'`,
       bookId,
     ).map((r) => String(r["detail"]));
-    expect(
-      events.some((d) => /not the author's own|name that thinker|reported or quoted/.test(d)) ||
-        events.some((d) => /no quote/.test(d)),
-    ).toBe(true);
-    expect(events.some((d) => /no quote/.test(d))).toBe(true);
-    const payloads = rows(w, `SELECT payload FROM facts WHERE facet = 'ideas' AND type = 'ideas.argument'`);
-    expect(payloads).toHaveLength(0);
+    expect(events.length).toBeGreaterThan(0);
+    expect(events.every((d) => /implicit premise carries no quote/.test(d))).toBe(true);
+    expect(rows(w, `SELECT id FROM facts WHERE facet = 'ideas' AND type = 'ideas.argument'`)).toHaveLength(0);
+  });
+
+  it("fails the run, rather than reaching full, when snapshot steps return no snapshot (PHIL-3)", async () => {
+    const w = await world({ noSnapshots: true });
+    const { bookId } = await importEssays(w);
+    await extract(w, bookId);
+    const job = w.app.ingestion.jobs.latest(bookId, "extract", "ideas")!;
+    expect(job.state).toBe("failed");
+    expect(w.app.ingestion.capability(bookId).tier).not.toBe("full");
   });
 });
 

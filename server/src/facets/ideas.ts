@@ -224,6 +224,7 @@ export const ideas: FacetModule = {
       promptVersion: "1",
       granularity: { everyWords: 4000, unitEnds: ["essay", "discourse", "dialogue", "letter"] },
       unitSnapshots: ["essay", "discourse", "dialogue", "letter"],
+      snapshotRequired: true,
       reads: [
         { type: "ideas.claim", scope: "new" },
         { type: "ideas.argument", scope: "new" },

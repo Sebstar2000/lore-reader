@@ -79,6 +79,12 @@ export interface PassDecl {
    * that draws on nothing the reader skipped (data model §8, BND-12).
    */
   unitSnapshots?: string[];
+  /**
+   * Every step of this pass must yield a valid book-subject snapshot (unit steps: one for their unit), or
+   * the step is invalid and tried again. A run that ends without them fails instead of reaching `full`
+   * with gaps (PHIL-3).
+   */
+  snapshotRequired?: boolean;
 }
 
 export interface FacetModule {

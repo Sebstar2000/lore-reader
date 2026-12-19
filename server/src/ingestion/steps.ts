@@ -87,6 +87,8 @@ export interface PassBundle extends Base {
   facts: DepFact[];
   factTypes: { type: string; description: string; schema: PortableSchema; storyTime: boolean; knownBy: boolean }[];
   snapshotKinds: { kind: string; description: string }[];
+  /** A valid book-subject snapshot must come back (PassDecl.snapshotRequired). */
+  snapshotRequired?: boolean;
   maxOutputTokens: number;
 }
 
@@ -664,6 +666,8 @@ export function validatePass(
   }
   const stored = { facts, snapshots, rejected, lintHits: [...lintHits].sort() };
   if (lintHits.size && !d.final) return { status: "regenerate", stored, rejected, hint: [...lintHits].sort() };
+  if (b.snapshotRequired && !snapshots.some((x) => x.subjectId === "book"))
+    return { status: "invalid", stored, rejected, hint: [], message: "the step returned no valid book snapshot" };
   if (tooMany(total, rejected.length, d.rejectShare))
     return {
       status: "invalid",

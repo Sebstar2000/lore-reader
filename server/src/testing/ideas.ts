@@ -113,6 +113,8 @@ export interface IdeasOptions {
   quoteImplicit?: boolean;
   /** Plant this name in every snapshot (the hindsight lint must catch it where not yet introduced). */
   plant?: string;
+  /** Snapshot steps answer with no snapshot at all (the run must fail, not reach full with gaps). */
+  noSnapshots?: boolean;
 }
 
 /** A fake model for the ideas steps. `calls` records each step kind answered. */
@@ -145,8 +147,17 @@ export function ideasResponder(o: IdeasOptions = {}): { respond: (req: ChatReque
       return reply("registry", { mentions: out });
     }
     if ("verdicts" in props) {
-      const ids = [...userText.matchAll(/^(\S+) \(/gm)].map((m) => m[1]!);
-      return reply("verify", { verdicts: ids.map((id) => ({ id, supported: true })) });
+      // A judge that checks attribution: a view given to the author is not supported when the cited text
+      // reports it as a named thinker's ("Ostrel says ...").
+      const verdicts = userText.split(/\n\n(?=f\d+ \()/).map((c) => {
+        const id = /^(\S+) \(/.exec(c)![1]!;
+        const statement = /^\S+ \([^)]*\): (.*)$/m.exec(c)?.[1] ?? "{}";
+        const cited = /^Cited: (.*)$/m.exec(c)?.[1] ?? "";
+        const holder = (JSON.parse(statement) as { holder?: string }).holder;
+        const reported = thinkers.some((t) => new RegExp(`${t} (says|taught|teaches|holds)`).test(cited));
+        return { id, supported: !(holder === "author" && reported) };
+      });
+      return reply("verify", { verdicts });
     }
     if ("facts" in props) {
       const types = Object.keys(((props["facts"] as { properties?: object }).properties ?? {}) as object);
@@ -226,7 +237,7 @@ export function ideasResponder(o: IdeasOptions = {}): { respond: (req: ChatReque
         ];
       }
       const out: Record<string, unknown> = { facts };
-      if ("snapshots" in props) {
+      if ("snapshots" in props && !o.noSnapshots) {
         const last = blocks.at(-1)!;
         out["snapshots"] = [
           {

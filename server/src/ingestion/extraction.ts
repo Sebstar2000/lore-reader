@@ -588,6 +588,14 @@ export class ExtractionKind implements KindHandler {
         // A unit-scoped step sees its unit and nothing else: no registry, no earlier snapshots.
         const registry = s.unitId ? [] : this.registryAt(layer, at, m);
         const snapshots: PrevSnapshot[] = [];
+        // An oversized unit is summarised window by window: each window starts from the one before it in
+        // the same unit, so the last summary covers the whole unit (it is the one the layer serves).
+        const unitStep = s.unitId ? /^(unit:.*:)(\d+)$/.exec(s.key) : null;
+        if (unitStep && Number(unitStep[2]) > 0) {
+          const prev = this.storedOf(job, `${unitStep[1]}${Number(unitStep[2]) - 1}`) as PassResult | undefined;
+          for (const x of prev?.snapshots ?? [])
+            snapshots.push({ kind: x.kind, subject: "book", asOf: x.asOfPoint, text: x.text });
+        }
         if (s.kind === "prog" && !s.unitId && (p.snapshots ?? []).length) {
           const prev = this.boundaryAt(v, s.before);
           const subjects = ["book", ...registry.map((e) => e.id)];
@@ -637,6 +645,7 @@ export class ExtractionKind implements KindHandler {
             kind: k,
             description: m.snapshotKinds?.find((x) => x.kind === k)?.description ?? k,
           })),
+          ...(p.snapshotRequired ? { snapshotRequired: true } : {}),
           maxOutputTokens: p.maxOutputTokens ?? 4000,
         };
         return b;
