@@ -348,6 +348,10 @@ Status rules: 401 when there is no valid session; 403 for a known resource the c
 
 `ingestion.not-waiting` (409): the job is not in a state that allows this, for example approving a job that already finished or was cancelled.
 
+## ingestion-plan-changed
+
+`ingestion.plan-changed` (409): the approval named a preview revision that is no longer current: the plan, its estimate, or the models and providers its text would go to changed since the admin saw it (ING-12, D27). Nothing was approved; load the preview again and approve what it shows.
+
 ## conversation-not-found
 
 `conversation.not-found` (404): no such conversation for the caller (another user's conversation reads the same, P1).

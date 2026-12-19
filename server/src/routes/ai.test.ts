@@ -132,4 +132,36 @@ describe("provider admin routes", { tags: ["integration"] }, () => {
     const overview = await api(admin, "GET", "/api/v1/admin/ai");
     expect(JSON.stringify(overview.json.warnings)).toContain("plain HTTP");
   });
+  it("lists call records by outcome, so refusals are not lost among successes (WEB-46, M28a review)", async () => {
+    t = testEnv();
+    app = await startTestApp(t);
+    const adminId = (app.instance.db.prepare(`SELECT id FROM users WHERE username = 'admin'`).get() as { id: string })
+      .id;
+    const admin: Client = { app, headers: cookieFor(app, adminId) };
+    app.ai.records.write({ role: "chat", purpose: "conversation", outcome: "BudgetExceeded" });
+    for (let i = 0; i < 5; i++) app.ai.records.write({ role: "chat", purpose: "conversation", outcome: "ok" });
+    app.ai.records.write({ role: "extract", purpose: "extraction", outcome: "CapReached" });
+    const r = await api(admin, "GET", "/api/v1/admin/ai/calls?outcome=BudgetExceeded,CapReached&limit=10");
+    expect(r.status).toBe(200);
+    expect(r.json.items.map((c: { outcome: string }) => c.outcome)).toEqual(["CapReached", "BudgetExceeded"]);
+    expect((await api(admin, "GET", "/api/v1/admin/ai/calls?outcome=bad;value")).status).toBe(400);
+  });
+
+  it("counts only localhost and loopback literals as this machine for the plain-HTTP warning", async () => {
+    t = testEnv();
+    app = await startTestApp(t);
+    for (const [name, baseUrl] of [
+      ["near", "http://127.0.0.1:1234/v1"],
+      ["lookalike", "http://127.example.org/v1"],
+    ] as const) {
+      const p = app.ai.providers.create({ name, baseUrl });
+      app.ai.providers.setSecret(p.id, "test-key");
+    }
+    const adminId = (app.instance.db.prepare(`SELECT id FROM users WHERE username = 'admin'`).get() as { id: string })
+      .id;
+    const overview = await api({ app, headers: cookieFor(app, adminId) }, "GET", "/api/v1/admin/ai");
+    const w = JSON.stringify(overview.json.warnings);
+    expect(w).toContain("provider lookalike sends its key over plain HTTP");
+    expect(w).not.toContain("provider near");
+  });
 });

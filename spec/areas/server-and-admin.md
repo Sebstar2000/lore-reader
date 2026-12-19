@@ -384,6 +384,7 @@ Which [roadmap](../roadmap.md) milestone builds each requirement (owner decision
 | M08 Sync protocol, reading state, passes and activity log | SRV-39a |
 | M20 Project Gutenberg importer | SRV-45's importer settings, and SRV-16's importer step |
 | M22 Author voice, stances and real-person policy | SRV-43 to SRV-46 |
+| M28a AI admin pages (owner decision 2026-12-18, brought forward from M28) | no SRV requirements: web pages over the existing AI and ingestion admin API (web-app WEB-45 to WEB-47) |
 | M28 Admin completeness, passkeys and data rights | SRV-19, SRV-38, SRV-47, SRV-52 to SRV-55 |
 | After Release 1 | SRV-25, SRV-76 to SRV-78, SRV-80 |
 

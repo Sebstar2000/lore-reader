@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
-<!-- The admin pages built so far. The full admin area arrives with M28 (WEB-43 to WEB-47). -->
+<!-- The admin pages built so far. The full admin area arrives with M28 (WEB-43 to WEB-47); the AI pages came early (M28a). -->
 <script lang="ts">
   import { messages } from "#lib/messages.ts";
 </script>
@@ -13,6 +13,9 @@
   <li><a href="/admin/library">{messages.adminLibrary}</a></li>
   <li><a href="/admin/activity">{messages.adminActivity}</a></li>
   <li><a href="/admin/importers">{messages.adminImporters}</a></li>
+  <li><a href="/admin/ai">{messages.adminAi}</a></li>
+  <li><a href="/admin/budget">{messages.adminBudget}</a></li>
+  <li><a href="/admin/jobs">{messages.adminJobs}</a></li>
 </ul>
 
 <style>

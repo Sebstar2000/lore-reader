@@ -29,6 +29,8 @@ function jobProblem(e: unknown): unknown {
   switch (e.code) {
     case "not_found":
       return problems.notFound();
+    case "plan_changed":
+      return new ProblemError(409, "ingestion.plan-changed", "The plan changed", e.message);
     case "budget_exceeded":
       return new ProblemError(409, "ingestion.budget-exceeded", "Over the budget", e.message);
     case "no_binding":
@@ -104,13 +106,28 @@ export function ingestionRoutes(d: { ingestion: IngestionService; db: DatabaseSy
       handler: wrap(async (ctx) => {
         const b = await object(ctx);
         const ceiling = b["ceiling"];
-        if (ceiling !== undefined && (typeof ceiling !== "number" || !(ceiling >= 0)))
+        if (ceiling !== undefined && (typeof ceiling !== "number" || !Number.isFinite(ceiling) || ceiling < 0))
           throw problems.validation([{ path: "ceiling", code: "invalid" }]);
+        const revision = b["revision"];
+        if (revision !== undefined && (typeof revision !== "string" || revision.length > 100))
+          throw problems.validation([{ path: "revision", code: "invalid" }]);
         return {
           status: 200,
-          json: ingestion.approve(ctx.params["jobId"]!, me(ctx).userId, ceiling as number | undefined),
+          json: ingestion.approve(
+            ctx.params["jobId"]!,
+            me(ctx).userId,
+            ceiling as number | undefined,
+            revision as string | undefined,
+          ),
         };
       }),
+    },
+    {
+      method: "GET",
+      path: "/api/v1/admin/ingestion/jobs/{jobId}/preview",
+      access: "admin",
+      operationId: "previewIngestionJob",
+      handler: wrap((ctx) => ({ status: 200, json: ingestion.preview(ctx.params["jobId"]!) })),
     },
     {
       method: "POST",

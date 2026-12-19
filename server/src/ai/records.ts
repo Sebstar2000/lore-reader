@@ -69,6 +69,8 @@ export interface RecordFilter {
   model?: string | undefined;
   purpose?: string | undefined;
   payerUserId?: string | undefined;
+  /** Only records with one of these outcomes (`ok` or typed error codes). */
+  outcomes?: string[] | undefined;
 }
 
 export const groupings = ["day", "role", "model", "purpose", "user"] as const;
@@ -154,6 +156,10 @@ function where(f: RecordFilter): { sql: string; args: string[] } {
   add("model = ?", f.model);
   add("purpose = ?", f.purpose);
   add("payer_user_id = ?", f.payerUserId);
+  if (f.outcomes?.length) {
+    parts.push(`outcome IN (${f.outcomes.map(() => "?").join(", ")})`);
+    args.push(...f.outcomes);
+  }
   return { sql: parts.length ? `WHERE ${parts.join(" AND ")}` : "", args };
 }
 

@@ -41,10 +41,30 @@ export class CallCap {
 export class SpendCap {
   readonly limitMicros: number;
   spentMicros: number;
+  /**
+   * Worst cases of calls sent and not yet settled. Parallel steps of one job share the cap, so each call
+   * holds its worst case until it settles; otherwise two calls could both fit the same remaining room.
+   */
+  reservedMicros = 0;
 
   constructor(limitMicros: number, spentMicros = 0) {
     this.limitMicros = limitMicros;
     this.spentMicros = spentMicros;
+  }
+
+  /** Whether a call with this worst case fits beside what is spent and held. */
+  fits(worstMicros: number): boolean {
+    return this.spentMicros + this.reservedMicros + worstMicros <= this.limitMicros;
+  }
+
+  hold(worstMicros: number): void {
+    this.reservedMicros += worstMicros;
+  }
+
+  /** Release a call's hold and charge what it actually cost. Called once per attempt, on every path. */
+  settle(heldMicros: number, actualMicros: number): void {
+    this.reservedMicros = Math.max(0, this.reservedMicros - heldMicros);
+    this.spentMicros += actualMicros;
   }
 }
 
@@ -60,6 +80,12 @@ export const capSizes = {
   script: 0,
 } as const;
 
+export interface PinnedTarget {
+  providerId: string | null;
+  modelId: string;
+  fallbacks?: { providerId: string | null; modelId: string }[];
+}
+
 /** Who and what a call is for (ai-providers §6). Never sent to a provider. */
 export interface CallContext {
   role: Role;
@@ -74,6 +100,11 @@ export interface CallContext {
   caps?: CallCap[];
   /** Money caps that apply (a job lease's spending cap, ING-13). */
   spend?: SpendCap[];
+  /**
+   * The targets an approved job may use, per role: the primary and its fallbacks as approved (ING-12).
+   * A call whose live binding no longer matches is refused rather than sent somewhere not approved.
+   */
+  pinned?: Partial<Record<Role, PinnedTarget | null>>;
   signal?: AbortSignal;
 }
 

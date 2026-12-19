@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { describe, expect, it } from "vitest";
-import { authorLine, coverAt, formatBytes, rightsLine } from "./format.ts";
+import { authorLine, coverAt, formatBytes, formatMoney, formatMoneyRange, rightsLine } from "./format.ts";
 import { metadataEdits } from "./metadata-form.ts";
 
 describe("display helpers", { tags: ["unit"] }, () => {
@@ -106,5 +106,15 @@ describe("metadata form", { tags: ["unit"] }, () => {
 
   it("keeps the title when it is cleared, and removes a contributor whose name is cleared", () => {
     expect(metadataEdits(form({ title: " ", contributorName0: "" }), current)).toEqual({ contributors: [] });
+  });
+});
+
+describe("money (M28a)", { tags: ["unit"] }, () => {
+  it("keeps sub-cent amounts visible and formats ranges", () => {
+    expect(formatMoney(3, "USD")).toBe("$3.00");
+    expect(formatMoney(0.000123, "USD")).toBe("$0.00012");
+    expect(formatMoney(0, "USD")).toBe("$0.00");
+    expect(formatMoneyRange(0.36, 0.71, "USD")).toBe("$0.36 to $0.71");
+    expect(formatMoneyRange(1, 1, "USD")).toBe("$1.00");
   });
 });

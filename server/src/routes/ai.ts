@@ -9,7 +9,7 @@ import { needsDataAck } from "../ai/catalogue.ts";
 import type { ModelEntry } from "../ai/catalogue.ts";
 import { groupings, type Grouping, type RecordFilter } from "../ai/records.ts";
 import { roles, type Role } from "../ai/types.ts";
-import type { Binding, BindingSettings, Target } from "../ai/providers.ts";
+import { isLoopback, type Binding, type BindingSettings, type Target } from "../ai/providers.ts";
 import { ProblemError, problems, type FieldError } from "../http/problem.ts";
 import type { RequestContext, RouteDef } from "../http/router.ts";
 import type { PassageIndex } from "../search/indexer.ts";
@@ -237,10 +237,7 @@ function warnings(ai: Ai): string[] {
 
 function plainRemote(baseUrl: string): boolean {
   try {
-    const u = new URL(baseUrl);
-    if (u.protocol !== "http:") return false;
-    const h = u.hostname.replace(/^\[|\]$/g, "");
-    return !(h === "localhost" || h === "::1" || /^127\./.test(h));
+    return new URL(baseUrl).protocol === "http:" && !isLoopback(baseUrl);
   } catch {
     return false;
   }
@@ -260,6 +257,12 @@ function filterOf(q: URLSearchParams): RecordFilter {
     if (v === null) continue;
     if ((k === "from" || k === "to") && Number.isNaN(Date.parse(v))) throw invalid(k);
     f[field] = k === "from" || k === "to" ? new Date(v).toISOString() : v;
+  }
+  const outcome = q.get("outcome");
+  if (outcome !== null) {
+    const list = outcome.split(",");
+    if (list.length > 20 || !list.every((o) => /^[A-Za-z]{1,40}$/.test(o))) throw invalid("outcome");
+    f.outcomes = list;
   }
   return f;
 }

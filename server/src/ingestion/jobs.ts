@@ -22,7 +22,7 @@ import { transaction } from "../db/database.ts";
 import type { Clock, Ids } from "../determinism.ts";
 import { uuid7 } from "../determinism.ts";
 import type { Logger } from "../log/logger.ts";
-import type { Role } from "../ai/types.ts";
+import type { PinnedTarget, Role } from "../ai/types.ts";
 import type { JobEstimate } from "./estimate.ts";
 
 export type JobState = "estimated" | "queued" | "running" | "succeeded" | "failed" | "cancelled";
@@ -39,7 +39,8 @@ export type JobErrorCode =
   | "validation_failed"
   | "incomplete_steps"
   | "not_found"
-  | "not_estimated";
+  | "not_estimated"
+  | "plan_changed";
 
 /** A refusal from the protocol, with one of the codes in ingestion §6.1. */
 export class JobError extends Error {
@@ -82,7 +83,7 @@ export interface JobView {
   options: Record<string, unknown>;
   estimate: JobEstimate | null;
   actual: StepCost & { micros: number };
-  pinnedBindings: Record<string, { modelId: string; providerId: string | null }>;
+  pinnedBindings: Record<string, PinnedTarget | null>;
   approvedBy: string | null;
   approvedAt: string | null;
   autoApproved: boolean;
@@ -153,6 +154,8 @@ export interface Lease {
   spendingCapMicros: number;
   spentMicros: number;
   payerUserId: string | null;
+  /** The targets approval pinned per role; the runner's calls may use only these (ING-12). */
+  pinned: Record<string, PinnedTarget | null>;
 }
 
 export interface ProtocolOptions {
@@ -216,7 +219,7 @@ export class JobProtocol {
   private readonly handlers = new Map<string, KindHandler>();
   private readonly opts: ProtocolOptions;
   private readonly budgetRemaining: () => { enabled: boolean; remaining: number; currency: string };
-  private readonly bindingOf: (role: Role) => { modelId: string; providerId: string | null } | null;
+  private readonly bindingOf: (role: Role) => PinnedTarget | null;
   /** Told when a job becomes leasable, so an idle runner wakes. */
   onQueued: () => void = () => {};
   /** Told after any job's state changes. */
@@ -229,7 +232,7 @@ export class JobProtocol {
     log: Logger;
     options: ProtocolOptions;
     budgetRemaining: () => { enabled: boolean; remaining: number; currency: string };
-    bindingOf: (role: Role) => { modelId: string; providerId: string | null } | null;
+    bindingOf: (role: Role) => PinnedTarget | null;
   }) {
     this.db = d.db;
     this.clock = d.clock;
@@ -424,7 +427,7 @@ export class JobProtocol {
         "budget_exceeded",
         `the estimate (up to ${e.money.high.toFixed(2)} ${b.currency}) does not fit the ${b.remaining.toFixed(2)} ${b.currency} left in the budget`,
       );
-    const pinned: Record<string, { modelId: string; providerId: string | null } | null> = {};
+    const pinned: Record<string, PinnedTarget | null> = {};
     for (const role of Object.keys(job.pinnedBindings) as Role[]) {
       const bound = this.bindingOf(role);
       if (!bound) throw new JobError("no_binding", `no binding for ${role}`);
@@ -570,6 +573,7 @@ export class JobProtocol {
         spendingCapMicros: r.ceiling_micros ?? 0,
         spentMicros: leased.actual.micros,
         payerUserId: r.approved_by ?? owner?.o ?? null,
+        pinned: leased.pinnedBindings,
       };
     }
     return null;
