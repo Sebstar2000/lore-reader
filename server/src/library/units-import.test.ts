@@ -5,7 +5,9 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { App } from "../app.ts";
 import { cookieFor, seedUser, startTestApp, testEnv, type TestEnv } from "../testing/harness.ts";
+import { essaysEpub } from "../testing/ideas.ts";
 import { api, type Client, fixtureEpub, type Json, readingBasis, upload } from "../testing/library.ts";
+import { buildEpub } from "../testing/zip.ts";
 
 const unlimited = { LORE_RATE_LIMIT__PER_ADDRESS_PER_MINUTE: "100000", LORE_RATE_LIMIT__PER_USER_PER_MINUTE: "100000" };
 
@@ -35,7 +37,10 @@ describe("units in the import flow", { tags: ["integration"], timeout: 60_000 },
     const r = up.json.report;
     expect(r.structure.units).toBe(234);
     expect(r.structure.accepted).toBe(true);
-    expect(r.structure.list[0]).toMatchObject({ kind: "entry", label: "1" });
+    expect(r.structure.list[0], JSON.stringify(r.structure.list.slice(0, 3))).toMatchObject({
+      kind: "entry",
+      label: "1",
+    });
     expect(r.structure.facets.find((f: Json) => f.facet === "units")).toMatchObject({ applied: true });
 
     // Rejecting units leaves plain prose, a different content version, and refuses per-unit.
@@ -151,5 +156,72 @@ describe("units in the import flow", { tags: ["integration"], timeout: 60_000 },
     const u3 = app.text.view(bookId, v3).units;
     expect(u3[k]!.id).toBe(a1.id);
     expect(await reached(bookId)).toEqual(expect.arrayContaining([u3[k]!.id, u3[k + 1]!.id]));
+  });
+
+  it("reads unit semantics with the vocabulary prefix and a wrapper around the heading (review 7)", async () => {
+    const paras = Array.from(
+      { length: 6 },
+      (_, i) =>
+        `<p>The walker considers the road for the ${i + 1}th time and finds it longer than before, which is the point of walking at all.</p>`,
+    ).join("");
+    const bytes = buildEpub({
+      title: "One Walk",
+      identifier: "urn:lore-test:one-walk",
+      metadataExtra: "<dc:subject>Essays</dc:subject>",
+      chapters: [
+        {
+          id: "walk",
+          title: "On Walking",
+          body: `<section epub:type="z3998:essay"><header><h2>On Walking</h2></header>${paras}</section>`,
+        },
+      ],
+    });
+    const up = await upload(alice, bytes, "walk.epub");
+    expect(up.json.report.structure.list.map((u: Json) => u.kind)).toEqual(["essay"]);
+  });
+
+  it("refuses edited starts outside the body, keeps a moved essay an essay, and checks the policy in effect", async () => {
+    const up = await upload(alice, essaysEpub("urn:lore-test:garden-units"), "garden.epub");
+    const r = up.json.report;
+    const list = r.structure.list as { startKey: string; kind: string }[];
+    expect(list.map((u) => u.kind)).toEqual(["essay", "essay", "essay", "essay"]);
+    // A start in the translator's introduction (front matter) is refused.
+    const intro = list[0]!.startKey.replace(/[^/]+\.xhtml#b\d+$/, "intro.xhtml#b1");
+    const front = await preflight(up.json.id, r.revision, {
+      units: { starts: [intro, ...list.map((u) => u.startKey)] },
+    });
+    expect(front.status).toBe(400);
+    expect(JSON.stringify(front.json)).toMatch(/not in the book's body/);
+    // Moving the first essay's start one paragraph on keeps it an essay.
+    const [file, n] = list[0]!.startKey.split("#b");
+    const moved = `${file}#b${Number(n) + 1}`;
+    const edit = await preflight(up.json.id, r.revision, {
+      units: { starts: [moved, ...list.slice(1).map((u) => u.startKey)] },
+    });
+    expect(edit.status, JSON.stringify(edit.json)).toBe(200);
+    expect(edit.json.report.structure.list.map((u: Json) => [u.startKey, u.kind])[0]).toEqual([moved, "essay"]);
+    // Rejected units no longer argue for the philosophy profile's structure signal.
+    const rejected = await preflight(up.json.id, edit.json.report.revision, { units: { accept: false } });
+    expect(rejected.status).toBe(200);
+    const signals = (rejected.json.report.profile.signals ?? []) as { name: string }[];
+    expect(signals.map((x) => x.name)).not.toContain("titled essays or numbered entries");
+
+    // Confirm with per-unit, then re-import rejecting the units: the inherited policy refuses it.
+    const keep = await preflight(up.json.id, rejected.json.report.revision, {
+      units: null,
+      profile: { profileId: "philosophy-essays", policy: "per-unit" },
+    });
+    expect(keep.status).toBe(200);
+    const done = await api(alice, "POST", `/api/v1/imports/${up.json.id}/confirm`, {
+      revision: keep.json.report.revision,
+    });
+    expect(done.status).toBe(200);
+    const again = await upload(alice, essaysEpub("urn:lore-test:garden-units"), "garden.epub", {
+      targetBookId: done.json.result.bookId,
+    });
+    expect(again.json.report.profile.chosen.policy).toBe("per-unit");
+    const none = await preflight(again.json.id, again.json.report.revision, { units: { accept: false } });
+    expect(none.status).toBe(400);
+    expect(none.json.errors?.[0]?.path ?? JSON.stringify(none.json)).toMatch(/units/);
   });
 });

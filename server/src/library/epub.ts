@@ -766,6 +766,17 @@ class EpubConverter {
     const s = this.current!;
     if (s.blocks.length === 0 && !s.signals.types.length) {
       s.signals.types = this.stack.map((e) => semanticTypes(e)).reverse();
+      // The section's own levels, innermost first, out to its own sectioning element (a wrapper around the
+      // heading can leave the innermost list empty). Outer sections and the body describe what contains
+      // it, not the section: chapters inside a work marked as an essay are not each an essay.
+      const own: string[] = [];
+      for (const e of [...this.stack].reverse()) {
+        const name = localName(e);
+        if (name === "body" || name === "html") break;
+        own.push(...semanticTypes(e));
+        if (name === "section" || name === "article") break;
+      }
+      s.signals.ownTypes = [...new Set(own)];
       // The guide's type for a file applies to a section that starts with that file, as the outermost type.
       const guide = firstInDoc ? this.guideTypes.get(this.path) : undefined;
       if (guide) s.signals.types.push([guide]);
@@ -1007,8 +1018,10 @@ class EpubConverter {
         blocks: s.blocks,
       };
       if (s.title !== undefined) out.title = s.title;
-      const semantics = s.signals.types[0];
-      if (semantics?.length) out.semantics = [...semantics];
+      // Every level from the section's own element out (a wrapper around its heading can leave the
+      // innermost list empty), innermost first.
+      const semantics = s.signals.ownTypes ?? [];
+      if (semantics.length) out.semantics = [...semantics];
       if (proposals[i]!.preselectExclude) out.preselectExclude = proposals[i]!.preselectExclude!;
       return out;
     });

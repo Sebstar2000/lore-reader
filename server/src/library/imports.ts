@@ -837,7 +837,10 @@ export class ImportService {
     const options = JSON.parse(row.options) as ImportOptions;
     const at = row.updated_at;
     const b = choices.book ?? {};
-    const structure = detectStructure(raw);
+    // The reader's unit choices count: rejected units do not argue for a profile (LIB-23).
+    const structure = detectStructure(raw).map((r) =>
+      r.facet === "units" && choices.units?.accept === false ? { ...r, applied: false, units: [] } : r,
+    );
     const proposal = proposeProfile(raw, structure);
     if (row.target_book_id) {
       // A re-import replaces the text only; the book keeps its metadata, cover, rights and profile unless
@@ -934,13 +937,14 @@ export class ImportService {
         throw problems.validation([{ path: e.path, code: "invalid-edit" }], e.message);
       throw e;
     }
-    // The policy needs the units the text will have, after the reader's unit choices (LIB-23).
-    if (choices.book?.profile?.policy === "per-unit" && built.units.length === 0)
+    // The policy in effect (chosen, kept from the book on re-import, or proposed) needs the units the text
+    // will have, after the reader's unit choices (LIB-23).
+    const next = { ...row, choices: JSON.stringify(choices) };
+    if (this.bookChoices(next, raw, choices).profile.policy === "per-unit" && built.units.length === 0)
       throw problems.validation(
-        [{ path: "edits.profile.policy", code: "invalid-edit" }],
+        [{ path: choices.book?.profile ? "edits.profile.policy" : "edits.units", code: "invalid-edit" }],
         "The per-unit policy needs essays, poems or entries detected as units.",
       );
-    const next = { ...row, choices: JSON.stringify(choices) };
     const report = await this.report(next, revision + 1);
     const changed = this.d.db
       .prepare(
@@ -986,6 +990,14 @@ export class ImportService {
     const choices = JSON.parse(row.choices) as PreflightChoices;
     const { built, prev } = this.build(row, raw, choices);
     const book = this.bookChoices(row, raw, choices);
+    // Checked again against the final build: a re-import can inherit per-unit for a text with no units.
+    if (book.profile.policy === "per-unit" && built.units.length === 0)
+      throw refused(
+        409,
+        "import.policy-needs-units",
+        "The per-unit policy needs units",
+        "This text has no essays, poems or entries detected as units. Choose another policy, or keep the units.",
+      );
     const { db, clock } = this.d;
     const now = clock.now().toISOString();
     const bookId = row.target_book_id ?? uuid7(this.d.ids, clock.now());

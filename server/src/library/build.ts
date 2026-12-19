@@ -306,7 +306,8 @@ function sortKeys(v: unknown): unknown {
 /**
  * Units from the structure facets, run on the chosen sections so merges, splits and exclusions are
  * respected (LIB-18); the reader may reject them or replace their starts (LIB-23). Each unit's blocks
- * carry its id. A unit id hashes its first block id, so an unchanged unit keeps its id on re-import.
+ * carry its id. A unit id hashes its first and last block ids, so an unchanged unit keeps its id on
+ * re-import and a moved boundary gives a new one.
  */
 function buildUnits(
   raw: RawBook,
@@ -321,8 +322,13 @@ function buildUnits(
     .flatMap((r) => r.units ?? []);
   let proposals: UnitProposal[] = detected;
   if (choices.units?.starts) {
-    for (const k of choices.units.starts)
+    // A unit starts only in the book's body: never in front matter, notes or back matter (apparatus is not
+    // the author's units, and per-unit would grant it as if it were).
+    const bodyKeys = new Set(chosen.filter((s) => s.role === "body").flatMap((s) => s.blocks.map((b) => b.key)));
+    for (const k of choices.units.starts) {
       if (!keyToId.has(k)) throw new InvalidChoiceError("units.starts", `no block ${k} in the chosen sections`);
+      if (!bodyKeys.has(k)) throw new InvalidChoiceError("units.starts", `block ${k} is not in the book's body`);
+    }
     proposals = unitsFromStarts(sectionsOf({ sections: chosen }), choices.units.starts, detected);
   }
   const seqOf = new Map(blocks.map((b) => [b.id, b]));

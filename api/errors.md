@@ -228,6 +228,10 @@ Status rules: 401 when there is no valid session; 403 for a known resource the c
 
 `import.duplicate` (409): you can already see a book with this exact file. `bookId` names it; repeat the upload with `allowDuplicate=true` to import a second copy anyway.
 
+## import-policy-needs-units
+
+`import.policy-needs-units` (409): the book's policy is `per-unit` (chosen, or kept from the book on a re-import) but the text will have no units. Choose another policy in the preflight, or keep the detected units.
+
 ## import-in-progress
 
 `import.in-progress` (409): another import of this book is still being received or converted. Wait for it to finish or cancel it.

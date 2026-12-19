@@ -56,15 +56,16 @@ export const UNITS_THRESHOLD = 0.6;
 /** Unit kinds: the library's list plus this facet's `entry`, `dialogue` and `discourse` (§4.1). */
 export const UNIT_KINDS = ["poem", "essay", "story", "letter", "play", "case", "entry", "dialogue", "discourse"];
 
+/** EPUB structural semantics as the reader keeps them: lower-cased, vocabulary prefix removed (xml.ts). */
 const SEMANTIC_KINDS: Record<string, string> = {
   letter: "letter",
-  "z3998:letter": "letter",
-  "z3998:poem": "poem",
-  "z3998:essay": "essay",
-  "z3998:dialogue": "dialogue",
-  "z3998:short-story": "story",
-  "z3998:drama": "play",
+  poem: "poem",
+  essay: "essay",
+  dialogue: "dialogue",
+  "short-story": "story",
+  drama: "play",
 };
+const semanticKind = (t: string): string | undefined => SEMANTIC_KINDS[t.slice(t.lastIndexOf(":") + 1).toLowerCase()];
 
 const KIND_WORDS: [RegExp, string][] = [
   [/\bdiscourses?\b/i, "discourse"],
@@ -189,7 +190,7 @@ export function detectUnits(input: { sections: readonly UnitSection[]; metadata:
   // 0. Explicit semantics.
   for (const s of sections) {
     if (s.role !== "body" || !bodyBlocks(s).length) continue;
-    const kind = (s.semantics ?? []).map((t) => SEMANTIC_KINDS[t]).find((k) => k);
+    const kind = (s.semantics ?? []).map(semanticKind).find((k) => k);
     if (kind)
       found.set(s.key, {
         section: s,
@@ -341,8 +342,8 @@ function entryUnits(s: UnitSection, starts: string[], labels: string[]): UnitPro
 }
 
 /**
- * Units from starts the reader chose (LIB-23): each start keeps the kind and label of the detected unit
- * starting there, or is an `entry`. A unit ends at the next start or at its section's end, so units never
+ * Units from starts the reader chose (LIB-23), in body sections only: each start keeps the kind and label
+ * of the detected unit starting there, else the kind of the detected unit it falls in, else `entry`. A unit ends at the next start or at its section's end, so units never
  * cross a section boundary.
  */
 export function unitsFromStarts(
@@ -354,12 +355,23 @@ export function unitsFromStarts(
   const byStart = new Map(detected.map((u) => [u.startKey, u]));
   const out: UnitProposal[] = [];
   for (const s of sections) {
+    if (s.role !== "body") continue;
     const keys = s.blocks.filter((b) => b.text.trim()).map((b) => b.key);
+    const at = new Map(keys.map((k, i) => [k, i]));
+    // The detected unit a moved start falls in: a moved essay start stays an essay (and keeps its unit
+    // summary's kind), it does not silently become an entry.
+    const around = (k: string): UnitProposal | undefined =>
+      detected.find((d) => {
+        const a = at.get(d.startKey);
+        const b = at.get(d.endKey);
+        const i = at.get(k)!;
+        return a !== undefined && b !== undefined && a <= i && i <= b;
+      });
     const here = keys.filter((k) => want.has(k));
     here.forEach((k, i) => {
       const end = i + 1 < here.length ? keys[keys.indexOf(here[i + 1]!) - 1]! : keys[keys.length - 1]!;
       const d = byStart.get(k);
-      const u: UnitProposal = { startKey: k, endKey: end, kind: d?.kind ?? "entry" };
+      const u: UnitProposal = { startKey: k, endKey: end, kind: d?.kind ?? around(k)?.kind ?? "entry" };
       if (d?.label) u.label = d.label;
       if (d?.title) u.title = d.title;
       out.push(u);
