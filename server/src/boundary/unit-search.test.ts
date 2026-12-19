@@ -41,7 +41,7 @@ describe("per-unit search conformance on the server (BND-17, ENG-38)", { tags: [
   it.each(unitSearchCases)("$name", (c) => {
     // The server works out the reader point from the frontier and the stored range, and the reached units
     // from reachedUnits plus the stored position's unit (BND-2, BND-3).
-    let seen: number[] | null = null;
+    let seen: number[];
     try {
       const b = computeBoundary({
         userId: "u",
