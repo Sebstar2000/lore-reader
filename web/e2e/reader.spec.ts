@@ -262,6 +262,8 @@ test.describe("the web reader (M07)", () => {
     await openReader(page, bookId);
     const atStart = await countThe(page);
     await chrome(page);
+    const frame = page.locator('iframe[title="Book text"]');
+    const width = (await frame.boundingBox())!.width;
     await page.getByRole("button", { name: "Contents" }).click();
     const toc = page.getByRole("dialog", { name: "Contents" });
     const lastTitle = toc.getByRole("button").filter({ hasNotText: "Close" }).last();
@@ -272,6 +274,10 @@ test.describe("the web reader (M07)", () => {
     await expect(toc).toBeHidden();
     await expect.poll(() => at(page)).not.toBe(opened);
     await expect(page.getByRole("button", { name: "Mark as read up to here" })).toBeAttached();
+    // On wide windows the contents dock beside the text; closing them widens the text again and the
+    // engine reflows on the next frame. A turn before that reflow can land back on the same spread.
+    await expect.poll(async () => (await frame.boundingBox())!.width).toBe(width);
+    await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
     await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
     const before = at(page);
     await page.keyboard.press("ArrowRight");
