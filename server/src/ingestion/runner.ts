@@ -137,6 +137,8 @@ export class Runner {
     beat.unref();
     const estimated = p.get(lease.jobId)?.estimate?.calls.high ?? 0;
     const cap = new CallCap("job", capSizes.job(estimated));
+    // The cap counts every call the job has made, across leases (a re-lease does not restart it).
+    cap.used = lease.callsMade;
     const spend = new SpendCap(lease.spendingCapMicros, lease.spentMicros);
     const call: Omit<CallContext, "role"> = {
       purpose: lease.kind === "passages" ? "passages" : "extraction",
@@ -191,12 +193,16 @@ export class Runner {
     halt: (e: unknown) => boolean,
   ): Promise<boolean> {
     const p = this.o.protocol;
-    const before = spend.spentMicros;
+    // This step's own spend: a cap with no limit beside the job's, so steps running in parallel on the
+    // shared job cap are each counted once (ING-15).
+    const mine = new SpendCap(Number.MAX_SAFE_INTEGER);
+    call = { ...call, spend: [spend, mine] };
+    let before = 0;
     const cost = (r: Partial<ExecResult>[]): StepCost => ({
       calls: r.reduce((n, x) => n + (x.calls ?? 0), 0),
       tokensIn: r.reduce((n, x) => n + (x.tokensIn ?? 0), 0),
       tokensOut: r.reduce((n, x) => n + (x.tokensOut ?? 0), 0),
-      micros: spend.spentMicros - before,
+      micros: mine.spentMicros - before,
     });
     const done: ExecResult[] = [];
     try {
@@ -206,9 +212,9 @@ export class Runner {
       done.push(first);
       const r = p.submitStep(lease.token, key, first.raw, cost(done));
       if (r.status === "regenerate") {
-        const before2 = spend.spentMicros;
+        before = mine.spentMicros;
         const second = await executor.run(inp.bundle, { layer: this.o.layer, call, hint: r.hint, previous: first.raw });
-        p.submitStep(lease.token, key, second.raw, { ...cost([second]), micros: spend.spentMicros - before2 }, true);
+        p.submitStep(lease.token, key, second.raw, cost([second]), true);
       }
       return false;
     } catch (e) {

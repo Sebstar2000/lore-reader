@@ -364,26 +364,67 @@ describe(
       expect(without.events).toBe(all.events);
     });
 
-    it("reports lint hit rates per extraction model and flags one that recalls the book (ING-36)", async () => {
+    it("reports lint hit rates per pinned binding and flags one that recalls the book (ING-36)", async () => {
       const w = await world(syntheticCast);
-      const { bookId } = await extracted(w, synthetic(), "lamplighter.txt");
-      // A second model that names Red Callow before the text does, on every step's first answer.
-      w.app.ai.catalogue.put(chatModel("fake:chat-b", { contextWindow: 200_000 }));
-      w.app.ai.providers.bind({ role: "extract", providerId: w.providerId, modelId: "fake:chat-b" }, null);
+      await extracted(w, synthetic(), "lamplighter.txt");
+      // The same model id behind a second provider that names Red Callow before the text does, on every
+      // step's first answer: counted apart from the first binding. (A second copy of the story with a
+      // preface, so no step result is reused.)
+      const p2 = w.app.ai.providers.create({ name: "fake two", baseUrl: "http://127.0.0.1:9/v2" });
+      w.app.ai.providers.setSecret(p2.id, "test-key");
+      w.app.ai.providers.bind({ role: "extract", providerId: p2.id, modelId: "fake:chat-a" }, null);
       w.options.plant = "Red Callow";
-      expect(w.app.ingestion.schedule(bookId, "narrative", { by: w.adminId, approve: true })).not.toBeNull();
-      await w.app.ingestion.runner.idle();
-      expect(w.app.ingestion.jobs.latest(bookId, "extract", "narrative")!.state).toBe("succeeded");
-      const rates = new Map(w.app.ingestion.lintRates("narrative").map((r) => [r.model, r]));
-      expect(rates.get("fake:chat-a")).toMatchObject({ lintHits: 0, flagged: false });
-      const b = rates.get("fake:chat-b")!;
+      const { bookId } = await extracted(
+        w,
+        Buffer.concat([Buffer.from("A note before the story.\n\n"), synthetic()]),
+        "lamplighter-copy.txt",
+      );
+      const rates = new Map(w.app.ingestion.lintRates({ facet: "narrative" }).map((r) => [r.providerId, r]));
+      expect(rates.size).toBe(2);
+      expect(rates.get(w.providerId)).toMatchObject({ model: "fake:chat-a", lintHits: 0, flagged: false });
+      const b = rates.get(p2.id)!;
+      expect(b.model).toBe("fake:chat-a");
       expect(b.lintHits).toBeGreaterThan(0);
       expect(b.rate).toBeGreaterThan(b.threshold);
       expect(b.flagged).toBe(true);
+      // Judge steps (support checks) are not extraction steps and never count.
+      const db = w.app.instance.db;
+      const job = w.app.ingestion.jobs.latest(bookId, "extract", "narrative")!;
+      const extractSteps = (
+        db
+          .prepare(
+            `SELECT COUNT(*) AS n FROM job_steps WHERE job_id = ? AND model_step = 1 AND cached = 0 AND step_key NOT LIKE 'ver:%'`,
+          )
+          .get(job.id) as { n: number }
+      ).n;
+      expect(b.modelSteps).toBe(extractSteps);
+      // A cohort of other books sees none of it.
+      expect(w.app.ingestion.lintRates({ facet: "narrative", bookIds: ["bk_other"] })).toEqual([]);
       // The regenerated answers are clean, so nothing planted was stored.
       const view = w.app.text.view(bookId);
       const early = at(view, { seq: endOf(view, "a man called Red Callow").seq - 1, offset: 0 });
       expect(w.app.bounded.facts(early).some((f) => f.item.text.includes("Red Callow"))).toBe(false);
+    });
+
+    it("counts a job's spend from the provider's records, once however steps overlap (ING-15)", async () => {
+      const w = await world(syntheticCast);
+      const { bookId } = await extracted(w, synthetic(), "lamplighter.txt");
+      const job = w.app.ingestion.jobs.latest(bookId, "extract", "narrative")!;
+      const rec = w.app.instance.db
+        .prepare(
+          `SELECT COUNT(*) AS n, COALESCE(SUM(actual_micros), 0) AS micros, COALESCE(SUM(input_tokens), 0) AS tin
+             FROM call_records WHERE purpose_ref = ?`,
+        )
+        .get(job.id) as { n: number; micros: number; tin: number };
+      expect(rec.micros).toBeGreaterThan(0);
+      expect(job.actual).toMatchObject({ calls: rec.n, micros: rec.micros, tokensIn: rec.tin });
+      // Steps ran in parallel against one cap, and each step counted only its own calls.
+      const stepMicros = (
+        w.app.instance.db.prepare(`SELECT SUM(cost_micros) AS m FROM job_steps WHERE job_id = ?`).get(job.id) as {
+          m: number;
+        }
+      ).m;
+      expect(stepMicros).toBe(rec.micros);
     });
 
     it("drops its knowledge and reveal pairs with the book (book.deleted)", async () => {

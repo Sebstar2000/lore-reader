@@ -41,6 +41,11 @@ export class CallCap {
 export class SpendCap {
   readonly limitMicros: number;
   spentMicros: number;
+  /**
+   * The worst cases of calls admitted but not yet settled: parallel steps share one cap, so a call is
+   * admitted only if it fits beside every call still in flight (ING-13), not just beside what is spent.
+   */
+  reservedMicros = 0;
 
   constructor(limitMicros: number, spentMicros = 0) {
     this.limitMicros = limitMicros;

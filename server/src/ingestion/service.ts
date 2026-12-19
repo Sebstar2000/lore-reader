@@ -129,6 +129,16 @@ export class IngestionService {
         const b = d.ai.budgets.instance();
         return { enabled: b.enabled, remaining: b.limit - b.spent - b.reserved, currency: b.currency };
       },
+      usageOf: (jobId) => {
+        const u = d.ai.records.usageOf(jobId);
+        return {
+          calls: u.sent,
+          refused: u.refused,
+          inputTokens: u.inputTokens,
+          outputTokens: u.outputTokens,
+          costMicros: u.costMicros ?? 0,
+        };
+      },
       bindingOf: (role: Role) => {
         const b = d.ai.providers.binding(role);
         if (b) return b.enabled ? { modelId: b.modelId, providerId: b.providerId } : null;
@@ -579,12 +589,17 @@ export class IngestionService {
   }
 
   /**
-   * Lint hit rates per facet and extraction model (ING-36): hits per model step over the extraction jobs
-   * that ran, and whether the rate is above the facet's threshold. A flagged binding recalls famous books
-   * from memory more than the facet accepts; the admin and the eval report show it.
+   * Lint hit rates per facet and pinned extraction binding (ING-36): the provider and model a job pinned
+   * for `extract`, so the same model id behind two providers counts apart. Eligible steps are the uncached
+   * extraction model steps (registry, passes, speakers) that finished, and those that failed after the
+   * lint caught them; judge steps (support checks) never count. `bookIds` limits the cohort (an eval run
+   * passes its own books, so its fixtures never mix with a household's library and the reverse). A flagged
+   * binding recalls famous books from memory more than the facet accepts; the admin and the eval report
+   * show it.
    */
-  lintRates(facet?: string): {
+  lintRates(q: { facet?: string; bookIds?: readonly string[] } = {}): {
     facet: string;
+    providerId: string | null;
     model: string;
     jobs: number;
     modelSteps: number;
@@ -593,34 +608,47 @@ export class IngestionService {
     threshold: number;
     flagged: boolean;
   }[] {
+    const where = [`kind = ?`, `state IN ('succeeded', 'failed')`];
+    const args: string[] = [EXTRACT];
+    if (q.facet) {
+      where.push(`facet = ?`);
+      args.push(q.facet);
+    }
+    if (q.bookIds) {
+      where.push(`book_id IN (${q.bookIds.map(() => "?").join(", ") || "NULL"})`);
+      args.push(...q.bookIds);
+    }
     const jobs = this.db
-      .prepare(
-        `SELECT id, facet, pinned_bindings FROM jobs WHERE kind = ? AND state IN ('succeeded', 'failed') ${facet ? "AND facet = ?" : ""} ORDER BY id`,
-      )
-      .all(...(facet ? [EXTRACT, facet] : [EXTRACT])) as { id: string; facet: string; pinned_bindings: string }[];
-    const acc = new Map<string, { facet: string; model: string; jobs: number; steps: number; hits: number }>();
+      .prepare(`SELECT id, facet, pinned_bindings FROM jobs WHERE ${where.join(" AND ")} ORDER BY id`)
+      .all(...args) as { id: string; facet: string; pinned_bindings: string }[];
+    const stepsOf = this.db.prepare(
+      `SELECT COUNT(*) AS n FROM job_steps s WHERE s.job_id = ? AND s.model_step = 1 AND s.cached = 0
+         AND s.step_key NOT LIKE 'ver:%'
+         AND (s.state = 'done' OR (s.state = 'failed' AND EXISTS (
+           SELECT 1 FROM ingestion_events e WHERE e.job_id = s.job_id AND e.step_key = s.step_key AND e.kind = 'lint-hit')))`,
+    );
+    const hitsOf = this.db.prepare(
+      `SELECT COUNT(*) AS n FROM ingestion_events WHERE job_id = ? AND kind = 'lint-hit' AND step_key NOT LIKE 'ver:%'`,
+    );
+    const acc = new Map<
+      string,
+      { facet: string; providerId: string | null; model: string; jobs: number; steps: number; hits: number }
+    >();
     for (const j of jobs) {
-      const model = (JSON.parse(j.pinned_bindings) as Record<string, { modelId?: string } | null>)["extract"]?.modelId;
-      if (!model) continue;
-      const steps = (
-        this.db
-          .prepare(
-            `SELECT COUNT(*) AS n FROM job_steps WHERE job_id = ? AND model_step = 1 AND cached = 0 AND state = 'done'`,
-          )
-          .get(j.id) as { n: number }
-      ).n;
-      const hits = (
-        this.db
-          .prepare(`SELECT COUNT(*) AS n FROM ingestion_events WHERE job_id = ? AND kind = 'lint-hit'`)
-          .get(j.id) as {
-          n: number;
-        }
-      ).n;
-      const key = `${j.facet}\u0000${model}`;
-      const a = acc.get(key) ?? { facet: j.facet, model, jobs: 0, steps: 0, hits: 0 };
+      const b = (JSON.parse(j.pinned_bindings) as JobView["pinnedBindings"])["extract"];
+      if (!b?.modelId) continue;
+      const key = `${j.facet}\u0000${b.providerId ?? ""}\u0000${b.modelId}`;
+      const a = acc.get(key) ?? {
+        facet: j.facet,
+        providerId: b.providerId ?? null,
+        model: b.modelId,
+        jobs: 0,
+        steps: 0,
+        hits: 0,
+      };
       a.jobs++;
-      a.steps += steps;
-      a.hits += hits;
+      a.steps += (stepsOf.get(j.id) as { n: number }).n;
+      a.hits += (hitsOf.get(j.id) as { n: number }).n;
       acc.set(key, a);
     }
     return [...acc.values()].map((a) => {
@@ -628,6 +656,7 @@ export class IngestionService {
       const rate = a.steps ? a.hits / a.steps : 0;
       return {
         facet: a.facet,
+        providerId: a.providerId,
         model: a.model,
         jobs: a.jobs,
         modelSteps: a.steps,

@@ -114,6 +114,25 @@ describe("provider layer", { tags: ["unit"] }, () => {
     expect(tight.spentMicros).toBe(roomy.spentMicros);
   });
 
+  it("holds an in-flight call's worst case against the job's cap, so parallel steps cannot overshoot it (ING-13)", async () => {
+    const { ai, fake } = fakeAi(instance, t);
+    fake.script = [{ text: "ok" }, { text: "ok" }];
+    // Room for one worst case (about 1,000 micro-units) but not two.
+    const cap = new SpendCap(1_600);
+    const first = ai.layer.stream({ role: "chat", purpose: "test", spend: [cap] }, { parts, maxOutputTokens: 1000 });
+    const it1 = first[Symbol.asyncIterator]();
+    await it1.next();
+    expect(cap.reservedMicros).toBeGreaterThan(0);
+    await expect(
+      collect(ai.layer.stream({ role: "chat", purpose: "test", spend: [cap] }, { parts, maxOutputTokens: 1000 })),
+    ).rejects.toMatchObject({ code: "CapReached" });
+    while (!(await it1.next()).done);
+    // Settled: the hold is released and only what was spent remains.
+    expect(cap.reservedMicros).toBe(0);
+    expect(cap.spentMicros).toBeGreaterThan(0);
+    expect(fake.chatCalls).toHaveLength(1);
+  });
+
   it("enforces process, job and turn caps before sending (AI-20)", async () => {
     const script = fakeAi(instance, t, { processCap: capSizes.script });
     script.fake.script = [{ text: "ok" }];
