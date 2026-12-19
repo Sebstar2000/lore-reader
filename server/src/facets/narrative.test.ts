@@ -477,6 +477,33 @@ describe(
       const types = new Set(rows.map((r) => r.type));
       for (const t of ["narrative.scene", "narrative.appearance", "narrative.event", "narrative.quotation"])
         expect(types, t).toContain(t);
+      // The whole-boundary read through the bounded layer a reader's question uses: the same facts, each
+      // with ordered citation ranges whose offsets fall inside their blocks, stamped within the book.
+      const whole = at(view, view.end());
+      const bounded = w.app.bounded.facts(whole);
+      expect(new Set(bounded.map((f) => f.item.id))).toEqual(new Set(served.map((f) => f.id)));
+      for (const f of bounded) {
+        expect(f.citations.length, f.item.id).toBeGreaterThan(0);
+        for (const c of f.citations) {
+          expect(comparePoints(c.start, c.end), f.item.id).toBeLessThanOrEqual(0);
+          for (const p of [c.start, c.end]) {
+            expect(p.offset, f.item.id).toBeGreaterThanOrEqual(0);
+            expect(p.offset, f.item.id).toBeLessThanOrEqual(view.blocks[p.seq]!.text.length);
+          }
+        }
+        expect(comparePoints(f.stamp, view.end()), f.item.id).toBeLessThanOrEqual(0);
+        expect(f.item.text, f.item.id).not.toMatch(/ent_|\{\{/);
+      }
+      // Entities and their names the same way.
+      const ents = w.app.bounded.entities(whole);
+      expect(new Set(ents.map((e) => e.item.id))).toEqual(
+        new Set(
+          w.app.ingestion.knowledge
+            .source()
+            .entities(bookId, view.contentVersion)
+            .map((e) => e.id),
+        ),
+      );
     });
   },
 );

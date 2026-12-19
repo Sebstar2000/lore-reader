@@ -417,4 +417,46 @@ describe("display names at the boundary (BND-I3, FIC-D3)", { tags: ["unit", "det
     expect(shown(P(5, 10))).toEqual({ entity: ["the stranger"], voice: ["the stranger"] });
     expect(shown(P(5, 30))).toEqual({ entity: ["Morvane"], voice: ["Morvane"] });
   });
+
+  it("treats a capitalised article name as a description, and keeps other kinds' names (FIC-D3)", () => {
+    const k: KnowledgeSource = {
+      ...knowledge,
+      entities: () => [
+        ent("s", "The Stranger", P(4, 12), { firstPresent: P(4, 12) }),
+        ent("m", "the Old Mill", P(4, 12), { kind: "narrative.place" }),
+      ],
+      aliases: () => [
+        { entityId: "s", text: "Morvane", learnedAt: P(5, 30), citations: [] },
+        { entityId: "m", text: "Hollin", learnedAt: P(5, 30), citations: [] },
+      ],
+      facts: () => [
+        fact("f", P(5, 30), {
+          entities: ["s", "m"],
+          payload: {},
+          template: "{{s}} (from) and {{m}} (to): owner; held.",
+        }),
+      ],
+    };
+    const d2 = new BoundedData({
+      view: () => view,
+      knowledge: k,
+      terms: () => terms,
+      exemptions: () => new Set(),
+      reveals: () => [],
+    });
+    expect(
+      d2
+        .entities(at(P(5, 10)))
+        .map((e) => e.item.name)
+        .sort(),
+    ).toEqual(["The Stranger", "the Old Mill"]);
+    expect(
+      d2
+        .entities(at(P(5, 30)))
+        .map((e) => e.item.name)
+        .sort(),
+    ).toEqual(["Morvane", "the Old Mill"]);
+    // A fact's typed statement is filled with the names at the boundary, never stored ones or ids.
+    expect(d2.facts(at(P(5, 30)))[0]!.item.text).toBe("Morvane (from) and the Old Mill (to): owner; held.");
+  });
 });
