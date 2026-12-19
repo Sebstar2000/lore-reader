@@ -8,6 +8,8 @@
 //   pnpm evals snapshot [--update]
 //   pnpm evals context --scenario <id> [--question <q>] [--position <blockId[:offset]>] [--boundary-mode <m>]
 //                      [--voice <identity>] [--dump] [--save <file>] [--diff <file>]
+//   pnpm evals extraction --fixture <id> [--facet <f>] [--mode dry-run|record|replay] [--profile <name>]
+//                         [--budget <usd> --max-calls <n>]
 //   pnpm evals tune [--port <n>] [--corpus <dir>]
 //   pnpm evals corpus-init <dir>
 //   pnpm evals generate-synthetic --seed <n> --shape <name> --out <dir>
@@ -25,6 +27,7 @@ import { summarise, totals, type RunReport } from "./report.ts";
 import { readReport, run } from "./run.ts";
 import { loadProfiles, type RunMode } from "./runtime.ts";
 import { checkSnapshots } from "./snapshot.ts";
+import { measureExtraction, summariseExtraction, type ExtractionMode } from "./extraction.ts";
 import { contextTool } from "./context-tool.ts";
 import { generateSyntheticBook, SHAPES, type ShapeName } from "./synthetic/generate.ts";
 import { startTuner } from "./tune/server.ts";
@@ -39,6 +42,7 @@ const { positionals, values } = parseArgs({
     scenario: { type: "string" },
     tag: { type: "string" },
     fixture: { type: "string" },
+    facet: { type: "string" },
     samples: { type: "string" },
     budget: { type: "string" },
     "max-calls": { type: "string" },
@@ -186,6 +190,21 @@ async function main(): Promise<number> {
           : "context snapshots are up to date",
       );
       return any && !values.update ? 1 : 0;
+    }
+    case "extraction": {
+      if (!values.fixture) throw new Error("extraction needs --fixture <id>");
+      const mode = (values.mode ?? "dry-run") as ExtractionMode;
+      if (!["dry-run", "record", "replay"].includes(mode)) throw new Error(`no extraction mode ${mode}`);
+      const r = await measureExtraction({
+        fixture: values.fixture,
+        ...(values.facet ? { facet: values.facet } : {}),
+        mode,
+        profile: profile("extraction-estimate"),
+        ...(num(values.budget) !== undefined ? { budget: num(values.budget)! } : {}),
+        ...(num(values["max-calls"]) !== undefined ? { maxCalls: num(values["max-calls"])! } : {}),
+      });
+      emit(summariseExtraction(r));
+      return r.actual.state === "succeeded" ? 0 : 1;
     }
     case "tune": {
       const t = tree();

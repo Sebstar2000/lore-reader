@@ -20,10 +20,11 @@
 // gives identical rows and needs no model call (ING-41, ING-I6).
 import { transaction } from "../db/database.ts";
 import type { DatabaseSync } from "node:sqlite";
-import { comparePoints, type Block, type Locator, type Point } from "@lore/api";
+import { comparePoints, type Block, type Locator, type Point, type TextRange } from "@lore/api";
 import type { ProviderLayer } from "../ai/layer.ts";
 import type { Role } from "../ai/types.ts";
 import { computeBoundary, type Boundary } from "../boundary/core.ts";
+import { factServedText } from "../boundary/knowledge.ts";
 import { BoundedData } from "../boundary/layer.ts";
 import type { TermContribution, TermEntry } from "../boundary/terms.ts";
 import { normaliseTerm } from "../boundary/terms.ts";
@@ -44,7 +45,14 @@ import {
 } from "./jobs.ts";
 import type { KnowledgeStore, RunRow } from "./knowledge.ts";
 import { detectQuotes, type DetectedQuote } from "./quotes.ts";
-import { quotationType, type FacetModule, type FacetRegistry, type PassDecl } from "./registry.ts";
+import {
+  knowledgeUpdateType,
+  quotationType,
+  type FacetModule,
+  type FacetRegistry,
+  type KnownByEntry,
+  type PassDecl,
+} from "./registry.ts";
 import type { ExecContext, ExecResult, Executor } from "./runner.ts";
 import {
   Lint,
@@ -61,6 +69,7 @@ import {
   type RegistryBundle,
   type RegistryEntry,
   type SpeakersBundle,
+  type StoredFact,
   type StoredQuote,
   type VerifyBundle,
 } from "./steps.ts";
@@ -189,7 +198,7 @@ export class ExtractionKind implements KindHandler {
         });
       }
     const verifies = (p: PassDecl): boolean =>
-      (p.facts ?? []).some((t) => m.factTypes.find((x) => x.type === t)?.verify === true);
+      p.updates?.verify === true || (p.facts ?? []).some((t) => m.factTypes.find((x) => x.type === t)?.verify === true);
     const addVer = (parent: StepInfo, pass: PassDecl): void => {
       if (!verifies(pass)) return;
       steps.push({ ...parent, key: `ver:${parent.key}`, kind: "ver", parent: parent.key, deps: [parent.key] });
@@ -270,6 +279,15 @@ export class ExtractionKind implements KindHandler {
             words: words(blocks),
           });
       }
+    // A pass with knowledge updates reads the facts of every local step up to its own section, once checked.
+    const order = new Map(sections.map(({ s }, i) => [s.id, i]));
+    for (const st of steps) {
+      if (st.kind !== "prog" || !st.pass?.updates) continue;
+      const upTo = order.get(st.sectionId)!;
+      for (const x of steps)
+        if ((x.kind === "loc" || (x.kind === "ver" && x.parent?.startsWith("loc:"))) && order.get(x.sectionId)! <= upTo)
+          st.deps.push(x.key);
+    }
     const layout: Layout = {
       steps,
       byKey: new Map(steps.map((s) => [s.key, s])),
@@ -336,11 +354,11 @@ export class ExtractionKind implements KindHandler {
             : s.kind === "spk"
               ? m.quotations!.cost
               : s.kind === "ver"
-                ? {
+                ? (s.pass!.verifyCost ?? {
                     callsPer100k: 0,
                     inputTokensPer100k: s.pass!.cost.outputTokensPer100k * 3,
                     outputTokensPer100k: s.pass!.cost.outputTokensPer100k / 4,
-                  }
+                  })
                 : s.pass!.cost;
         c = { pass: name, role: s.kind === "ver" ? o.verifyRole : "extract", steps: 0, words: 0, model };
         passCost.set(name, c);
@@ -497,6 +515,68 @@ export class ExtractionKind implements KindHandler {
       }));
   }
 
+  /**
+   * Earlier facts a knowledge-update step may name (`PassDecl.updates`): checked facts of the declared
+   * types from local steps up to this step's section, learned by its horizon, about entities its text
+   * names; the most recent `max`, by handle in reading order, with names as of the horizon.
+   */
+  private updatable(
+    job: JobView,
+    s: StepInfo,
+    layer: BoundedData,
+    at: Boundary,
+    m: FacetModule,
+    u: NonNullable<PassDecl["updates"]>,
+  ): NonNullable<PassBundle["updatable"]> {
+    const layout = this.layoutOf(job);
+    const ents = layer.entities(at, { kinds: m.entityKinds.map((k) => k.kind) });
+    const names = new Map(ents.map((e) => [e.item.id, e.item.name]));
+    const aliases = layer.aliases(
+      at,
+      ents.map((e) => e.item.id),
+    );
+    const text = ` ${normaliseTerm(s.blocks.map((b) => b.text).join(" "))} `;
+    const named = new Set(
+      [
+        ...ents.map((e) => [e.item.id, e.item.name] as const),
+        ...aliases.map((a) => [a.item.entityId, a.item.text] as const),
+      ]
+        .filter(([, n]) => normaliseTerm(n) && text.includes(` ${normaliseTerm(n)} `))
+        .map(([id]) => id),
+    );
+    const found: StoredFact[] = [];
+    for (const key of s.deps) {
+      const st = layout.byKey.get(key);
+      if (st?.kind !== "loc") continue;
+      const r = this.storedOf(job, key) as PassResult | undefined;
+      const ver = layout.byKey.has(`ver:${key}`)
+        ? (this.storedOf(job, `ver:${key}`) as { supported: Record<string, boolean> } | undefined)
+        : undefined;
+      for (const f of r?.facts ?? []) {
+        if (!u.types.includes(f.type) || (f.verify && !ver?.supported[f.id])) continue;
+        if (comparePoints(f.learnedPoint, s.horizon) > 0 || !f.entities.some((e) => named.has(e))) continue;
+        found.push(f);
+      }
+    }
+    const picked = [...new Map(found.map((f) => [f.id, f])).values()]
+      .sort((a, b) => comparePoints(b.learnedPoint, a.learnedPoint))
+      .slice(0, u.max ?? 30)
+      .sort((a, b) => comparePoints(a.learnedPoint, b.learnedPoint) || a.id.localeCompare(b.id));
+    return picked.map((f, i) => {
+      const t = m.statement?.({ type: f.type, payload: (f.payload ?? {}) as Record<string, unknown> }) ?? null;
+      const template = t ?? factServedText(f.payload);
+      return {
+        k: `k${i + 1}`,
+        id: f.id,
+        type: f.type,
+        statement: template.replace(/\{\{([^{}]+)\}\}/gu, (_, id: string) => names.get(id) ?? "someone"),
+        template,
+        modes: m.factTypes.find((x) => x.type === f.type)?.knownByModes ?? [],
+        learnedPoint: f.learnedPoint,
+      };
+    });
+  }
+
   private bundle(job: JobView, s: StepInfo): Bundle {
     const m = this.module(job.facet);
     const o = job.options as JobOptions;
@@ -580,6 +660,9 @@ export class ExtractionKind implements KindHandler {
               schema: d.schema,
               storyTime: d.storyTime === true,
               knownBy: d.knownBy === true,
+              ...(d.knownByModes?.length ? { knownByModes: d.knownByModes } : {}),
+              ...(d.common ? { common: true } : {}),
+              ...(d.entityFields?.length ? { entityFields: d.entityFields } : {}),
             };
           }),
           snapshotKinds: (p.snapshots ?? []).map((k) => ({
@@ -587,6 +670,12 @@ export class ExtractionKind implements KindHandler {
             description: m.snapshotKinds?.find((x) => x.kind === k)?.description ?? k,
           })),
           maxOutputTokens: p.maxOutputTokens ?? 4000,
+          ...(p.updates
+            ? {
+                updatable: this.updatable(job, s, layer, at, m, p.updates),
+                updates: { type: knowledgeUpdateType(m.id), verify: p.updates.verify === true },
+              }
+            : {}),
         };
         return b;
       }
@@ -606,38 +695,91 @@ export class ExtractionKind implements KindHandler {
       }
       case "ver": {
         const parent = this.storedOf(job, s.parent!) as PassResult | undefined;
+        const seqOf = (l: Locator): number => v.blocks.find((x) => x.id === l.blockId)!.seq;
+        const textOf = (c: TextRange): string => {
+          const blk = v.blocks.find((x) => x.id === c.start.blockId)!;
+          return blk.text.slice(c.start.offset, c.end.blockId === c.start.blockId ? c.end.offset : undefined);
+        };
+        // The section's text before a point: what the verifier may read beyond the citation (ING-25).
+        const sec = s.blocks[0]!.sectionId;
+        const priorTo = (l: Locator): string =>
+          v.blocks
+            .filter((x) => x.sectionId === sec && x.seq <= seqOf(l))
+            .map((x) => (x.seq === seqOf(l) ? x.text.slice(0, l.offset) : x.text))
+            .join("\n")
+            .slice(-verifyBeforeChars);
+        // Names as the reader knows them at a point (FIC-D3): never a name learned later.
+        const namesAt = (p: Point): ((id: string) => string) => {
+          const b = this.boundaryAt(v, p);
+          const ents = new Map(layer.entities(b).map((e) => [e.item.id, e.item.name]));
+          return (id) => ents.get(id) ?? "someone";
+        };
+        const fill = (t: string, name: (id: string) => string): string =>
+          t.replace(/\{\{([^{}]+)\}\}/gu, (_, id: string) => name(id));
+        const statementOf = (f: StoredFact, name: (id: string) => string): string => {
+          if (f.type === knowledgeUpdateType(m.id)) {
+            // A knowledge update: who learns which earlier fact, or that it became common knowledge.
+            const p = (f.payload ?? {}) as { entityIds?: string[]; mode?: string; public?: boolean; about?: string };
+            const about = fill(p.about ?? "", name);
+            const who = (p.entityIds ?? []).map(name).join(", ");
+            return [
+              who && `${who} learns this here${p.mode ? ` (${p.mode})` : ""}: ${about}`,
+              p.public && `This becomes common knowledge in the story's world here: ${about}`,
+            ]
+              .filter(Boolean)
+              .join(" ");
+          }
+          const t = m.statement?.({ type: f.type, payload: (f.payload ?? {}) as Record<string, unknown> });
+          return t ? fill(t, name) : factServedText(f.payload);
+        };
+        const candidates: VerifyBundle["candidates"] = [];
+        (parent?.facts ?? [])
+          .filter((f) => f.verify)
+          .forEach((f, i) => {
+            const cites = f.citations.filter(
+              (c) => comparePoints({ seq: seqOf(c.end), offset: c.end.offset }, f.learnedPoint) <= 0,
+            );
+            const first = cites
+              .map((c) => ({ c, seq: seqOf(c.start) }))
+              .sort((a, c) => a.seq - c.seq || a.c.start.offset - c.c.start.offset)[0]!;
+            const name = namesAt(f.learnedPoint);
+            const stmt = statementOf(f, name);
+            candidates.push({
+              id: `f${i + 1}`,
+              type: f.type,
+              statement: stmt,
+              cited: cites.map(textOf),
+              before: priorTo(first.c.start),
+            });
+            // Who knows it and whether it is common knowledge are claims too, each checked at its own
+            // point with its own citation (data model §5). Derived entries are rules, not claims.
+            (f.knownBy ?? []).forEach((k, j) => {
+              if (!k.citation) return;
+              const at = { seq: seqOf(k.learnedAt), offset: k.learnedAt.offset };
+              const who = namesAt(comparePoints(at, f.learnedPoint) < 0 ? f.learnedPoint : at);
+              candidates.push({
+                id: `f${i + 1}k${j + 1}`,
+                type: `${f.type} (who knows)`,
+                statement: `${who(k.entityId)} knows this${k.mode ? ` (${k.mode})` : ""}: ${stmt}`,
+                cited: [...cites.map(textOf), textOf(k.citation)],
+                before: priorTo(k.citation.start),
+              });
+            });
+            if (f.common)
+              candidates.push({
+                id: `f${i + 1}c`,
+                type: `${f.type} (common knowledge)`,
+                statement: `This is common knowledge in the story's world: ${stmt}`,
+                cited: cites.map(textOf),
+                before: priorTo(first.c.start),
+              });
+          });
         const b: VerifyBundle = {
           ...base,
           kind: "verify",
           role: o.verifyRole,
-          promptVersion: `verify-1:${s.pass!.promptVersion}`,
-          candidates: (parent?.facts ?? [])
-            .filter((f) => f.verify)
-            .map((f, i) => {
-              // The verifier sees the cited text up to learnedAt and the section before it, never after (ING-25).
-              const cites = f.citations.filter((c) => {
-                const e = v.blocks.find((x) => x.id === c.end.blockId)!;
-                return comparePoints({ seq: e.seq, offset: c.end.offset }, f.learnedPoint) <= 0;
-              });
-              const first = cites
-                .map((c) => ({ c, seq: v.blocks.find((x) => x.id === c.start.blockId)!.seq }))
-                .sort((a, c) => a.seq - c.seq || a.c.start.offset - c.c.start.offset)[0]!;
-              const sec = s.blocks[0]!.sectionId;
-              const prior = v.blocks
-                .filter((x) => x.sectionId === sec && x.seq <= first.seq)
-                .map((x) => (x.seq === first.seq ? x.text.slice(0, first.c.start.offset) : x.text))
-                .join("\n");
-              return {
-                id: `f${i + 1}`,
-                type: f.type,
-                statement: JSON.stringify(f.payload),
-                cited: cites.map((c) => {
-                  const blk = v.blocks.find((x) => x.id === c.start.blockId)!;
-                  return blk.text.slice(c.start.offset, c.end.blockId === c.start.blockId ? c.end.offset : undefined);
-                }),
-                before: prior.slice(-verifyBeforeChars),
-              };
-            }),
+          promptVersion: `verify-3:${s.pass!.promptVersion}`,
+          candidates,
         };
         return b;
       }
@@ -745,10 +887,23 @@ export class ExtractionKind implements KindHandler {
           );
         });
         const supported: Record<string, boolean> = {};
-        ids.forEach((f, i) => (supported[f.id] = verdicts[`f${i + 1}`] === true));
+        // Per fact: which of its model-given knownBy entries held, and whether "common" did.
+        const knownBy: Record<string, boolean[]> = {};
+        const common: Record<string, boolean> = {};
+        ids.forEach((f, i) => {
+          supported[f.id] = verdicts[`f${i + 1}`] === true;
+          if (f.knownBy?.length)
+            knownBy[f.id] = f.knownBy.map((k, j) => !k.citation || verdicts[`f${i + 1}k${j + 1}`] === true);
+          if (f.common) common[f.id] = verdicts[`f${i + 1}c`] === true;
+          (knownBy[f.id] ?? []).forEach((ok, j) => {
+            if (!ok) this.event(job, key, f.id, "unverified", "known-by", `knownBy entry ${j + 1} not supported`);
+          });
+          if (common[f.id] === false)
+            this.event(job, key, f.id, "unverified", "common", "common knowledge not supported");
+        });
         return {
           status: "accepted",
-          stored: { supported },
+          stored: { supported, knownBy, common },
           summary: { unsupported: Object.values(supported).filter((x) => !x).length },
         };
       }
@@ -883,8 +1038,24 @@ export class ExtractionKind implements KindHandler {
     const insF = db.prepare(
       `INSERT OR IGNORE INTO facts (run_id, id, section_id, facet, type, payload, entities, learned_block, learned_offset, citations,
          all_citations, scope, provenance, story_time, known_by, common, verified)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'bounded', 'text', ?, ?, 0, ?)`,
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'bounded', 'text', ?, ?, ?, ?)`,
     );
+    // Admin merges apply to every entity reference: the fact's entities, its payload's entity fields and
+    // its knownBy entries.
+    const rootPayload = (type: string, payload: unknown): unknown => {
+      const fields =
+        type === knowledgeUpdateType(m.id) ? ["entityIds"] : m.factTypes.find((t) => t.type === type)?.entityFields;
+      if (!fields?.length || !payload || typeof payload !== "object") return payload;
+      const p = { ...(payload as Record<string, unknown>) };
+      for (const f of fields)
+        if (Array.isArray(p[f])) p[f] = [...new Set((p[f] as string[]).map(root))];
+        else if (typeof p[f] === "string" && p[f]) p[f] = root(p[f]);
+      return p;
+    };
+    const view = this.d.view(job.bookId, job.contentVersion);
+    const seqIn = (l: Locator): number => view.blocks.find((x) => x.id === l.blockId)?.seq ?? -1;
+    const locBefore = (a: Locator, b: Locator): boolean =>
+      seqIn(a) < seqIn(b) || (seqIn(a) === seqIn(b) && a.offset < b.offset);
     const insertFact = (f: {
       id: string;
       type: string;
@@ -894,23 +1065,37 @@ export class ExtractionKind implements KindHandler {
       citations: unknown;
       composite: boolean;
       storyTime: string | null;
-      knownBy: unknown;
+      knownBy: KnownByEntry[] | null;
+      common?: boolean;
       verified: boolean | null;
     }): void => {
+      // One entry per entity and mode: the earliest (a later "told" never hides an earlier witness).
+      let known = f.knownBy;
+      if (known?.length) {
+        const best = new Map<string, KnownByEntry>();
+        for (const k0 of known) {
+          const k = { ...k0, entityId: root(k0.entityId) };
+          const key = `${k.entityId}\u0000${k.mode ?? ""}`;
+          const cur = best.get(key);
+          if (!cur || locBefore(k.learnedAt, cur.learnedAt)) best.set(key, k);
+        }
+        known = [...best.values()];
+      }
       insF.run(
         run.id,
         f.id,
         sectionId,
         m.id,
         f.type,
-        JSON.stringify(f.payload),
+        JSON.stringify(rootPayload(f.type, f.payload)),
         JSON.stringify([...new Set(f.entities.map(root))]),
         f.learned.blockId,
         f.learned.offset,
         JSON.stringify(f.citations),
         f.composite ? 1 : 0,
         f.storyTime ? JSON.stringify({ edtf: f.storyTime }) : null,
-        f.knownBy ? JSON.stringify(f.knownBy) : null,
+        known ? JSON.stringify(known) : null,
+        f.common ? 1 : 0,
         f.verified === null ? null : f.verified ? 1 : 0,
       );
     };
@@ -919,19 +1104,62 @@ export class ExtractionKind implements KindHandler {
        VALUES (?, ?, ?, ?, ?, ?, ?, 'book', NULL, ?, ?)`,
     );
     let haveSpeakers = false;
+    // The section's facts first, so the facet's deterministic derivations see them all (fiction N5).
+    const kept: (StoredFact & { verified: boolean | null })[] = [];
+    for (const s of layout.steps) {
+      if (s.sectionId !== sectionId || (s.kind !== "loc" && s.kind !== "prog")) continue;
+      const r = stored.get(s.key) as PassResult | undefined;
+      if (!r) continue;
+      const ver = layout.byKey.has(`ver:${s.key}`)
+        ? (stored.get(`ver:${s.key}`) as
+            | {
+                supported: Record<string, boolean>;
+                knownBy?: Record<string, boolean[]>;
+                common?: Record<string, boolean>;
+              }
+            | undefined)
+        : undefined;
+      for (const f of r.facts) {
+        if (f.verify && !ver?.supported[f.id]) continue;
+        const k = { ...f, verified: f.verify ? true : null };
+        // A checked fact keeps only the knownBy entries and "common" its verification upheld.
+        if (f.verify) {
+          const held = ver?.knownBy?.[f.id];
+          if (k.knownBy?.length) k.knownBy = k.knownBy.filter((_, j) => held?.[j] === true);
+          if (k.common && ver?.common?.[f.id] !== true) delete k.common;
+        }
+        kept.push(k);
+      }
+    }
+    if (m.deriveKnownBy && kept.length) {
+      const v = this.d.view(job.bookId, job.contentVersion);
+      const pt = (l: Locator): Point => ({ seq: v.blocks.find((x) => x.id === l.blockId)!.seq, offset: l.offset });
+      const extra = m.deriveKnownBy(
+        kept.map((f) => ({
+          id: f.id,
+          type: f.type,
+          payload: (f.payload ?? {}) as Record<string, unknown>,
+          entities: f.entities,
+          learned: f.learned,
+          learnedPoint: f.learnedPoint,
+          citations: f.citations.map((c) => ({ range: c, start: pt(c.start), end: pt(c.end) })),
+          knownBy: f.knownBy ?? [],
+        })),
+      );
+      for (const f of kept) {
+        const add = extra.get(f.id);
+        if (!add?.length) continue;
+        // Kept alongside the model's entries; the served item keeps the earliest per entity and mode.
+        f.knownBy = [...(f.knownBy ?? []), ...add];
+      }
+    }
+    for (const f of kept) insertFact(f);
     for (const s of layout.steps) {
       if (s.sectionId !== sectionId) continue;
       if (s.kind === "loc" || s.kind === "prog") {
         const r = stored.get(s.key) as PassResult | undefined;
         if (s.kind === "prog") db.prepare(`DELETE FROM snapshots WHERE run_id = ? AND step_key = ?`).run(run.id, s.key);
         if (!r) continue;
-        const ver = layout.byKey.has(`ver:${s.key}`)
-          ? (stored.get(`ver:${s.key}`) as { supported: Record<string, boolean> } | undefined)
-          : undefined;
-        for (const f of r.facts) {
-          if (f.verify && !ver?.supported[f.id]) continue;
-          insertFact({ ...f, verified: f.verify ? true : null });
-        }
         for (const sn of r.snapshots)
           insSnap.run(
             run.id,
@@ -1063,7 +1291,14 @@ function quoteFact(
   return {
     id: q.id,
     type: quotationType(facet),
-    payload: { text: q.quote.text, ...(q.quote.label ? { label: q.quote.label } : {}) },
+    // Attribution (fiction §4.2): explicit when the text names the speaker (a script label, or cited
+    // evidence), inferred when the model chose without it, unknown with no speaker kept.
+    payload: {
+      text: q.quote.text,
+      ...(q.quote.label ? { label: q.quote.label } : {}),
+      attribution: q.quote.label ? "explicit" : !q.speaker ? "unknown" : q.explicit ? "explicit" : "inferred",
+      ...(q.speaker && q.confidence !== undefined ? { confidence: q.confidence } : {}),
+    },
     entities: q.speaker ? [q.speaker] : [],
     learned: q.learned,
     citations: q.quote.parts.map((p) => ({

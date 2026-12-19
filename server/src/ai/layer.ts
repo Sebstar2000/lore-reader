@@ -297,7 +297,7 @@ export class ProviderLayer {
     a: Attempt,
     worst: number | null,
     hash: string,
-  ): { reservation: string | null; recordBase: ReturnType<typeof base> } {
+  ): { reservation: string | null; recordBase: ReturnType<typeof base>; held: number } {
     const { provider, model } = a.target;
     const recordBase = {
       ...base(ctx),
@@ -321,14 +321,14 @@ export class ProviderLayer {
         `the data notes for ${model.model} need an admin's acknowledgement before book text is sent`,
       );
     }
-    if (this.replaying) return { reservation: null, recordBase };
+    if (this.replaying) return { reservation: null, recordBase, held: 0 };
     for (const cap of this.caps(ctx)) {
       if (cap.remaining < 1) refuse("CapReached", `the ${cap.name} call cap (${cap.limit}) is reached`);
     }
     for (const s of ctx.spend ?? []) {
       if (worst === null) refuse("CapReached", "the job's spending cap cannot bound a model with unknown prices");
       // Refused before it is sent if its worst case would take the job past its cap (RL3, ING-13).
-      else if (s.spentMicros + worst > s.limitMicros)
+      else if (s.spentMicros + s.reservedMicros + worst > s.limitMicros)
         refuse("CapReached", "the call would take the job past its spending cap");
     }
     let reservation: string;
@@ -339,7 +339,9 @@ export class ProviderLayer {
       throw e;
     }
     for (const cap of this.caps(ctx)) cap.used++;
-    return { reservation, recordBase };
+    const held = worst ?? 0;
+    for (const s of ctx.spend ?? []) s.reservedMicros += held;
+    return { reservation, recordBase, held };
   }
 
   private adapterFor(t: Resolved): { adapter: Adapter; target: AdapterTarget } {
@@ -599,7 +601,10 @@ export class ProviderLayer {
             : 0
           : (costMicros(model.prices, u) ?? worst ?? 0);
       if (pre.reservation) this.d.budgets.settle(pre.reservation, actual);
-      for (const s of ctx.spend ?? []) s.spentMicros += actual;
+      for (const s of ctx.spend ?? []) {
+        s.reservedMicros -= pre.held;
+        s.spentMicros += actual;
+      }
       if (u.exact && !this.replaying) this.d.tokens.calibrate(model.id, partsChars(priced), u.inputTokens);
       state.recordId = this.d.records.write({
         ...pre.recordBase,
@@ -749,7 +754,10 @@ export class ProviderLayer {
         const actual =
           this.replaying || (outcome !== "ok" && !billable) ? 0 : (costMicros(t.model.prices, usage) ?? worst ?? 0);
         if (pre.reservation) this.d.budgets.settle(pre.reservation, actual);
-        for (const s of c.spend ?? []) s.spentMicros += actual;
+        for (const s of c.spend ?? []) {
+          s.reservedMicros -= pre.held;
+          s.spentMicros += actual;
+        }
         retryOf = this.d.records.write({
           ...pre.recordBase,
           inputTokens: usage.inputTokens,

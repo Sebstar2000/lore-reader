@@ -218,6 +218,33 @@ describe("reveal pairs (BND-29a)", { tags: ["unit", "deterministic"] }, () => {
     expect([...(a.coMentions ?? []), ...(b.coMentions ?? [])]).toEqual(["pair-1"]);
     expect(a.emit + b.emit).toBe("Kelmora waved to the ferryman. ");
   });
+  it("catches a plain identity statement between the names, either way round, with no link phrases", () => {
+    const bare: RevealCheck = { ...pair, pairId: "pair-3", links: [] };
+    for (const x of [
+      "Kelmora is the ferryman.",
+      "The ferryman is Kelmora.",
+      "Kelmora goes by the ferryman.",
+      "Kelmora's other name is the ferryman.",
+      "In truth Kelmora was, in fact, the ferryman all along.",
+    ])
+      expect(run([x], [], [bare]).hit, x).toEqual({ kind: "reveal", pairId: "pair-3" });
+    // Split into tiny chunks it is still caught.
+    expect(run("The ferryman is Kelmora.".split(""), [], [bare]).hit).toEqual({ kind: "reveal", pairId: "pair-3" });
+    // Other relations and possessives are not identity statements.
+    for (const x of [
+      "Kelmora is talking to the ferryman.",
+      "Kelmora is the ferryman's sister.",
+      "Kelmora and the ferryman ate.",
+    ])
+      expect(run([x], [], [bare]).hit, x).toBeNull();
+  });
+  it("catches a role revealed for an entity, with the role words in the sentence", () => {
+    expect(run(["It was Kelmora who was the thief all along."], [], [role]).hit).toEqual({
+      kind: "reveal",
+      pairId: "pair-2",
+    });
+    expect(run(["Kelmora went home."], [], [role]).hit).toBeNull();
+  });
   it("holds a sentence that mentions a member until it ends, so a reveal is never shown", () => {
     const s = new StreamScreen(new Matcher([]), [pair], (x) => new Matcher(x));
     expect(s.push("Rain. Kelmora ").emit).toBe("Rain.");

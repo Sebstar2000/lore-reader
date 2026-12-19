@@ -50,12 +50,117 @@ class Group {
     this.matcher = matcher;
   }
   has(tokens: readonly Token[], from: number, to: number): boolean {
+    return this.spans(tokens, from, to).length > 0;
+  }
+  /** Token spans [from, to) of every match inside the range. */
+  spans(tokens: readonly Token[], from: number, to: number): [number, number][] {
+    const out: [number, number][] = [];
     for (let i = from; i < to; i++) {
       const m = this.matcher.matchAt(tokens, i);
-      if (m && m.to <= to) return true;
+      if (m && m.to <= to) out.push([i, m.to]);
     }
-    return false;
+    return out;
   }
+}
+
+/**
+ * Plain identity statements (English, BND-29a): one member's name, then only an identity phrase, then the
+ * other's ("A is B", "A was really B", "A goes by B", "A's real name is B"). Only the words directly
+ * between the names count, so "A is talking to B" is not one. Matched on normalised tokens, which fold a
+ * possessive ("Orrow's") into the name. Fillers ("really", "in fact", "none other than") and an article
+ * before the second name are ignored.
+ */
+const identityPhrases = [
+  "is",
+  "was",
+  "be",
+  "is called",
+  "was called",
+  "is named",
+  "was named",
+  "known as",
+  "is known as",
+  "was known as",
+  "goes by",
+  "went by",
+  "goes by the name",
+  "went by the name",
+  "goes by the name of",
+  "went by the name of",
+  "calls himself",
+  "called himself",
+  "calls herself",
+  "called herself",
+  "calls themselves",
+  "called themselves",
+  "aka",
+  "a k a",
+  "alias",
+  "is the same as",
+  "was the same as",
+  "is the same person as",
+  "was the same person as",
+  "real name is",
+  "real name was",
+  "true name is",
+  "true name was",
+  "other name is",
+  "alias is",
+  "alias was",
+  "is an alias of",
+  "was an alias of",
+  "is an alias for",
+  "was an alias for",
+  "is disguised as",
+  "was disguised as",
+  "turns out to be",
+  "turned out to be",
+  "is revealed as",
+  "was revealed as",
+  "is revealed to be",
+  "was revealed to be",
+].map((p) => p.split(" "));
+const identityFillers = [
+  "really",
+  "actually",
+  "secretly",
+  "truly",
+  "indeed",
+  "also",
+  "in fact",
+  "in truth",
+  "in reality",
+  "all along",
+  "none other than",
+].map((p) => p.split(" "));
+const articles = new Set(["the", "a", "an"]);
+
+function identityGap(words: string[]): boolean {
+  if (words.length === 0 || words.length > 9) return false;
+  if (articles.has(words.at(-1)!)) words = words.slice(0, -1);
+  const kept: string[] = [];
+  for (let i = 0; i < words.length;) {
+    const f = identityFillers.find((p) => p.every((w, k) => words[i + k] === w));
+    if (f) i += f.length;
+    else kept.push(words[i++]!);
+  }
+  if (articles.has(kept.at(-1) ?? "")) kept.pop();
+  return identityPhrases.some((p) => p.length === kept.length && p.every((w, k) => kept[k] === w));
+}
+
+/** The second name must not be possessive: "A is B's friend" says nothing about who A is. */
+function identityBetween(
+  text: string,
+  tokens: readonly Token[],
+  a: [number, number][],
+  b: [number, number][],
+): boolean {
+  const possessive = (span: [number, number]): boolean =>
+    /['’]s?$/u.test(text.slice(tokens[span[1] - 1]!.start, tokens[span[1] - 1]!.end));
+  const states = (first: [number, number], second: [number, number]): boolean =>
+    second[0] > first[1] && !possessive(second) && identityGap(tokens.slice(first[1], second[0]).map((t) => t.norm));
+  for (const x of a) for (const y of b) if (states(x, y) || states(y, x)) return true;
+  return false;
 }
 
 const sentenceEnd = /[.!?](?=["”’')\]]*(\s|$))/gu;
@@ -193,6 +298,9 @@ export class StreamScreen {
         if (a && role && r.pair.b.length === 0) return { kind: "reveal", pairId: r.pair.pairId };
         if (a && b) {
           if (link || role) return { kind: "reveal", pairId: r.pair.pairId };
+          // "A is B": an identity statement directly between the two names.
+          if (identityBetween(this.text, tokens, r.a.spans(tokens, from, to), r.b.spans(tokens, from, to)))
+            return { kind: "reveal", pairId: r.pair.pairId };
           if (!this.coMentioned.has(r.pair.pairId)) {
             this.coMentioned.add(r.pair.pairId);
             co.push(r.pair.pairId);

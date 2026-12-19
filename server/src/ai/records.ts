@@ -165,6 +165,15 @@ const groupColumn: Record<Grouping, string> = {
   user: "payer_user_id",
 };
 
+/** Outcomes of calls refused before anything was sent (preflight): they cost nothing (ING-15). */
+const refusedOutcomes = [
+  "'CapReached'",
+  "'BudgetExceeded'",
+  "'PolicyBlocked'",
+  "'NotConfigured'",
+  "'ContextTooLong'",
+].join(", ");
+
 export class CallRecords {
   private readonly db: DatabaseSync;
   private readonly clock: Clock;
@@ -260,14 +269,30 @@ export class CallRecords {
    * The tokens and cost of every call for one purpose ref (a conversation turn, AI-19), retries,
    * failures and regenerations included, so a turn's usage and cost come from the same records.
    */
-  usageOf(purposeRef: string): { calls: number; inputTokens: number; outputTokens: number; costMicros: number | null } {
+  usageOf(purposeRef: string): {
+    calls: number;
+    /** Calls that were sent (or may have been), as opposed to refused before sending. */
+    sent: number;
+    refused: number;
+    inputTokens: number;
+    outputTokens: number;
+    costMicros: number | null;
+  } {
     const r = this.db
       .prepare(
-        `SELECT COUNT(*) AS calls, COALESCE(SUM(input_tokens), 0) AS input, COALESCE(SUM(output_tokens), 0) AS output
+        `SELECT COUNT(*) AS calls, COALESCE(SUM(input_tokens), 0) AS input, COALESCE(SUM(output_tokens), 0) AS output,
+           COALESCE(SUM(outcome IN (${refusedOutcomes})), 0) AS refused
            FROM call_records WHERE purpose_ref = ?`,
       )
-      .get(purposeRef) as { calls: number; input: number; output: number };
-    return { calls: r.calls, inputTokens: r.input, outputTokens: r.output, costMicros: this.costOf(purposeRef) };
+      .get(purposeRef) as { calls: number; input: number; output: number; refused: number };
+    return {
+      calls: r.calls,
+      sent: r.calls - r.refused,
+      refused: r.refused,
+      inputTokens: r.input,
+      outputTokens: r.output,
+      costMicros: this.costOf(purposeRef),
+    };
   }
 
   /** Totals grouped by day, role, model, purpose or user, including pruned days (AI-25). */

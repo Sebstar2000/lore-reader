@@ -27,8 +27,19 @@ import type {
 } from "../boundary/knowledge.ts";
 import type { TermEntry } from "../boundary/terms.ts";
 import type { TextView } from "../boundary/view.ts";
+import type { RevealPair } from "../boundary/layer.ts";
+import { knowledgeUpdateType, type FacetRegistry, type KnownByEntry } from "./registry.ts";
 import { Lint } from "./steps.ts";
 import { payloadStrings } from "./text.ts";
+import { createHash } from "node:crypto";
+
+/** Lower-case words of a name, without articles: "the Grey Factor" and "Grey Factor" share all of them. */
+const nameWords = (n: string): string[] =>
+  n
+    .toLowerCase()
+    .split(/[^\p{L}\p{N}]+/u)
+    .filter((w) => w && w !== "the" && w !== "a" && w !== "an");
+const hashText = (t: string): string => createHash("sha256").update(t).digest("hex").slice(0, 12);
 
 export interface RunRow {
   id: string;
@@ -51,9 +62,10 @@ interface Items {
   aliases: AliasItem[];
   facts: FactItem[];
   snapshots: SnapshotItem[];
+  reveals: RevealPair[];
 }
 
-const empty = (): Items => ({ entities: [], aliases: [], facts: [], snapshots: [] });
+const empty = (): Items => ({ entities: [], aliases: [], facts: [], snapshots: [], reveals: [] });
 
 const idMaps = new WeakMap<TextView, Map<string, number>>();
 function seqOf(v: TextView, blockId: string): number | undefined {
@@ -68,6 +80,7 @@ export class KnowledgeStore {
   private readonly terms: (view: TextView) => readonly TermEntry[];
   private readonly exemptions: (bookId: string) => ReadonlySet<string>;
   private readonly cache = new Map<string, Items>();
+  private readonly facets: FacetRegistry | null;
   /** Told when a book's served knowledge may have changed. */
   onChange: (bookId: string) => void = () => {};
 
@@ -76,7 +89,10 @@ export class KnowledgeStore {
     view: (bookId: string, version: string) => TextView | null;
     terms: (view: TextView) => readonly TermEntry[];
     exemptions: (bookId: string) => ReadonlySet<string>;
+    /** Facet declarations: presence, same-as facts and reveal pairs (M16). */
+    facets?: FacetRegistry;
   }) {
+    this.facets = d.facets ?? null;
     this.db = d.db;
     this.view = d.view;
     this.terms = d.terms;
@@ -116,6 +132,7 @@ export class KnowledgeStore {
     aliases: Record<string, unknown>[];
     facts: Record<string, unknown>[];
     snapshots: Record<string, unknown>[];
+    sameAs: Record<string, unknown>[];
   } {
     return {
       entities: this.db.prepare(`SELECT * FROM entities WHERE run_id = ? ORDER BY id`).all(runId) as Record<
@@ -134,6 +151,9 @@ export class KnowledgeStore {
         string,
         unknown
       >[],
+      sameAs: this.db
+        .prepare(`SELECT * FROM same_as_links WHERE run_id = ? ORDER BY entity_a, entity_b`)
+        .all(runId) as Record<string, unknown>[],
     };
   }
 
@@ -211,6 +231,23 @@ export class KnowledgeStore {
       if (!entities.every((x) => served.has(x))) continue;
       const payload = JSON.parse(String(f["payload"])) as unknown;
       if (lint && lint.hits(payloadStrings(payload), at).length) continue;
+      // Who knows the fact (data model §5): entries whose stamp or citation does not resolve here are
+      // dropped, never served at another point; an entry is never earlier than the fact.
+      let knownBy: FactItem["knownBy"];
+      if (f["known_by"]) {
+        knownBy = [];
+        for (const k of JSON.parse(String(f["known_by"])) as KnownByEntry[]) {
+          const kp = this.point(target, carry, k.learnedAt);
+          const kc = k.citation ? range(k.citation) : null;
+          if (!kp || (k.citation && !kc) || !served.has(k.entityId)) continue;
+          knownBy.push({
+            entityId: k.entityId,
+            learnedAt: comparePoints(kp, at) < 0 ? at : kp,
+            ...(k.mode ? { mode: k.mode } : {}),
+            ...(kc ? { citation: kc } : {}),
+          });
+        }
+      }
       out.facts.push({
         id: String(f["id"]),
         facet: String(f["facet"]),
@@ -222,8 +259,12 @@ export class KnowledgeStore {
         scope: f["scope"] as FactItem["scope"],
         provenance: f["provenance"] as FactItem["provenance"],
         payload,
+        ...(knownBy ? { knownBy } : {}),
+        ...(f["common"] === 1 ? { common: true } : {}),
       });
     }
+    this.derived(run, r.sameAs, out, pt, ranges, within, target);
+    out.reveals = this.pairs(run, out, r.sameAs, target, pt);
     const unchangedThrough = carry ? this.identicalPrefix(carry, target) : null;
     for (const s of r.snapshots) {
       const at = pt(s["as_of_block"], s["as_of_offset"]);
@@ -245,6 +286,201 @@ export class KnowledgeStore {
         citations,
       });
     }
+    return out;
+  }
+
+  /**
+   * What a facet declares on top of its rows (M16), derived here from the items this version serves, so
+   * carry-forward, re-import and delete need nothing more:
+   * - presence: with `presence` declared, an entity's `firstPresent` (and, per unit, `unitFirstPresent`)
+   *   comes only from those verified facts, never from the registry's cheaper mark (FIC-2);
+   * - knowledge updates (`<facet>.knowledge-update` facts) fold into the fact they name by id: a later
+   *   `knownBy` entry, or the point where it became common knowledge (`commonAt`); they are not served;
+   * - `knownBy`: one entry per entity and mode, the earliest (data model §5);
+   * - same-as links as identity-reveal facts, with names filled in at the boundary (FIC-D1);
+   * - reveal pairs (BND-29a, FIC-6) from same-as links, late aliases and facts the facet says reveal
+   *   something late, each established at the end of the block that reveals it.
+   * Pairs are derived from all of a run's rows (`pairRows`), even past a first run's `readyThrough`.
+   */
+  private derived(
+    run: RunRow,
+    sameAs: Record<string, unknown>[],
+    out: Items,
+    pt: (b: unknown, o: unknown) => Point | null,
+    ranges: (json: unknown) => Citation[] | null,
+    within: (p: Point) => boolean,
+    target: TextView,
+  ): void {
+    const m = this.facets?.get(run.facet);
+    if (!m) return;
+    const byId = new Map(out.entities.map((e) => [e.id, e]));
+    const blockEnd = (p: Point): Point => ({ seq: p.seq, offset: target.blocks[p.seq]?.text.length ?? p.offset });
+    const later = (a: Point, b: Point): Point => (comparePoints(a, b) < 0 ? b : a);
+    if (m.presence) {
+      const { type, field } = m.presence;
+      for (const e of out.entities) {
+        delete e.firstPresent;
+        delete e.unitFirstPresent;
+      }
+      for (const f of out.facts) {
+        if (f.type !== type) continue;
+        const id = (f.payload as Record<string, unknown> | null)?.[field];
+        const e = typeof id === "string" ? byId.get(id) : undefined;
+        if (!e) continue;
+        const p = f.learnedAt;
+        if (!e.firstPresent || comparePoints(p, e.firstPresent) < 0) e.firstPresent = p;
+        const u = target.units.find((x) => x.startSeq <= p.seq && p.seq <= x.endSeq);
+        if (u) {
+          const per = (e.unitFirstPresent ??= {});
+          if (!per[u.id] || comparePoints(p, per[u.id]!) < 0) per[u.id] = p;
+        }
+      }
+    }
+    // Knowledge updates: folded into their fact, never served themselves.
+    const updateType = knowledgeUpdateType(m.id);
+    const facts = new Map(out.facts.map((f) => [f.id, f]));
+    for (const u of out.facts) {
+      if (u.type !== updateType) continue;
+      const pl = (u.payload ?? {}) as { factId?: unknown; entityIds?: unknown; mode?: unknown; public?: unknown };
+      const f = typeof pl.factId === "string" ? facts.get(pl.factId) : undefined;
+      if (!f || f.type === updateType) continue;
+      const at = later(u.learnedAt, f.learnedAt);
+      if (pl.public === true) {
+        if (comparePoints(at, f.learnedAt) <= 0) f.common = true;
+        else if (!f.common && (!f.commonAt || comparePoints(at, f.commonAt) < 0)) f.commonAt = at;
+      }
+      for (const id of Array.isArray(pl.entityIds) ? pl.entityIds : [])
+        if (typeof id === "string" && byId.has(id))
+          (f.knownBy ??= []).push({
+            entityId: id,
+            learnedAt: at,
+            ...(typeof pl.mode === "string" ? { mode: pl.mode } : {}),
+            ...(u.citations[0] ? { citation: u.citations[0] } : {}),
+          });
+    }
+    out.facts = out.facts.filter((f) => f.type !== updateType);
+    for (const f of out.facts) {
+      if (!f.knownBy?.length) continue;
+      const best = new Map<string, NonNullable<FactItem["knownBy"]>[number]>();
+      for (const k of f.knownBy) {
+        const key = `${k.entityId}\u0000${k.mode ?? ""}`;
+        const cur = best.get(key);
+        if (!cur || comparePoints(k.learnedAt, cur.learnedAt) < 0) best.set(key, k);
+      }
+      f.knownBy = [...best.values()].sort(
+        (a, b) => comparePoints(a.learnedAt, b.learnedAt) || a.entityId.localeCompare(b.entityId),
+      );
+    }
+    if (m.statement)
+      for (const f of out.facts) {
+        const t = m.statement({ type: f.type, payload: (f.payload ?? {}) as Record<string, unknown> });
+        if (t) f.template = t;
+      }
+    const links: { a: string; b: string; at: Point; citations: Citation[] }[] = [];
+    for (const l of sameAs) {
+      const at = pt(l["learned_block"], l["learned_offset"]);
+      const citations = ranges(l["citations"]);
+      const a = String(l["entity_a"]);
+      const b = String(l["entity_b"]);
+      if (!at || !citations || !byId.has(a) || !byId.has(b)) continue;
+      // Not before the whole reveal block is read: the cited mention can end mid-sentence.
+      const end = blockEnd(citations.reduce((x, c) => later(x, c.end), at));
+      if (!within(end)) continue;
+      links.push({ a, b, at: end, citations });
+    }
+    if (m.sameAsFact)
+      for (const l of links)
+        out.facts.push({
+          id: `fct_sameas_${l.a}_${l.b}`,
+          facet: m.id,
+          type: m.sameAsFact,
+          entities: [l.a, l.b],
+          learnedAt: l.at,
+          citations: l.citations,
+          allCitationsRequired: true,
+          scope: "bounded",
+          provenance: "text",
+          payload: { aId: l.a, bId: l.b },
+          template: `{{${l.a}}} and {{${l.b}}} are revealed to be the same.`,
+        });
+  }
+
+  /**
+   * Reveal pairs for one run (BND-29a, FIC-6), from every row the run has, whether or not a first run
+   * has served it yet: the screen must know a reveal before the reader's boundary can pass it.
+   */
+  private pairs(
+    run: RunRow,
+    all: Items,
+    sameAs: Record<string, unknown>[],
+    target: TextView,
+    pt: (b: unknown, o: unknown) => Point | null,
+  ): RevealPair[] {
+    const m = this.facets?.get(run.facet);
+    if (!m?.reveals) return [];
+    const out: RevealPair[] = [];
+    const byId = new Map(all.entities.map((e) => [e.id, e]));
+    const blockEnd = (p: Point): Point => ({ seq: p.seq, offset: target.blocks[p.seq]?.text.length ?? p.offset });
+    const phrases = m.reveals.links;
+    for (const l of sameAs) {
+      const at = pt(l["learned_block"], l["learned_offset"]);
+      const a = String(l["entity_a"]);
+      const b = String(l["entity_b"]);
+      if (!at || !byId.has(a) || !byId.has(b)) continue;
+      out.push({
+        id: `rvl_${m.id}_${a}_${b}`,
+        facet: m.id,
+        a: { entityId: a },
+        b: { entityId: b },
+        links: phrases,
+        roleWords: [],
+        established: blockEnd(at),
+      });
+    }
+    // A late alias (a name the text gives an entity well after the reader meets it): before it is learned,
+    // "X is really <alias>" is a reveal, and the alias's forms are matched as written.
+    for (const a of all.aliases) {
+      const e = byId.get(a.entityId);
+      if (!e || a.learnedAt.seq <= e.firstSeen.seq) continue;
+      const known = new Set(
+        [
+          e.name,
+          ...all.aliases
+            .filter((x) => x.entityId === e.id && comparePoints(x.learnedAt, a.learnedAt) < 0)
+            .map((x) => x.text),
+        ].flatMap((n) => nameWords(n)),
+      );
+      const words = nameWords(a.text);
+      if (words.length === 0 || words.every((w) => known.has(w))) continue;
+      out.push({
+        id: `rvl_${m.id}_alias_${e.id}_${hashText(a.text)}`,
+        facet: m.id,
+        a: { entityId: e.id },
+        b: { names: [a.text] },
+        links: phrases,
+        roleWords: [],
+        established: blockEnd(a.learnedAt),
+      });
+    }
+    if (m.reveals.fact)
+      for (const f of all.facts) {
+        if (f.facet !== m.id) continue;
+        const r = m.reveals.fact({
+          type: f.type,
+          payload: (f.payload ?? {}) as Record<string, unknown>,
+          entities: f.entities,
+        });
+        if (!r || !byId.has(r.a) || (typeof r.b === "string" && !byId.has(r.b))) continue;
+        out.push({
+          id: `rvl_${f.id}`,
+          facet: m.id,
+          a: { entityId: r.a },
+          b: typeof r.b === "string" ? { entityId: r.b } : r.b,
+          links: phrases,
+          roleWords: r.roleWords,
+          established: blockEnd(f.learnedAt),
+        });
+      }
     return out;
   }
 
@@ -295,15 +531,26 @@ export class KnowledgeStore {
               : { seq: run.ready_through_seq, offset: Number.MAX_SAFE_INTEGER }
             : null;
         const items = this.resolve(run, target, carry, limit);
+        // A first run's reveal pairs come from everything it has, not only what it serves yet.
+        if (limit) items.reveals = this.resolve(run, target, carry, null).reveals;
         out.entities.push(...items.entities);
         out.aliases.push(...items.aliases);
         out.facts.push(...items.facts);
         out.snapshots.push(...items.snapshots);
+        out.reveals.push(...items.reveals);
       }
     }
     if (this.cache.size >= 32) this.cache.delete(this.cache.keys().next().value!);
     this.cache.set(key, out);
     return out;
+  }
+
+  /**
+   * Reveal pairs the facets derive for a book and version (BND-29a). Unbounded: only the bounded layer's
+   * screen reads them, through the app's `reveals` dependency, and never sends them to a client.
+   */
+  reveals(bookId: string, version: string): readonly RevealPair[] {
+    return this.served(bookId, version).reveals;
   }
 
   /** The layer's knowledge source (B3: the bounded layer is the only reader-facing path to it). */

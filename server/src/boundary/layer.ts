@@ -70,7 +70,13 @@ export interface SnapshotView {
   text: string;
 }
 
-const entityView = (x: EntityItem): EntityView => ({ id: x.id, kind: x.kind, name: x.name });
+const entityView = (x: EntityItem, name = x.name): EntityView => ({ id: x.id, kind: x.kind, name });
+
+/**
+ * A description used as a name: one with no capitalised word ("the stranger") or one that starts with an
+ * article ("The Stranger", "the Grey Factor"). English only, like the rest of the name rules.
+ */
+const descriptive = (name: string): boolean => /^(?:the|a|an)\s/iu.test(name.trim()) || !/(?:^|\s)\p{Lu}/u.test(name);
 const aliasView = (x: AliasItem): AliasView => ({ entityId: x.entityId, text: x.text });
 const factView = (x: FactItem): FactView => ({
   id: x.id,
@@ -111,8 +117,9 @@ export interface Bounded<T> {
 export interface RevealPair {
   id: string;
   facet: string;
-  a: { entityId: string } | { role: string };
-  b: { entityId: string } | { role: string };
+  /** An entity (its in-bounds names), a role, or literal names (a late alias, matched as written). */
+  a: { entityId: string } | { role: string } | { names: string[] };
+  b: { entityId: string } | { role: string } | { names: string[] };
   links: string[];
   roleWords: string[];
   established: Point;
@@ -473,11 +480,40 @@ export class BoundedData {
           stamp,
           citations,
           flags: this.flags(e, stamp),
-          item: entityView(x),
+          item: entityView(x, this.displayName(e, v, x)),
         });
       }
     }
     return out;
+  }
+
+  /**
+   * A fact's statement with each `{{entityId}}` replaced by that entity's name at this boundary (FIC-D3):
+   * names are resolved here, never stored, so a fact never carries a name the reader has not reached.
+   * An entity not in bounds reads "someone".
+   */
+  private fill(e: BookBoundary, v: TextView, template: string): string {
+    const all = this.d.knowledge.entities(e.bookId, e.contentVersion);
+    return template.replace(/\{\{([^{}]+)\}\}/gu, (_, id: string) => {
+      const x = all.find((y) => y.id === id);
+      return x && this.unitStamp(e, v, x.firstSeen, x.unitFirstSeen) ? this.displayName(e, v, x) : "someone";
+    });
+  }
+
+  /**
+   * The name an entity is shown by at a boundary (BND-I3, FIC-D3): its first name, unless it is a voice
+   * kind whose first name was a description used as a name ("the stranger", "The Stranger") and the reader
+   * has since learned a proper name for it in bounds, the latest such. A name learned after the boundary is
+   * never used.
+   */
+  private displayName(e: BookBoundary, v: TextView, x: EntityItem): string {
+    // Only for kinds that can be voices (characters): a place or object keeps the name it was given.
+    if (!(this.d.voiceKinds ?? defaultVoiceKinds).has(x.kind) || !descriptive(x.name)) return x.name;
+    let best: { text: string; at: Point } | null = null;
+    for (const a of this.aliasesOf(e, v, [x.id]))
+      if (!descriptive(a.item.text) && (!best || comparePoints(a.stamp, best.at) > 0))
+        best = { text: a.item.text, at: a.stamp };
+    return best?.text ?? x.name;
   }
 
   private aliasesOf(e: BookBoundary, v: TextView, entityIds: readonly string[]): Bounded<AliasView>[] {
@@ -547,7 +583,7 @@ export class BoundedData {
             outside: f.provenance === "outside",
             hindsight: f.scope === "hindsight",
           }),
-          item: f,
+          item: f.template ? { ...f, text: this.fill(e, v, f.template) } : f,
         });
       }
     }
@@ -629,7 +665,7 @@ export class BoundedData {
           kind: "entity",
           bookId: e.bookId,
           entityId: x.id,
-          name: x.name,
+          name: this.displayName(e, v, x),
           entityKind: x.kind,
           realPerson: x.realPerson ?? null,
           policyRole: x.policyRole ?? null,
@@ -877,6 +913,8 @@ export class BoundedData {
       const terms = (xs: string[], id: string): MatchTerm[] =>
         xs.filter((x) => normaliseTerm(x)).map((x, i) => matchTerm({ id: `${id}:${i}`, term: x, common: false }));
       const names = (m: RevealPair["a"]): string[] => {
+        // A late alias: its forms are matched whether or not the reader has met them (BND-29a).
+        if ("names" in m) return m.names;
         if (!("entityId" in m)) return [];
         const ent = this.d.knowledge.entities(e.bookId, e.contentVersion).find((x) => x.id === m.entityId);
         if (!ent || !this.unitStamp(e, v, ent.firstSeen, ent.unitFirstSeen)) return [];
