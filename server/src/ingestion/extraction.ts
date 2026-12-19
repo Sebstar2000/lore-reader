@@ -26,7 +26,7 @@ import type { Role } from "../ai/types.ts";
 import { computeBoundary, type Boundary } from "../boundary/core.ts";
 import { BoundedData } from "../boundary/layer.ts";
 import type { TermContribution, TermEntry } from "../boundary/terms.ts";
-import { normaliseTerm, rareRules, tokenize } from "../boundary/terms.ts";
+import { normaliseTerm, rareWords, tokenize } from "../boundary/terms.ts";
 import { wordReference } from "../boundary/reference.ts";
 import { notStarted, type TextView } from "../boundary/view.ts";
 import type { Clock } from "../determinism.ts";
@@ -983,11 +983,11 @@ export class ExtractionKind implements KindHandler {
     // Each kind says what its names add (EntityKindDecl.terms): all, only rare ones, or none.
     const m = this.module(job.facet);
     const policy = new Map(m.entityKinds.map((k) => [k.kind, k.terms ?? "name"]));
+    // "Rare" is the term index's own classifier (ING-35: length, book frequency, inflections, the
+    // language's reference list), so a facet never disagrees with the index about which words are rare.
     const ref = wordReference(lang);
-    const rare = (term: string): boolean =>
-      tokenize(term).some(
-        (t) => t.norm.length >= rareRules.minLength && /^\p{L}+$/u.test(t.norm) && !ref?.common(t.norm),
-      );
+    const rareSet = new Set(ref ? rareWords(v, ref).map((t) => normaliseTerm(t.term)) : []);
+    const rare = (term: string): boolean => tokenize(term).some((t) => rareSet.has(t.norm));
     const adds = (kind: string, term: string): boolean => {
       const p = policy.get(kind) ?? "name";
       return p === "name" || (p === "rare" && rare(term));
