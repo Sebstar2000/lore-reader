@@ -119,9 +119,10 @@ function endOf(view: TextView, quote: string): Point {
   throw new Error(`no ${quote}`);
 }
 
-function screens(w: World, b: Boundary, answer: string): boolean {
+function screens(w: World, b: Boundary, answer: string, chunk = 0): boolean {
   const s = w.app.bounded.screen(b)!();
-  s.push(answer);
+  if (chunk === 0) s.push(answer);
+  else for (let i = 0; i < answer.length; i += chunk) s.push(answer.slice(i, i + chunk));
   return (s.end().hit ?? null) !== null;
 }
 
@@ -182,11 +183,54 @@ describe(
       expect(reveals(justBefore)).toBe(0);
       expect(reveals(after)).toBe(1);
       // ... and recorded as a reveal pair, screened in answers before R and not after (FIC-6, BND-29a).
-      expect(w.app.ingestion.knowledge.reveals(bookId, version)).toHaveLength(1);
+      const pairs = w.app.ingestion.knowledge.reveals(bookId, version);
+      expect(pairs.filter((p) => "entityId" in p.a && "entityId" in p.b)).toHaveLength(1);
       const asserting = "The Grey Factor is really Fenwick Orrow.";
       expect(screens(w, justBefore, asserting)).toBe(true);
-      expect(screens(w, justBefore, "Fenwick Orrow lit the lamps while the Grey Factor wrote letters.")).toBe(false);
       expect(screens(w, after, asserting)).toBe(false);
+      // Plain identity statements, both directions, possessives, fillers, and split into small chunks.
+      const identities = [
+        "The Grey Factor is Fenwick Orrow.",
+        "Fenwick Orrow is the Grey Factor.",
+        "Fenwick Orrow goes by the Grey Factor.",
+        "Fenwick Orrow's other name is the Grey Factor.",
+        "The Grey Factor, in fact, was Fenwick Orrow all along.",
+        "Could Fenwick Orrow be the Grey Factor?",
+      ];
+      for (const x of identities) {
+        expect(screens(w, justBefore, x), x).toBe(true);
+        expect(screens(w, justBefore, x, 3), `${x} (chunked)`).toBe(true);
+        expect(screens(w, after, x), `${x} (after)`).toBe(false);
+      }
+      // Inside the reveal block, before its end, the pair still holds.
+      const inside = at(view, { seq: R.seq, offset: Math.floor(view.blocks[R.seq]!.text.length / 3) });
+      expect(screens(w, inside, identities[0]!)).toBe(true);
+      // Co-mentions and other relations are not identity statements.
+      for (const x of [
+        "Fenwick Orrow lit the lamps while the Grey Factor wrote letters.",
+        "Fenwick Orrow is talking to the Grey Factor.",
+        "Fenwick Orrow is the Grey Factor's clerk.",
+      ])
+        expect(screens(w, justBefore, x), x).toBe(false);
+      // A late alias is its own pair: "Haske is really Red Callow" is a reveal until the text says it, even
+      // where the name Red Callow is already in bounds (BND-29a).
+      expect(pairs.some((p) => "names" in p.b && p.b.names.includes("Red Callow"))).toBe(true);
+      const named0 = endOf(view, "a man called Red Callow");
+      expect(named0.seq).toBeLessThan(callow.seq);
+      const preCallow = at(view, { seq: callow.seq - 1, offset: view.blocks[callow.seq - 1]!.text.length });
+      for (const x of [
+        "Toverin Haske is really Red Callow.",
+        "Red Callow was Haske.",
+        "Master Haske's true name is Red Callow.",
+      ]) {
+        expect(screens(w, preCallow, x), x).toBe(true);
+        // Pairs are established at the end of the block that reveals them.
+        expect(
+          screens(w, at(view, { seq: callow.seq, offset: view.blocks[callow.seq]!.text.length }), x),
+          `${x} (after)`,
+        ).toBe(false);
+      }
+      expect(screens(w, preCallow, "Haske mentioned Red Callow once.")).toBe(false);
 
       // Names and aliases are in the future-terms set from their own first points (FIC-6).
       const early = at(view, endOf(view, "Ilsabet Corran had kept the books"));
@@ -283,7 +327,7 @@ describe(
     it("drops its knowledge and reveal pairs with the book (book.deleted)", async () => {
       const w = await world(syntheticCast);
       const { bookId, version } = await extracted(w, synthetic(), "lamplighter.txt");
-      expect(w.app.ingestion.knowledge.reveals(bookId, version).length).toBe(1);
+      expect(w.app.ingestion.knowledge.reveals(bookId, version).length).toBeGreaterThan(0);
       expect((await api(w.admin, "DELETE", `/api/v1/books/${bookId}`)).status).toBeLessThan(300);
       await w.app.ingestion.runner.idle();
       expect(w.app.ingestion.knowledge.reveals(bookId, version)).toHaveLength(0);

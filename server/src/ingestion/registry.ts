@@ -151,6 +151,12 @@ export interface FacetModule {
     links: string[];
     fact?: (f: { type: string; payload: Record<string, unknown>; entities: string[] }) => FactReveal | null;
   };
+  /**
+   * A fact's statement with typed roles (FIC-D3): text with `{{entityId}}` where each entity goes, for
+   * example "{{a}} (from) is the employer of {{b}} (to)". The bounded layer fills in names at the boundary;
+   * verification fills in names at the fact's stamp. Null leaves the payload's served words.
+   */
+  statement?: (f: { type: string; payload: Record<string, unknown> }) => string | null;
 }
 
 export class FacetRegistry {
@@ -190,6 +196,13 @@ export class FacetRegistry {
     return new Set(this.all().flatMap((m) => m.voiceKinds ?? []));
   }
 }
+
+/**
+ * The framework's knowledge-update fact type in a facet's namespace (data model §5): a later, cited
+ * `knownBy` entry or "became common knowledge" for an earlier fact, named by its id. Folded into that
+ * fact when served, never served itself.
+ */
+export const knowledgeUpdateType = (facet: string): string => `${facet}.knowledge-update`;
 
 /** The framework's quotation fact type in a facet's namespace (ING-33). */
 export const quotationType = (facet: string): string => `${facet}.quotation`;

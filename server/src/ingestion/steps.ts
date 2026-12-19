@@ -749,8 +749,20 @@ export function validateSpeakers(
       confidence: typeof s["confidence"] === "number" ? s["confidence"] : 0,
       evidence: ev && !("error" in ev) ? ev.endPoint : null,
       evidenceLoc: ev && !("error" in ev) ? ev.end : null,
+      evidenceText: ev && !("error" in ev) ? str(s["quote"]) : "",
     };
   });
+  // Explicit attribution means the cited evidence names the speaker ("said Haske"), by a name or alias
+  // the reader has met; any other evidence makes it inferred (fiction §4.2).
+  const names = (id: string): string[] => {
+    const e = b.registry.find((x) => x.id === id);
+    return e ? [e.name, ...e.aliases].map((n) => normaliseTerm(n)).filter((n) => n !== "") : [];
+  };
+  const namesSpeaker = (a: { entityId: string | null; evidenceText: string }): boolean => {
+    if (!a.entityId || !a.evidenceText) return false;
+    const t = ` ${normaliseTerm(a.evidenceText)} `;
+    return names(a.entityId).some((n) => t.includes(` ${n} `));
+  };
   const entities = b.registry.map((e) => ({ id: e.id, names: [e.name, ...e.aliases], firstSeen: e.firstSeen }));
   const bad = checkSpeakers(b.blocks, quotes, assigned, entities);
   const asked = b.again ? new Set(b.again) : null;
@@ -770,7 +782,7 @@ export function validateSpeakers(
       speaker: ok ? a.entityId : null,
       learned: later ? a.evidenceLoc! : endLoc,
       learnedPoint: later ? a.evidence! : end,
-      ...(ok ? { confidence: a.confidence, explicit: a.evidence !== null } : {}),
+      ...(ok ? { confidence: a.confidence, explicit: a.evidence !== null && namesSpeaker(a) } : {}),
     };
   });
   return { status: "accepted", stored: { quotes: stored }, rejected, hint: [] };

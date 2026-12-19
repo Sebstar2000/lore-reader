@@ -119,11 +119,11 @@ const revealWords: PortableSchema = {
   description:
     "Only when this fact reveals something the text has kept hidden until here (a secret relationship, who " +
     "really did something, a concealed role): one to four short words that name it, as the text does (for " +
-    "example father, murderer). Otherwise empty.",
+    "example father, murderer, thief). Otherwise empty.",
 };
 
+// A scene is structural (where and from whose view): no free text, so nothing in it can run ahead.
 const sceneSchema = object({
-  summary: { type: "string", description: "What the scene is, in one short sentence." },
   placeIds: handles("the places where the scene happens"),
   povId: handle("the point-of-view character, if the scene has one"),
 });
@@ -155,13 +155,16 @@ const eventSchema = object({
   participantIds: handles("the characters and groups taking part"),
   placeIds: handles("the places where it happens"),
   objectIds: handles("the objects involved"),
+  revealedId: handle(
+    "the entity whose hidden deed or role this event reveals (for example who really did it), only for a reveal",
+  ),
+  revealWords,
 });
 const relationshipSchema = object({
   fromId: handle("one side of the relationship"),
   toId: handle("the other side"),
   kind: { type: "string", description: "The kind of relationship (for example siblings, employer, rivals)." },
   state: { type: "string", description: "How things stand between them now, in a few words." },
-  change: { type: "string", description: "How this differs from before, or empty if it is the first we learn." },
   revealWords,
 });
 const descriptionSchema = object({
@@ -205,6 +208,8 @@ const factsInstructions = [
   "and how: witnessed (there when it happened), told, read, overheard or inferred; cite the block that shows",
   "they know it. Do not list characters merely because they are present: being there is recorded already.",
   "Set common when the fact is common knowledge in the story's world.",
+  "When an event reveals who really did something hidden (a culprit, a secret deed), set revealedId and",
+  "revealWords; a relationship or description the text has kept hidden until here also gets revealWords.",
   "Never state anything the cited text does not support, and never anticipate what happens later.",
 ].join(" ");
 
@@ -265,7 +270,49 @@ export function factReveal(f: {
     return { a: id("fromId"), b: id("toId"), roleWords: words };
   if (f.type === "narrative.description" && id("entityId"))
     return { a: id("entityId"), b: { role: words[0]! }, roleWords: words };
+  // A culprit or hidden deed: the revealed entity with the deed's words ("the murderer").
+  if (f.type === "narrative.event" && id("revealedId"))
+    return { a: id("revealedId"), b: { role: words[0]! }, roleWords: words };
   return null;
+}
+
+/**
+ * Typed-role statements (FIC-D3): which entity is which side, as text with `{{id}}` for names, filled in at
+ * the boundary for serving and at the fact's stamp for verification. Free-text fields follow the roles.
+ */
+export function statement(f: { type: string; payload: Record<string, unknown> }): string | null {
+  const p = f.payload;
+  const one = (k: string): string | null => (typeof p[k] === "string" && p[k] !== "" ? `{{${p[k] as string}}}` : null);
+  const many = (k: string): string | null => {
+    const ids = Array.isArray(p[k])
+      ? (p[k] as unknown[]).filter((x): x is string => typeof x === "string" && x !== "")
+      : [];
+    return ids.length ? ids.map((x) => `{{${x}}}`).join(", ") : null;
+  };
+  const str = (k: string): string => (typeof p[k] === "string" ? (p[k] as string).trim() : "");
+  const parts = (xs: (string | null | false)[]): string => xs.filter((x): x is string => !!x).join(" ");
+  switch (f.type) {
+    case "narrative.scene":
+      return (
+        parts(["Scene", many("placeIds") && `at ${many("placeIds")}`, one("povId") && `seen by ${one("povId")}`]) + "."
+      );
+    case "narrative.appearance":
+      return one("characterId") ? `${one("characterId")} is on the page (${str("how")}).` : null;
+    case "narrative.event":
+      return parts([
+        str("summary"),
+        many("participantIds") && `Taking part: ${many("participantIds")}.`,
+        many("placeIds") && `Where: ${many("placeIds")}.`,
+        many("objectIds") && `Involving: ${many("objectIds")}.`,
+      ]);
+    case "narrative.relationship-state":
+      if (!one("fromId") || !one("toId")) return null;
+      return `${one("fromId")} (from) and ${one("toId")} (to): ${str("kind")}; ${str("state")}.`;
+    case "narrative.description":
+      return one("entityId") ? `${one("entityId")} (${str("aspect")}): ${str("text")}` : null;
+    default:
+      return null;
+  }
 }
 
 // ---- The module ---------------------------------------------------------------------------------------
@@ -294,6 +341,8 @@ export const narrative: FacetModule = {
       type: "narrative.appearance",
       description: "a character on the page in a scene, cited where they first are",
       schema: appearanceSchema,
+      // Presence is taken only from checked appearances (FIC-2), so they are verified.
+      verify: true,
       entityFields: ["characterId"],
     },
     {
@@ -305,7 +354,7 @@ export const narrative: FacetModule = {
       knownBy: true,
       knownByModes,
       common: true,
-      entityFields: ["participantIds", "placeIds", "objectIds"],
+      entityFields: ["participantIds", "placeIds", "objectIds", "revealedId"],
     },
     {
       type: "narrative.relationship-state",
@@ -340,7 +389,7 @@ export const narrative: FacetModule = {
     {
       id: "facts",
       kind: "local",
-      promptVersion: "n3-1",
+      promptVersion: "n3-2",
       instructions: factsInstructions,
       facts: [
         "narrative.scene",
@@ -360,4 +409,5 @@ export const narrative: FacetModule = {
   deriveKnownBy: witnessed,
   sameAsFact: "narrative.identity-reveal",
   reveals: { links: revealLinks, fact: factReveal },
+  statement,
 };

@@ -7,7 +7,7 @@ import { describe, expect, it } from "vitest";
 import { FacetRegistry, type SectionFact } from "../ingestion/registry.ts";
 import { Lint, outputSchema, validatePass, type PassBundle } from "../ingestion/steps.ts";
 import type { StepBlock } from "../ingestion/text.ts";
-import { factReveal, narrative, witnessed } from "./narrative.ts";
+import { factReveal, statement, narrative, witnessed } from "./narrative.ts";
 
 const bs: StepBlock[] = [
   "Orla Fenn rowed out to the light.",
@@ -69,7 +69,15 @@ const bundle: PassBundle = {
 };
 
 const event = (o: Record<string, unknown> = {}) => ({
-  payload: { summary: "Orla Fenn rowed out.", kind: "action", participantIds: ["e1"], placeIds: [], objectIds: [] },
+  payload: {
+    summary: "Orla Fenn rowed out.",
+    kind: "action",
+    participantIds: ["e1"],
+    placeIds: [],
+    objectIds: [],
+    revealedId: "",
+    revealWords: [],
+  },
   entities: [],
   citations: [{ h: "b1", quote: "Orla Fenn rowed out" }],
   storyTime: "",
@@ -216,5 +224,33 @@ describe("the narrative module (M16)", { tags: ["unit"] }, () => {
         entities: [],
       }),
     ).toBeNull();
+    // A culprit: the event names who it reveals, with the deed's words.
+    expect(
+      factReveal({
+        type: "narrative.event",
+        payload: { kind: "reveal", revealedId: "a", revealWords: ["murderer"] },
+        entities: [],
+      }),
+    ).toEqual({ a: "a", b: { role: "murderer" }, roleWords: ["murderer"] });
+    expect(
+      factReveal({ type: "narrative.event", payload: { revealedId: "", revealWords: ["murderer"] }, entities: [] }),
+    ).toBeNull();
+  });
+
+  it("states facts with typed roles, never losing who is which side (FIC-D3)", () => {
+    expect(
+      statement({
+        type: "narrative.relationship-state",
+        payload: { fromId: "a", toId: "b", kind: "employer", state: "uneasy", revealWords: [] },
+      }),
+    ).toBe("{{a}} (from) and {{b}} (to): employer; uneasy.");
+    expect(
+      statement({
+        type: "narrative.event",
+        payload: { summary: "The lamp broke.", participantIds: ["a", "b"], placeIds: ["p"], objectIds: [] },
+      }),
+    ).toBe("The lamp broke. Taking part: {{a}}, {{b}}. Where: {{p}}.");
+    expect(statement({ type: "narrative.scene", payload: { placeIds: ["p"], povId: "" } })).toBe("Scene at {{p}}.");
+    expect(statement({ type: "narrative.quotation", payload: {} })).toBeNull();
   });
 });

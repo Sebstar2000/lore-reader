@@ -195,7 +195,7 @@ export function narrativeResponder(
         blocks.length > 0
           ? [
               {
-                payload: { summary: "A scene.", placeIds: [], povId: "" },
+                payload: { placeIds: [], povId: "" },
                 entities: [],
                 citations: [
                   { h: blocks[0]!.h, quote: snippet(blocks[0]!.text) },
@@ -235,6 +235,8 @@ export function narrativeResponder(
             participantIds: members.map((m) => handleOf(reg, m)),
             placeIds: [],
             objectIds: [],
+            revealedId: "",
+            revealWords: [],
           },
           entities: [],
           citations: [{ h: b.h, quote: names[0]! }],
