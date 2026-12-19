@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import type { Locator, PositionReport } from "@lore/engine";
 import { describe, expect, it } from "vitest";
-import { eligibleUnitRanges, unitSearchBook, unitSearchCases } from "@lore/api";
+import { caseReaderPoint, eligibleUnitRanges, unitSearchBook, unitSearchCases } from "@lore/api";
 import { ReaderPoint } from "./host.ts";
 
 // Locators in one block, ordered by offset.
@@ -29,11 +29,11 @@ describe("the reader's local point (WEB-24, SYNC-23, BND-2)", { tags: ["unit"] }
     expect(p.searchContext("progressive", page(100, 200)).boundary).toEqual(at(200));
     expect(p.searchContext("progressive", page(800, 900)).boundary).toEqual(at(500));
     const ranges = [{ startSeq: 1, endSeq: 2 }];
-    expect(p.searchContext("per-unit", page(100, 200), () => ranges)).toMatchObject({
+    expect(p.searchContext("per-unit", page(100, 200), ranges)).toMatchObject({
       boundary: at(200),
       eligible: ranges,
     });
-    expect(p.searchContext("progressive", page(100, 200), () => ranges).eligible).toBeUndefined();
+    expect(p.searchContext("progressive", page(100, 200), ranges).eligible).toBeUndefined();
   });
 
   it("draws the marker only when the reader is ahead of the frontier", () => {
@@ -45,19 +45,31 @@ describe("the reader's local point (WEB-24, SYNC-23, BND-2)", { tags: ["unit"] }
 });
 
 describe("per-unit search conformance in the web host (ENG-38, BND-3)", { tags: ["unit"] }, () => {
-  // The shared cases from @lore/api: the host sends the reached units' ranges and the point's unit.
-  it.each(unitSearchCases.filter((c) => c.policy === "per-unit" && c.pointSeq !== null))("$name", (c) => {
-    const seqOf = (l: Locator): number => Number(l.blockId.slice(1));
-    const p = new ReaderPoint({ blockId: `b${c.pointSeq}`, offset: 0 }, (l) => seqOf(l) * 1e7 + l.offset);
-    const ctx = p.searchContext("per-unit", undefined, (l) =>
-      eligibleUnitRanges(unitSearchBook.units, c.reachedUnits, seqOf(l)),
+  // The shared cases from @lore/api: the host works out the reader point from the frontier and the page,
+  // and sends the reached units plus the unit of the stored position (the page's start), never the unit
+  // the page ends in.
+  const seqOf = (l: Locator): number => Number(l.blockId.slice(1));
+  const loc = (p: { seq: number; offset: number }): Locator => ({ blockId: `b${p.seq}`, offset: p.offset });
+  const order = (l: Locator): number => seqOf(l) * 1e7 + l.offset;
+  it.each(unitSearchCases.filter((c) => c.policy === "per-unit" && c.frontier !== null))("$name", (c) => {
+    const p = new ReaderPoint(loc(c.frontier!), order);
+    const page = c.page ? { start: loc(c.page.start), end: loc(c.page.end) } : undefined;
+    const ctx = p.searchContext(
+      "per-unit",
+      page,
+      eligibleUnitRanges(unitSearchBook.units, c.reachedUnits, c.page ? c.page.start.seq : null),
     );
-    const visible = unitSearchBook.texts
-      .map((_, seq) => seq)
-      .filter((seq) => {
+    const expected = caseReaderPoint(c)!;
+    expect(ctx.boundary).toEqual(loc(expected));
+    const shown = unitSearchBook.texts
+      .map((t, seq) => ({ seq, end: t.indexOf("lamp") + 4 }))
+      .filter(({ seq, end }) => {
         const inUnit = unitSearchBook.units.some((u) => u.startSeq <= seq && seq <= u.endSeq);
-        return inUnit ? ctx.eligible!.some((r) => r.startSeq <= seq && seq <= r.endSeq) : seq <= seqOf(ctx.boundary!);
-      });
-    expect(visible).toEqual(c.visible);
+        return inUnit
+          ? ctx.eligible!.some((r) => r.startSeq <= seq && seq <= r.endSeq)
+          : order({ blockId: `b${seq}`, offset: end }) <= order(ctx.boundary!);
+      })
+      .map((x) => x.seq);
+    expect(shown).toEqual(c.shown);
   });
 });

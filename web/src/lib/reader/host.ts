@@ -115,17 +115,18 @@ export class ReaderPoint {
 
   /**
    * The context for a search, bounded at the reader point (BND-2, D-ENG-5). Under a per-unit policy the
-   * units in bounds travel with it (ENG-38, BND-3): `eligible` gives the reached units' ranges and the one
-   * holding the point, from `eligibleUnitRanges`.
+   * units in bounds travel with it (ENG-38, BND-3): `eligible` is the reached units' ranges and the unit of
+   * the stored position, from `eligibleUnitRanges`, exactly as the server counts them. The reader point
+   * bounds only the text outside units; it never opens a unit.
    */
   searchContext(
     policy: Policy,
     visible: PositionReport["visibleRange"] | undefined,
-    eligible?: (at: Locator) => SeqRange[],
+    eligible?: SeqRange[],
   ): ReaderContext {
     const boundary = this.readerPoint(visible);
     return policy === "per-unit" && eligible
-      ? { policy, frontier: this.frontier, boundary, eligible: eligible(boundary) }
+      ? { policy, frontier: this.frontier, boundary, eligible }
       : { policy, frontier: this.frontier, boundary };
   }
 }

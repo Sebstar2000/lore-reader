@@ -39,8 +39,9 @@ const layer = new BoundedData({
 
 describe("per-unit search conformance on the server (BND-17, ENG-38)", { tags: ["unit", "deterministic"] }, () => {
   it.each(unitSearchCases)("$name", (c) => {
-    const end = c.pointSeq === null ? null : { seq: c.pointSeq, offset: blocks[c.pointSeq]!.text.length };
-    let seen: number[];
+    // The server works out the reader point from the frontier and the stored range, and the reached units
+    // from reachedUnits plus the stored position's unit (BND-2, BND-3).
+    let seen: number[] | null = null;
     try {
       const b = computeBoundary({
         userId: "u",
@@ -51,9 +52,9 @@ describe("per-unit search conformance on the server (BND-17, ENG-38)", { tags: [
           {
             view,
             policy: c.policy,
-            frontier: end,
-            position: end,
-            storedRange: null,
+            frontier: c.frontier,
+            position: c.page?.start ?? null,
+            storedRange: c.page,
             hint: null,
             reachedUnits: c.reachedUnits,
             toleranceChars: 0,
@@ -65,10 +66,11 @@ describe("per-unit search conformance on the server (BND-17, ENG-38)", { tags: [
         .map((h) => h.seq)
         .sort((x, y) => x - y);
     } catch (e) {
-      // No reader point: the boundary refuses, which shows nothing (fail closed, B12).
-      void (e as BoundaryError);
+      // Only a book not started may refuse, and it refuses with the boundary's own code (fail closed, B12).
+      expect(c.frontier).toBeNull();
+      expect((e as BoundaryError).code).toBe("boundary-unavailable");
       seen = [];
     }
-    expect(seen).toEqual(c.visible);
+    expect(seen).toEqual(c.shown);
   });
 });

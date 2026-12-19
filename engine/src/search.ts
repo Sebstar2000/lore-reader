@@ -143,7 +143,10 @@ export async function* runSearch(
   const reveal = !!opts.includeLater;
   // Per-unit (ENG-38, BND-3): a block inside a unit is in bounds when its unit is eligible (reached, or
   // holding the point), wherever it sits; a block outside units follows the point.
-  const perUnit = ctx.policy === "per-unit" && boundLimit !== null && boundLimit > 0;
+  // A valid point at offset zero (the very start) is a real boundary; only a missing or invalid one fails
+  // closed and drops the reached units with everything else (B12).
+  const failClosed = !ctx.boundary || !!text.check(ctx.boundary);
+  const perUnit = ctx.policy === "per-unit" && boundLimit !== null && !failClosed;
   const eligible = perUnit ? (ctx.eligible ?? []) : [];
   const inEligible = (seq: number): boolean => eligible.some((r) => r.startSeq <= seq && seq <= r.endSeq);
   const lastEligible = eligible.reduce((n, r) => Math.max(n, r.endSeq), -1);
