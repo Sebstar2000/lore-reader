@@ -126,6 +126,11 @@ export interface MatchTerm {
   common: boolean;
   /** Length of the term in characters, for the screening hold-back. */
   chars: number;
+  /**
+   * An in-bounds phrase that contains a future term ("Aunt Merriwen" around a future "Aunt"): where it is
+   * the longest match, the words it covers are that phrase, not a use of the future term, so nothing hits.
+   */
+  shield?: boolean;
 }
 
 export function matchTerm(e: Pick<TermEntry, "id" | "term" | "common">): MatchTerm {
@@ -190,11 +195,25 @@ export class Matcher {
     return more ?? a;
   }
 
-  /** The term matched at token i, if any (longest first). */
-  matchAt(tokens: readonly Token[], i: number): TermMatch | undefined {
+  /**
+   * The term matched at token i, if any (longest first). A shield is never returned, and a match no longer
+   * than a shield at the same token is that shield's part, not a hit; a longer one still is.
+   */
+  matchAt(tokens: readonly Token[], i: number, cover = -1): TermMatch | undefined {
     let best: TermMatch | undefined;
-    for (const m of this.allAt(tokens, i)) if (!best || m.to - m.from > best.to - best.from) best = m;
-    return best;
+    let shieldTo = cover;
+    for (const m of this.allAt(tokens, i)) {
+      if (m.term.shield) shieldTo = Math.max(shieldTo, m.to);
+      else if (!best || m.to - m.from > best.to - best.from) best = m;
+    }
+    return best && best.to > shieldTo ? best : undefined;
+  }
+
+  /** Where the shields starting at token i end (token index), or `cover` when none reaches further. */
+  shieldEnd(tokens: readonly Token[], i: number, cover = -1): number {
+    let to = cover;
+    for (const m of this.allAt(tokens, i)) if (m.term.shield) to = Math.max(to, m.to);
+    return to;
   }
 
   /** Every term matched at token i, including terms inside longer ones ("Ann" in "Ann Lee"). */
@@ -242,8 +261,12 @@ export class Matcher {
   scan(text: string): TermMatch[] {
     const tokens = tokenize(text);
     const out: TermMatch[] = [];
+    // Every token is checked: a shield covers only the matches that end inside it, never one that starts
+    // inside it and runs past its end.
+    let cover = -1;
     for (let i = 0; i < tokens.length; i++) {
-      const m = this.matchAt(tokens, i);
+      cover = this.shieldEnd(tokens, i, cover);
+      const m = this.matchAt(tokens, i, cover);
       if (m) {
         out.push(m);
         i = m.to - 1;

@@ -242,14 +242,18 @@ export class StreamScreen {
     const open = !final && tokens.length > 0 && tokens.at(-1)!.end === this.text.length;
     const closedTokens = open ? tokens.slice(0, -1) : tokens;
     let safe = open ? tokens.at(-1)!.start : this.text.length;
+    let cover = -1;
     for (let i = 0; i < closedTokens.length; i++) {
-      const m = this.terms.matchAt(closedTokens, i);
-      if (m) return this.stop({ kind: "term", termId: m.term.id });
-      // A strict prefix of a multi-word term that runs to the last closed word: its next word may complete it.
+      // A strict prefix of a multi-word term that runs to the last closed word: its next word may complete
+      // it (and a longer in-bounds phrase, a shield, may yet cover a future word), so wait.
       if (!final && this.terms.prefixAt(closedTokens, i)) {
         safe = Math.min(safe, closedTokens[i]!.start);
         break;
       }
+      // A shield covers only matches that end inside it; one running past its end still stops.
+      cover = this.terms.shieldEnd(closedTokens, i, cover);
+      const m = this.terms.matchAt(closedTokens, i, cover);
+      if (m) return this.stop({ kind: "term", termId: m.term.id });
     }
     // An open word longer than any term cannot become one: show it (the hold-back stays bounded).
     if (open && safe === tokens.at(-1)!.start && tokens.at(-1)!.end - tokens.at(-1)!.start > this.terms.maxChars + 3)

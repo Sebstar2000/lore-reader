@@ -3,8 +3,9 @@
 // and the offline cost measurement. It knows a cast list written in the test (names as the text writes
 // them) and answers from the request alone, so everything it says is in the text it was given: registry
 // mentions where the names occur, one scene per step, an appearance where a character is first on the
-// page, an event per block naming characters, speakers named in the quotation's block, and every check
-// supported. It is never a quality measure; recorded live answers replace it (the M16 cassette).
+// page, an event per block naming characters, speakers named in the quotation's block, a recap per
+// snapshot step with a dossier and a state for each known character the step's text names, and every
+// check supported. It is never a quality measure; recorded live answers replace it (the M16 cassette).
 import type { ChatRequest } from "../ai/adapters/adapter.ts";
 import type { Scripted } from "./ai.ts";
 
@@ -80,6 +81,8 @@ const snippet = (t: string): string => {
 export interface ResponderOptions {
   /** Plant this name in event summaries on a step's first answer (a model recalling the book, ING-36). */
   plant?: string;
+  /** Plant this name in each snapshot step's first recap (a model recalling the book in a snapshot, FIC-3). */
+  plantSnapshot?: string;
   /** The verifier rejects every claim whose statement matches (to test what verification removes). */
   reject?: RegExp;
 }
@@ -193,6 +196,57 @@ export function narrativeResponder(
         });
       });
       return reply("registry", { mentions: { "narrative.character": list } });
+    }
+
+    if ("snapshots" in props) {
+      const blocks = blocksOf(userText);
+      const ctx = req.parts
+        .filter((p) => p.kind === "context")
+        .map((p) => p.text)
+        .join("\n");
+      const previous = new Map(
+        [...ctx.matchAll(/^(narrative\.[a-z-]+) (\S+): (.*)$/gm)].map((m) => [`${m[1]!} ${m[2]!}`, m[3]!]),
+      );
+      const again = req.parts.some((p) => p.text.startsWith("Your previous answer used"));
+      // Known characters this text names, by registry handle, each with the block it is first named in.
+      const here: { h: string; name: string; aliases: string[]; block: Block; quote: string }[] = [];
+      for (const b of blocks)
+        for (const occ of occurrences(b.text, allNames)) {
+          const e = reg.find((x) => x.names.includes(occ.name));
+          if (!e || here.some((x) => x.h === e.h)) continue;
+          here.push({ h: e.h, name: e.names[0]!, aliases: e.names.slice(1), block: b, quote: occ.name });
+        }
+      const soFar = /So far: (.*)\.$/.exec(previous.get("narrative.recap book") ?? "")?.[1]?.split(", ") ?? [];
+      const all = [...new Set([...soFar, ...here.map((x) => x.name)])];
+      const snapshots: unknown[] = [];
+      if (blocks.length)
+        snapshots.push({
+          kind: "narrative.recap",
+          subject: "book",
+          text: `Here: ${here.map((x) => x.name).join(", ") || "no one named"}${o.plantSnapshot && !again ? `, and ${o.plantSnapshot}` : ""}. So far: ${all.join(", ") || "no one named"}.`,
+          citations: [
+            { h: blocks[0]!.h, quote: snippet(blocks[0]!.text) },
+            { h: blocks.at(-1)!.h, quote: snippet(blocks.at(-1)!.text) },
+          ],
+        });
+      for (const x of here) {
+        const parts =
+          Number(/in (\d+) parts/.exec(previous.get(`narrative.character-state ${x.h}`) ?? "")?.[1] ?? 0) + 1;
+        const cite = [{ h: x.block.h, quote: x.quote }];
+        snapshots.push({
+          kind: "narrative.dossier",
+          subject: x.h,
+          text: `${x.name}${x.aliases.length ? `, also called ${x.aliases.join(", ")}` : ""}.`,
+          citations: cite,
+        });
+        snapshots.push({
+          kind: "narrative.character-state",
+          subject: x.h,
+          text: `${x.name} has been on hand in ${parts} parts.`,
+          citations: cite,
+        });
+      }
+      return reply("snapshots", { facts: {}, snapshots });
     }
 
     if ("updates" in props) {
