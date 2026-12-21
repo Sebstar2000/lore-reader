@@ -134,6 +134,7 @@ export class IngestionService {
       },
       terms: (v) => d.terms.terms(v),
       exemptions: (b) => d.terms.exemptions(b),
+      facets: this.facets,
     });
     this.jobs = new JobProtocol({
       db: d.db,
@@ -148,6 +149,16 @@ export class IngestionService {
       budgetRemaining: () => {
         const b = d.ai.budgets.instance();
         return { enabled: b.enabled, remaining: b.limit - b.spent - b.reserved, currency: b.currency };
+      },
+      usageOf: (jobId) => {
+        const u = d.ai.records.usageOf(jobId);
+        return {
+          calls: u.sent,
+          refused: u.refused,
+          inputTokens: u.inputTokens,
+          outputTokens: u.outputTokens,
+          costMicros: u.costMicros ?? 0,
+        };
       },
       bindingOf: (role: Role) => this.bindingOf(role),
     });
@@ -643,6 +654,86 @@ export class IngestionService {
       lintHits: count("lint-hit"),
       estimateError: high > 0 && job.state === "succeeded" ? job.actual.micros / 1_000_000 / high : null,
     };
+  }
+
+  /**
+   * Lint hit rates per facet and pinned extraction binding (ING-36): the provider and model a job pinned
+   * for `extract`, so the same model id behind two providers counts apart. Eligible steps are the uncached
+   * extraction model steps (registry, passes, speakers) that finished, and those that failed after the
+   * lint caught them; judge steps (support checks) never count. `bookIds` limits the cohort (an eval run
+   * passes its own books, so its fixtures never mix with a household's library and the reverse). A flagged
+   * binding recalls famous books from memory more than the facet accepts; the admin and the eval report
+   * show it.
+   */
+  lintRates(q: { facet?: string; bookIds?: readonly string[] } = {}): {
+    facet: string;
+    providerId: string | null;
+    model: string;
+    jobs: number;
+    modelSteps: number;
+    lintHits: number;
+    rate: number;
+    threshold: number;
+    flagged: boolean;
+  }[] {
+    const where = [`kind = ?`, `state IN ('succeeded', 'failed')`];
+    const args: string[] = [EXTRACT];
+    if (q.facet) {
+      where.push(`facet = ?`);
+      args.push(q.facet);
+    }
+    if (q.bookIds) {
+      where.push(`book_id IN (${q.bookIds.map(() => "?").join(", ") || "NULL"})`);
+      args.push(...q.bookIds);
+    }
+    const jobs = this.db
+      .prepare(`SELECT id, facet, pinned_bindings FROM jobs WHERE ${where.join(" AND ")} ORDER BY id`)
+      .all(...args) as { id: string; facet: string; pinned_bindings: string }[];
+    const stepsOf = this.db.prepare(
+      `SELECT COUNT(*) AS n FROM job_steps s WHERE s.job_id = ? AND s.model_step = 1 AND s.cached = 0
+         AND s.step_key NOT LIKE 'ver:%'
+         AND (s.state = 'done' OR (s.state = 'failed' AND EXISTS (
+           SELECT 1 FROM ingestion_events e WHERE e.job_id = s.job_id AND e.step_key = s.step_key AND e.kind = 'lint-hit')))`,
+    );
+    const hitsOf = this.db.prepare(
+      `SELECT COUNT(*) AS n FROM ingestion_events WHERE job_id = ? AND kind = 'lint-hit' AND step_key NOT LIKE 'ver:%'`,
+    );
+    const acc = new Map<
+      string,
+      { facet: string; providerId: string | null; model: string; jobs: number; steps: number; hits: number }
+    >();
+    for (const j of jobs) {
+      const b = (JSON.parse(j.pinned_bindings) as JobView["pinnedBindings"])["extract"];
+      if (!b?.modelId) continue;
+      const key = `${j.facet}\u0000${b.providerId ?? ""}\u0000${b.modelId}`;
+      const a = acc.get(key) ?? {
+        facet: j.facet,
+        providerId: b.providerId ?? null,
+        model: b.modelId,
+        jobs: 0,
+        steps: 0,
+        hits: 0,
+      };
+      a.jobs++;
+      a.steps += (stepsOf.get(j.id) as { n: number }).n;
+      a.hits += (hitsOf.get(j.id) as { n: number }).n;
+      acc.set(key, a);
+    }
+    return [...acc.values()].map((a) => {
+      const threshold = this.facets.get(a.facet)?.lintThreshold ?? 0.1;
+      const rate = a.steps ? a.hits / a.steps : 0;
+      return {
+        facet: a.facet,
+        providerId: a.providerId,
+        model: a.model,
+        jobs: a.jobs,
+        modelSteps: a.steps,
+        lintHits: a.hits,
+        rate,
+        threshold,
+        flagged: rate > threshold,
+      };
+    });
   }
 
   /** The registry of a facet's active run: proposals awaiting a decision, and the admin's decisions (ING-29). */
