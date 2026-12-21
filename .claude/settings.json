@@ -1,0 +1,42 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-settings.json",
+  "permissions": {
+    "allow": [
+      "Bash(pnpm check)",
+      "Bash(pnpm check:licences)",
+      "Bash(pnpm check:hygiene)",
+      "Bash(pnpm check:links)",
+      "Bash(pnpm lint)",
+      "Bash(pnpm typecheck)",
+      "Bash(pnpm test)",
+      "Bash(pnpm test *)",
+      "Bash(pnpm evals run)",
+      "Bash(pnpm evals run --mode replay)",
+      "Bash(pnpm evals run --mode replay *)",
+      "Bash(pnpm evals run --mode dry-run *)",
+      "Bash(pnpm evals snapshot)",
+      "Bash(pnpm evals context *)",
+      "Bash(pnpm --filter @lore/web build)",
+      "Bash(pnpm --filter @lore/web e2e *)"
+    ],
+    "deny": ["Read(./.env)", "Read(./.env.*)", "Read(./lore-data/**)", "Read(**/instance.key)"]
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash|Read|Edit|Write|MultiEdit|NotebookEdit",
+        "hooks": [
+          { "type": "command", "command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/guard.ts\"", "timeout": 10 }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write|MultiEdit",
+        "hooks": [
+          { "type": "command", "command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/after-edit.ts\"", "timeout": 30 }
+        ]
+      }
+    ]
+  }
+}
