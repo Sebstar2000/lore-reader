@@ -27,6 +27,7 @@
     "./src/log/logger.ts": "./src/log/logger.ts",
     "./src/testing/library.ts": "./src/testing/library.ts",
     "./src/testing/narrative.ts": "./src/testing/narrative.ts",
+    "./src/testing/ideas.ts": "./src/testing/ideas.ts",
     "./src/testing/zip.ts": "./src/testing/zip.ts"
   },
   "scripts": {

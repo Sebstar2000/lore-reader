@@ -8,6 +8,7 @@
 // check supported. It is never a quality measure; recorded live answers replace it (the M16 cassette).
 import type { ChatRequest } from "../ai/adapters/adapter.ts";
 import type { Scripted } from "./ai.ts";
+import { scriptedVerdicts } from "./verify.ts";
 
 export interface CastMember {
   /** Every name the text uses for this entity, as written; the first one met becomes the entity's name. */
@@ -345,10 +346,10 @@ export function narrativeResponder(
     }
 
     if ("verdicts" in props) {
-      const lines = [...userText.matchAll(/^(\S+) \([^)]*\)+: (.*)$/gm)].map((m) => ({ id: m[1]!, text: m[2]! }));
-      return reply("verify", {
-        verdicts: lines.map((l) => ({ id: l.id, supported: !o.reject?.test(l.text) })),
-      });
+      return reply(
+        "verify",
+        scriptedVerdicts(req, (c) => !o.reject?.test(c.statement)),
+      );
     }
 
     if ("speakers" in props) {

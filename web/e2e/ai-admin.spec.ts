@@ -111,7 +111,9 @@ test("M28a: keys are write-only, a model is bound and tested, the budget is set 
   await page.getByLabel("Monthly limit").fill("3");
   await page.getByRole("button", { name: "Save" }).click();
   await expect(page.getByText("Saved.")).toBeVisible();
-  await expect(page.getByText(/^Spent .+ of \S*3\.00 this month\.$/)).toBeVisible();
+  // The amount is formatted in the page's locale, by the server and again by the browser once the page
+  // hydrates; WebKit may put a space between the symbol and the number, so any separator is accepted.
+  await expect(page.getByText(/^Spent .+ of .*3\.00 this month\.$/)).toBeVisible();
   // The provider test is a recorded call (AI-28), so this month's table has a row for it.
   await expect(page.getByRole("rowheader", { name: "Conversations" })).toBeVisible();
   await axe(page);

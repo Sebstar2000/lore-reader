@@ -8,7 +8,14 @@ import path from "node:path";
 import AxeBuilder from "@axe-core/playwright";
 import { test as base, expect, type Page } from "@playwright/test";
 import type { App } from "../../server/src/app.ts";
-import { completeTestSetup, seedUser, startTestApp, testEnv, testPassword } from "../../server/src/testing/harness.ts";
+import {
+  completeTestSetup,
+  seedUser,
+  startTestApp,
+  testEnv,
+  testPassword,
+  type TestEnv,
+} from "../../server/src/testing/harness.ts";
 import type { ChatRequest } from "../../server/src/ai/adapters/adapter.ts";
 import { chatModel, FakeAdapter, type Scripted } from "../../server/src/testing/ai.ts";
 import { fakeSource, importerEnv } from "../../server/src/testing/importers.ts";
@@ -66,27 +73,44 @@ export const test = base.extend<Options & { lore: Lore; axe: (page: Page) => Pro
   webBuild: ["build", { option: true }],
   facets: [false, { option: true }],
   lore: async ({ setupDone, publicHost, webBuild, facets }, use) => {
-    const port = await freePort();
     const fake = new FakeAdapter();
-    const origin = `http://${publicHost}:${port}`;
-    const t = testEnv(
-      // Public-domain importers reach a fake source in process, never the network.
-      { LORE_PUBLIC_URL: origin, LORE_SERVER__PORT: String(port), LORE_SETUP_TOKEN: setupToken, ...importerEnv },
-      new Date().toISOString(),
-    );
-    const app = await startTestApp(t, {
-      setup: "pending",
-      importerTransport: fakeSource().transport,
-      importerSleep: () => Promise.resolve(),
-      ai: { adapters: { "openai-compatible": fake }, sleep: async () => {} },
-      ...(facets ? { facets: [demoNarrative] } : {}),
-      webDir: path.resolve(import.meta.dirname, "..", webBuild),
-      beforeServe: async (instance) => {
-        if (!setupDone) return;
-        await completeTestSetup(instance.db, t);
-        await seedUser(instance.db, t, "reader", "member", "reader@example.org");
-      },
-    });
+    // A free port is found, released and then listened on, so a parallel worker can take it in between:
+    // on EADDRINUSE the instance is thrown away and started again on another port.
+    const start = async (): Promise<{ t: TestEnv; app: App; origin: string }> => {
+      const port = await freePort();
+      const origin = `http://${publicHost}:${port}`;
+      const t = testEnv(
+        // Public-domain importers reach a fake source in process, never the network.
+        { LORE_PUBLIC_URL: origin, LORE_SERVER__PORT: String(port), LORE_SETUP_TOKEN: setupToken, ...importerEnv },
+        new Date().toISOString(),
+      );
+      const app = await startTestApp(t, {
+        setup: "pending",
+        importerTransport: fakeSource().transport,
+        importerSleep: () => Promise.resolve(),
+        ai: { adapters: { "openai-compatible": fake }, sleep: async () => {} },
+        ...(facets ? { facets: [demoNarrative] } : {}),
+        webDir: path.resolve(import.meta.dirname, "..", webBuild),
+        beforeServe: async (instance) => {
+          if (!setupDone) return;
+          await completeTestSetup(instance.db, t);
+          await seedUser(instance.db, t, "reader", "member", "reader@example.org");
+        },
+      }).catch((e: unknown) => {
+        t.cleanup();
+        throw e;
+      });
+      return { t, app, origin };
+    };
+    let started: { t: TestEnv; app: App; origin: string } | null = null;
+    for (let attempt = 1; !started; attempt++) {
+      try {
+        started = await start();
+      } catch (e) {
+        if (attempt >= 5 || (e as { code?: string }).code !== "EADDRINUSE") throw e;
+      }
+    }
+    const { t, app, origin } = started;
     const admin = () => {
       const id = (app.instance.db.prepare(`SELECT id FROM users WHERE username = 'admin'`).get() as { id: string }).id;
       return app.accounts.sessions.create(id, "cookie").token;

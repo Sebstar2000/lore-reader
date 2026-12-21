@@ -148,10 +148,10 @@ Positions in different books are linked through question identity. The author vo
 
 | Pass | Kind | Input → output | Depends on |
 |---|---|---|---|
-| `ideas.local` | local, per section or per window of about 3,000 words; one or more whole units per window | text → concepts, thinkers, questions (candidates), definitions, claims, objections, replies, evidence | registries up to the window |
-| `ideas.arguments` | local | the window's claims and text → arguments with explicit and implicit premises, or "no argument here" | `ideas.local` |
-| `ideas.reconcile` | progressive | new candidates plus registry → merged registry, aliases with `learnedAt`, positions with `develops` links | `ideas.arguments` |
-| `ideas.argument-state` | progressive | previous snapshot plus new text and facts → snapshot | `ideas.reconcile` |
+| `ideas.local` | local, per section or per window of about 3,000 words; one or more whole units per window | text → concepts, thinkers, questions (candidates), definitions, claims, objections, replies, evidence, and arguments with explicit and implicit premises over those claims (or "no argument here"), in one call | registries up to the window |
+| `ideas.reconcile` | progressive | new candidates, new facts, previous snapshot plus registry → merged registry, aliases with `learnedAt`, positions with `develops` links, and the argument-state snapshot, in one call | `ideas.local` |
+
+Each pass's facts are then checked once per window, the verifier quoting its evidence ([D28](../decisions/D28-checks-per-window-with-quoted-evidence.md)).
 
 Validation, on top of the framework's checks (schema, citations resolve and support, `learnedAt`, lint ING-34):
 
@@ -165,11 +165,10 @@ Cost model, per 100,000 words, to be recalibrated from actuals (ING-15):
 
 | Pass | Calls | Input tokens | Output tokens |
 |---|---|---|---|
-| `ideas.local` | about 35 | about 220k | about 60k |
-| `ideas.arguments` | about 35 | about 150k | about 40k |
-| `ideas.reconcile` | about 30 | about 90k | about 20k |
-| `ideas.argument-state` | about 30 | about 180k | about 30k |
-| Total | about 130 | about 0.65M | about 0.15M |
+| `ideas.local` | about 35 | about 220k | about 100k |
+| `ideas.reconcile` | about 30 | about 200k | about 50k |
+| Support checks (one per window) | about 65 | about 0.9M | about 0.1M |
+| Total | about 130 | about 1.3M | about 0.25M |
 
 Cross-book identity suggestions run per collection (ING-45).
 
@@ -373,16 +372,16 @@ Acceptance for default enablement: all deterministic suites green and every judg
 - **Unit detection** is by rule at import, no model call yet (the tie-break is in the [acceptance ledger](../acceptance-ledger.md)). In order: EPUB semantics; sibling body sections that look like pieces (titled, distinct, not chapter-like, not "Book IV" containers, little dialogue unless the book or part names its kind: discourse, letter, dialogue, essay, poem, story); numbered paragraphs ("1.", "II."); and, in a book of numbered sections with no headings inside, every paragraph that does not continue the one before ("And", "But", "Then", "These", a lowercase start). Kind: the named kind, else verse is `poem`, short numbered pieces are `entry`, else `essay`. Labels: section ordinal and entry number ("IV.3"), or the piece's own number. A unit's title is its section's title when it spans exactly one section, derived at read time (no migration). Where an edition joins two numbered entries in one paragraph, they are one unit, so labels can differ from the standard numbering.
 - **Preflight** lists the units (start key, kind, label, seq range, opening text) and takes `units: { accept, starts }` edits; rejecting units changes the content version and refuses `per-unit`.
 - **QA-19** truth files are `fixtures/books/<id>/units.json` for the four philosophy fixtures. Three meet 0.98/0.95; *Meditations* measures 0.979/0.967 (ledger).
-- **Extraction mapping**: `registry` (concepts with rare-term contributions, thinkers with name contributions), `ideas.local` (definitions, claims, objections, replies, evidence; windows of about 3,000 words, cut at unit ends), `ideas.arguments` (arguments whose premises link claims by handle; at most two implicit premises, never quoted, at least one stated premise), `ideas.reconcile` (positions with `develops`), `ideas.argument-state` (book snapshots about every 4,000 words and at every section end, plus one unit snapshot per essay, discourse, dialogue or letter). Verification runs on definitions, claims, arguments and positions.
+- **Extraction mapping**: `registry` (concepts with rare-term contributions, thinkers with name contributions), `ideas.local` (definitions, claims, objections, replies, evidence, and arguments whose premises link the answer's claims by key; at most two implicit premises, never quoted, at least one stated premise; windows of about 3,000 words, cut at unit ends), `ideas.reconcile` (positions with `develops`, and book snapshots about every 4,000 words and at every section end, plus one unit snapshot per essay, discourse, dialogue or letter). Until D28 the arguments and the snapshots were passes of their own. Verification runs on definitions, claims, arguments and positions.
 - **Questions** live as text inside positions and claims, not as registry entities, in R1: a question is rarely a stable thing to name, and a question entity would add terms to screening for no gain.
 - **Framework additions** (any facet may use them): links between facts by handle (`factRefs`), a facet `check` hook on top of schema validation, pass granularity (every N blocks or words, unit ends), declared reads (`window`, `new`, `all`) that wire step dependencies, unit-scoped snapshots, and per-entity-kind term policy (`name`, `rare`, `none`).
 - **Conversations** offer "only up to here" whenever a book in scope is not progressive (open or per-unit). Implicit premises reach context only as "implicit premise (reconstructed): …".
-- **Estimate** for *Meditations* (Long), 45,387 counting words, 134 steps, after the review fixes: 995 to 1,494 calls (verification is one call per stamp), 1.6M to 3.2M input and 0.18M to 0.35M output tokens; about US$0.23 to 0.46 at 0.10/0.40 per million tokens, US$0.92 to 1.83 at 0.30/2.50, US$3.70 to 7.40 at 1.50/7.50. Verification dominates; recalibrate from the live run (ING-15).
+- **Estimate** for *Meditations* (Long), 45,387 counting words: after the review fixes, 995 to 1,494 calls (verification was one call per stamp). After [D28](../decisions/D28-checks-per-window-with-quoted-evidence.md) (2026-12-21: one check per window with quoted evidence, claims and arguments in one call, positions and the argument state in one call), 88 model steps and 90 to 136 calls, 0.49M to 0.98M input and 0.11M to 0.21M output tokens; about US$0.09 to 0.18 at 0.10/0.40 per million tokens. The offline dry run (`pnpm evals extraction --fixture meditations-long --facet ideas`, scripted stand-in) makes 97 calls. Recalibrate from the live run (ING-15).
 - **Review fixes (2026-12-19)**, rules any facet now gets:
   - A fact's quotes must come from its own support: each cited block up to its citation's end, for citations at or before its stamp. A fact that links another by handle takes on that fact's citations as required support, so its stamp and its per-unit eligibility follow everything it rests on.
   - A fact served when any one citation is in bounds may not cite two units; composite facts (all citations required) may.
   - Local windows hold whole units, packed while they fit; prompts mark where each unit begins. A unit-scoped summary reads only facts resting wholly inside its unit, and an oversized unit's windows chain their summaries.
-  - Verification sends candidates together only when they share one stamp (ING-25), with entities named as known at that stamp and no internal ids. Objections, replies and evidence are verified too.
+  - Verification names entities as known at each candidate's stamp, with no internal ids. Objections, replies and evidence are verified too. (Sending candidates together only at one stamp was replaced by one check per window with quoted evidence, D28.)
   - Snapshot passes may require a book snapshot from every step (`snapshotRequired`): a run without them fails rather than reaching `full`.
   - Concept terms use the term index's own rare-word classifier, and a rare word a facet also contributes keeps matching in any case.
 - **Ideas data changes**: objections carry no answered/conceded status (a later reply would be read early; whether an objection is answered comes from the replies in bounds); a position that develops an earlier one links it by handle (`previous`) and is composite, so the history is a chain of stable versions.

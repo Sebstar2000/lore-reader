@@ -4,6 +4,7 @@
 // unless told otherwise. Every name and sentence here is invented.
 import type { ChatRequest } from "../ai/adapters/adapter.ts";
 import type { Scripted } from "./ai.ts";
+import { scriptedVerdicts } from "./verify.ts";
 import { buildEpub } from "./zip.ts";
 
 export const thinkers = ["Ostrel", "Corvane"] as const;
@@ -115,6 +116,11 @@ export interface IdeasOptions {
   plant?: string;
   /** Snapshot steps answer with no snapshot at all (the run must fail, not reach full with gaps). */
   noSnapshots?: boolean;
+  /**
+   * The verifier quotes the block after each citation as evidence too (D28): stamps must move there,
+   * and a fact whose evidence lies in the next unit must be dropped.
+   */
+  laterEvidence?: boolean;
 }
 
 /** A fake model for the ideas steps. `calls` records each step kind answered. */
@@ -149,15 +155,31 @@ export function ideasResponder(o: IdeasOptions = {}): { respond: (req: ChatReque
     if ("verdicts" in props) {
       // A judge that checks attribution: a view given to the author is not supported when the cited text
       // reports it as a named thinker's ("Ostrel says ...").
-      const verdicts = userText.split(/\n\n(?=f\d+ \()/).map((c) => {
-        const id = /^(\S+) \(/.exec(c)![1]!;
-        const statement = /^\S+ \([^)]*\): (.*)$/m.exec(c)?.[1] ?? "{}";
-        const cited = /^Cited: (.*)$/m.exec(c)?.[1] ?? "";
-        const holder = (JSON.parse(statement) as { holder?: string }).holder;
-        const reported = thinkers.some((t) => new RegExp(`${t} (says|taught|teaches|holds)`).test(cited));
-        return { id, supported: !(holder === "author" && reported) };
-      });
-      return reply("verify", { verdicts });
+      return reply(
+        "verify",
+        scriptedVerdicts(
+          req,
+          (c) => {
+            const holder = (JSON.parse(c.statement) as { holder?: string }).holder;
+            const cited = c.cited.join(" / ");
+            const reported = thinkers.some((t) => new RegExp(`${t} (says|taught|teaches|holds)`).test(cited));
+            return !(holder === "author" && reported);
+          },
+          (c) => {
+            const own = c.inWindow.map((x) => ({ h: x.h, quote: x.text.slice(0, 40) }));
+            if (!o.laterEvidence) return own;
+            const passage = blocksOf(
+              req.parts
+                .filter((p) => p.kind === "context")
+                .map((p) => p.text)
+                .join("\n"),
+            );
+            const last = c.inWindow.at(-1);
+            const next = last ? passage[passage.findIndex((b) => b.h === last.h) + 1] : undefined;
+            return next ? [...own, { h: next.h, quote: firstWords(next.text) }] : own;
+          },
+        ),
+      );
     }
     if ("facts" in props) {
       const types = Object.keys(((props["facts"] as { properties?: object }).properties ?? {}) as object);
@@ -165,10 +187,11 @@ export function ideasResponder(o: IdeasOptions = {}): { respond: (req: ChatReque
       const known = knownFacts(req);
       const facts: Record<string, unknown[]> = {};
       if (types.includes("ideas.claim")) {
-        facts["ideas.claim"] = blocks.map((b) => {
+        facts["ideas.claim"] = blocks.map((b, i) => {
           const who = thinkers.find((t) => b.text.includes(t) && reg.has(t));
           const reported = !!who && !o.misattribute;
           return {
+            key: `c${i + 1}`,
             payload: {
               statement: b.text,
               holder: reported ? "thinker" : "author",
@@ -177,7 +200,7 @@ export function ideasResponder(o: IdeasOptions = {}): { respond: (req: ChatReque
               quote: firstWords(b.text),
             },
             entities: who ? [reg.get(who)!] : [],
-            citations: [{ h: b.h, quote: firstWords(b.text) }],
+            citations: [{ h: b.h, quote: b.text }],
           };
         });
         facts["ideas.definition"] = [];
@@ -186,12 +209,16 @@ export function ideasResponder(o: IdeasOptions = {}): { respond: (req: ChatReque
         facts["ideas.evidence"] = [];
       }
       if (types.includes("ideas.argument")) {
-        const claims = known.filter((f) => f.type === "ideas.claim" && f.payload["holder"] === "author");
+        // Over the claims of this same answer, the first premise naming its claim by key.
+        const claims = ((facts["ideas.claim"] ?? []) as { key: string; payload: Record<string, unknown> }[])
+          .filter((c) => c.payload["holder"] === "author")
+          .map((c) => ({ h: c.key, payload: c.payload }));
         const at = (q: string): Block | undefined => blocks.find((b) => b.text.includes(q));
         facts["ideas.argument"] =
           claims.length >= 2
             ? [
                 {
+                  key: "a1",
                   payload: {
                     conclusion: String(claims.at(-1)!.payload["statement"]),
                     holder: "author",
@@ -225,6 +252,7 @@ export function ideasResponder(o: IdeasOptions = {}): { respond: (req: ChatReque
         const b = blocks[0]!;
         facts["ideas.position"] = [
           {
+            key: "p1",
             payload: {
               question: "What disturbs us?",
               holder: "author",
