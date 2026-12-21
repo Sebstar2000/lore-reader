@@ -28,8 +28,8 @@ concurrency:
 
 jobs:
   web-e2e:
-    # One job per browser, run side by side, so the slowest browser sets the wall-clock time.
-    name: Web end-to-end (${{ matrix.browser }}; phone and desktop; scripts on and off)
+    # Each browser's tests split in two halves, all run side by side, so the slowest half sets the wall-clock time.
+    name: Web end-to-end (${{ matrix.browser }} ${{ matrix.shard }}/2; phone and desktop; scripts on and off)
     if: github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'full-ci')
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -37,6 +37,7 @@ jobs:
       fail-fast: false
       matrix:
         browser: [chromium, firefox, webkit]
+        shard: [1, 2]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
@@ -52,7 +53,7 @@ jobs:
           browsers: ${{ matrix.browser }}
       # Every test starts its own Lore server from the build, with axe-core checks and a network assertion
       # that fails on any request to another origin (WEB-5, WEB-57). Public-repository runners have 4 cores.
-      - run: pnpm --filter @lore/web e2e --project '${{ matrix.browser }}-*' --workers 4
+      - run: pnpm --filter @lore/web e2e --project '${{ matrix.browser }}-*' --shard ${{ matrix.shard }}/2 --workers 4
 
   web-quality:
     # Quality gates in one browser (web-app §10 items 7 and 10): performance budgets on the library and reader
