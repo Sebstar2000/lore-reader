@@ -8,6 +8,28 @@ import type { SecretStore } from "../secrets/store.ts";
 import { bundledEmbedModelId, type Catalogue, type ModelEntry } from "./catalogue.ts";
 import type { ChatSettings, Role } from "./types.ts";
 
+/**
+ * Whether a provider's address is this machine: `localhost` or a loopback IP literal. Anything else, a
+ * private network address included, may forward what it is sent elsewhere, so it counts as remote for the
+ * notices that say where text goes (D27) and for the plain-HTTP warning.
+ */
+export function isLoopback(baseUrl: string): boolean {
+  let h: string;
+  try {
+    h = new URL(baseUrl).hostname.toLowerCase();
+  } catch {
+    return false;
+  }
+  if (h === "localhost") return true;
+  if (h === "[::1]") return true;
+  return isIPv4(h) && h.startsWith("127.");
+}
+
+function isIPv4(h: string): boolean {
+  const parts = h.split(".");
+  return parts.length === 4 && parts.every((p) => /^\d{1,3}$/.test(p) && Number(p) <= 255);
+}
+
 export interface Provider {
   id: string;
   name: string;

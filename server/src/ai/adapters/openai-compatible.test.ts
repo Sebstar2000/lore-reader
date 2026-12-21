@@ -179,6 +179,17 @@ describe("OpenAI-compatible adapter (acceptance 5)", { tags: ["unit"] }, () => {
       new Response(JSON.stringify({ error: { message: "your prompt was: SECRET TEXT" } }), { status: 400 }),
     );
     expect(e.message).not.toContain("SECRET TEXT");
+    // Nor its error code, type or a refusal category it made up: a proxy may echo a key there (P5, AI-29).
+    for (const status of [400, 404, 422]) {
+      const echoed = await errorFor(
+        new Response(JSON.stringify({ error: { code: "dummy-echo-value", type: "dummy-echo-type" } }), { status }),
+      );
+      expect(echoed.message).not.toContain("dummy-echo");
+    }
+    const filtered = await errorFor(
+      new Response(JSON.stringify({ error: { code: "dummy-echo-value", message: "content policy" } }), { status: 400 }),
+    );
+    expect(filtered).toMatchObject({ code: "Refused", category: undefined });
   });
 
   it("sends reasoning effort the way the host expects", async () => {

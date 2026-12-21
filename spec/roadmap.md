@@ -41,6 +41,7 @@ Every session reads the five foundation docs first; the **Read** line lists what
 | M25 | Reader excellence on the web | M07 | Beta |
 | M26 | Device read-aloud on the web | M08, M25 | Beta |
 | M27 | Supervised accounts and shared shelves | M02, M22 | Beta |
+| M28a | AI admin pages, brought forward from M28 (owner decision 2026-12-18) | M10, M15 | Alpha (wave 3) |
 | M28 | Admin completeness, passkeys and data rights | M27 | Beta |
 | M29 | Beta hardening and first live baseline | M20 to M28 | **Household beta** |
 | M30 | Device sign-in and the Apple app shell | M29 | Apple |
@@ -235,10 +236,17 @@ Split from M00 on 2026-12-13 (owner decision): gates that test a server, storage
 - **Delivers**: AI-37 (and enables `supervised` under SRV-33).
 - **Done when**: a supervised account sees only granted shelves and cannot reach a provider not marked for minors.
 
+### M28a: AI admin pages (brought forward from M28)
+Owner decision 2026-12-18 (revised wave plan): provider keys, the budget and approvals were reachable only through the admin API, and the paid runs of M16, M21 and M19's household deployment need them in the browser. Built in wave 3, alongside M16 and M21.
+- **Read**: [web-app](areas/web-app.md) (admin), [ai-providers](areas/ai-providers.md) (sections 6 and 7), [ingestion](areas/ingestion.md) (ING-12 to ING-15), [D27](decisions/D27-budget-estimates-and-the-spoiler-promise.md).
+- **Scope**: web pages over the existing admin API, no new server routes: providers with write-only keys (add, replace, remove), the model for each role with the catalogue's data notes and a Test button per role; the instance budget with this month's spending by role and recent refusals; jobs waiting for approval with their estimate, an optional spending cap and the D27 full-text notice, running jobs with cancel, and recent jobs with actual against estimate; approving waiting embedding runs together.
+- **Delivers**: WEB-45; WEB-46's instance budget, spend by role and refusals; WEB-47's queue, history, estimates, actual cost and cancel. M28 keeps per-user budgets, retry, connected workers, catalogue editing and the rest of the admin area.
+- **Done when**: an admin adds a provider whose key is never shown again, binds and tests a model, sets the budget, and approves a planned run after seeing its estimate, all in the browser, with scripts on and off (`web/e2e/ai-admin.spec.ts`).
+
 ### M28: Admin completeness, passkeys and data rights
 - **Read**: [server-and-admin](areas/server-and-admin.md), [web-app](areas/web-app.md) (admin).
 - **Scope**: passkeys; admin pages for users, library, providers, budgets, jobs, backups, health and the activity log; user data export and account deletion.
-- **Delivers**: SRV-19, SRV-38, SRV-47, SRV-52 to SRV-55, WEB-40 to WEB-47 (WEB-43's invite links were built at M05), WEB-49, WEB-50.
+- **Delivers**: SRV-19, SRV-38, SRV-47, SRV-52 to SRV-55, WEB-40 to WEB-47 (WEB-43's invite links were built at M05; WEB-45 and parts of WEB-46 and WEB-47 at M28a), WEB-49, WEB-50.
 - **Done when**: a new admin goes from `docker run` to reading in under ten minutes with the guide; export and deletion cover every record type.
 
 ### M29: Beta hardening and first live baseline
