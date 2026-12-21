@@ -10,11 +10,12 @@
 // Passes, mapped onto the framework (spec §4.2 part 3, recorded in the spec's "Built at M21" note):
 // - the framework's registry pass does the registry half of `ideas.reconcile`: concepts and thinkers,
 //   merged, with aliases (translators' variant terms) stamped when learned;
-// - `ideas.local` (local, about 3,000 words a window): definitions, claims, objections, replies, evidence;
-// - `ideas.arguments` (local): arguments over the window's claims, with explicit and implicit premises;
-// - `ideas.reconcile` (progressive): positions on questions, each noting how it develops an earlier one;
-// - `ideas.argument-state` (progressive, at each section end, at least every 4,000 words and at each
-//   essay, discourse, dialogue or letter end; plus one unit-scoped step per such unit).
+// - `ideas.local` (local, about 3,000 words a window): definitions, claims, objections, replies, evidence,
+//   and the arguments over those claims, in one call (a premise names a claim of the same answer by key);
+// - `ideas.reconcile` (progressive, at each section end, at least every 4,000 words and at each essay,
+//   discourse, dialogue or letter end; plus one unit-scoped step per such unit): positions on questions,
+//   each noting how it develops an earlier one, and the argument-state snapshot, in one call.
+// Each pass's facts are checked in one call per window that quotes its evidence (D28).
 // Questions are not registry entities, because a registry entry stands on the place its name is written
 // (ING-27) and a question is a paraphrase; positions carry the question as text instead.
 import type { PortableSchema } from "../ai/schema.ts";
@@ -42,10 +43,10 @@ const quote = str("An exact, short substring of the text that states it, or empt
 /** Per 100,000 words (§4.2 part 3), to be recalibrated from actuals (ING-15). */
 const cost = {
   registry: { callsPer100k: 30, inputTokensPer100k: 60_000, outputTokensPer100k: 10_000 },
-  local: { callsPer100k: 35, inputTokensPer100k: 220_000, outputTokensPer100k: 60_000 },
-  arguments: { callsPer100k: 35, inputTokensPer100k: 150_000, outputTokensPer100k: 40_000 },
-  reconcile: { callsPer100k: 30, inputTokensPer100k: 90_000, outputTokensPer100k: 20_000 },
-  state: { callsPer100k: 30, inputTokensPer100k: 180_000, outputTokensPer100k: 30_000 },
+  // Claims and the arguments over them: the text once, both lists back.
+  local: { callsPer100k: 35, inputTokensPer100k: 220_000, outputTokensPer100k: 100_000 },
+  // Positions and the argument state: the text, the previous snapshot and the new facts once.
+  reconcile: { callsPer100k: 30, inputTokensPer100k: 200_000, outputTokensPer100k: 50_000 },
 };
 
 const common =
@@ -53,7 +54,7 @@ const common =
 
 export const ideas: FacetModule = {
   id: "ideas",
-  version: "1.1.0",
+  version: "1.2.0",
   extractionVersion: 1,
   entityKinds: [
     {
@@ -115,7 +116,7 @@ export const ideas: FacetModule = {
               type: "boolean",
               description: "True when the text leaves it unstated and you reconstruct it. At most two.",
             },
-            claimId: str("The handle of a known claim this premise restates (f3), or empty."),
+            claimId: str("The key of a claim in this answer that this premise restates (c3), or empty."),
             quote: str("For a stated premise, an exact short substring of the text; for an implicit one, empty."),
           }),
         },
@@ -192,41 +193,18 @@ export const ideas: FacetModule = {
     {
       id: "ideas.local",
       kind: "local",
-      promptVersion: "1",
+      promptVersion: "2",
       windowWords: 3000,
-      instructions: `Extract definitions, claims, objections, replies and evidence. ${common}`,
-      facts: ["ideas.definition", "ideas.claim", "ideas.objection", "ideas.reply", "ideas.evidence"],
+      instructions: `Extract definitions, claims, objections, replies and evidence, and reconstruct the arguments in this passage: a conclusion and the premises the text gives for it, citing the passage for each stated premise; where a premise restates one of your claims, name that claim by its key. Mark a premise you add to make the argument valid as implicit, give it no quote, and add at most two. Return no arguments when the passage gives no reasons. ${common}`,
+      // Claims come before arguments, so an argument's premise can name a claim of the same answer.
+      facts: ["ideas.definition", "ideas.claim", "ideas.objection", "ideas.reply", "ideas.evidence", "ideas.argument"],
       cost: cost.local,
-      maxOutputTokens: 6000,
-    },
-    {
-      id: "ideas.arguments",
-      kind: "local",
-      promptVersion: "1",
-      windowWords: 3000,
-      reads: [{ type: "ideas.claim", scope: "window" }],
-      instructions: `Reconstruct the arguments in this passage: a conclusion and the premises the text gives for it, citing the passage for each stated premise; link a premise to a known claim by its handle where it restates one. Mark a premise you add to make the argument valid as implicit, give it no quote, and add at most two. Return no arguments when the passage gives no reasons. ${common}`,
-      facts: ["ideas.argument"],
-      cost: cost.arguments,
-      maxOutputTokens: 4000,
+      maxOutputTokens: 9000,
     },
     {
       id: "ideas.reconcile",
       kind: "progressive",
-      promptVersion: "1",
-      reads: [
-        { type: "ideas.claim", scope: "new" },
-        { type: "ideas.position", scope: "all" },
-      ],
-      instructions: `State the positions this passage takes on the questions the book takes up, each with its holder, and say how each develops that holder's earlier position on the same question from the known facts (new, refines, extends, reverses). Cite the passage. ${common}`,
-      facts: ["ideas.position"],
-      cost: cost.reconcile,
-      maxOutputTokens: 3000,
-    },
-    {
-      id: "ideas.argument-state",
-      kind: "progressive",
-      promptVersion: "1",
+      promptVersion: "2",
       granularity: { everyWords: 4000, unitEnds: ["essay", "discourse", "dialogue", "letter"] },
       unitSnapshots: ["essay", "discourse", "dialogue", "letter"],
       snapshotRequired: true,
@@ -236,12 +214,13 @@ export const ideas: FacetModule = {
         { type: "ideas.objection", scope: "new" },
         { type: "ideas.reply", scope: "new" },
         { type: "ideas.definition", scope: "new" },
-        { type: "ideas.position", scope: "new" },
+        { type: "ideas.position", scope: "all" },
       ],
-      instructions: `Update where the argument stands, as one ideas.argument-state snapshot about the book: start from the previous snapshot, add what this passage and its facts contribute, and keep what still stands. Mention nothing the passage and the previous snapshot do not contain. ${common}`,
+      instructions: `State the positions this passage takes on the questions the book takes up, each with its holder, and say how each develops that holder's earlier position on the same question from the known facts (new, refines, extends, reverses). Cite the passage. Then update where the argument stands, as one ideas.argument-state snapshot about the book: start from the previous snapshot, add what this passage, its facts and the positions contribute, and keep what still stands. Mention nothing the passage, the known facts and the previous snapshot do not contain. ${common}`,
+      facts: ["ideas.position"],
       snapshots: ["ideas.argument-state"],
-      cost: cost.state,
-      maxOutputTokens: 3000,
+      cost: cost.reconcile,
+      maxOutputTokens: 5000,
     },
   ],
   check: checkIdeasFact,

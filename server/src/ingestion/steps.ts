@@ -97,6 +97,12 @@ export interface PassBundle extends Base {
     entityFields?: string[];
   }[];
   snapshotKinds: { kind: string; description: string }[];
+  /**
+   * Items carry a `key` (c1, c2, ...) that later items of the same answer may name in their fact
+   * references, so one call can return facts and the facts that build on them (PassDecl facts with
+   * factRefs to types the pass itself returns).
+   */
+  answerKeys?: boolean;
   /** A valid book-subject snapshot must come back (PassDecl.snapshotRequired). */
   snapshotRequired?: boolean;
   maxOutputTokens: number;
@@ -126,18 +132,25 @@ export interface SpeakersBundle extends Base {
   again?: string[];
 }
 
+/**
+ * One check per pass window (D28): the verifier reads the window the extractor read, judges every
+ * candidate, and quotes the text each one rests on. The server moves a fact's stamp to the end of the
+ * latest quote, so text the verifier relied on is never after the fact's stamp (ING-25, B4).
+ */
 export interface VerifyBundle extends Base {
   kind: "verify";
+  /** The pass window, by block handle: the only text evidence may quote. */
+  blocks: StepBlock[];
+  /** The section's text just before the window, for context only (never quotable). */
+  before: string;
   candidates: {
     id: string;
     type: string;
-    /** The fact's stamp: candidates are sent together only when this is the same (ING-25). */
-    horizon: string;
     statement: string;
     /** The fact's entities, by name and kind as known at its stamp. */
     entities: string[];
+    /** Its citations: `[b3] text` inside the window, `(earlier) text` for support before it. */
     cited: string[];
-    before: string;
   }[];
 }
 
@@ -195,6 +208,14 @@ export function outputSchema(b: Bundle): PortableSchema {
       const facts: Record<string, PortableSchema> = {};
       for (const t of b.factTypes) {
         const item: Record<string, PortableSchema> = {
+          ...(b.answerKeys
+            ? {
+                key: {
+                  type: "string",
+                  description: "A short label for this item (c1, c2, ...) that later items of this answer can name.",
+                } as PortableSchema,
+              }
+            : {}),
           payload: t.schema,
           entities: { type: "array", items: { type: "string", description: "An entity handle such as e2." } },
           citations,
@@ -305,8 +326,24 @@ export function outputSchema(b: Bundle): PortableSchema {
             type: "array",
             items: {
               type: "object",
-              properties: { id: { type: "string" }, supported: { type: "boolean" } },
-              required: ["id", "supported"],
+              properties: {
+                id: { type: "string" },
+                supported: { type: "boolean" },
+                evidence: {
+                  type: "array",
+                  description: "Where the passage supports it: every piece of text it rests on.",
+                  items: {
+                    type: "object",
+                    properties: {
+                      h: { type: "string", description: "A block handle of the passage." },
+                      quote: { type: "string", description: "An exact short substring of that block." },
+                    },
+                    required: ["h", "quote"],
+                    additionalProperties: false,
+                  },
+                },
+              },
+              required: ["id", "supported", "evidence"],
               additionalProperties: false,
             },
           },
@@ -373,6 +410,10 @@ export function requestParts(b: Bundle, hint?: string[]): Part[] {
           kind: "system",
           cacheable: true,
           text: `${rules}\n${b.instructions}\nFact types: ${b.factTypes.map((t) => `${t.type}: ${t.description}`).join("; ")}.${
+            b.answerKeys
+              ? " Give every item a key (c1, c2, ...); an item that builds on an earlier item of this answer names it by its key, and an earlier fact by its handle."
+              : ""
+          }${
             b.snapshotKinds.length
               ? ` Snapshot kinds: ${b.snapshotKinds.map((k) => `${k.kind}: ${k.description}`).join("; ")}.`
               : ""
@@ -423,14 +464,18 @@ export function requestParts(b: Bundle, hint?: string[]): Part[] {
         {
           kind: "system",
           cacheable: true,
-          text: "For each statement, say whether the cited text and the text before it support everything it states, including who holds a view: a view given to a named holder must be attributed to that holder by the text, and a person merely mentioned is not its holder; a view given to the author must be the author's own, not one the text reports. A statement that says anything they do not support is not supported. Reply with JSON only.",
+          text: "For each statement, say whether the passage supports everything it states, including who holds a view: a view given to a named holder must be attributed to that holder by the text, and a person merely mentioned is not its holder; a view given to the author must be the author's own, not one the text reports. A statement that says anything the passage does not support is not supported. For a supported statement, quote as evidence every piece of the passage it rests on (a block handle and an exact short substring), including text after its citation when that is where the support is found. Only the passage can be quoted: the text before it is context. Reply with JSON only.",
         },
+        ...(b.before
+          ? [{ kind: "context" as const, text: `Text before the passage (context only):\n${b.before}` }]
+          : []),
+        { kind: "context", text: `The passage:\n${textPart(b.blocks)}` },
         {
           kind: "user",
           text: b.candidates
             .map(
               (c) =>
-                `${c.id} (${c.type}): ${c.statement}${c.entities.length ? `\nNames: ${c.entities.join("; ")}` : ""}\nText before: ${c.before}\nCited: ${c.cited.join(" / ")}`,
+                `${c.id} (${c.type}): ${c.statement}${c.entities.length ? `\nNames: ${c.entities.join("; ")}` : ""}\nCited:\n${c.cited.join("\n")}`,
             )
             .join("\n\n"),
         },
@@ -498,6 +543,8 @@ export interface StoredFact {
   common?: boolean;
   /** Needs a support verdict before it is stored (ING-25). */
   verify: boolean;
+  /** Facts of the same answer this one names (PassBundle.answerKeys); cleared from it if they are not kept. */
+  answerRefs?: string[];
 }
 
 export interface StoredSnapshot {
@@ -571,6 +618,9 @@ export function validatePass(
   const snapshots: StoredSnapshot[] = [];
   const lintHits = new Set<string>();
   let total = 0;
+  // Keys of this answer's accepted items (PassBundle.answerKeys), and their support for linking facts.
+  const keyed = new Map<string, string>();
+  const keyedSupport = new Map<string, { range: TextRange; endPoint: Point }[]>();
   const factItems = itemsOf(raw, "facts");
   for (const t of b.factTypes) {
     const list = Array.isArray(factItems[t.type]) ? (factItems[t.type] as unknown[]) : [];
@@ -583,11 +633,16 @@ export function validatePass(
       let payload: unknown = o["payload"];
       const refPaths = d.factRefs?.get(t.type) ?? [];
       const linked: { range: TextRange; endPoint: Point }[] = [];
+      const answerRefs: string[] = [];
       if (refPaths.length) {
-        const r = rewriteRefs(payload, refPaths, handles);
+        const r = rewriteRefs(payload, refPaths, keyed.size ? new Map([...keyed, ...handles]) : handles);
         if ("error" in r) return rejected.push({ item, rule: "refs", detail: r.error });
         payload = r.value;
-        for (const id of r.ids) linked.push(...(byId.get(id)?.support ?? []));
+        for (const id of r.ids) {
+          const own = keyedSupport.get(id);
+          if (own) answerRefs.push(id);
+          linked.push(...(own ?? byId.get(id)?.support ?? []));
+        }
       }
       const cs = Array.isArray(o["citations"]) ? (o["citations"] as unknown[]) : [];
       if (cs.length === 0) return rejected.push({ item, rule: "citations", detail: "no citation" });
@@ -711,8 +766,20 @@ export function validatePass(
           });
       }
       const citations = [...resolved.map(rangeOf), ...linked.map((x) => x.range)];
+      const id = `fct_${hashOf([b.facet, t.type, payload, citations]).slice(0, 24)}`;
+      // A key names this item for later items of the answer; a key that is a known fact's handle is ignored.
+      const key = b.answerKeys ? str(o["key"]).trim() : "";
+      if (key && !handles.has(key) && !keyed.has(key)) {
+        keyed.set(key, id);
+        keyedSupport.set(id, [
+          ...resolved
+            .filter((r) => comparePoints(r.endPoint, learned) <= 0)
+            .map((r) => ({ range: rangeOf(r), endPoint: r.endPoint })),
+          ...linked,
+        ]);
+      }
       facts.push({
-        id: `fct_${hashOf([b.facet, t.type, payload, citations]).slice(0, 24)}`,
+        id,
         type: t.type,
         payload,
         entities: ents,
@@ -724,6 +791,7 @@ export function validatePass(
         knownBy,
         ...(t.common && o["common"] === true ? { common: true } : {}),
         verify: d.verify.has(t.type),
+        ...(answerRefs.length ? { answerRefs } : {}),
       });
     });
   }
@@ -996,13 +1064,45 @@ export function validateSpeakers(
   return { status: "accepted", stored: { quotes: stored }, rejected, hint: [] };
 }
 
-/** Support verdicts (ING-25, ING-26): a candidate without a `supported: true` verdict is unsupported. */
-export function validateVerify(b: VerifyBundle, raw: unknown): Record<string, boolean> {
+export interface Verdict {
+  supported: boolean;
+  /** The quoted support, resolved in the window, latest last (empty when unsupported). */
+  evidence: { range: TextRange; endPoint: Point; unitId: string }[];
+  /** Why an answer of "supported" was not taken. */
+  reason?: string;
+}
+
+/**
+ * Support verdicts (ING-25, ING-26, D28). A candidate is supported only with a `supported: true` verdict
+ * whose evidence quotes resolve in the window, at least one of them; one quote that does not resolve
+ * makes the whole verdict unsupported, since the stamp could not cover what the verifier relied on.
+ */
+export function validateVerify(b: VerifyBundle, raw: unknown): Record<string, Verdict> {
   const list = raw && typeof raw === "object" ? (raw as Record<string, unknown>)["verdicts"] : undefined;
-  const out: Record<string, boolean> = {};
-  for (const c of b.candidates) out[c.id] = false;
-  for (const v of Array.isArray(list) ? (list as Record<string, unknown>[]) : [])
-    if (str(v["id"]) in out) out[str(v["id"])] = v["supported"] === true;
+  const out: Record<string, Verdict> = {};
+  for (const c of b.candidates) out[c.id] = { supported: false, evidence: [] };
+  for (const v of Array.isArray(list) ? (list as Record<string, unknown>[]) : []) {
+    const id = str(v["id"]);
+    if (!(id in out) || v["supported"] !== true) continue;
+    const ev: Verdict["evidence"] = [];
+    let reason: string | undefined;
+    for (const e of Array.isArray(v["evidence"]) ? (v["evidence"] as Record<string, unknown>[]) : []) {
+      const r = resolveCitation(b.blocks, { h: str(e?.["h"]), quote: str(e?.["quote"]) });
+      if ("error" in r) {
+        reason = `evidence: ${r.error}`;
+        break;
+      }
+      ev.push({
+        range: rangeOf(r),
+        endPoint: r.endPoint,
+        unitId: b.blocks.find((x) => x.blockId === r.end.blockId)?.unitId ?? "",
+      });
+    }
+    if (!reason && ev.length === 0) reason = "no evidence quoted";
+    out[id] = reason
+      ? { supported: false, evidence: [], reason }
+      : { supported: true, evidence: ev.sort((a, c) => comparePoints(a.endPoint, c.endPoint)) };
+  }
   return out;
 }
 

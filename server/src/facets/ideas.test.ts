@@ -11,7 +11,7 @@ import { computeBoundary } from "../boundary/core.ts";
 import { chatModel, FakeAdapter } from "../testing/ai.ts";
 import { cookieFor, startTestApp, testEnv, type TestEnv } from "../testing/harness.ts";
 import { essays, essaysEpub, ideasResponder, introduction, type IdeasOptions } from "../testing/ideas.ts";
-import { api, importBook, type Client, readingBasis, upload } from "../testing/library.ts";
+import { api, fixtureEpub, importBook, type Client, readingBasis, upload } from "../testing/library.ts";
 import { checkIdeasFact } from "./ideas.ts";
 
 const env = {
@@ -394,10 +394,11 @@ describe("rejected output on a real run", { tags: ["integration"], timeout: 60_0
     const w = await world({ quoteImplicit: true });
     const { bookId } = await importEssays(w);
     await extract(w, bookId);
-    // Every argument step's only item is rejected, so those steps are invalid and the run fails (ING-20).
+    // The argument is one item among the window's claims (one call returns both, D28): it alone is
+    // rejected, and the run goes on with the rest.
     const job = w.app.ingestion.jobs.latest(bookId, "extract", "ideas")!;
-    expect(job.state).toBe("failed");
-    expect(job.error).toMatchObject({ code: "validation_failed" });
+    expect(job.state, JSON.stringify(job.error)).toBe("succeeded");
+    expect(rows(w, `SELECT id FROM facts WHERE facet = 'ideas' AND type = 'ideas.claim'`).length).toBeGreaterThan(0);
     const events = rows(
       w,
       `SELECT detail FROM ingestion_events WHERE book_id = ? AND kind = 'rejected' AND rule = 'facet'`,
@@ -406,6 +407,42 @@ describe("rejected output on a real run", { tags: ["integration"], timeout: 60_0
     expect(events.length).toBeGreaterThan(0);
     expect(events.every((d) => /implicit premise carries no quote/.test(d))).toBe(true);
     expect(rows(w, `SELECT id FROM facts WHERE facet = 'ideas' AND type = 'ideas.argument'`)).toHaveLength(0);
+  });
+
+  it("moves a stamp to the verifier's later evidence, and drops a fact resting on another unit (D28)", async () => {
+    // Numbered entries, many to a section: a window holds several units, so evidence can cross one.
+    const w = await world({ laterEvidence: true });
+    const rec = await importBook(w.admin, fixtureEpub("meditations-long"), "m.epub");
+    await w.app.ingestion.runner.idle();
+    const bookId = rec.result!.bookId;
+    await extract(w, bookId);
+    const job = w.app.ingestion.jobs.latest(bookId, "extract", "ideas")!;
+    expect(job.state, JSON.stringify(job.error)).toBe("succeeded");
+    const v = w.app.text.view(bookId);
+    const seq = (id: string): number => v.blocks.find((b) => b.id === id)!.seq;
+    const claims = rows(
+      w,
+      `SELECT learned_block, citations FROM facts WHERE facet = 'ideas' AND type = 'ideas.claim'`,
+    ).map((r) => ({
+      learned: seq(String(r["learned_block"])),
+      cited: (JSON.parse(String(r["citations"])) as { start: { blockId: string } }[]).map((c) => seq(c.start.blockId)),
+    }));
+    expect(claims.length).toBeGreaterThan(0);
+    // A kept claim is stamped at the block after its citation, which joined its support; a citation in
+    // a window's last block has no later block to quote, so its stamp stays.
+    expect(claims.filter((c) => c.learned > Math.min(...c.cited)).length).toBeGreaterThan(0);
+    for (const c of claims) {
+      expect([Math.min(...c.cited), Math.min(...c.cited) + 1]).toContain(c.learned);
+      expect(c.cited).toContain(c.learned);
+      // Never across units: the stamp is in the same unit as the citation.
+      expect(v.blocks[c.learned]!.unitId).toBe(v.blocks[Math.min(...c.cited)]!.unitId);
+    }
+    const details = rows(
+      w,
+      `SELECT detail FROM ingestion_events WHERE book_id = ? AND kind = 'unverified' AND rule = 'support'`,
+      bookId,
+    ).map((r) => String(r["detail"]));
+    expect(details.some((d) => /another unit/.test(d))).toBe(true);
   });
 
   it("fails the run, rather than reaching full, when snapshot steps return no snapshot (PHIL-3)", async () => {

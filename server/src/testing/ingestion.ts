@@ -6,6 +6,7 @@
 import type { ChatRequest } from "../ai/adapters/adapter.ts";
 import type { FacetModule } from "../ingestion/registry.ts";
 import type { Scripted } from "./ai.ts";
+import { scriptedVerdicts } from "./verify.ts";
 import { buildEpub } from "./zip.ts";
 
 const cost = { callsPer100k: 400, inputTokensPer100k: 200_000, outputTokensPer100k: 20_000 };
@@ -195,8 +196,10 @@ export function demoResponder(o: DemoOptions = {}): { respond: (req: ChatRequest
       return reply("pass", out);
     }
     if ("verdicts" in props) {
-      const ids = [...userText.matchAll(/^(\S+) \(/gm)].map((m) => m[1]!);
-      return reply("verify", { verdicts: ids.map((id) => ({ id, supported: !o.reject })) });
+      return reply(
+        "verify",
+        scriptedVerdicts(req, () => !o.reject),
+      );
     }
     if ("speakers" in props) {
       void ctxText;

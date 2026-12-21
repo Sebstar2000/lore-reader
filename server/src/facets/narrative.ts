@@ -82,15 +82,15 @@ const factsCost: CostModel = {
 };
 /**
  * N4 support checks: about 38 claims a section (facts, appearances, model-given knownBy entries and
- * "common" flags), each with up to 4,000 characters before it. Candidates share a call only at the same
- * horizon (ING-25, since M21), so calls track distinct stamps: about 1,050 per 100,000 words on the
- * flagship fixture's scripted run (provisional until the wave 3 live run measures it).
+ * "common" flags). One call per section window with the window's text once (D28), a second when a section
+ * has more than 40 claims; each claim brings its statement and citations, and each verdict quotes its
+ * evidence (provisional until the wave 3 live run measures it).
  */
 const verifyCost: CostModel = {
-  callsPer100k: 1_050,
-  inputTokensPer100k: 1_400_000,
-  outputTokensPer100k: 45_000,
-  perCall: { inputTokens: 300, outputTokens: 50 },
+  callsPer100k: 50,
+  inputTokensPer100k: 470_000,
+  outputTokensPer100k: 76_000,
+  perCall: { inputTokens: 1_400, outputTokens: 150 },
 };
 /** N5 knowledge updates: the section text, the registry and up to 30 earlier facts; few updates back. */
 const knowledgeCost: CostModel = {
@@ -99,12 +99,12 @@ const knowledgeCost: CostModel = {
   outputTokensPer100k: 20_000,
   perCall: { inputTokens: 1_800, outputTokens: 150 },
 };
-/** Their checks: a handful of updates a section. */
+/** Their checks: a handful of updates a section, in one call per step with the step's text (D28). */
 const knowledgeVerifyCost: CostModel = {
-  callsPer100k: 20,
-  inputTokensPer100k: 120_000,
+  callsPer100k: 40,
+  inputTokensPer100k: 180_000,
   outputTokensPer100k: 4_000,
-  perCall: { inputTokens: 300, outputTokens: 50 },
+  perCall: { inputTokens: 1_400, outputTokens: 50 },
 };
 /** Speakers: the section text as context, then the quotations (about 40% of a novel's words). */
 const speakersCost: CostModel = {

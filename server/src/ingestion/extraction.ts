@@ -73,6 +73,7 @@ import {
   type SpeakersBundle,
   type StoredFact,
   type StoredQuote,
+  type Verdict,
   type VerifyBundle,
 } from "./steps.ts";
 import { toStepBlocks, unitWindows, windows } from "./text.ts";
@@ -80,7 +81,7 @@ import { toStepBlocks, unitWindows, windows } from "./text.ts";
 export const EXTRACT = "extract";
 
 /** Verification is sent in calls of at most this many candidates, so one call's size is bounded. */
-const verifyChunk = 20;
+const verifyChunk = 40;
 /** The text before a candidate the verifier sees (characters). */
 const verifyBeforeChars = 4000;
 /** Tokens a call carries beyond its text and context lists: rules, instructions, schema, framing. */
@@ -290,10 +291,14 @@ export class ExtractionKind implements KindHandler {
       for (const q of steps) {
         if (q === st || q.unitId || !(q.kind === "loc" || q.kind === "ver" || q.kind === "prog")) continue;
         const makes = q.pass?.facts ?? [];
-        const same = q.sectionId === st.sectionId && q.pass !== st.pass && makes.some((f) => near.has(f));
+        // A unit-scoped step also waits for its own pass's steps in the section: they make facts it reads
+        // (a pass that states positions and summarises the unit), and they never wait for it, so no cycle.
+        const same =
+          q.sectionId === st.sectionId && (q.pass !== st.pass || !!st.unitId) && makes.some((f) => near.has(f));
         const earlier = comparePoints(q.horizon, st.horizon) <= 0 && makes.some((f) => wide.has(f));
         // Never the step's own verification, nor a later window of its own pass (that would be a cycle).
-        if (q.parent === st.key || (q.pass === st.pass && comparePoints(q.horizon, st.horizon) >= 0)) continue;
+        if (q.parent === st.key || (!st.unitId && q.pass === st.pass && comparePoints(q.horizon, st.horizon) >= 0))
+          continue;
         if ((same || earlier) && !st.deps.includes(q.key)) st.deps.push(q.key);
       }
     }
@@ -403,15 +408,7 @@ export class ExtractionKind implements KindHandler {
             : s.kind === "spk"
               ? m.quotations!.cost
               : s.kind === "ver"
-                ? (s.pass!.verifyCost ?? {
-                    // About one call per verified fact (one horizon each), a fact being about 60 output
-                    // tokens of the pass; each carries the text before it (verifyBeforeChars).
-                    callsPer100k: Math.ceil(s.pass!.cost.outputTokensPer100k / 60),
-                    inputTokensPer100k:
-                      Math.ceil(s.pass!.cost.outputTokensPer100k / 60) *
-                      Math.ceil((verifyBeforeChars + 600) / layerCharsPerToken),
-                    outputTokensPer100k: s.pass!.cost.outputTokensPer100k / 4,
-                  })
+                ? (s.pass!.verifyCost ?? verifyCost(s.pass!.cost))
                 : s.pass!.cost;
         c = { pass: name, role: s.kind === "ver" ? o.verifyRole : "extract", steps: 0, words: 0, model };
         passCost.set(name, c);
@@ -426,7 +423,7 @@ export class ExtractionKind implements KindHandler {
       const input = Math.min(
         window,
         s.kind === "ver"
-          ? Math.ceil(((verifyChunk * (verifyBeforeChars + 1200)) / layerCharsPerToken) * layerMargin) + 1000
+          ? Math.ceil(((chars + verifyBeforeChars + verifyChunk * 1200) / layerCharsPerToken) * layerMargin) + 1000
           : Math.ceil(
               ((chars * (s.kind === "spk" ? 2 : 1) + countingChars(s.horizon)) / layerCharsPerToken) * layerMargin,
             ) +
@@ -603,10 +600,11 @@ export class ExtractionKind implements KindHandler {
       if (st?.kind !== "loc") continue;
       const r = this.storedOf(job, key) as PassResult | undefined;
       const ver = layout.byKey.has(`ver:${key}`)
-        ? (this.storedOf(job, `ver:${key}`) as { supported: Record<string, boolean> } | undefined)
+        ? (this.storedOf(job, `ver:${key}`) as StoredVerdicts | undefined)
         : undefined;
-      for (const f of r?.facts ?? []) {
-        if (!u.types.includes(f.type) || (f.verify && !ver?.supported[f.id])) continue;
+      for (const raw of r?.facts ?? []) {
+        const f = applyVerdicts(raw, ver);
+        if (!f || !u.types.includes(f.type)) continue;
         if (comparePoints(f.learnedPoint, s.horizon) > 0 || !f.entities.some((e) => named.has(e))) continue;
         found.push(f);
       }
@@ -733,6 +731,10 @@ export class ExtractionKind implements KindHandler {
             description: m.snapshotKinds?.find((x) => x.kind === k)?.description ?? k,
           })),
           ...(p.snapshotRequired ? { snapshotRequired: true } : {}),
+          // A pass whose facts link facts can link items of its own answer by key (PassBundle.answerKeys).
+          ...(!s.unitId && (p.facts ?? []).some((t) => m.factTypes.find((x) => x.type === t)?.factRefs?.length)
+            ? { answerKeys: true }
+            : {}),
           maxOutputTokens: p.maxOutputTokens ?? 4000,
           ...(p.updates
             ? {
@@ -764,14 +766,22 @@ export class ExtractionKind implements KindHandler {
           const blk = v.blocks.find((x) => x.id === c.start.blockId)!;
           return blk.text.slice(c.start.offset, c.end.blockId === c.start.blockId ? c.end.offset : undefined);
         };
-        // The section's text before a point: what the verifier may read beyond the citation (ING-25).
+        // The verifier reads the window the extractor read, and the section's text just before it for
+        // context (D28). Citations inside the window are shown by block handle so evidence can quote them.
         const sec = s.blocks[0]!.sectionId;
-        const priorTo = (l: Locator): string =>
-          v.blocks
-            .filter((x) => x.sectionId === sec && x.seq <= seqOf(l))
-            .map((x) => (x.seq === seqOf(l) ? x.text.slice(0, l.offset) : x.text))
-            .join("\n")
-            .slice(-verifyBeforeChars);
+        const firstSeq = s.blocks[0]!.seq;
+        const lastSeq = s.blocks[s.blocks.length - 1]!.seq;
+        const before = v.blocks
+          .filter((x) => x.sectionId === sec && x.seq < firstSeq && v.counts(x.seq))
+          .map((x) => x.text)
+          .join("\n")
+          .slice(-verifyBeforeChars);
+        const handleOf = new Map(blocks.map((x) => [x.blockId, x.h]));
+        const citedText = (c: TextRange): string => {
+          const h = handleOf.get(c.start.blockId);
+          const inWindow = h && seqOf(c.start) >= firstSeq && seqOf(c.end) <= lastSeq;
+          return `${inWindow ? `[${h}]` : "(earlier)"} ${textOf(c)}`;
+        };
         // Names as the reader knows them at a point (FIC-D3): never a name learned later.
         const namesAt = (p: Point): ((id: string) => string) => {
           const b = this.boundaryAt(v, p);
@@ -800,7 +810,8 @@ export class ExtractionKind implements KindHandler {
         const linkedText = new Map<string, string>();
         for (const f of layer.factPayloads(this.boundaryAt(v, s.horizon), { facet: m.id }))
           linkedText.set(f.item.id, describeLinked(f.item.payload));
-        const horizonOf = (p: Point): string => `${p.seq}:${p.offset}`;
+        // Items of the same answer that a candidate names (PassBundle.answerKeys).
+        for (const f of parent?.facts ?? []) linkedText.set(f.id, describeLinked(f.payload));
         // The fact's entities by name and kind as known at a point (M21), never a name learned later.
         const entitiesAt = (ids: readonly string[], p: Point): string[] => {
           const known = this.registryAt(layer, this.boundaryAt(v, p), m);
@@ -816,19 +827,14 @@ export class ExtractionKind implements KindHandler {
             const cites = f.citations.filter(
               (c) => comparePoints({ seq: seqOf(c.end), offset: c.end.offset }, f.learnedPoint) <= 0,
             );
-            const first = cites
-              .map((c) => ({ c, seq: seqOf(c.start) }))
-              .sort((a, c) => a.seq - c.seq || a.c.start.offset - c.c.start.offset)[0]!;
             const name = namesAt(f.learnedPoint);
             const stmt = statementOf(f, name);
             candidates.push({
               id: `f${i + 1}`,
               type: f.type,
-              horizon: horizonOf(f.learnedPoint),
               statement: stmt,
               entities: entitiesAt(f.entities, f.learnedPoint),
-              cited: cites.map(textOf),
-              before: priorTo(first.c.start),
+              cited: cites.map(citedText),
             });
             // Who knows it and whether it is common knowledge are claims too, each checked at its own
             // point with its own citation (data model §5). Derived entries are rules, not claims.
@@ -840,29 +846,27 @@ export class ExtractionKind implements KindHandler {
               candidates.push({
                 id: `f${i + 1}k${j + 1}`,
                 type: `${f.type} (who knows)`,
-                horizon: horizonOf(point),
                 entities: entitiesAt([...new Set([...f.entities, k.entityId])], point),
                 statement: `${who(k.entityId)} knows this${k.mode ? ` (${k.mode})` : ""}: ${stmt}`,
-                cited: [...cites.map(textOf), textOf(k.citation)],
-                before: priorTo(k.citation.start),
+                cited: [...cites.map(citedText), citedText(k.citation)],
               });
             });
             if (f.common)
               candidates.push({
                 id: `f${i + 1}c`,
                 type: `${f.type} (common knowledge)`,
-                horizon: horizonOf(f.learnedPoint),
                 entities: entitiesAt(f.entities, f.learnedPoint),
                 statement: `This is common knowledge in the story's world: ${stmt}`,
-                cited: cites.map(textOf),
-                before: priorTo(first.c.start),
+                cited: cites.map(citedText),
               });
           });
         const b: VerifyBundle = {
           ...base,
           kind: "verify",
           role: o.verifyRole,
-          promptVersion: `verify-3:${s.pass!.promptVersion}`,
+          promptVersion: `verify-4:${s.pass!.promptVersion}`,
+          blocks,
+          before,
           candidates,
         };
         return b;
@@ -1002,37 +1006,87 @@ export class ExtractionKind implements KindHandler {
       case "verify": {
         const verdicts = validateVerify(b, raw);
         const parent = this.storedOf(job, this.layoutOf(job).byKey.get(key)!.parent!) as PassResult;
-        const ids = parent.facts.filter((f) => f.verify);
-        ids.forEach((f, i) => {
-          const ok = verdicts[`f${i + 1}`] === true;
-          this.event(
-            job,
-            key,
-            f.id,
-            ok ? "verified" : "unverified",
-            "support",
-            ok ? "supported" : "not supported by its citations",
-          );
-        });
-        const supported: Record<string, boolean> = {};
-        // Per fact: which of its model-given knownBy entries held, and whether "common" did.
-        const knownBy: Record<string, boolean[]> = {};
-        const common: Record<string, boolean> = {};
-        ids.forEach((f, i) => {
-          supported[f.id] = verdicts[`f${i + 1}`] === true;
-          if (f.knownBy?.length)
-            knownBy[f.id] = f.knownBy.map((k, j) => !k.citation || verdicts[`f${i + 1}k${j + 1}`] === true);
-          if (f.common) common[f.id] = verdicts[`f${i + 1}c`] === true;
-          (knownBy[f.id] ?? []).forEach((ok, j) => {
-            if (!ok) this.event(job, key, f.id, "unverified", "known-by", `knownBy entry ${j + 1} not supported`);
+        const v = this.d.view(job.bookId, job.contentVersion);
+        const unitOf = (l: Locator): string => v.blocks.find((x) => x.id === l.blockId)?.unitId ?? "";
+        const later = (a: Point, c: Point): Point => (comparePoints(a, c) >= 0 ? a : c);
+        const locOf = (p: Point): Locator => ({ blockId: v.blocks[p.seq]!.id, offset: p.offset });
+        const out: StoredVerdicts = { supported: {}, knownBy: {}, common: {}, moved: {}, knownByAt: {} };
+        parent.facts
+          .filter((f) => f.verify)
+          .forEach((f, i) => {
+            const id = `f${i + 1}`;
+            const vd = verdicts[id]!;
+            // A fact served when any one citation is in bounds may not rest on another unit (D28): a reader
+            // who reached only the cited unit would get what the other unit supplies.
+            const home = unitOf(f.learned);
+            const crosses = (x: Verdict): boolean => !f.composite && x.evidence.some((e) => e.unitId !== home);
+            const reason = vd.supported
+              ? crosses(vd)
+                ? "rests on text in another unit"
+                : null
+              : (vd.reason ?? "the passage does not support it");
+            if (vd.supported && !reason) {
+              // The stamp moves to the latest text the verifier relied on, and that text joins the support.
+              const last = vd.evidence[vd.evidence.length - 1]!.endPoint;
+              if (comparePoints(last, f.learnedPoint) > 0)
+                out.moved![f.id] = {
+                  learned: locOf(last),
+                  learnedPoint: last,
+                  citations: vd.evidence
+                    .filter((e) => comparePoints(e.endPoint, f.learnedPoint) > 0)
+                    .map((e) => e.range),
+                };
+            }
+            out.supported[f.id] = !reason;
+            this.event(
+              job,
+              key,
+              f.id,
+              reason ? "unverified" : "verified",
+              "support",
+              reason
+                ? `not supported: ${reason}`
+                : out.moved![f.id]
+                  ? "supported; stamp moved to its evidence"
+                  : "supported",
+            );
+            const stamp = out.moved![f.id]?.learnedPoint ?? f.learnedPoint;
+            if (f.knownBy?.length) {
+              out.knownBy![f.id] = [];
+              out.knownByAt![f.id] = [];
+              f.knownBy.forEach((k, j) => {
+                // The reader learns that someone knows no earlier than the fact (fiction §4.2), nor before
+                // the evidence for it.
+                const at = { seq: v.blocks.find((x) => x.id === k.learnedAt.blockId)!.seq, offset: k.learnedAt.offset };
+                let p = later(at, stamp);
+                if (k.citation) {
+                  const kv = verdicts[`${id}k${j + 1}`]!;
+                  const ok = kv.supported && !crosses(kv);
+                  out.knownBy![f.id]!.push(ok);
+                  if (!ok) this.event(job, key, f.id, "unverified", "known-by", `knownBy entry ${j + 1} not supported`);
+                  else p = later(p, kv.evidence[kv.evidence.length - 1]!.endPoint);
+                } else out.knownBy![f.id]!.push(true);
+                out.knownByAt![f.id]!.push(comparePoints(p, at) > 0 ? locOf(p) : null);
+              });
+            }
+            if (f.common) {
+              // Common knowledge is stamped with the fact, so it may rest on nothing after the fact's stamp.
+              const cv = verdicts[`${id}c`]!;
+              out.common![f.id] =
+                cv.supported &&
+                !crosses(cv) &&
+                comparePoints(cv.evidence[cv.evidence.length - 1]!.endPoint, stamp) <= 0;
+              if (!out.common![f.id])
+                this.event(job, key, f.id, "unverified", "common", "common knowledge not supported");
+            }
           });
-          if (common[f.id] === false)
-            this.event(job, key, f.id, "unverified", "common", "common knowledge not supported");
-        });
         return {
           status: "accepted",
-          stored: { supported, knownBy, common },
-          summary: { unsupported: Object.values(supported).filter((x) => !x).length },
+          stored: out,
+          summary: {
+            unsupported: Object.values(out.supported).filter((x) => !x).length,
+            moved: Object.keys(out.moved!).length,
+          },
         };
       }
     }
@@ -1254,26 +1308,18 @@ export class ExtractionKind implements KindHandler {
       const r = stored.get(s.key) as PassResult | undefined;
       if (!r) continue;
       const ver = layout.byKey.has(`ver:${s.key}`)
-        ? (stored.get(`ver:${s.key}`) as
-            | {
-                supported: Record<string, boolean>;
-                knownBy?: Record<string, boolean[]>;
-                common?: Record<string, boolean>;
-              }
-            | undefined)
+        ? (stored.get(`ver:${s.key}`) as StoredVerdicts | undefined)
         : undefined;
       for (const f of r.facts) {
-        if (f.verify && !ver?.supported[f.id]) continue;
-        const k = { ...f, verified: f.verify ? true : null };
-        // A checked fact keeps only the knownBy entries and "common" its verification upheld.
-        if (f.verify) {
-          const held = ver?.knownBy?.[f.id];
-          if (k.knownBy?.length) k.knownBy = k.knownBy.filter((_, j) => held?.[j] === true);
-          if (k.common && ver?.common?.[f.id] !== true) delete k.common;
-        }
-        kept.push(k);
+        const k = applyVerdicts(f, ver);
+        if (k) kept.push({ ...k, verified: f.verify ? true : null });
       }
     }
+    // A fact naming an item of its own answer that was not kept no longer names it (PassBundle.answerKeys).
+    const keptIds = new Set(kept.map((f) => f.id));
+    for (const f of kept)
+      if (f.answerRefs?.some((id) => !keptIds.has(id)))
+        f.payload = dropIds(f.payload, new Set(f.answerRefs.filter((id) => !keptIds.has(id))));
     if (m.deriveKnownBy && kept.length) {
       const v = this.d.view(job.bookId, job.contentVersion);
       const pt = (l: Locator): Point => ({ seq: v.blocks.find((x) => x.id === l.blockId)!.seq, offset: l.offset });
@@ -1457,16 +1503,69 @@ function quoteFact(
   };
 }
 
-/** Verify candidates split by horizon, then into calls of at most verifyChunk. */
-function verifyGroups(cs: VerifyBundle["candidates"]): VerifyBundle["candidates"][] {
-  const by = new Map<string, VerifyBundle["candidates"]>();
-  for (const c of cs) {
-    const g = by.get(c.horizon) ?? [];
-    g.push(c);
-    by.set(c.horizon, g);
+/**
+ * A verification pass's default cost model from its parent pass's (D28): one call per window, more when a
+ * window has over verifyChunk candidates (a fact is about 60 output tokens of the pass). Each call carries
+ * the window's text once (about 150,000 tokens per 100,000 words), each candidate's statement and
+ * citations (about 200 tokens) and the text before the window; each verdict quotes its evidence.
+ */
+function verifyCost(parent: PassCost["model"]): PassCost["model"] {
+  const facts = Math.ceil(parent.outputTokensPer100k / 60);
+  return {
+    callsPer100k: Math.ceil(facts / verifyChunk),
+    inputTokensPer100k: 150_000 + facts * 200,
+    outputTokensPer100k: facts * 50,
+    perCall: { inputTokens: 400 + Math.ceil(verifyBeforeChars / 4), outputTokens: 150 },
+  };
+}
+
+/** What a verification step stores (D28): verdicts per fact, and the stamps its evidence moved. */
+interface StoredVerdicts {
+  supported: Record<string, boolean>;
+  /** Per fact: which of its model-given knownBy entries held. */
+  knownBy?: Record<string, boolean[]>;
+  common?: Record<string, boolean>;
+  /** Facts whose evidence ends after their stamp: the new stamp and the evidence that joins the support. */
+  moved?: Record<string, { learned: Locator; learnedPoint: Point; citations: TextRange[] }>;
+  /** Per fact, per knownBy entry: a later learnedAt from its evidence, or null. */
+  knownByAt?: Record<string, (Locator | null)[]>;
+}
+
+/**
+ * A pass's fact as verification leaves it: null when not supported; otherwise with the stamp its
+ * evidence moved, only the knownBy entries and "common" that held, and no knownBy entry before the
+ * fact itself (fiction §4.2).
+ */
+function applyVerdicts(f: StoredFact, ver: StoredVerdicts | undefined): StoredFact | null {
+  if (!f.verify) return f;
+  if (!ver?.supported[f.id]) return null;
+  const mv = ver.moved?.[f.id];
+  const out: StoredFact = mv
+    ? { ...f, learned: mv.learned, learnedPoint: mv.learnedPoint, citations: [...f.citations, ...mv.citations] }
+    : { ...f };
+  if (out.knownBy?.length) {
+    const held = ver.knownBy?.[f.id];
+    const at = ver.knownByAt?.[f.id];
+    out.knownBy = out.knownBy
+      .map((k, j) => ({ ...k, learnedAt: at?.[j] ?? k.learnedAt }))
+      .filter((_, j) => held?.[j] === true);
   }
+  if (out.common && ver.common?.[f.id] !== true) delete out.common;
+  return out;
+}
+
+/** A payload with the given ids cleared (an item of the same answer that verification did not keep). */
+function dropIds(v: unknown, ids: ReadonlySet<string>): unknown {
+  if (typeof v === "string") return ids.has(v) ? "" : v;
+  if (Array.isArray(v)) return v.map((x) => dropIds(x, ids));
+  if (v && typeof v === "object") return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, dropIds(x, ids)]));
+  return v;
+}
+
+/** Verify candidates in calls of at most verifyChunk, each with the whole window (D28). */
+function verifyGroups(cs: VerifyBundle["candidates"]): VerifyBundle["candidates"][] {
   const out: VerifyBundle["candidates"][] = [];
-  for (const g of by.values()) for (let i = 0; i < g.length; i += verifyChunk) out.push(g.slice(i, i + verifyChunk));
+  for (let i = 0; i < cs.length; i += verifyChunk) out.push(cs.slice(i, i + verifyChunk));
   return out;
 }
 
@@ -1477,9 +1576,8 @@ export const extractionExecutor: Executor = {
     let b = bundle as Bundle;
     const groups = b.kind === "verify" ? verifyGroups(b.candidates) : [];
     if (b.kind === "verify" && groups.length > 1) {
-      // One call per horizon (ING-25): candidates sent together share one stamp, so the verifier judging
-      // an early statement never sees a later candidate or its citation. Large groups go in bounded calls
-      // (see verifyChunk); the verdicts are joined into one answer.
+      // One call per window (D28), split into bounded calls when the window has many candidates (see
+      // verifyChunk); the verdicts are joined into one answer.
       const verdicts: unknown[] = [];
       const out: ExecResult = { raw: null, calls: 0, tokensIn: 0, tokensOut: 0 };
       for (const candidates of groups) {

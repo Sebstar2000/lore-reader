@@ -41,6 +41,7 @@ import {
   syntheticCast,
   type CastMember,
 } from "@lore/server/src/testing/narrative.ts";
+import { ideasResponder } from "@lore/server/src/testing/ideas.ts";
 import { HarnessError } from "./errors.ts";
 import { evalsDir, fixturesDir, removeTemp, runTempDir } from "./paths.ts";
 import { assertLiveAllowed, type Profile } from "./runtime.ts";
@@ -58,6 +59,16 @@ const standIns: Record<string, (fixture: string) => ((req: ChatRequest) => { tex
     if (!casts[fixture]) return null;
     const respond = narrativeResponder(casts[fixture]).respond;
     // The narrative stand-in answers with text only.
+    return (req) => respond(req) as { text: string };
+  },
+  // The ideas stand-in states a claim per paragraph and an argument per window, so it checks more than a
+  // model would; it measures the prompts and the call count (D28), not the answers.
+  ideas: (fixture) => {
+    if (
+      !["meditations-long", "epictetus-long-discourses", "epictetus-long-short-works", "bacon-essays"].includes(fixture)
+    )
+      return null;
+    const respond = ideasResponder().respond;
     return (req) => respond(req) as { text: string };
   },
 };

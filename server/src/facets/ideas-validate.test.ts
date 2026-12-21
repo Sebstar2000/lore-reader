@@ -2,12 +2,19 @@
 // The ideas facet's outputs through the real validator (ING-25, PHIL-5): a quote must come from the
 // fact's own support at or before its stamp, never from later in the window; an argument that links a
 // known claim takes that claim's citations as required support, so its stamp and its eligibility follow
-// everything it rests on; verification sends candidates together only when they share one stamp. No
-// database, no model.
+// everything it rests on; verification judges a window's candidates together and takes a verdict only
+// with quoted evidence (D28); one answer can link items to each other by key. No database, no model.
 import { describe, expect, it } from "vitest";
 import { extractionExecutor } from "../ingestion/extraction.ts";
 import type { ExecContext } from "../ingestion/runner.ts";
-import { Lint, validatePass, type DepFact, type PassBundle, type VerifyBundle } from "../ingestion/steps.ts";
+import {
+  Lint,
+  validatePass,
+  validateVerify,
+  type DepFact,
+  type PassBundle,
+  type VerifyBundle,
+} from "../ingestion/steps.ts";
 import type { StepBlock } from "../ingestion/text.ts";
 import { checkIdeasFact, ideas } from "./ideas.ts";
 
@@ -197,9 +204,11 @@ describe("ideas outputs through the validator (ING-25)", { tags: ["unit"] }, () 
   });
 });
 
-describe("verification by horizon (ING-25)", { tags: ["unit"] }, () => {
-  it("never sends candidates with different stamps in one call", async () => {
-    const seen: string[][] = [];
+describe("verification per window with quoted evidence (D28)", { tags: ["unit"] }, () => {
+  const run = async (
+    n: number,
+  ): Promise<{ seen: { ids: string[]; passage: boolean }[]; calls: number; verdicts: number }> => {
+    const seen: { ids: string[]; passage: boolean }[] = [];
     const ctx = {
       call: { purpose: "extract", jobId: "j" },
       layer: {
@@ -209,32 +218,135 @@ describe("verification by horizon (ING-25)", { tags: ["unit"] }, () => {
             .map((p) => p.text)
             .join("\n");
           const ids = [...user.matchAll(/^(f\d+) \(/gm)].map((m) => m[1]!);
-          seen.push(ids);
+          seen.push({ ids, passage: req.parts.some((p) => p.kind === "context" && p.text.includes("[b2] He took")) });
           return {
-            value: { verdicts: ids.map((id) => ({ id, supported: true })) },
+            value: { verdicts: ids.map((id) => ({ id, supported: true, evidence: [{ h: "b1", quote: "Some say" }] })) },
             usage: { inputTokens: 1, outputTokens: 1 },
           };
         },
       },
     } as unknown as ExecContext;
-    const cand = (id: string, horizon: string) => ({
-      id,
-      type: "ideas.claim",
-      horizon,
-      statement: "{}",
-      entities: [],
-      cited: ["x"],
-      before: "",
-    });
     const b = {
       v: 1,
       kind: "verify",
       role: "judge",
-      candidates: [cand("f1", "0:10"), cand("f2", "0:40"), cand("f3", "0:10"), cand("f4", "1:5")],
+      blocks: blocks(texts),
+      before: "",
+      candidates: Array.from({ length: n }, (_, i) => ({
+        id: `f${i + 1}`,
+        type: "ideas.claim",
+        statement: "{}",
+        entities: [],
+        cited: [`[b${(i % 2) + 1}] x`],
+      })),
     } as unknown as VerifyBundle;
     const r = await extractionExecutor.run(b, ctx);
-    expect(seen.map((s) => s.sort())).toEqual([["f1", "f3"], ["f2"], ["f4"]]);
-    expect(r.calls).toBe(3);
-    expect((r.raw as { verdicts: unknown[] }).verdicts).toHaveLength(4);
+    return { seen, calls: r.calls, verdicts: (r.raw as { verdicts: unknown[] }).verdicts.length };
+  };
+
+  it("sends a window's candidates together, whatever their stamps, with the passage", async () => {
+    const r = await run(4);
+    expect(r.calls).toBe(1);
+    expect(r.seen).toEqual([{ ids: ["f1", "f2", "f3", "f4"], passage: true }]);
+  });
+
+  it("splits a crowded window into bounded calls, each with the passage", async () => {
+    const r = await run(45);
+    expect(r.calls).toBe(2);
+    expect(r.seen.map((x) => [x.ids.length, x.passage])).toEqual([
+      [40, true],
+      [5, true],
+    ]);
+    expect(r.verdicts).toBe(45);
+  });
+
+  it("takes a verdict only with evidence that resolves in the window, latest last", () => {
+    const b = {
+      blocks: blocks(texts),
+      candidates: ["f1", "f2", "f3", "f4"].map((id) => ({ id })),
+    } as unknown as VerifyBundle;
+    const v = validateVerify(b, {
+      verdicts: [
+        {
+          id: "f1",
+          supported: true,
+          evidence: [
+            { h: "b2", quote: "He took" },
+            { h: "b1", quote: "Some say" },
+          ],
+        },
+        { id: "f2", supported: true, evidence: [] },
+        { id: "f3", supported: true, evidence: [{ h: "b1", quote: "not in the text" }] },
+        { id: "f4", supported: false, evidence: [{ h: "b1", quote: "Some say" }] },
+      ],
+    });
+    expect(v["f1"]!.supported).toBe(true);
+    expect(v["f1"]!.evidence.map((e) => e.endPoint)).toEqual([
+      { seq: 0, offset: 8 },
+      { seq: 1, offset: 7 },
+    ]);
+    expect(v["f2"]).toMatchObject({ supported: false, reason: "no evidence quoted" });
+    expect(v["f3"]).toMatchObject({ supported: false });
+    expect(v["f3"]!.reason).toMatch(/evidence: the quote is not in block b1/);
+    expect(v["f4"]).toMatchObject({ supported: false, evidence: [] });
+  });
+});
+
+describe("answer keys: one call returns claims and the arguments over them", { tags: ["unit"] }, () => {
+  const keyed = (premiseRef: string) => ({
+    facts: {
+      "ideas.claim": [
+        {
+          key: "c1",
+          payload: {
+            statement: "He took the money.",
+            holder: "author",
+            mode: "asserts",
+            kind: "descriptive",
+            quote: "",
+          },
+          entities: [],
+          citations: [{ h: "b2", quote: "He took the money" }],
+        },
+      ],
+      "ideas.argument": [
+        {
+          key: "c2",
+          payload: {
+            conclusion: "The steward is not to be trusted.",
+            holder: "author",
+            premises: [
+              { statement: "He took the money.", implicit: false, claimId: premiseRef, quote: "" },
+              { statement: "A thief is not to be trusted.", implicit: true, claimId: "", quote: "" },
+            ],
+            form: "",
+          },
+          entities: [],
+          citations: [{ h: "b1", quote: "I think not" }],
+        },
+      ],
+    },
+  });
+  const b = (): PassBundle => ({ ...bundle(["ideas.claim", "ideas.argument"]), answerKeys: true });
+
+  it("links a premise to a claim of the same answer, taking on its support", () => {
+    const r = validatePass(b(), keyed("c1"), opts) as unknown as Stored;
+    expect(r.rejected).toEqual([]);
+    const [claim, arg] = r.stored.facts as unknown as {
+      id: string;
+      payload: { premises: { claimId: string }[] };
+      learnedPoint: unknown;
+      answerRefs?: string[];
+    }[];
+    expect(arg!.payload.premises[0]!.claimId).toBe(claim!.id);
+    expect(arg!.answerRefs).toEqual([claim!.id]);
+    // The argument cites the first block, but rests on the claim in the second: its stamp follows it.
+    expect(arg!.learnedPoint).toEqual({ seq: 1, offset: "He took the money".length });
+  });
+
+  it("rejects a key the answer does not hold, and keys without answerKeys", () => {
+    expect((validatePass(b(), keyed("c9"), opts) as unknown as Stored).rejected.map((x) => x.rule)).toEqual(["refs"]);
+    const plain = validatePass(bundle(["ideas.claim", "ideas.argument"]), keyed("c1"), opts) as unknown as Stored;
+    expect(plain.rejected.map((x) => x.rule)).toEqual(["refs"]);
   });
 });
