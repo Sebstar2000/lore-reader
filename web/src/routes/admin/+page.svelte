@@ -16,6 +16,7 @@
   <li><a href="/admin/ai">{messages.adminAi}</a></li>
   <li><a href="/admin/budget">{messages.adminBudget}</a></li>
   <li><a href="/admin/jobs">{messages.adminJobs}</a></li>
+  <li><a href="/admin/knowledge">{messages.adminKnowledge}</a></li>
 </ul>
 
 <style>
