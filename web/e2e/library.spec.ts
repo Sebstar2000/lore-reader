@@ -90,6 +90,37 @@ test.describe("adding a book (M05)", () => {
     }
   });
 
+  test("preflight lists the units, joins one to the one before, and rejects them (LIB-23)", async ({ page, axe }) => {
+    test.setTimeout(90_000);
+    const { file, cleanup } = epubFile("bacon-essays");
+    try {
+      await signIn(page, "admin");
+      const r = await page.request.post("/api/v1/imports?fileName=essays.epub&visibility=library", {
+        headers: { origin: new URL(page.url()).origin, "content-type": "application/epub+zip" },
+        data: readFileSync(file),
+      });
+      expect(r.status()).toBe(202);
+      await page.goto(`/imports/${((await r.json()) as { id: string }).id}`);
+      await expect(page.getByRole("button", { name: "Add to the shelf" })).toBeVisible({ timeout: 60_000 });
+      const units = page.getByRole("group", { name: "Essays, poems and entries" });
+      await expect(units.getByText("59 units")).toBeVisible();
+      await expect(page.getByRole("option", { name: /per-unit/ })).toHaveCount(1);
+      await units.getByText("59 units").click();
+      await axe(page);
+      // Untick the second start: that essay joins the first.
+      await units.getByRole("checkbox").nth(2).uncheck();
+      await page.getByRole("button", { name: "Save details" }).click();
+      await expect(page.getByRole("group", { name: "Essays, poems and entries" }).getByText("58 units")).toBeVisible();
+      // Reject them all: the book reads as prose and per-unit is no longer offered.
+      await page.getByLabel("Keep these units").uncheck();
+      await page.getByRole("button", { name: "Save details" }).click();
+      await expect(page.getByText("No units: the book reads as continuous prose.")).toBeVisible();
+      await expect(page.getByRole("option", { name: /per-unit/ })).toHaveCount(0);
+    } finally {
+      cleanup();
+    }
+  });
+
   test("search finds a book by title, and says when nothing matches", async ({ page, axe }) => {
     test.setTimeout(90_000);
     const { file, cleanup } = epubFile("wilde-earnest");

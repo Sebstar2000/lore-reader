@@ -1,0 +1,243 @@
+{
+ "fixture": "bacon-essays",
+ "requirement": "QA-19",
+ "labelled": "One essay per titled essay; the dedication and the glossary are not units.",
+ "units": [
+  {
+   "section": "OEBPS/5118686269991886048_575-h-0.htm.xhtml#pgepubid00004",
+   "start": "Of Truth"
+  },
+  {
+   "section": "OEBPS/5118686269991886048_575-h-0.htm.xhtml#pgepubid00005",
+   "start": "Of Death"
+  },
+  {
+   "section": "OEBPS/5118686269991886048_575-h-0.htm.xhtml#pgepubid00006",
+   "start": "Of Unity In Religion"
+  },
+  {
+   "section": "OEBPS/5118686269991886048_575-h-0.htm.xhtml#pgepubid00007",
+   "start": "Of Revenge"
+  },
+  {
+   "section": "OEBPS/5118686269991886048_575-h-0.htm.xhtml#pgepubid00008",
+   "start": "Of Adversity"
+  },
+  {
+   "section": "OEBPS/5118686269991886048_575-h-0.htm.xhtml#pgepubid00009",
+   "start": "Of Simulation And Dissimulation"
+  },
+  {
+   "section": "OEBPS/5118686269991886048_575-h-0.htm.xhtml#pgepubid00010",
+   "start": "Of Parents And Children"
+  },
+  {
+   "section": "OEBPS/5118686269991886048_575-h-0.htm.xhtml#pgepubid00011",
+   "start": "Of Marriage And Single Life"
+  },
+  {
+   "section": "OEBPS/5118686269991886048_575-h-0.htm.xhtml#pgepubid00012",
+   "start": "Of Envy"
+  },
+  {
+   "section": "OEBPS/5118686269991886048_575-h-0.htm.xhtml#pgepubid00013",
+   "start": "Of Love"
+  },
+  {
+   "section": "OEBPS/5118686269991886048_575-h-0.htm.xhtml#pgepubid00014",
+   "start": "Of Great Place"
+  },
+  {
+   "section": "OEBPS/5118686269991886048_575-h-0.htm.xhtml#pgepubid00015",
+   "start": "Of Boldness"
+  },
+  {
+   "section": "OEBPS/5118686269991886048_575-h-0.htm.xhtml#pgepubid00016",
+   "start": "Of Goodness and Goodness Of Nature"
+  },
+  {
+   "section": "OEBPS/5118686269991886048_575-h-0.htm.xhtml#pgepubid00017",
+   "start": "Of Nobility"
+  },
+  {
+   "section": "OEBPS/5118686269991886048_575-h-0.htm.xhtml#pgepubid00018",
+   "start": "Of Seditions And Troubles"
+  },
+  {
+   "section": "OEBPS/5118686269991886048_575-h-0.htm.xhtml#pgepubid00019",
+   "start": "Of Atheism"
+  },
+  {
+   "section": "OEBPS/5118686269991886048_575-h-0.htm.xhtml#pgepubid00020",
+   "start": "Of Superstition"
+  },
+  {
+   "section": "OEBPS/5118686269991886048_575-h-0.htm.xhtml#pgepubid00021",
+   "start": "Of Travel"
+  },
+  {
+   "section": "OEBPS/5118686269991886048_575-h-0.htm.xhtml#pgepubid00022",
+   "start": "Of Empire"
+  },
+  {
+   "section": "OEBPS/5118686269991886048_575-h-0.htm.xhtml#pgepubid00023",
+   "start": "Of Counsel"
+  },
+  {
+   "section": "OEBPS/5118686269991886048_575-h-0.htm.xhtml#pgepubid00024",
+   "start": "Of Delays"
+  },
+  {
+   "section": "OEBPS/5118686269991886048_575-h-0.htm.xhtml#pgepubid00025",
+   "start": "Of Cunning"
+  },
+  {
+   "section": "OEBPS/5118686269991886048_575-h-1.htm.xhtml#pgepubid00026",
+   "start": "Of Wisdom For A Man's Self"
+  },
+  {
+   "section": "OEBPS/5118686269991886048_575-h-1.htm.xhtml#pgepubid00027",
+   "start": "Of Innovations"
+  },
+  {
+   "section": "OEBPS/5118686269991886048_575-h-1.htm.xhtml#pgepubid00028",
+   "start": "Of Dispatch"
+  },
+  {
+   "section": "OEBPS/5118686269991886048_575-h-1.htm.xhtml#pgepubid00029",
+   "start": "Of Seeming Wise"
+  },
+  {
+   "section": "OEBPS/5118686269991886048_575-h-1.htm.xhtml#pgepubid00030",
+   "start": "Of Friendship"
+  },
+  {
+   "section": "OEBPS/5118686269991886048_575-h-1.htm.xhtml#pgepubid00031",
+   "start": "Of Expense"
+  },
+  {
+   "section": "OEBPS/5118686269991886048_575-h-1.htm.xhtml#pgepubid00032",
+   "start": "Of the True Greatness Of Kingdoms And Es"
+  },
+  {
+   "section": "OEBPS/5118686269991886048_575-h-1.htm.xhtml#pgepubid00033",
+   "start": "Of Regiment Of Health"
+  },
+  {
+   "section": "OEBPS/5118686269991886048_575-h-1.htm.xhtml#pgepubid00034",
+   "start": "Of Suspicion"
+  },
+  {
+   "section": "OEBPS/5118686269991886048_575-h-1.htm.xhtml#pgepubid00035",
+   "start": "Of Discourse"
+  },
+  {
+   "section": "OEBPS/5118686269991886048_575-h-1.htm.xhtml#pgepubid00036",
+   "start": "Of Plantations"
+  },
+  {
+   "section": "OEBPS/5118686269991886048_575-h-1.htm.xhtml#pgepubid00037",
+   "start": "Of Riches"
+  },
+  {
+   "section": "OEBPS/5118686269991886048_575-h-1.htm.xhtml#pgepubid00038",
+   "start": "Of Prophecies"
+  },
+  {
+   "section": "OEBPS/5118686269991886048_575-h-1.htm.xhtml#pgepubid00039",
+   "start": "Of Ambition"
+  },
+  {
+   "section": "OEBPS/5118686269991886048_575-h-1.htm.xhtml#pgepubid00040",
+   "start": "Of Masques And Triumphs"
+  },
+  {
+   "section": "OEBPS/5118686269991886048_575-h-1.htm.xhtml#pgepubid00041",
+   "start": "Of Nature In Men"
+  },
+  {
+   "section": "OEBPS/5118686269991886048_575-h-1.htm.xhtml#pgepubid00042",
+   "start": "Of Custom And Education"
+  },
+  {
+   "section": "OEBPS/5118686269991886048_575-h-1.htm.xhtml#pgepubid00043",
+   "start": "Of Fortune"
+  },
+  {
+   "section": "OEBPS/5118686269991886048_575-h-1.htm.xhtml#pgepubid00044",
+   "start": "Of Usury"
+  },
+  {
+   "section": "OEBPS/5118686269991886048_575-h-1.htm.xhtml#pgepubid00045",
+   "start": "Of Youth And Age"
+  },
+  {
+   "section": "OEBPS/5118686269991886048_575-h-1.htm.xhtml#pgepubid00046",
+   "start": "Of Beauty"
+  },
+  {
+   "section": "OEBPS/5118686269991886048_575-h-1.htm.xhtml#pgepubid00047",
+   "start": "Of Deformity"
+  },
+  {
+   "section": "OEBPS/5118686269991886048_575-h-1.htm.xhtml#pgepubid00048",
+   "start": "Of Building"
+  },
+  {
+   "section": "OEBPS/5118686269991886048_575-h-1.htm.xhtml#pgepubid00049",
+   "start": "Of Gardens"
+  },
+  {
+   "section": "OEBPS/5118686269991886048_575-h-1.htm.xhtml#pgepubid00050",
+   "start": "Of Negotiating"
+  },
+  {
+   "section": "OEBPS/5118686269991886048_575-h-2.htm.xhtml#pgepubid00051",
+   "start": "Of Followers And Friends"
+  },
+  {
+   "section": "OEBPS/5118686269991886048_575-h-2.htm.xhtml#pgepubid00052",
+   "start": "Of Suitors"
+  },
+  {
+   "section": "OEBPS/5118686269991886048_575-h-2.htm.xhtml#pgepubid00053",
+   "start": "Of Studies"
+  },
+  {
+   "section": "OEBPS/5118686269991886048_575-h-2.htm.xhtml#pgepubid00054",
+   "start": "Of Faction"
+  },
+  {
+   "section": "OEBPS/5118686269991886048_575-h-2.htm.xhtml#pgepubid00055",
+   "start": "Of Ceremonies, And Respects"
+  },
+  {
+   "section": "OEBPS/5118686269991886048_575-h-2.htm.xhtml#pgepubid00056",
+   "start": "Of Praise"
+  },
+  {
+   "section": "OEBPS/5118686269991886048_575-h-2.htm.xhtml#pgepubid00057",
+   "start": "Of Vain-glory"
+  },
+  {
+   "section": "OEBPS/5118686269991886048_575-h-2.htm.xhtml#pgepubid00058",
+   "start": "Of Honor And Reputation"
+  },
+  {
+   "section": "OEBPS/5118686269991886048_575-h-2.htm.xhtml#pgepubid00059",
+   "start": "Of Judicature"
+  },
+  {
+   "section": "OEBPS/5118686269991886048_575-h-2.htm.xhtml#pgepubid00060",
+   "start": "Of Anger"
+  },
+  {
+   "section": "OEBPS/5118686269991886048_575-h-2.htm.xhtml#pgepubid00061",
+   "start": "Of Vicissitude Of Things"
+  },
+  {
+   "section": "OEBPS/5118686269991886048_575-h-2.htm.xhtml#pgepubid00062",
+   "start": "Of Fame"
+  }
+ ]
+}

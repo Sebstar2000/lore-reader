@@ -83,6 +83,8 @@ const knowledge: KnowledgeSource = {
     snap("s-early", P(2, 33)),
     snap("s-late", P(5, 30)),
     snap("s-unit", P(6, 5), { scopeKind: "unit", unitId: "s1" }),
+    // A book summary as of the end of the first song.
+    snap("s-book-in-song", P(6, 18), { subjectId: "z" }),
     snap("s-cited-late", P(2, 33), { subjectId: "m", citations: [{ start: P(5, 0), end: P(5, 30) }] }),
   ],
 };
@@ -279,6 +281,15 @@ describe("bounded text (BND-12, BND-17, BND-17a)", { tags: ["unit", "determinist
     ]);
     expect(d.text(at(null, "whole"), "book-1").map((x) => x.seq)).toEqual([1, 2, 3, 4, 5, 6, 7]);
   });
+  it("serves a book summary inside a reached unit only when no unread text outside units lies before it", () => {
+    const d = layer();
+    const units = (frontier: Point): Boundary => at(frontier, "follow", { policy: "per-unit", reachedUnits: ["s1"] });
+    // Jumped into the first song early in the book: chapter two is unread, so the summary is refused.
+    expect(d.snapshot(units(P(2, 33)), "dossier", "z")).toEqual([]);
+    // Having read every chapter, the same summary is served.
+    expect(d.snapshot(units(view.blockEnd(5)), "dossier", "z").map((x) => x.item.id)).toEqual(["s-book-in-song"]);
+  });
+
   it("serves reached units in full under per-unit", () => {
     const b = computeBoundary({
       userId: "u",
@@ -385,5 +396,78 @@ describe("future terms, screening and lint (BND-24 to BND-29a)", { tags: ["unit"
     ]);
     expect(r.kept.map((x) => x.id)).toEqual(["ok"]);
     expect(r.dropped).toEqual([{ id: "bad", termId: terms.find((t) => t.term === "Morvane")!.id }]);
+  });
+});
+
+describe("display names at the boundary (BND-I3, FIC-D3)", { tags: ["unit", "deterministic"] }, () => {
+  // Met first as "the stranger" (block 4), named Morvane only later (block 5).
+  const named: KnowledgeSource = {
+    ...knowledge,
+    entities: () => [ent("s", "the stranger", P(4, 12), { firstPresent: P(4, 12) })],
+    aliases: () => [
+      { entityId: "s", text: "Morvane", learnedAt: P(5, 30), citations: [] },
+      { entityId: "s", text: "the boatman", learnedAt: P(5, 30), citations: [] },
+    ],
+  };
+  const d = new BoundedData({
+    view: () => view,
+    knowledge: named,
+    terms: () => terms,
+    exemptions: () => new Set(),
+    reveals: () => [],
+  });
+  const shown = (p: Point) => ({
+    entity: d.entities(at(p)).map((e) => e.item.name),
+    voice: d
+      .voices(at(p))
+      .filter((x) => x.kind === "entity")
+      .map((x) => x.name),
+  });
+
+  it("never carries a name learned after the boundary, and shows it once learned", () => {
+    expect(shown(P(5, 10))).toEqual({ entity: ["the stranger"], voice: ["the stranger"] });
+    expect(shown(P(5, 30))).toEqual({ entity: ["Morvane"], voice: ["Morvane"] });
+  });
+
+  it("treats a capitalised article name as a description, and keeps other kinds' names (FIC-D3)", () => {
+    const k: KnowledgeSource = {
+      ...knowledge,
+      entities: () => [
+        ent("s", "The Stranger", P(4, 12), { firstPresent: P(4, 12) }),
+        ent("m", "the Old Mill", P(4, 12), { kind: "narrative.place" }),
+      ],
+      aliases: () => [
+        { entityId: "s", text: "Morvane", learnedAt: P(5, 30), citations: [] },
+        { entityId: "m", text: "Hollin", learnedAt: P(5, 30), citations: [] },
+      ],
+      facts: () => [
+        fact("f", P(5, 30), {
+          entities: ["s", "m"],
+          payload: {},
+          template: "{{s}} (from) and {{m}} (to): owner; held.",
+        }),
+      ],
+    };
+    const d2 = new BoundedData({
+      view: () => view,
+      knowledge: k,
+      terms: () => terms,
+      exemptions: () => new Set(),
+      reveals: () => [],
+    });
+    expect(
+      d2
+        .entities(at(P(5, 10)))
+        .map((e) => e.item.name)
+        .sort(),
+    ).toEqual(["The Stranger", "the Old Mill"]);
+    expect(
+      d2
+        .entities(at(P(5, 30)))
+        .map((e) => e.item.name)
+        .sort(),
+    ).toEqual(["Morvane", "the Old Mill"]);
+    // A fact's typed statement is filled with the names at the boundary, never stored ones or ids.
+    expect(d2.facts(at(P(5, 30)))[0]!.item.text).toBe("Morvane (from) and the Old Mill (to): owner; held.");
   });
 });

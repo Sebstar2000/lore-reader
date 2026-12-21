@@ -57,6 +57,8 @@ export interface RawSection {
   title?: string;
   level: number;
   proposal: RoleProposal;
+  /** EPUB 3 structural semantics of the section's start element (`letter`, `z3998:poem`), for structure facets. */
+  semantics?: string[];
   /** High-confidence boilerplate, preselected for exclusion (LIB-24). */
   preselectExclude?: string;
   blocks: RawBlock[];
@@ -136,6 +138,8 @@ export interface PreflightChoices {
   sections: Record<string, { role?: SectionRole; exclude?: boolean; mergeWithPrevious?: boolean }>;
   /** Heading block keys at which a section is split. */
   splits: string[];
+  /** Units (LIB-23): reject them, or replace their starts with these raw block keys. Shapes the text. */
+  units?: { accept?: boolean; starts?: string[] };
   book?: BookChoices;
 }
 

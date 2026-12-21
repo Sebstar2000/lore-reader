@@ -7,7 +7,7 @@ import type { TermEntry } from "../boundary/terms.ts";
 import { buildRegistry, resolveMentions, type Mention } from "./entities.ts";
 import { checkSpeakers, detectQuotes } from "./quotes.ts";
 import { Lint, validatePass, type PassBundle } from "./steps.ts";
-import { resolveCitation, windows, type StepBlock } from "./text.ts";
+import { resolveCitation, unitWindows, windows, type StepBlock } from "./text.ts";
 
 const blocks = (texts: string[], type = "paragraph"): StepBlock[] =>
   texts.map((text, i) => ({ h: `b${i + 1}`, blockId: `blk${i + 1}`, seq: i, type, text }));
@@ -276,5 +276,34 @@ describe("citations, lint and validation (ING-20, ING-26, ING-34)", { tags: ["un
         .filter((h, i, a) => a.indexOf(h) === i),
     ).toEqual(many.map((b) => b.h));
     for (let i = 1; i < ws.length; i++) expect(ws[i]![0]!.h).toBe(ws[i - 1]!.at(-2)!.h);
+  });
+});
+
+describe("windows that respect units (philosophy-and-essays §4.2 part 3)", { tags: ["unit"] }, () => {
+  const mk = (spec: [string | undefined, number][]) =>
+    spec.map(([unitId, n], i) => ({ text: "x".repeat(n), seq: i, ...(unitId ? { unitId } : {}) }));
+  it("packs whole units, never splits one across windows unless it alone is too long", () => {
+    const bs = mk([
+      [undefined, 10],
+      ["u1", 30],
+      ["u1", 30],
+      ["u2", 30],
+      ["u3", 50],
+      ["u3", 50],
+      ["u3", 50],
+    ]);
+    const ws = unitWindows(bs, 100, 1).map((w) => w.map((b) => b.seq));
+    expect(ws).toEqual([[0, 1, 2], [3], [4], [5], [6]]);
+    // No window holds part of a unit with anything else.
+    for (const w of unitWindows(bs, 100, 1)) {
+      const units = new Set(w.map((b) => b.unitId));
+      for (const u of units) {
+        const all = bs.filter((b) => b.unitId === u).length;
+        if (units.size > 1) expect(w.filter((b) => b.unitId === u)).toHaveLength(all);
+      }
+    }
+    // The oversized unit overlaps only inside itself.
+    const big = unitWindows(bs, 100, 1).filter((w) => w.every((b) => b.unitId === "u3"));
+    expect(big.length).toBeGreaterThan(1);
   });
 });

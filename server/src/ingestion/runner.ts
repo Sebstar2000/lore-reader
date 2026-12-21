@@ -137,6 +137,8 @@ export class Runner {
     beat.unref();
     const estimated = p.get(lease.jobId)?.estimate?.calls.high ?? 0;
     const cap = new CallCap("job", capSizes.job(estimated));
+    // The cap counts every call the job has made, across leases (a re-lease does not restart it).
+    cap.used = lease.callsMade;
     const spend = new SpendCap(lease.spendingCapMicros, lease.spentMicros);
     const call: Omit<CallContext, "role"> = {
       purpose: lease.kind === "passages" ? "passages" : "extraction",

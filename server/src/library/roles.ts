@@ -10,6 +10,8 @@ export interface SectionSignals {
   title?: string;
   /** Semantic types of the section's start element and its ancestors, innermost first. */
   types: string[][];
+  /** The section's own semantic types, innermost first, below the document body (unit kinds read these). */
+  ownTypes?: string[];
   /** Landmarks say this section is before (`front`) or at/after (`body`) the start of the body. */
   landmark?: "front" | "body" | "back";
   /** From a spine item marked `linear="no"`. */

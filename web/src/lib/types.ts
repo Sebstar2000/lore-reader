@@ -238,6 +238,9 @@ export interface PreflightReport {
   structure: {
     units: number;
     note: string;
+    /** False when the reader rejected the detected units. */
+    accepted: boolean;
+    list: { startKey: string; kind: string; label: string | null; startSeq: number; endSeq: number; text: string }[];
     facets: { facet: string; applied: boolean; confidence: number; note: string }[];
   };
   txt: {

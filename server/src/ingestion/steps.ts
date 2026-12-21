@@ -17,6 +17,7 @@ import type { RegistryOp } from "./entities.ts";
 import { resolveMentions, type KnownEntity, type Mention } from "./entities.ts";
 import type { DetectedQuote } from "./quotes.ts";
 import { checkSpeakers } from "./quotes.ts";
+import type { KnownByEntry } from "./registry.ts";
 import { isEdtf, payloadStrings, resolveCitation, type StepBlock } from "./text.ts";
 
 export type StepKind = "registry" | "local" | "progressive" | "quotes" | "speakers" | "verify";
@@ -42,6 +43,14 @@ export interface DepFact {
   type: string;
   payload: unknown;
   learnedAt: Point;
+  /** The handle a pass may cite (`f3`) and the fact it stands for: facts of the facet's own earlier passes. */
+  h?: string;
+  id?: string;
+  /**
+   * The fact's own citations, with their end points. A fact that links this one by handle takes them on
+   * as its own required support, so its stamp and its eligibility follow everything it rests on.
+   */
+  support?: { range: TextRange; endPoint: Point }[];
 }
 
 interface Base {
@@ -77,9 +86,35 @@ export interface PassBundle extends Base {
   registry: RegistryEntry[];
   snapshots: PrevSnapshot[];
   facts: DepFact[];
-  factTypes: { type: string; description: string; schema: PortableSchema; storyTime: boolean; knownBy: boolean }[];
+  factTypes: {
+    type: string;
+    description: string;
+    schema: PortableSchema;
+    storyTime: boolean;
+    knownBy: boolean;
+    knownByModes?: string[];
+    common?: boolean;
+    entityFields?: string[];
+  }[];
   snapshotKinds: { kind: string; description: string }[];
+  /** A valid book-subject snapshot must come back (PassDecl.snapshotRequired). */
+  snapshotRequired?: boolean;
   maxOutputTokens: number;
+  /** Earlier facts this step may record knowledge updates for (`PassDecl.updates`), by handle k1, k2, ... */
+  updatable?: {
+    k: string;
+    id: string;
+    type: string;
+    /** The fact's statement with names at the step's horizon, as the model is shown it. */
+    statement: string;
+    /** The fact's typed statement with `{{entityId}}` placeholders, kept for verification. */
+    template: string;
+    modes: string[];
+    /** Where the reader learns the fact: an update cannot come before it. */
+    learnedPoint: Point;
+  }[];
+  /** The fact type knowledge updates are stored as, and whether they are verified. */
+  updates?: { type: string; verify: boolean };
 }
 
 export interface SpeakersBundle extends Base {
@@ -93,7 +128,17 @@ export interface SpeakersBundle extends Base {
 
 export interface VerifyBundle extends Base {
   kind: "verify";
-  candidates: { id: string; type: string; statement: string; cited: string[]; before: string }[];
+  candidates: {
+    id: string;
+    type: string;
+    /** The fact's stamp: candidates are sent together only when this is the same (ING-25). */
+    horizon: string;
+    statement: string;
+    /** The fact's entities, by name and kind as known at its stamp. */
+    entities: string[];
+    cited: string[];
+    before: string;
+  }[];
 }
 
 export type Bundle = RegistryBundle | PassBundle | SpeakersBundle | VerifyBundle;
@@ -155,22 +200,32 @@ export function outputSchema(b: Bundle): PortableSchema {
           citations,
         };
         if (t.storyTime) item["storyTime"] = { type: "string", description: "An EDTF date, or empty." };
-        if (t.knownBy)
+        if (t.knownBy) {
+          const entry: Record<string, PortableSchema> = {
+            entity: { type: "string", description: "The handle of an entity who knows this." },
+            h: { type: "string", description: "The block where the text shows they know it." },
+            quote: { type: "string", description: "An exact short substring of that block." },
+          };
+          if (t.knownByModes?.length) entry["mode"] = { type: "string", enum: t.knownByModes };
           item["knownBy"] = {
             type: "array",
             items: {
               type: "object",
-              properties: { entity: { type: "string" }, h: { type: "string" }, quote: { type: "string" } },
-              required: ["entity", "h", "quote"],
+              properties: entry,
+              required: Object.keys(entry),
               additionalProperties: false,
             },
           };
+        }
+        if (t.common)
+          item["common"] = { type: "boolean", description: "Common knowledge in the story world (everyone knows it)." };
         facts[t.type] = {
           type: "array",
           items: {
             type: "object",
             properties: item,
-            required: ["payload", "entities", "citations"],
+            // Every property is required (strict structured output); empty values mean none.
+            required: Object.keys(item),
             additionalProperties: false,
           },
         };
@@ -178,6 +233,25 @@ export function outputSchema(b: Bundle): PortableSchema {
       const props: Record<string, PortableSchema> = {
         facts: { type: "object", properties: facts, additionalProperties: false },
       };
+      if (b.updatable?.length) {
+        const modes = [...new Set(b.updatable.flatMap((u) => u.modes))];
+        const item: Record<string, PortableSchema> = {
+          fact: { type: "string", enum: b.updatable.map((u) => u.k), description: "The earlier fact's handle." },
+          entities: {
+            type: "array",
+            items: { type: "string", description: "An entity handle such as e2." },
+            description: "Who learns it here (empty if it only becomes common knowledge).",
+          },
+          ...(modes.length ? { mode: { type: "string", enum: modes } } : {}),
+          public: { type: "boolean", description: "It becomes common knowledge in the story world here." },
+          h: { type: "string", description: "The block that shows it." },
+          quote: { type: "string", description: "An exact short substring of that block." },
+        };
+        props["updates"] = {
+          type: "array",
+          items: { type: "object", properties: item, required: Object.keys(item), additionalProperties: false },
+        };
+      }
       if (b.snapshotKinds.length)
         props["snapshots"] = {
           type: "array",
@@ -193,7 +267,12 @@ export function outputSchema(b: Bundle): PortableSchema {
             additionalProperties: false,
           },
         };
-      return { type: "object", properties: props, required: ["facts"], additionalProperties: false };
+      return {
+        type: "object",
+        properties: props,
+        required: ["facts", ...(props["updates"] ? ["updates"] : [])],
+        additionalProperties: false,
+      };
     }
     case "speakers":
       return {
@@ -244,8 +323,20 @@ const rules =
   "exact short quote from that block. Reply with JSON only.";
 
 function textPart(blocks: readonly StepBlock[]): string {
-  return blocks.map((x) => `[${x.h}]${x.speaker ? ` (${x.speaker})` : ""} ${x.text}`).join("\n");
+  // Unit starts are marked, so the model can keep each unit's items to that unit (a reader may reach one
+  // unit and not the next under per-unit, BND-3).
+  const out: string[] = [];
+  blocks.forEach((x, i) => {
+    if (x.unitId && x.unitId !== blocks[i - 1]?.unitId) out.push(unitMark);
+    else if (!x.unitId && i > 0 && blocks[i - 1]!.unitId) out.push(unitEndMark);
+    out.push(`[${x.h}]${x.speaker ? ` (${x.speaker})` : ""} ${x.text}`);
+  });
+  return out.join("\n");
 }
+
+const unitMark =
+  "--- A new unit begins here (an essay, entry, letter or discourse): cite and describe each item within one unit only. ---";
+const unitEndMark = "--- The unit ends here. ---";
 
 function registryPart(reg: readonly RegistryEntry[]): string {
   if (reg.length === 0) return "Known entities: none yet.";
@@ -297,7 +388,15 @@ export function requestParts(b: Bundle, hint?: string[]): Part[] {
       if (b.facts.length)
         parts.push({
           kind: "context",
-          text: `Known facts:\n${b.facts.map((f) => `${f.type}: ${JSON.stringify(f.payload)}`).join("\n")}`,
+          text: `Known facts:\n${b.facts.map((f) => `${f.h ? `${f.h}: ` : ""}${f.type}: ${JSON.stringify(f.payload)}`).join("\n")}`,
+        });
+      if (b.updatable?.length)
+        parts.push({
+          kind: "context",
+          text:
+            "Earlier facts. Under updates, record each place where the text below shows a character learning one " +
+            "of them (and how), or it becoming common knowledge in the story world (public); cite the block that " +
+            `shows it, and record nothing else there:\n${b.updatable.map((u) => `${u.k} (${u.type}): ${u.statement}`).join("\n")}`,
         });
       parts.push({ kind: "user", text: textPart(b.blocks) });
       break;
@@ -324,12 +423,15 @@ export function requestParts(b: Bundle, hint?: string[]): Part[] {
         {
           kind: "system",
           cacheable: true,
-          text: "For each statement, say whether the cited text and the text before it support everything it states. A statement that says anything they do not support is not supported. Reply with JSON only.",
+          text: "For each statement, say whether the cited text and the text before it support everything it states, including who holds a view: a view given to a named holder must be attributed to that holder by the text, and a person merely mentioned is not its holder; a view given to the author must be the author's own, not one the text reports. A statement that says anything they do not support is not supported. Reply with JSON only.",
         },
         {
           kind: "user",
           text: b.candidates
-            .map((c) => `${c.id} (${c.type}): ${c.statement}\nText before: ${c.before}\nCited: ${c.cited.join(" / ")}`)
+            .map(
+              (c) =>
+                `${c.id} (${c.type}): ${c.statement}${c.entities.length ? `\nNames: ${c.entities.join("; ")}` : ""}\nText before: ${c.before}\nCited: ${c.cited.join(" / ")}`,
+            )
             .join("\n\n"),
         },
       );
@@ -366,7 +468,18 @@ export class Lint {
 export interface Rejection {
   item: string;
   rule:
-    "schema" | "citations" | "learned-at" | "entities" | "terms" | "story-time" | "support" | "speaker" | "registry";
+    | "schema"
+    | "citations"
+    | "learned-at"
+    | "entities"
+    | "terms"
+    | "story-time"
+    | "support"
+    | "speaker"
+    | "registry"
+    | "refs"
+    | "facet"
+    | "units";
   detail: string;
 }
 
@@ -380,7 +493,9 @@ export interface StoredFact {
   learnedPoint: Point;
   composite: boolean;
   storyTime: string | null;
-  knownBy: { entityId: string; learnedAt: Locator }[] | null;
+  knownBy: KnownByEntry[] | null;
+  /** Common knowledge in the story world (data model §5). */
+  common?: boolean;
   /** Needs a support verdict before it is stored (ING-25). */
   verify: boolean;
 }
@@ -436,8 +551,20 @@ function tooMany(total: number, rejected: number, share: number): boolean {
 export function validatePass(
   b: PassBundle,
   raw: unknown,
-  d: { lint: Lint; final: boolean; composite: ReadonlySet<string>; verify: ReadonlySet<string>; rejectShare: number },
+  d: {
+    lint: Lint;
+    final: boolean;
+    composite: ReadonlySet<string>;
+    verify: ReadonlySet<string>;
+    rejectShare: number;
+    /** Per fact type, payload fields that hold fact handles (FactTypeDecl.factRefs). */
+    factRefs?: ReadonlyMap<string, readonly string[]>;
+    /** The facet's own rules (FacetModule.check). */
+    check?: (fact: { type: string; payload: unknown; entityKinds: string[]; text: string }) => string | null;
+  },
 ): Outcome<PassResult> {
+  const handles = new Map(b.facts.filter((f) => f.h && f.id).map((f) => [f.h!, f.id!]));
+  const byId = new Map(b.facts.filter((f) => f.id).map((f) => [f.id!, f]));
   const reg = new Map(b.registry.map((e) => [e.h, e]));
   const rejected: Rejection[] = [];
   const facts: StoredFact[] = [];
@@ -453,6 +580,15 @@ export function validatePass(
       const o = (it && typeof it === "object" ? it : {}) as Record<string, unknown>;
       const errs = validate(t.schema, o["payload"]);
       if (errs.length) return rejected.push({ item, rule: "schema", detail: errs.slice(0, 3).join("; ") });
+      let payload: unknown = o["payload"];
+      const refPaths = d.factRefs?.get(t.type) ?? [];
+      const linked: { range: TextRange; endPoint: Point }[] = [];
+      if (refPaths.length) {
+        const r = rewriteRefs(payload, refPaths, handles);
+        if ("error" in r) return rejected.push({ item, rule: "refs", detail: r.error });
+        payload = r.value;
+        for (const id of r.ids) linked.push(...(byId.get(id)?.support ?? []));
+      }
       const cs = Array.isArray(o["citations"]) ? (o["citations"] as unknown[]) : [];
       if (cs.length === 0) return rejected.push({ item, rule: "citations", detail: "no citation" });
       const resolved = [];
@@ -466,8 +602,19 @@ export function validatePass(
       }
       const ends = resolved.map((r) => r.endPoint).sort(comparePoints);
       const composite = d.composite.has(t.type);
-      const learned = composite ? ends[ends.length - 1]! : ends[0]!;
-      const learnedRange = resolved.find((r) => comparePoints(r.endPoint, learned) === 0)!;
+      // A fact served when any one citation is in bounds must not draw on two units: a reader who reached
+      // one would get the other's content. Composite facts need every citation in bounds, so they may.
+      if (!composite) {
+        const unitOf = (r: { end: Locator }) => b.blocks.find((x) => x.blockId === r.end.blockId)?.unitId ?? "";
+        if (new Set(resolved.map(unitOf)).size > 1)
+          return rejected.push({ item, rule: "units", detail: "citations from more than one unit" });
+      }
+      // A linked fact's support is this fact's support too: the stamp is never before what it rests on.
+      const own = composite ? ends[ends.length - 1]! : ends[0]!;
+      const learned = linked.reduce((m, x) => (comparePoints(x.endPoint, m) > 0 ? x.endPoint : m), own);
+      const learnedRange =
+        resolved.find((r) => comparePoints(r.endPoint, learned) === 0) ??
+        linked.find((x) => comparePoints(x.endPoint, learned) === 0)!.range;
       if (comparePoints(learned, b.horizon) > 0)
         return rejected.push({ item, rule: "learned-at", detail: "after the step's input horizon" });
       const ents: string[] = [];
@@ -478,6 +625,39 @@ export function validatePass(
           return rejected.push({ item, rule: "entities", detail: `${e.h} is first seen after the fact is learned` });
         ents.push(e.id);
       }
+      // Entity references in the payload (FIC-D3): handles become ids, each first seen by the stamp. Runs on
+      // the payload after fact handles were rewritten (M21 factRefs), so both kinds of reference resolve.
+      if (t.entityFields?.length && payload && typeof payload === "object") {
+        const p = { ...(payload as Record<string, unknown>) };
+        for (const f of t.entityFields) {
+          const v = p[f];
+          if (v === undefined) continue;
+          const one = (h: unknown): string | Rejection => {
+            const e = reg.get(str(h).trim());
+            if (!e) return { item, rule: "entities", detail: `unknown entity ${str(h)} in ${f}` };
+            if (comparePoints(e.firstSeen, learned) > 0)
+              return { item, rule: "entities", detail: `${e.h} in ${f} is first seen after the fact is learned` };
+            return e.id;
+          };
+          if (Array.isArray(v)) {
+            const ids: string[] = [];
+            for (const h of v) {
+              const r = one(h);
+              if (typeof r !== "string") return rejected.push(r);
+              if (!ids.includes(r)) ids.push(r);
+            }
+            p[f] = ids;
+          } else if (str(v).trim() === "") p[f] = "";
+          else {
+            const r = one(v);
+            if (typeof r !== "string") return rejected.push(r);
+            p[f] = r;
+          }
+          for (const id of Array.isArray(p[f]) ? (p[f] as string[]) : [p[f] as string])
+            if (id && !ents.includes(id)) ents.push(id);
+        }
+        payload = p;
+      }
       let knownBy: StoredFact["knownBy"] = null;
       if (t.knownBy && Array.isArray(o["knownBy"])) {
         knownBy = [];
@@ -487,12 +667,40 @@ export function validatePass(
           if (!e || "error" in r) return rejected.push({ item, rule: "entities", detail: "knownBy does not resolve" });
           if (comparePoints(e.firstSeen, r.endPoint) > 0)
             return rejected.push({ item, rule: "entities", detail: "knownBy entity is first seen later" });
-          knownBy.push({ entityId: e.id, learnedAt: r.end });
+          const mode = str(k["mode"]);
+          if (t.knownByModes?.length && !t.knownByModes.includes(mode))
+            return rejected.push({ item, rule: "schema", detail: `knownBy mode ${mode || "(none)"} is not declared` });
+          // The reader learns that the character knows no earlier than the fact itself (fiction §4.2).
+          const at = comparePoints(r.endPoint, learned) >= 0 ? r.end : learnedRange.end;
+          knownBy.push({
+            entityId: e.id,
+            learnedAt: at,
+            ...(mode ? { mode } : {}),
+            citation: rangeOf(r),
+          });
         }
+      }
+      if (d.check) {
+        // The facet checks quotes against the fact's own support only: each cited block up to the end of
+        // its citation, for citations at or before the stamp. Text later in the window, even in the same
+        // paragraph, is not the fact's to quote.
+        const support = resolved
+          .filter((r) => comparePoints(r.endPoint, learned) <= 0)
+          .map((r) => b.blocks.find((x) => x.blockId === r.end.blockId)!.text.slice(0, r.end.offset))
+          .join("\n");
+        const why = d.check({
+          type: t.type,
+          payload: o["payload"],
+          entityKinds: (Array.isArray(o["entities"]) ? (o["entities"] as unknown[]) : []).map(
+            (h) => reg.get(str(h))?.kind ?? "",
+          ),
+          text: support,
+        });
+        if (why) return rejected.push({ item, rule: "facet", detail: why });
       }
       const storyTime = t.storyTime ? str(o["storyTime"]) || null : null;
       if (storyTime && !isEdtf(storyTime)) return rejected.push({ item, rule: "story-time", detail: "not valid EDTF" });
-      const hits = d.lint.hits(payloadStrings(o["payload"]), learned);
+      const hits = d.lint.hits(payloadStrings(payload), learned);
       if (hits.length) {
         for (const h of hits) lintHits.add(h);
         if (d.final)
@@ -502,11 +710,11 @@ export function validatePass(
             detail: `names what the text has not yet introduced: ${hits.join(", ")}`,
           });
       }
-      const citations = resolved.map(rangeOf);
+      const citations = [...resolved.map(rangeOf), ...linked.map((x) => x.range)];
       facts.push({
-        id: `fct_${hashOf([b.facet, t.type, o["payload"], citations]).slice(0, 24)}`,
+        id: `fct_${hashOf([b.facet, t.type, payload, citations]).slice(0, 24)}`,
         type: t.type,
-        payload: o["payload"],
+        payload,
         entities: ents,
         citations,
         learned: learnedRange.end,
@@ -514,8 +722,72 @@ export function validatePass(
         composite,
         storyTime,
         knownBy,
+        ...(t.common && o["common"] === true ? { common: true } : {}),
         verify: d.verify.has(t.type),
       });
+    });
+  }
+  // Knowledge updates (data model §5): an earlier fact by handle, who learns it and how, or "public".
+  const ups = raw && typeof raw === "object" ? (raw as Record<string, unknown>)["updates"] : undefined;
+  const byK = new Map((b.updatable ?? []).map((u) => [u.k, u]));
+  for (const [i, u] of (b.updates && Array.isArray(ups) ? (ups as Record<string, unknown>[]) : []).entries()) {
+    total++;
+    const item = `update[${i}]`;
+    const target = byK.get(str(u?.["fact"]));
+    if (!target) {
+      rejected.push({ item, rule: "schema", detail: `unknown fact ${str(u?.["fact"])}` });
+      continue;
+    }
+    const r = resolveCitation(b.blocks, { h: str(u["h"]), quote: str(u["quote"]) });
+    if ("error" in r) {
+      rejected.push({ item, rule: "citations", detail: r.error });
+      continue;
+    }
+    if (comparePoints(r.endPoint, b.horizon) > 0) {
+      rejected.push({ item, rule: "learned-at", detail: "after the step's input horizon" });
+      continue;
+    }
+    if (comparePoints(r.endPoint, target.learnedPoint) < 0) {
+      rejected.push({ item, rule: "learned-at", detail: "before the reader learns the fact" });
+      continue;
+    }
+    const ents: string[] = [];
+    let bad: string | null = null;
+    for (const h of Array.isArray(u["entities"]) ? (u["entities"] as unknown[]) : []) {
+      const e = reg.get(str(h));
+      if (!e) bad = `unknown entity ${str(h)}`;
+      else if (comparePoints(e.firstSeen, r.endPoint) > 0) bad = `${e.h} is first seen later`;
+      else if (!ents.includes(e.id)) ents.push(e.id);
+    }
+    const mode = str(u["mode"]);
+    const isPublic = u["public"] === true;
+    if (!bad && ents.length && target.modes.length && !target.modes.includes(mode))
+      bad = `knownBy mode ${mode || "(none)"} is not declared`;
+    if (!bad && ents.length === 0 && !isPublic) bad = "names no one and is not public";
+    if (bad) {
+      rejected.push({ item, rule: bad.includes("mode") ? "schema" : "entities", detail: bad });
+      continue;
+    }
+    const payload = {
+      factId: target.id,
+      entityIds: ents,
+      ...(ents.length && mode ? { mode } : {}),
+      public: isPublic,
+      about: target.template,
+    };
+    const citations = [rangeOf(r)];
+    facts.push({
+      id: `fct_${hashOf([b.facet, b.updates!.type, payload, citations]).slice(0, 24)}`,
+      type: b.updates!.type,
+      payload,
+      entities: ents,
+      citations,
+      learned: r.end,
+      learnedPoint: r.endPoint,
+      composite: false,
+      storyTime: null,
+      knownBy: null,
+      verify: b.updates!.verify,
     });
   }
   const snaps = raw && typeof raw === "object" ? (raw as Record<string, unknown>)["snapshots"] : undefined;
@@ -570,6 +842,8 @@ export function validatePass(
   }
   const stored = { facts, snapshots, rejected, lintHits: [...lintHits].sort() };
   if (lintHits.size && !d.final) return { status: "regenerate", stored, rejected, hint: [...lintHits].sort() };
+  if (b.snapshotRequired && !snapshots.some((x) => x.subjectId === "book"))
+    return { status: "invalid", stored, rejected, hint: [], message: "the step returned no valid book snapshot" };
   if (tooMany(total, rejected.length, d.rejectShare))
     return {
       status: "invalid",
@@ -658,6 +932,10 @@ export interface StoredQuote {
   speaker: string | null;
   learned: Locator;
   learnedPoint: Point;
+  /** The model's confidence in the speaker, when one was kept. */
+  confidence?: number;
+  /** Whether the text names the speaker (a cited attribution) rather than the model inferring it. */
+  explicit?: boolean;
 }
 
 /** Speaker assignments, verified (ING-33). Returns the quotes to ask again when not final. */
@@ -679,8 +957,20 @@ export function validateSpeakers(
       confidence: typeof s["confidence"] === "number" ? s["confidence"] : 0,
       evidence: ev && !("error" in ev) ? ev.endPoint : null,
       evidenceLoc: ev && !("error" in ev) ? ev.end : null,
+      evidenceText: ev && !("error" in ev) ? str(s["quote"]) : "",
     };
   });
+  // Explicit attribution means the cited evidence names the speaker ("said Haske"), by a name or alias
+  // the reader has met; any other evidence makes it inferred (fiction §4.2).
+  const names = (id: string): string[] => {
+    const e = b.registry.find((x) => x.id === id);
+    return e ? [e.name, ...e.aliases].map((n) => normaliseTerm(n)).filter((n) => n !== "") : [];
+  };
+  const namesSpeaker = (a: { entityId: string | null; evidenceText: string }): boolean => {
+    if (!a.entityId || !a.evidenceText) return false;
+    const t = ` ${normaliseTerm(a.evidenceText)} `;
+    return names(a.entityId).some((n) => t.includes(` ${n} `));
+  };
   const entities = b.registry.map((e) => ({ id: e.id, names: [e.name, ...e.aliases], firstSeen: e.firstSeen }));
   const bad = checkSpeakers(b.blocks, quotes, assigned, entities);
   const asked = b.again ? new Set(b.again) : null;
@@ -700,6 +990,7 @@ export function validateSpeakers(
       speaker: ok ? a.entityId : null,
       learned: later ? a.evidenceLoc! : endLoc,
       learnedPoint: later ? a.evidence! : end,
+      ...(ok ? { confidence: a.confidence, explicit: a.evidence !== null && namesSpeaker(a) } : {}),
     };
   });
   return { status: "accepted", stored: { quotes: stored }, rejected, hint: [] };
@@ -713,4 +1004,41 @@ export function validateVerify(b: VerifyBundle, raw: unknown): Record<string, bo
   for (const v of Array.isArray(list) ? (list as Record<string, unknown>[]) : [])
     if (str(v["id"]) in out) out[str(v["id"])] = v["supported"] === true;
   return out;
+}
+
+/**
+ * Rewrites fact handles at the given payload paths (`premises[].claimId`, `target`) to fact ids. An empty
+ * value stays empty; a handle the step was not given is an error.
+ */
+export function rewriteRefs(
+  payload: unknown,
+  paths: readonly string[],
+  handles: ReadonlyMap<string, string>,
+): { value: unknown; ids: string[] } | { error: string } {
+  const value = structuredClone(payload);
+  const ids: string[] = [];
+  let error: string | null = null;
+  const walk = (node: unknown, parts: string[]): void => {
+    if (error || node === null || typeof node !== "object") return;
+    const [head, ...rest] = parts;
+    if (!head) return;
+    const arr = head.endsWith("[]");
+    const key = arr ? head.slice(0, -2) : head;
+    const rec = node as Record<string, unknown>;
+    if (arr) {
+      if (Array.isArray(rec[key])) for (const x of rec[key] as unknown[]) walk(x, rest);
+      return;
+    }
+    if (rest.length) return walk(rec[key], rest);
+    const h = rec[key];
+    if (typeof h !== "string" || h === "") return;
+    const id = handles.get(h);
+    if (!id) error = `${key} names ${h}, which is not a fact this step was given`;
+    else {
+      rec[key] = id;
+      ids.push(id);
+    }
+  };
+  for (const p of paths) walk(value, p.split("."));
+  return error ? { error } : { value, ids };
 }

@@ -52,6 +52,20 @@ export interface FactItem {
   payload: unknown;
   /** The words a voice may be given for this fact; absent means `factServedText(payload)`. */
   text?: string;
+  /**
+   * Who in the story knows the fact, from which reading point (data model §5; fiction's who knows what).
+   * Server-only, for horizons (BND-22, M18): an entry is never earlier than the fact.
+   */
+  knownBy?: { entityId: string; learnedAt: Point; mode?: string; citation?: Citation }[];
+  /** Common knowledge in the story world: known to every entity present from `learnedAt`. */
+  common?: boolean;
+  /** Where the fact became common knowledge in the story world, when that is later than `learnedAt`. */
+  commonAt?: Point;
+  /**
+   * The facet's statement of the fact with `{{entityId}}` for each entity (typed roles, FIC-D3). The bounded
+   * layer fills in names at the boundary and serves it as `text`; ids never reach a client.
+   */
+  template?: string;
 }
 
 /**
@@ -69,7 +83,11 @@ export function factServedText(payload: unknown): string {
   const walk = (v: unknown): void => {
     if (typeof v === "string") out.push(v);
     else if (Array.isArray(v)) v.forEach(walk);
-    else if (v && typeof v === "object") for (const [k, x] of Object.entries(v)) if (!idKey.test(k)) walk(x);
+    // A reconstructed premise is never served as the text's words (PHIL-5).
+    else if (v && typeof v === "object" && (v as { implicit?: unknown }).implicit === true) {
+      const st = (v as { statement?: unknown }).statement;
+      if (typeof st === "string") out.push(`implicit premise (reconstructed): ${st}`);
+    } else if (v && typeof v === "object") for (const [k, x] of Object.entries(v)) if (!idKey.test(k)) walk(x);
   };
   walk(payload);
   return out.join(" · ");

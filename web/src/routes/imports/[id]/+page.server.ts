@@ -71,6 +71,15 @@ function editsFrom(f: FormData, report: PreflightReport, admin: boolean): Record
   const splits = f.getAll("split").filter((v): v is string => typeof v === "string");
   const current = report.sections.map((s) => s.splitAt).filter((k): k is string => k !== null);
   if ([...splits].sort().join("\u0000") !== [...current].sort().join("\u0000")) edits["splits"] = splits;
+  // Units (LIB-23): keep or reject them, or untick starts to join a unit to the one before.
+  if (f.get("unitsShown")) {
+    const accept = f.get("unitsAccept") === "on";
+    const listed = report.structure.list.map((u) => u.startKey);
+    const starts = f.getAll("unitStart").filter((v): v is string => typeof v === "string");
+    if (accept !== report.structure.accepted) edits["units"] = { accept };
+    else if (accept && listed.length && starts.join("\u0000") !== listed.join("\u0000"))
+      edits["units"] = { accept: true, starts };
+  }
   return edits;
 }
 

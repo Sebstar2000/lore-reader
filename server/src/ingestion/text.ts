@@ -58,6 +58,43 @@ export function windows<T extends { text: string }>(blocks: readonly T[], maxCha
   return out;
 }
 
+/**
+ * Windows that respect units (philosophy-and-essays §4.2 part 3): one or more whole units per window,
+ * packed while they fit; a unit longer than the limit is windowed on its own, overlapping only inside
+ * itself. Text outside units is grouped the same way, so no window holds part of a unit and anything
+ * else.
+ */
+export function unitWindows<T extends { text: string; unitId?: string }>(
+  blocks: readonly T[],
+  maxChars: number,
+  overlap = 2,
+): T[][] {
+  const groups: T[][] = [];
+  for (const b of blocks) {
+    const g = groups[groups.length - 1];
+    if (g && g[0]!.unitId === b.unitId) g.push(b);
+    else groups.push([b]);
+  }
+  const size = (g: readonly T[]): number => g.reduce((n, b) => n + b.text.length + 1, 0);
+  const out: T[][] = [];
+  let cur: T[] = [];
+  for (const g of groups) {
+    if (size(g) > maxChars) {
+      if (cur.length) out.push(cur);
+      cur = [];
+      out.push(...windows(g, maxChars, overlap));
+      continue;
+    }
+    if (cur.length && size(cur) + size(g) > maxChars) {
+      out.push(cur);
+      cur = [];
+    }
+    cur = [...cur, ...g];
+  }
+  if (cur.length) out.push(cur);
+  return out;
+}
+
 /** Quote comparison: whitespace collapsed to one kind, curly quotes and apostrophes straightened. */
 function normChar(c: string): string {
   if (/\s/u.test(c)) return " ";
