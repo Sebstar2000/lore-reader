@@ -17,7 +17,7 @@ export const continueInstruction =
   "Your previous answer was cut off. Continue it exactly where it stopped, without repeating anything; keep the same rules.";
 import type { Boundary, BoundaryMode, BoundaryService, PositionHint } from "../boundary/service.ts";
 import { boundaryModes } from "../boundary/service.ts";
-import type { Assembler, Assembly, Rules } from "../context/assemble.ts";
+import type { Assembler, Assembly, PersonaPlan, Rules } from "../context/assemble.ts";
 import { ContextError } from "../context/assemble.ts";
 import { recipes } from "../context/recipes.ts";
 import type { TraceStore } from "../context/traces.ts";
@@ -89,20 +89,36 @@ export interface VoiceDeclaration {
   stances: string[];
   defaultStance: string;
   description: string;
-  persona: { snapshots: { kind: string; subjectId: string; required?: boolean }[]; facts: { entityIds?: string[] }[] };
+  persona: PersonaPlan;
   policies: { political?: boolean; realPerson?: boolean; outsideKnowledge?: boolean };
 }
 
-/** Declarations for the voices M14 serves: the book voice for every readable book (CONV-9). */
-export function bookVoiceDeclaration(v: Voice): VoiceDeclaration | null {
+/**
+ * Declarations for the voices M14 serves: the book voice for every readable book (CONV-9). It speaks from
+ * the latest in-bounds snapshots of the facets' book-voice kinds (a recap, FIC-3): `book` kinds about the
+ * book, `named` kinds (a dossier) about the entities a question names.
+ */
+export function bookVoiceDeclaration(
+  v: Voice,
+  snapshots: { book: string[]; named: string[] } = { book: [], named: [] },
+): VoiceDeclaration | null {
   if (v.kind !== "book") return null;
   return {
     identity: "book",
     stances: ["conversation", "tutor"],
     defaultStance: "conversation",
     description: "Ask the book about what you have read so far.",
-    persona: { snapshots: [], facts: [] },
+    persona: bookVoicePersona(snapshots),
     policies: { outsideKnowledge: true },
+  };
+}
+
+/** The book voice's persona plan from the facets' book-voice snapshot kinds. */
+export function bookVoicePersona(snapshots: { book: string[]; named: string[] }): PersonaPlan {
+  return {
+    snapshots: snapshots.book.map((kind) => ({ kind, subjectId: "book" })),
+    ...(snapshots.named.length ? { namedSnapshots: snapshots.named } : {}),
+    facts: [],
   };
 }
 
@@ -283,7 +299,7 @@ export class ConversationEngine {
   }
 
   private declarationOf(v: Voice): VoiceDeclaration | null {
-    return (this.d.voiceDeclarations ?? bookVoiceDeclaration)(v);
+    return this.d.voiceDeclarations ? this.d.voiceDeclarations(v) : bookVoiceDeclaration(v);
   }
 
   private resolve(

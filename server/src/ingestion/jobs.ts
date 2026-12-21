@@ -726,16 +726,28 @@ export class JobProtocol {
     if (s.inputs_hash !== inp.hash || !("bundle" in inp))
       throw new JobError("stale_inputs", "the step's inputs changed since they were fetched");
     const a = h.accept(job, key, inp.bundle, raw, final);
+    // A regenerated or rejected attempt's calls are the step's too, so its cost adds up to the records.
+    const spent = (): void => this.stepSpent(job, key, cost);
     if (a.status === "regenerate" && !final) {
-      this.addCost(job, cost);
+      spent();
       return a;
     }
     if (a.status !== "accepted") {
-      this.addCost(job, cost);
+      spent();
       throw new JobError("validation_failed", a.status === "invalid" ? a.message : "the step's result was rejected");
     }
     this.finishStep(job, key, inp.hash, a.stored, inp.cache !== false, false, cost);
     return { status: "accepted", ...(a.summary ? { summary: a.summary } : {}) };
+  }
+
+  /** An attempt that did not finish the step: its calls count for the step and the job (ING-15). */
+  private stepSpent(job: JobView, key: string, cost: StepCost): void {
+    this.db
+      .prepare(
+        `UPDATE job_steps SET calls = calls + ?, cost_micros = cost_micros + ? WHERE job_id = ? AND step_key = ?`,
+      )
+      .run(cost.calls, cost.micros, job.id, key);
+    this.addCost(job, cost);
   }
 
   /**
@@ -782,7 +794,7 @@ export class JobProtocol {
   ): { jobFailed: boolean } {
     const r = this.current(token);
     const job = this.view(r);
-    if (cost) this.addCost(job, cost);
+    if (cost) this.stepSpent(job, key, cost);
     const s = this.step(job.id, key);
     const attempts = s.attempts + 1;
     this.db.prepare(`UPDATE job_steps SET attempts = ? WHERE job_id = ? AND step_key = ?`).run(attempts, job.id, key);

@@ -135,6 +135,30 @@ describe("stream screening (BND-27, BND-I5)", { tags: ["unit", "deterministic"] 
     expect(run(["the rose garden. Rose petals fell."], m).hit).toBeNull();
     expect(run(["I spoke to Rose today."], m).hit).toMatchObject({ termId: byTerm("Rose").id });
   });
+  it("does not flag a future word inside an in-bounds phrase around it (a shield)", () => {
+    // "Aunt" is a common word, found only where capitalised mid-sentence, so it can still be future where
+    // the name around it has been read (seen first at a sentence start). The known name shields it.
+    const aunt = matchTerm({ id: "t-aunt", term: "Aunt", common: true });
+    const shield: MatchTerm = { ...matchTerm({ id: "s-aunt", term: "Aunt Velmira", common: false }), shield: true };
+    const ms = [aunt, shield];
+    expect(run(["Then Aunt Velmira wrote."], ms).hit).toBeNull();
+    expect(run(["Then Aunt", " Velm", "ira wrote."], ms)).toEqual({ shown: "Then Aunt Velmira wrote.", hit: null });
+    expect(run(["Then Aunt Velmira's letter came."], ms).hit).toBeNull();
+    // The word alone is still a future term, chunked or not.
+    expect(run(["Then Aunt said so."], ms).hit).toMatchObject({ termId: "t-aunt" });
+    expect(run(["Then Aunt", " said so."], ms).hit).toMatchObject({ termId: "t-aunt" });
+    // The same for whole-text scans (context lint).
+    const m = new Matcher(ms);
+    expect(m.scan("Then Aunt Velmira wrote.")).toEqual([]);
+    expect(m.scan("Then Aunt said so.").map((x) => x.term.id)).toEqual(["t-aunt"]);
+    // A future term that starts inside the shield and runs past its end still hits (B11).
+    const thorn = matchTerm({ id: "t-thorn", term: "Velmira Thorn", common: false });
+    const with3 = [aunt, shield, thorn];
+    expect(run(["Then Aunt Velmira Thorn wrote."], with3).hit).toMatchObject({ termId: "t-thorn" });
+    expect(run(["Then Aunt Velm", "ira Th", "orn wrote."], with3).hit).toMatchObject({ termId: "t-thorn" });
+    expect(new Matcher(with3).scan("Then Aunt Velmira Thorn wrote.").map((x) => x.term.id)).toEqual(["t-thorn"]);
+    expect(run(["Then Aunt Velmira wrote."], with3).hit).toBeNull();
+  });
   it("keeps the hold-back bounded: a long word is shown once it cannot be a term", () => {
     const s = new StreamScreen(new Matcher(early), [], (t) => new Matcher(t));
     expect(s.push("Supercalifragilistic").emit).toBe("Supercalifragilistic");

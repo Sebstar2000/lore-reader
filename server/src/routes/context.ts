@@ -7,7 +7,7 @@ import type { Point } from "@lore/api";
 import { bookNotFound } from "../access/books.ts";
 import type { BoundaryMode, BoundaryService } from "../boundary/service.ts";
 import { boundaryModes, boundaryProblem } from "../boundary/service.ts";
-import { ContextError, type Assembler, type Rules } from "../context/assemble.ts";
+import { ContextError, type Assembler, type PersonaPlan, type Rules } from "../context/assemble.ts";
 import { breakdown, dumpInput, traceSnapshot } from "../context/dryrun.ts";
 import { recipes, type RecipeId } from "../context/recipes.ts";
 import type { TraceStore } from "../context/traces.ts";
@@ -72,6 +72,8 @@ export function contextRoutes(d: {
   boundary: BoundaryService;
   canAccess: (userId: string, bookId: string) => boolean;
   composeRules?: (bookId: string, voiceId: string, stance: string) => Rules;
+  /** The voice's persona plan, as conversation serves it (the book voice's snapshots, FIC-3). */
+  persona?: (voiceId: string) => PersonaPlan | null;
 }): RouteDef[] {
   return [
     {
@@ -126,7 +128,12 @@ export function contextRoutes(d: {
               ? { text: body["rules"], templates: [{ name: "dry-run-supplied", sha: "none" }] }
               : (d.composeRules?.(bookId as string, voiceId, stance) ?? placeholderRules);
           const a = await d.engine.assemble({
-            voice: { id: voiceId, identity: voiceId.split(":")[0]!, stance, persona: { snapshots: [], facts: [] } },
+            voice: {
+              id: voiceId,
+              identity: voiceId.split(":")[0]!,
+              stance,
+              persona: d.persona?.(voiceId) ?? { snapshots: [], facts: [] },
+            },
             rules,
             boundary: b,
             question: question as string,

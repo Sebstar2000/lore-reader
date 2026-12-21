@@ -328,3 +328,14 @@ The first real facet module, fiction's `narrative` (see [fiction](../genres/fict
 - **ING-33**: quotation payloads add `attribution` (`explicit` only when the cited evidence names the speaker) and `confidence`.
 - **ING-13, ING-15 (spend)**: a job's `actual` comes from the provider's call records for the job (every call once, retries, repairs and regenerations included; calls refused before sending are counted apart as `refused` and cost nothing), and each step's cost from its own calls, so parallel steps are never counted twice. The lease's spending cap holds each admitted call's worst case until it settles, so parallel steps cannot together pass it, and the job's call cap counts calls already made when a job is leased again.
 - **ING-15 (tool)**: `pnpm evals extraction --fixture <id>` runs a facet on a fixture in a disposable instance and reports the estimate and the cost per 100,000 words: offline with the facet's scripted stand-in (exact prompt sizes, extraction priced at the `chat` profile's rates and checks at the `judge` profile's; a facet with no stand-in has no dry run), or live under a budget and call cap, recorded to a cassette with a record-time report beside it that a replay shows (a replayed call costs nothing). Each run reports coverage read through the bounded layer (sections ready, failed steps, what is served at the end of the book) and the run's lint rate and flag.
+
+
+### Built at M17 (2026-12-21)
+
+Fiction's snapshots (see [fiction](../genres/fiction.md) "Built at M17") needed these, each generic to any facet:
+
+- **Snapshot subjects** (`SnapshotKindDecl.subjects`): a kind is about the book (the default) or about one entity of declared kinds. The registry refuses a module whose subjects name an undeclared entity kind, or a pass that writes an undeclared kind. Validation rejects a snapshot whose subject does not fit its kind, and an entity subject first seen after the step's horizon. The prompt says, per kind, whether it is about the book or one entity by handle.
+- **Previous snapshots by named entity**: a progressive step gets the previous book snapshots and those about the entities its text names (by name or alias), not every entity's, so the input grows with the step, not with the cast.
+- **Book-voice kinds** (`SnapshotKindDecl.bookVoice`, `FacetRegistry.bookVoiceSnapshots()`): book-subject kinds become the book voice's persona snapshots, entity-subject kinds its `namedSnapshots` (served for entities the question names). Conversation and the admin dry run take the plan from the registry.
+- **Lint inside known terms**: the extraction lint skips a future term whose match lies inside a longer in-bounds term (see boundary-and-context, BND-26 shields).
+- **ING-15 (step cost)**: a regenerated or rejected attempt's calls and cost count for the step as well as the job, so each step's cost adds up to the provider's records.
