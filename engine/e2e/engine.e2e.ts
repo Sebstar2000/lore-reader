@@ -1038,3 +1038,67 @@ test("a speech engine without a clock paints what it says, and a tapped word nam
     .poll(() => page.evaluate(() => (window as unknown as Win).events.some((e) => e.name === "tap")))
     .toBe(true);
 });
+
+test("a reflow keeps a tapped highlight on screen when a spread becomes one page, and widening restores the spread (ENG-23)", async ({
+  page,
+  isMobile,
+}) => {
+  test.skip(isMobile, "phones never show a spread");
+  const book = fixture("stevenson-jekyll-hyde");
+  await open(page, { book });
+  await page.evaluate(() => (window as unknown as Win).engine.next());
+  const before = await page.evaluate(() => (window as unknown as Win).engine.getPosition());
+  const frameBox = (await page.locator("#reader iframe").boundingBox())!;
+  // A point on the right-hand page of the spread.
+  const at = { x: frameBox.width * 0.75, y: frameBox.height * 0.4 };
+  const hit = await page.evaluate(({ x, y }) => (window as unknown as Win).engine.locate(x, y), at);
+  expect(hit?.locator).toBeTruthy();
+  const loc = hit!.locator!;
+  const cmp = (a: { blockId: string; offset: number }, b: { blockId: string; offset: number }): number => {
+    const seq = (id: string): number => book.blocks.find((x) => x.id === id)!.seq;
+    return seq(a.blockId) - seq(b.blockId) || a.offset - b.offset;
+  };
+  const shows = (r: Payload, l: { blockId: string; offset: number }): boolean =>
+    cmp(l, r.visibleRange.start) >= 0 && cmp(l, r.visibleRange.end) < 0;
+  const length = book.blocks.find((b) => b.id === loc.blockId)!.text.length;
+  await page.evaluate(
+    ({ l, length }) =>
+      (window as unknown as Win).engine.decorate("highlight", [
+        {
+          id: "h",
+          range: {
+            start: { blockId: l.blockId, offset: Math.max(0, l.offset - 2) },
+            end: { blockId: l.blockId, offset: Math.min(length, l.offset + 2) },
+          },
+          style: "yellow",
+        },
+      ]),
+    { l: loc, length },
+  );
+  await page.evaluate(() => ((window as unknown as Win).events = []));
+  await page.mouse.click(frameBox.x + at.x, frameBox.y + at.y);
+  await expect
+    .poll(() => page.evaluate(() => (window as unknown as Win).events.some((e) => e.name === "decorationActivated")))
+    .toBe(true);
+
+  // A host panel narrows the page: one column, and the highlight is still on screen.
+  const size = page.viewportSize()!;
+  await page.setViewportSize({ width: 700, height: size.height });
+  await expect
+    .poll(() =>
+      page.evaluate(() => (window as unknown as Win).events.filter((e) => e.name === "layout").at(-1)?.p?.spread),
+    )
+    .toBe(false);
+  await expect
+    .poll(async () => {
+      const r = await page.evaluate(() => (window as unknown as Win).engine.getPosition());
+      return r && shows(r, loc);
+    })
+    .toBe(true);
+
+  // Closing the panel restores the spread from the same page as before.
+  await page.setViewportSize(size);
+  await expect
+    .poll(async () => (await page.evaluate(() => (window as unknown as Win).engine.getPosition()))?.locator)
+    .toEqual(before!.locator);
+});

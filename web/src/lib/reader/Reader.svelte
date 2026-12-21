@@ -42,6 +42,7 @@
     PreferenceSync,
     type ReaderPreferences,
   } from "./prefs.ts";
+  import { MarkReadOffer } from "./mark-offer.ts";
   import { ReadingProgress, type ReadingState } from "./progress.ts";
   import { SyncClient } from "../sync/client.svelte.ts";
   import SearchPanel, { emptySearch, type SearchState } from "./SearchPanel.svelte";
@@ -85,8 +86,8 @@
   let noteDialog = $state<HTMLDialogElement | undefined>();
   let noteText = $state("");
   let noteFor = $state<SelectionEvent | null>(null);
+  /** "Mark as read up to here?", offered without interrupting (see mark-offer.ts). */
   let markRead = $state<PositionReport | null>(null);
-  let markDialog = $state<HTMLDialogElement | undefined>();
   let announcement = $state("");
   /** The window class (WEB-51): compact phones, medium tablets and small windows, expanded desktops. */
   let windowClass = $state<"compact" | "medium" | "expanded">("compact");
@@ -100,8 +101,20 @@
   let moveBackAsk = $state(false);
   let moveBackDialog = $state<HTMLDialogElement | undefined>();
   let frontierOrder = $state(-1);
-  /** The section in which "Mark as read up to here?" was last asked, so reading on asks again once (SYNC-24). */
-  let askedIn = "";
+  /** Past the frontier (the start of the book before anything is read): the page on screen starts after it. */
+  const isAhead = (r: PositionReport): boolean =>
+    point !== null && order(r.visibleRange.start) > Math.max(frontierOrder, order(point.frontier));
+  const offer = new MarkReadOffer({
+    enabled: () => prefs.offerMarkRead,
+    ahead: isAhead,
+    frontierSection: () => (frontierSection ? (sectionNumber.get(frontierSection) ?? 0) : 0),
+    sectionIndex: (id) => sectionNumber.get(id) ?? 0,
+    order: (l) => order(l),
+    show: (r) => {
+      markRead = r;
+      announcement = messages.readerMarkReadTitle;
+    },
+  });
 
   // svelte-ignore state_referenced_locally
   const client = new SyncClient(ownerId);
@@ -358,14 +371,10 @@
     frontierSection = blockSection.get(point.frontier.blockId) ?? frontierSection;
     frontierOrder = s.body.frontier ? order(point.frontier) : -1;
     sendContext(point.context(policy, position?.visibleRange));
-    // Sustained reading past the frontier asks again, once per section (SYNC-24, SO2).
-    const here = position;
-    if (stalled && here && !markRead && order(here.visibleRange.start) > order(point.frontier)) {
-      if (here.sectionId !== askedIn) {
-        askedIn = here.sectionId;
-        markRead = here;
-      }
-    }
+    // Sustained reading past the frontier offers it, once per section (SYNC-24, SO2).
+    if (stalled) offer.stalled();
+    // Caught up (here or on another device): the offer has nothing left to do.
+    if (markRead && !isAhead(markRead)) markRead = null;
   }
 
   function onPosition(r: PositionReport): void {
@@ -375,10 +384,8 @@
     if (point?.advance(r)) frontierSection = blockSection.get(point.frontier.blockId) ?? frontierSection;
     if (point) sendContext(point.context(policy, r.visibleRange));
     if (r.movement === "jump" && r.jumpSource !== "back") canGoBack = true;
-    if (r.movement === "jump" && r.pastFrontier) {
-      askedIn = r.sectionId;
-      markRead = r;
-    }
+    offer.position(r);
+    if (markRead && !isAhead(r)) markRead = null;
     if (r.movement === "read" && compact() && !listenOpen) chromeShown = false;
     const url = new URL(page.url.href);
     url.searchParams.set("at", formatAt(r.locator));
@@ -389,21 +396,50 @@
     }
   }
 
+  /**
+   * Mark as read up to the page on screen (SYNC-24), from the offer or the footer's link. The frontier,
+   * the reading context and hidden titles change only when the server has accepted it.
+   */
+  let marking = $state(false);
+  let offerPanel = $state<HTMLElement | undefined>();
+  async function markReadHere(r: PositionReport): Promise<void> {
+    if (!progress || marking) return;
+    marking = true;
+    notice = "";
+    try {
+      const result = await progress.markRead(r.locator);
+      notice =
+        result === "accepted"
+          ? messages.readerMarkedRead
+          : result === "conflict"
+            ? messages.readerMarkReadConflict
+            : messages.readerMarkReadFailed;
+    } finally {
+      marking = false;
+    }
+  }
+
+  // Escape on one of the offer's buttons answers "Not now".
   $effect(() => {
-    const d = markDialog;
-    if (!d) return;
-    if (markRead && !d.open) d.showModal();
-    if (!markRead && d.open) d.close();
+    const el = offerPanel;
+    if (!el) return;
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.key === "Escape") answerMarkRead("no");
+    };
+    el.addEventListener("keydown", onKey);
+    return () => el.removeEventListener("keydown", onKey);
   });
 
-  function answerMarkRead(yes: boolean): void {
-    if (yes && markRead && point) {
-      point.markReadTo(markRead.locator);
-      frontierSection = blockSection.get(point.frontier.blockId) ?? frontierSection;
-      sendContext(point.context(policy, markRead.visibleRange));
-      void progress?.markRead(markRead.locator);
-    }
+  function answerMarkRead(answer: "yes" | "no" | "never"): void {
+    // The page on screen now, which may be further on than where the offer was made.
+    const here = position ?? markRead;
+    if (answer === "yes" && here) void markReadHere(here);
+    if (answer === "never") void setPrefs({ offerMarkRead: false });
+    // The panel never takes focus; if the reader went to it, focus goes back to the book, not to nothing.
+    const hadFocus = !!offerPanel?.contains(document.activeElement);
     markRead = null;
+    offer.cancel();
+    if (hadFocus) stage?.querySelector("iframe")?.focus();
   }
 
   $effect(() => {
@@ -420,6 +456,9 @@
     const ok = await progress.moveBack(position.locator);
     notice = ok ? messages.readerMovedBack : messages.readerMoveBackFailed;
   }
+
+  /** Ahead of the frontier: the footer offers "Mark as read up to here" whether or not the reader asks for offers. */
+  const ahead = $derived(position !== null && isAhead(position));
 
   /** Behind the frontier: the page on screen ends before it. */
   const behind = $derived(
@@ -775,7 +814,7 @@
 
   /** Reader shortcuts (WEB-25, WEB-I7): never while typing, never with modifier keys (browser zoom stays). */
   function handleKey(key: string, modified: boolean, target: EventTarget | null): boolean {
-    if (modified || panel || markRead) return false;
+    if (modified || panel) return false;
     const el = target as HTMLElement | null;
     if (el?.closest?.("input, textarea, select, [contenteditable]:not([contenteditable='false'])")) return false;
     const act: Record<string, () => void> = {
@@ -865,6 +904,7 @@
       medium.removeEventListener("change", classify);
       expanded.removeEventListener("change", classify);
       progress?.close();
+      offer.cancel();
       prefSync?.close();
       client.close();
       engine?.close();
@@ -1113,6 +1153,14 @@
         {#if canGoBack}<button type="button" class="link" onclick={() => void back()}>
             {messages.readerBackToWhere}
           </button>{/if}
+        {#if ahead && position}<button
+            type="button"
+            class="link"
+            disabled={marking}
+            onclick={() => position && void markReadHere(position)}
+          >
+            {messages.readerMarkReadHere}
+          </button>{/if}
         {#if behind}<button type="button" class="link" onclick={() => (moveBackAsk = true)}>
             {messages.readerMoveBack}
           </button>{/if}
@@ -1281,14 +1329,19 @@
     </div>
   </Panel>
 
-  <dialog bind:this={markDialog} class="mark" aria-labelledby="mark-title" onclose={() => (markRead = null)}>
-    <h2 id="mark-title">{messages.readerMarkReadTitle}</h2>
-    <p>{messages.readerMarkReadBody}</p>
-    <div class="actions">
-      <button type="button" class="primary" onclick={() => answerMarkRead(true)}>{messages.readerMarkReadYes}</button>
-      <button type="button" onclick={() => answerMarkRead(false)}>{messages.readerMarkReadNo}</button>
-    </div>
-  </dialog>
+  {#if markRead}
+    <section class="offer" aria-labelledby="mark-title" bind:this={offerPanel}>
+      <h2 id="mark-title">{messages.readerMarkReadTitle}</h2>
+      <p>{messages.readerMarkReadBody}</p>
+      <div class="actions">
+        <button type="button" class="primary" onclick={() => answerMarkRead("yes")}>
+          {messages.readerMarkReadYes}
+        </button>
+        <button type="button" onclick={() => answerMarkRead("no")}>{messages.readerMarkReadNo}</button>
+        <button type="button" onclick={() => answerMarkRead("never")}>{messages.readerMarkReadNever}</button>
+      </div>
+    </section>
+  {/if}
 
   <dialog
     bind:this={moveBackDialog}
@@ -1559,9 +1612,41 @@
     flex-wrap: wrap;
     gap: 0.5rem;
   }
-  .mark .primary {
+  .mark .primary,
+  .offer .primary {
     background: var(--accent);
     color: var(--on-accent);
+  }
+  /* The offer sits above the footer without taking focus or blocking the page (SYNC-24). */
+  .offer {
+    position: fixed;
+    inset-block-end: 4.5rem;
+    inset-inline: 0;
+    margin-inline: auto;
+    z-index: 5;
+    max-inline-size: min(30rem, calc(100% - 2rem));
+    /* Long translations and large text scroll inside the panel instead of covering the page. */
+    max-block-size: min(50vh, 20rem);
+    overflow-y: auto;
+    padding: 0.75rem 1rem;
+    border: 1px solid var(--border);
+    border-radius: 0.75rem;
+    background: var(--surface);
+    color: var(--text);
+    box-shadow: 0 0.25rem 1rem rgb(0 0 0 / 0.15);
+  }
+  .offer h2 {
+    margin: 0 0 0.25rem;
+    font-size: 1rem;
+  }
+  .offer p {
+    margin: 0 0 0.5rem;
+    font-size: 0.875rem;
+  }
+  .offer .actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
   }
   .player {
     display: flex;

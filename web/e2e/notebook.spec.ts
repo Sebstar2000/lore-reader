@@ -132,4 +132,66 @@ test.describe("highlights, notes and bookmarks (M09)", () => {
     await axe(page);
     lore.app.instance.db.prepare(`UPDATE books SET status = 'ready' WHERE id = ?`).run(bookId);
   });
+
+  test("tapping a highlight on the right-hand page of a spread opens the notebook beside it without hiding the highlight", async ({
+    page,
+    lore,
+  }) => {
+    const bookId = await lore.sampleBook();
+    await signIn(page, "reader");
+    await page.goto(`/read/${bookId}`);
+    await expect(text(page).locator("main p").nth(1)).toBeVisible({ timeout: 15_000 });
+    await expect(page.locator('.stage[aria-busy="false"]')).toHaveCount(1);
+    const frameEl = page.locator('iframe[title="Book text"]');
+    const frameBox = (await frameEl.boundingBox())!;
+    // A paragraph that starts on the right-hand page (the desktop window shows two pages). Positions are
+    // the first line's box inside the frame, so a paragraph that runs on to the next page still works.
+    const firstLine = (i: number) =>
+      text(page)
+        .locator("main p")
+        .nth(i)
+        .evaluate((p) => {
+          const r = p.getClientRects()[0]!;
+          return { x: r.left, y: r.top, width: r.width };
+        });
+    const index = await text(page)
+      .locator("main")
+      .evaluate((main, w) => {
+        const ps = [...main.querySelectorAll("p")];
+        return ps.findIndex((p) => {
+          const r = p.getClientRects()[0];
+          return !!r && r.left > w / 2 && r.left < w && (p.textContent ?? "").length > 40;
+        });
+      }, frameBox.width);
+    test.skip(index < 0, "no spread at this window size");
+    const para = text(page).locator("main p").nth(index);
+    await para.evaluate((p) => {
+      const r = p.ownerDocument.createRange();
+      r.selectNodeContents(p);
+      const sel = p.ownerDocument.getSelection()!;
+      sel.removeAllRanges();
+      sel.addRange(r);
+    });
+    await page.getByRole("toolbar", { name: "Selection" }).getByRole("button", { name: "Highlight yellow" }).click();
+    await expect.poll(() => annotations(lore).length).toBe(1);
+    await para.evaluate((p) => p.ownerDocument.getSelection()!.removeAllRanges());
+
+    // Tap the highlight: the notebook opens docked beside the text, which narrows to one page.
+    const at = await firstLine(index);
+    await page.mouse.click(frameBox.x + at.x + Math.min(30, at.width / 2), frameBox.y + at.y + 6);
+    const notebook = page.getByRole("dialog", { name: "Notebook" }).or(page.getByRole("region", { name: "Notebook" }));
+    await expect(notebook.first()).toBeVisible();
+    // The highlighted paragraph's first line is still on screen inside the narrower frame.
+    await expect
+      .poll(async () => {
+        const f = (await frameEl.boundingBox())!;
+        const r = await firstLine(index);
+        return r.x >= 0 && r.x < f.width && r.y >= 0 && r.y < f.height;
+      })
+      .toBe(true);
+    // Opening the notebook and the reflow are not reading: nothing is stored (B6).
+    expect(
+      lore.app.instance.db.prepare(`SELECT COUNT(*) AS n FROM sync_records WHERE type = 'readingState'`).get(),
+    ).toEqual({ n: 0 });
+  });
 });

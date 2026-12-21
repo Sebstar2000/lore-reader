@@ -220,9 +220,16 @@ const en = {
   readerSectionAnnounced: (label: string) => `Now reading: ${label}`,
   readerUnits: "Units",
   readerMarkReadTitle: "Mark as read up to here?",
-  readerMarkReadBody: "You jumped ahead of where you have read to. Marking it as read moves your progress here.",
+  readerMarkReadBody:
+    "You seem to be reading ahead of where your progress is. If you have read this far, Lore can move your progress here.",
   readerMarkReadYes: "Mark as read",
-  readerMarkReadNo: "Just looking",
+  readerMarkReadNo: "Not now",
+  readerMarkReadNever: "Don't ask again",
+  readerMarkReadHere: "Mark as read up to here",
+  readerMarkedRead: "Your progress now reaches this page.",
+  readerMarkReadConflict:
+    "Your progress changed in another tab or on another device, so nothing was marked. This is where it stands now.",
+  readerMarkReadFailed: "Lore could not save that, so your progress has not moved. Try again when you are back online.",
   readerMoveBack: "Move my progress back to here",
   readerMoveBackTitle: "Move your progress back to here?",
   readerMoveBackBody:
@@ -346,6 +353,10 @@ const en = {
   settingsAnimation: "Page turn",
   settingsHideTitles: "Hide chapter titles I have not reached",
   settingsHideTitlesHint: "Unreached sections show by number only, in the contents, the header and search.",
+  settingsProgress: "Reading progress",
+  settingsOfferMarkRead: "Offer to mark as read when I read ahead",
+  settingsOfferMarkReadHint:
+    'After you jump ahead and keep reading there, Lore asks whether to move your progress. You can always use "Mark as read up to here" below the page.',
   settingsFontLicences: "Font licences",
   fontLicencesIntro: "The reader's fonts are free software under the SIL Open Font License 1.1.",
   settingsMemoryOnly: "Settings last until you close this tab; saving them across devices arrives in the next version.",

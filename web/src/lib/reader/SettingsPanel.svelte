@@ -163,6 +163,19 @@
   <p class="note">{messages.settingsHideTitlesHint}</p>
 </fieldset>
 
+<fieldset>
+  <legend>{messages.settingsProgress}</legend>
+  <label class="check">
+    <input
+      type="checkbox"
+      checked={prefs.offerMarkRead}
+      onchange={(e) => onchange({ offerMarkRead: e.currentTarget.checked })}
+    />
+    {messages.settingsOfferMarkRead}
+  </label>
+  <p class="note">{messages.settingsOfferMarkReadHint}</p>
+</fieldset>
+
 <div class="foot">
   <button type="button" onclick={onreset}>{messages.settingsReset}</button>
   <p class="note">{messages.settingsMemoryOnly}</p>
