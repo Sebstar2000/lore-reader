@@ -169,6 +169,20 @@ export interface Page<T> {
   nextCursor: string | null;
 }
 
+/** A knowledge facet's state for one book (ingestion §6.4): from `GET /api/v1/books/{id}/capability`. */
+export interface FacetStatus {
+  state: "pending" | "running" | "ready" | "failed" | "stale";
+  reason: string | null;
+  readyThrough: number | null;
+  staleReasons: string[];
+  jobId: string | null;
+}
+
+export interface FacetCapability {
+  tier: "readable" | "searchable" | "full";
+  facets: Record<string, FacetStatus>;
+}
+
 export interface ProfileInfo {
   id: string;
   label: string;
