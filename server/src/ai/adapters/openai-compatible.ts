@@ -62,15 +62,20 @@ function retryAfterMs(h: Headers): number | undefined {
   return Number.isNaN(d) ? undefined : Math.max(0, d - Date.now());
 }
 
-/** Map an HTTP error response to a typed error, reading only the provider's error code and type. */
+/** Provider error codes Lore recognises, with fixed wording. Anything else is never repeated. */
+const refusalCodes = new Set(["content_filter", "content_policy_violation"]);
+
+/**
+ * Map an HTTP error response to a typed error with fixed wording. The provider's code, type and message
+ * are read to classify the error and are never copied into it: a proxy may echo a key or other request
+ * material in them, and these messages reach logs, call records and admin pages (P5, AI-29).
+ */
 export async function errorFor(res: Response): Promise<AiError> {
   let code = "";
-  let type = "";
   let message = "";
   try {
-    const body = (await res.json()) as { error?: { code?: unknown; type?: unknown; message?: unknown } };
+    const body = (await res.json()) as { error?: { code?: unknown; message?: unknown } };
     code = String(body.error?.code ?? "");
-    type = String(body.error?.type ?? "");
     message = String(body.error?.message ?? "").toLowerCase();
   } catch {
     // Not JSON: the status decides.
@@ -96,13 +101,16 @@ export async function errorFor(res: Response): Promise<AiError> {
     /safety|content policy|content management/.test(message)
   ) {
     return new AiError("Refused", "the provider's content filter refused the request", {
-      category: code || type || undefined,
+      category: refusalCodes.has(code) ? code : undefined,
     });
   }
   if (s === 404) return new AiError("NotConfigured", "the provider does not serve this model (HTTP 404)");
-  return new AiError("Unavailable", `the provider rejected the request (HTTP ${s}${code ? `, ${code}` : ""})`, {
-    transient: false,
-  });
+  return new AiError("Unavailable", `the provider rejected the request (HTTP ${s})`, { transient: false });
+}
+
+/** The model name a provider reports, if it looks like one; otherwise the requested name (P5). */
+function modelName(reported: unknown, fallback: string): string {
+  return typeof reported === "string" && /^[\w.:/@+-]{1,200}$/.test(reported) ? reported : fallback;
 }
 
 function finish(reason: unknown): FinishReason {
@@ -253,7 +261,7 @@ export const openAiCompatible: Adapter = {
       yield {
         type: "end",
         finishReason: c?.message?.refusal ? "refused" : finish(c?.finish_reason),
-        model: j.model ?? req.model,
+        model: modelName(j.model, req.model),
       };
       return;
     }
@@ -274,7 +282,7 @@ export const openAiCompatible: Adapter = {
       }
       if (chunk.error)
         throw new AiError("Unavailable", "the provider reported an error mid-stream", { transient: false });
-      if (chunk.model) model = chunk.model;
+      if (chunk.model) model = modelName(chunk.model, model);
       const c = chunk.choices?.[0];
       if (c?.delta?.content) yield { type: "delta", text: c.delta.content };
       if (c?.delta?.refusal) reason = "refused";
@@ -299,7 +307,7 @@ export const openAiCompatible: Adapter = {
     return {
       vectors: data.map((d) => Float32Array.from(d.embedding)),
       usage: usageOf(j.usage) ?? { inputTokens: 0, cachedTokens: 0, outputTokens: 0, exact: false },
-      model: j.model ?? req.model,
+      model: modelName(j.model, req.model),
     };
   },
 };

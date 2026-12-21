@@ -82,6 +82,15 @@ async function extract(w: World, bookId: string): Promise<void> {
   await w.app.ingestion.runner.idle();
 }
 
+/** What the call records say a job spent: the job's actual cost must equal it (ING-15, M28a review). */
+function recordedMicros(w: World, jobId: string): number {
+  return (
+    w.app.instance.db
+      .prepare(`SELECT COALESCE(SUM(actual_micros), 0) AS m FROM call_records WHERE purpose_ref = ?`)
+      .get(jobId) as { m: number }
+  ).m;
+}
+
 function knowledgeRows(w: World, runId?: string): Record<string, number> {
   const out: Record<string, number> = {};
   for (const t of ["entities", "aliases", "facts", "snapshots"])
@@ -136,6 +145,9 @@ describe("a facet run end to end (ingestion acceptance 1, 2, 5)", { tags: ["inte
     // The estimate covers what was spent (ING-12).
     expect(job.actual.micros / 1e6).toBeLessThanOrEqual(job.estimate!.money.high);
     expect(job.actual.calls).toBeLessThanOrEqual(job.estimate!.calls.high);
+    // Steps run in parallel; each counts only its own calls, so the total is what was really spent.
+    expect(job.actual.micros).toBeGreaterThan(0);
+    expect(job.actual.micros).toBe(recordedMicros(w, job.id));
     // Every step's output passed validation, and facts were verified.
     const report = w.app.ingestion.report(job.id);
     expect(report.rejectionRate).toBe(0);
@@ -374,6 +386,8 @@ describe("validation and the hindsight lint (ING-20, ING-34)", { tags: ["integra
       .prepare(`SELECT rule, COUNT(*) AS n FROM ingestion_events WHERE job_id = ? AND kind = 'rejected' GROUP BY rule`)
       .all(job.id) as { rule: string; n: number }[];
     expect(rows.find((r) => r.rule === "terms")?.n ?? 0).toBeGreaterThan(0);
+    // Failed regenerations still count, and nothing counts twice.
+    expect(w.app.ingestion.jobs.get(job.id)!.actual.micros).toBe(recordedMicros(w, job.id));
     // Facts that survived never name him before he is introduced.
     const v = w.app.text.view(bookId);
     const intro = v.blocks.find((b) => b.text.includes("Dace Hollin"))!.seq;
@@ -421,6 +435,41 @@ describe("approval, budget, cancel and no provider (ING-11 to ING-15)", { tags: 
     expect(w.calls).toHaveLength(0);
     const listed = await api(w.admin, "GET", `/api/v1/admin/ingestion/jobs?bookId=${bookId}&kind=extract`);
     expect(listed.json.items.map((j: { state: string }) => j.state)).toEqual(["cancelled"]);
+  });
+
+  it("approves only the reviewed plan, and the preview names where text goes (ING-12, D27)", async () => {
+    const w = await world();
+    const { bookId } = await importDemo(w);
+    const planned = await api(w.admin, "POST", `/api/v1/admin/books/${bookId}/ingestion/narrative/plan`, {});
+    const jobId = planned.json.id as string;
+    const first = await api(w.admin, "GET", `/api/v1/admin/ingestion/jobs/${jobId}/preview`);
+    expect(first.status).toBe(200);
+    // Extraction and the judge that verifies facts both receive text.
+    expect(first.json.destinations).toEqual([
+      expect.objectContaining({ role: "extract", fallback: false, provider: "fake", model: "chat-a", local: true }),
+      expect.objectContaining({ role: "judge", fallback: false, provider: "fake", model: "chat-a", local: true }),
+    ]);
+    // The admin switches the same model to a hosted provider after the page was shown.
+    const hosted = w.app.ai.providers.create({ name: "hosted", baseUrl: "https://ai.example.org/v1" });
+    w.app.ai.providers.setSecret(hosted.id, "test-key");
+    w.app.ai.providers.bind({ role: "extract", providerId: hosted.id, modelId: "fake:chat-a" }, null);
+    const open = w.app.ingestion.jobs.get(jobId)!;
+    expect(open.state).toBe("estimated");
+    const stale = await api(w.admin, "POST", `/api/v1/admin/ingestion/jobs/${jobId}/approve`, {
+      revision: first.json.revision,
+    });
+    expect(stale.status).toBe(409);
+    expect(stale.json.code).toBe("ingestion.plan-changed");
+    expect(w.app.ingestion.jobs.get(jobId)!.state).toBe("estimated");
+    const second = await api(w.admin, "GET", `/api/v1/admin/ingestion/jobs/${jobId}/preview`);
+    expect(second.json.revision).not.toBe(first.json.revision);
+    expect(second.json.destinations[0]).toMatchObject({ role: "extract", provider: "hosted", local: false });
+    // Approval pins the primary and its fallbacks as previewed.
+    const ok = await api(w.admin, "POST", `/api/v1/admin/ingestion/jobs/${jobId}/approve`, {
+      revision: second.json.revision,
+    });
+    expect(ok.status).toBe(200);
+    expect(ok.json.pinnedBindings.extract).toEqual({ providerId: hosted.id, modelId: "fake:chat-a", fallbacks: [] });
   });
 
   it("sizes the run's largest call from the text up to its horizon, capped by the context window", async () => {

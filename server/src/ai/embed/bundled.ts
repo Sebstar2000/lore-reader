@@ -12,6 +12,8 @@ import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { AiError, type StreamEvent } from "../types.ts";
 import type { Adapter, EmbedRequest, EmbedResult } from "../adapters/adapter.ts";
+import { Worker } from "node:worker_threads";
+import type { EmbedJob, EmbedReply, EmbedWorkerData } from "./embed-worker.ts";
 import { wordPiece, type WordPiece } from "./wordpiece.ts";
 import manifest from "./model.json" with { type: "json" };
 
@@ -21,11 +23,10 @@ export const bundledModel = manifest;
 export const defaultModelsDir = path.resolve(import.meta.dirname, "../../../../models");
 
 export const queryPrefix = "Represent this sentence for searching relevant passages: ";
-const maxTokens = 512;
-const batchSize = 8;
-
-type Ort = typeof import("onnxruntime-web");
-type Session = import("onnxruntime-web").InferenceSession;
+/** Texts per message to the worker. */
+const batchSize = 16;
+/** A batch of 16 takes seconds; two minutes means the worker is stuck, even on a slow machine. */
+const defaultBatchTimeoutMs = 120_000;
 
 export function modelDir(modelsDir: string): string {
   return path.join(modelsDir, manifest.name);
@@ -43,12 +44,27 @@ export interface BundledEmbedder extends Adapter {
   close(): Promise<void>;
 }
 
-export function bundledEmbedder(opts: { modelsDir: string; threads?: number }): BundledEmbedder {
+export function bundledEmbedder(opts: {
+  modelsDir: string;
+  threads?: number;
+  /** Told once, after the first batch, how many threads ONNX Runtime actually uses. */
+  onStarted?: (info: { threads: number; requested: number }) => void;
+  /** Longest wait for one batch before the worker is treated as hung and replaced. */
+  batchTimeoutMs?: number;
+  /** Tests only: another worker script speaking the same protocol. */
+  workerUrl?: URL;
+}): BundledEmbedder {
   const dir = modelDir(opts.modelsDir);
+  const threads = opts.threads && opts.threads > 0 ? opts.threads : defaultThreads();
+  const batchTimeoutMs = opts.batchTimeoutMs ?? defaultBatchTimeoutMs;
   let tokenizer: WordPiece | undefined;
-  let session: Promise<{ ort: Ort; session: Session }> | undefined;
-  // One inference at a time: ONNX Runtime already spreads one run across its threads.
-  let queue: Promise<unknown> = Promise.resolve();
+  let worker: Worker | undefined;
+  let nextId = 1;
+  let started = false;
+  /** Bumped by close(): requests made before it stop at their next batch. */
+  let generation = 0;
+  /** Batches waiting for a reply, each settled exactly once: by its reply, or when its worker is retired. */
+  const pending = new Map<number, { worker: Worker; settle: (r: EmbedReply | AiError) => void }>();
 
   const tok = (): WordPiece => {
     if (!tokenizer) {
@@ -61,54 +77,83 @@ export function bundledEmbedder(opts: { modelsDir: string; threads?: number }): 
     return tokenizer;
   };
 
-  const load = (): Promise<{ ort: Ort; session: Session }> =>
-    (session ??= (async () => {
-      if (!modelInstalled(opts.modelsDir)) throw notInstalled();
-      const ort = await import("onnxruntime-web");
-      ort.env.wasm.numThreads =
-        opts.threads && opts.threads > 0 ? opts.threads : Math.max(1, Math.min(4, availableParallelism() - 1));
-      const s = await ort.InferenceSession.create(readFileSync(path.join(dir, "onnx/model.onnx")), {
-        executionMode: "sequential",
-        graphOptimizationLevel: "all",
-      });
-      return { ort, session: s };
-    })().catch((e: unknown) => {
-      session = undefined;
-      throw e;
-    }));
-
-  const run = async (texts: string[]): Promise<{ vectors: Float32Array[]; tokens: number }> => {
-    const { ort, session: s } = await load();
-    const t = tok();
-    const encoded = texts.map((x) => [t.cls, ...t.encode(x).slice(0, maxTokens - 2), t.sep]);
-    const len = Math.max(...encoded.map((e) => e.length));
-    const n = texts.length;
-    const ids = new BigInt64Array(n * len);
-    const mask = new BigInt64Array(n * len);
-    encoded.forEach((e, i) =>
-      e.forEach((v, j) => {
-        ids[i * len + j] = BigInt(v);
-        mask[i * len + j] = 1n;
-      }),
-    );
-    const out = await s.run({
-      input_ids: new ort.Tensor("int64", ids, [n, len]),
-      attention_mask: new ort.Tensor("int64", mask, [n, len]),
-      token_type_ids: new ort.Tensor("int64", new BigInt64Array(n * len), [n, len]),
-    });
-    const hidden = out[s.outputNames[0]!]!;
-    const dims = hidden.dims[2]!;
-    const data = hidden.data as Float32Array;
-    const vectors = encoded.map((_, i) => {
-      const v = data.slice(i * len * dims, i * len * dims + dims);
-      let norm = 0;
-      for (const x of v) norm += x * x;
-      norm = Math.sqrt(norm) || 1;
-      for (let k = 0; k < v.length; k++) v[k] = v[k]! / norm;
-      return v;
-    });
-    return { vectors, tokens: encoded.reduce((a, e) => a + e.length, 0) };
+  /**
+   * Stop using a worker: fail the batches it holds with `error` and terminate it. A reply it sends later
+   * finds no pending batch and is ignored; the next batch starts a new worker.
+   */
+  const retire = (w: Worker, error: AiError): void => {
+    if (worker === w) worker = undefined;
+    for (const [id, p] of pending) {
+      if (p.worker !== w) continue;
+      pending.delete(id);
+      p.settle(error);
+    }
+    void w.terminate();
   };
+
+  // The model runs in a worker thread, so inference never blocks the server's event loop. The worker
+  // starts on first use and is unref'd while idle, so it never keeps a process alive on its own.
+  const spawn = (): Worker => {
+    if (worker) return worker;
+    if (!modelInstalled(opts.modelsDir)) throw notInstalled();
+    const w = new Worker(opts.workerUrl ?? new URL("./embed-worker.ts", import.meta.url), {
+      workerData: { loreEmbed: true, dir, threads } satisfies EmbedWorkerData,
+    });
+    w.unref();
+    w.on("message", (m: EmbedReply) => {
+      const p = pending.get(m.id);
+      if (!p || p.worker !== w) return;
+      pending.delete(m.id);
+      if (![...pending.values()].some((x) => x.worker === w)) w.unref();
+      p.settle(m);
+    });
+    // A worker that dies fails what it was running as a transient error, so the layer and the job retry.
+    w.on("error", (e: Error) =>
+      retire(w, new AiError("Unavailable", `the bundled embedding model failed: ${e.message}`)),
+    );
+    w.on("exit", () => retire(w, new AiError("Unavailable", "the bundled embedding model stopped")));
+    worker = w;
+    return w;
+  };
+
+  const runBatch = (texts: string[], signal: AbortSignal): Promise<{ vectors: Float32Array[]; tokens: number }> =>
+    new Promise((resolve, reject) => {
+      const w = spawn();
+      const id = nextId++;
+      // Cancelled or hung mid-batch: the worker cannot be interrupted, so it is replaced (the queue must
+      // not wait on it).
+      const onAbort = (): void =>
+        retire(w, new AiError("Timeout", "the embedding request was cancelled", { transient: false }));
+      const timer = setTimeout(
+        () => retire(w, new AiError("Timeout", "the bundled embedding model did not answer in time")),
+        batchTimeoutMs,
+      );
+      signal.addEventListener("abort", onAbort, { once: true });
+      pending.set(id, {
+        worker: w,
+        settle: (r) => {
+          clearTimeout(timer);
+          signal.removeEventListener("abort", onAbort);
+          if (r instanceof AiError) return reject(r);
+          if ("error" in r) {
+            // A missing or unreadable model is permanent; anything else may pass on a retry.
+            return reject(
+              new AiError("Unavailable", `the bundled embedding model failed: ${r.error}`, { transient: !r.permanent }),
+            );
+          }
+          if (!started) {
+            started = true;
+            opts.onStarted?.({ threads: r.threads, requested: threads });
+          }
+          resolve({ vectors: r.vectors, tokens: r.tokens });
+        },
+      });
+      w.ref();
+      w.postMessage({ id, texts } satisfies EmbedJob);
+    });
+
+  // One request at a time: a search query waits behind at most one indexing request (16 passages).
+  let queue: Promise<unknown> = Promise.resolve();
 
   return {
     id: "in-process",
@@ -120,12 +165,14 @@ export function bundledEmbedder(opts: { modelsDir: string; threads?: number }): 
     },
     async embed(_t, req: EmbedRequest, signal: AbortSignal): Promise<EmbedResult> {
       const texts = req.inputType === "query" ? req.texts.map((x) => queryPrefix + x) : req.texts;
+      const gen = generation;
       const job = queue.then(async () => {
         const vectors: Float32Array[] = [];
         let tokens = 0;
         for (let i = 0; i < texts.length; i += batchSize) {
           if (signal.aborted) throw new AiError("Timeout", "the embedding request was cancelled", { transient: false });
-          const r = await run(texts.slice(i, i + batchSize));
+          if (gen !== generation) throw closedError();
+          const r = await runBatch(texts.slice(i, i + batchSize), signal);
           vectors.push(...r.vectors);
           tokens += r.tokens;
         }
@@ -139,11 +186,23 @@ export function bundledEmbedder(opts: { modelsDir: string; threads?: number }): 
       return job;
     },
     async close() {
-      const s = await session?.catch(() => undefined);
-      session = undefined;
-      await s?.session.release();
+      generation++;
+      const w = worker;
+      if (w) {
+        retire(w, closedError());
+        await w.terminate();
+      }
     },
   };
+}
+
+/** Leave one core for the server, and stop at four: more threads barely help a model this small. */
+export function defaultThreads(): number {
+  return Math.max(1, Math.min(4, availableParallelism() - 1));
+}
+
+function closedError(): AiError {
+  return new AiError("Timeout", "the embedding model was closed", { transient: false });
 }
 
 function notInstalled(): AiError {

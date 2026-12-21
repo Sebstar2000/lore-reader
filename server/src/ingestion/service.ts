@@ -11,9 +11,11 @@
 // A facet is planned automatically only when the book's tier cap (instance setting or per-book override,
 // ING-11) is `full`; an admin may start one explicitly. Plans above the auto-approve threshold wait for
 // approval (ING-14), and stale facets are never re-run automatically above it (ING-43).
+import { createHash } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import type { Ai } from "../ai/service.ts";
-import type { Role } from "../ai/types.ts";
+import { isLoopback } from "../ai/providers.ts";
+import type { PinnedTarget, Role } from "../ai/types.ts";
 import type { TermStore } from "../boundary/unbounded.ts";
 import type { TextView } from "../boundary/view.ts";
 import type { Clock, Ids } from "../determinism.ts";
@@ -27,6 +29,25 @@ import { isJobError, JobError, JobProtocol, type JobView } from "./jobs.ts";
 import { KnowledgeStore } from "./knowledge.ts";
 import { FacetRegistry, structureFacets, type FacetModule } from "./registry.ts";
 import { Runner } from "./runner.ts";
+
+/** One place a waiting job's text may be sent (ING-12, D27). */
+export interface Destination {
+  role: Role;
+  fallback: boolean;
+  providerId: string | null;
+  /** The provider's name; null for a model inside Lore. */
+  provider: string | null;
+  modelId: string;
+  model: string;
+  /** Inside Lore or at a loopback address: the text stays on this machine. */
+  local: boolean;
+}
+
+export interface ApprovalPreview {
+  jobId: string;
+  revision: string;
+  destinations: Destination[];
+}
 import { TERMS, TermsKind, termsExecutor } from "./terms-kind.ts";
 
 export interface IngestionConfig {
@@ -139,14 +160,7 @@ export class IngestionService {
           costMicros: u.costMicros ?? 0,
         };
       },
-      bindingOf: (role: Role) => {
-        const b = d.ai.providers.binding(role);
-        if (b) return b.enabled ? { modelId: b.modelId, providerId: b.providerId } : null;
-        // An unbound embed role uses the bundled model (AI-10): that is the binding a run pins.
-        return role === "embed" && d.ai.layer.available("embed").ok
-          ? { modelId: d.ai.layer.capabilities("embed").id, providerId: null }
-          : null;
-      },
+      bindingOf: (role: Role) => this.bindingOf(role),
     });
     this.extraction = new ExtractionKind({
       db: d.db,
@@ -514,7 +528,61 @@ export class IngestionService {
 
   // ---- Admin --------------------------------------------------------------------------------------
 
-  approve(jobId: string, by: string, ceiling?: number): JobView {
+  /** The targets a run would pin for a role now: the live binding with its fallbacks (ING-12). */
+  bindingOf(role: Role): PinnedTarget | null {
+    const b = this.ai.providers.binding(role);
+    if (b)
+      return b.enabled
+        ? {
+            modelId: b.modelId,
+            providerId: b.providerId,
+            fallbacks: b.fallbacks.map((f) => ({ providerId: f.providerId, modelId: f.modelId })),
+          }
+        : null;
+    // An unbound embed role uses the bundled model (AI-10): that is the binding a run pins.
+    return role === "embed" && this.ai.layer.available("embed").ok
+      ? { modelId: this.ai.layer.capabilities("embed").id, providerId: null }
+      : null;
+  }
+
+  /**
+   * What approving a waiting job would do: every place its text may go (each role's primary and fallbacks,
+   * and whether each is this machine), and a revision over the plan, its estimate and those targets. The
+   * admin approves a revision; if anything changed since, approval is refused (ING-12, D27).
+   */
+  preview(jobId: string): ApprovalPreview {
+    const job = this.jobs.get(jobId);
+    if (!job) throw new JobError("not_found", "no such job");
+    const destinations: Destination[] = [];
+    const pins: Record<string, PinnedTarget | null> = {};
+    for (const role of Object.keys(job.pinnedBindings) as Role[]) {
+      const pin = this.bindingOf(role);
+      pins[role] = pin;
+      if (!pin) continue;
+      for (const [i, t] of [pin, ...(pin.fallbacks ?? [])].entries()) {
+        const provider = t.providerId ? (this.ai.providers.get(t.providerId) ?? null) : null;
+        destinations.push({
+          role,
+          fallback: i > 0,
+          providerId: t.providerId,
+          provider: provider?.name ?? null,
+          modelId: t.modelId,
+          model: this.ai.catalogue.get(t.modelId)?.model ?? t.modelId,
+          local: t.providerId === null || (provider !== null && isLoopback(provider.baseUrl)),
+        });
+      }
+    }
+    const revision = createHash("sha256")
+      .update(JSON.stringify({ u: job.updatedAt, s: job.state, e: job.estimate, p: pins }))
+      .digest("hex")
+      .slice(0, 24);
+    return { jobId, revision, destinations };
+  }
+
+  /** Approves a job, refusing if the reviewed revision is given and no longer current. */
+  approve(jobId: string, by: string, ceiling?: number, revision?: string): JobView {
+    if (revision !== undefined && this.preview(jobId).revision !== revision)
+      throw new JobError("plan_changed", "the plan, its estimate or where it sends text changed since it was shown");
     return this.jobs.approve(jobId, by, ceiling !== undefined ? { ceiling } : {});
   }
 

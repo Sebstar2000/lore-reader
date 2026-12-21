@@ -1,0 +1,41 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Installs Playwright's browsers and their system packages for a package's end-to-end tests. Each browser is
+# restored from the cache that browsers.yml fills on main, so a pull request downloads only what that cache
+# lacks. This step only reads the cache, so pull requests never write their own copies.
+name: Playwright browsers
+description: Restore cached Playwright browsers, then install whatever is missing and the system packages.
+inputs:
+  package:
+    description: The workspace package whose Playwright runs the tests (for example @lore/web).
+    required: true
+  browsers:
+    description: Space-separated browsers to install (chromium, firefox, webkit).
+    required: true
+runs:
+  using: composite
+  steps:
+    - id: version
+      shell: bash
+      working-directory: web
+      run: echo "playwright=$(node -p "require('@playwright/test/package.json').version")" >> "$GITHUB_OUTPUT"
+    - if: contains(inputs.browsers, 'chromium')
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.cache/ms-playwright
+        key: playwright-${{ runner.os }}-${{ steps.version.outputs.playwright }}-chromium
+    - if: contains(inputs.browsers, 'firefox')
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.cache/ms-playwright
+        key: playwright-${{ runner.os }}-${{ steps.version.outputs.playwright }}-firefox
+    - if: contains(inputs.browsers, 'webkit')
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.cache/ms-playwright
+        key: playwright-${{ runner.os }}-${{ steps.version.outputs.playwright }}-webkit
+    # Skips any browser already restored; the system packages always install.
+    - shell: bash
+      env:
+        PACKAGE: ${{ inputs.package }}
+        BROWSERS: ${{ inputs.browsers }}
+      run: pnpm --filter "$PACKAGE" exec playwright install --with-deps $BROWSERS

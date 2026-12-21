@@ -3,6 +3,7 @@
 // page outside the public list renders without a session (WEB-I6; architecture section 8).
 import type { Handle } from "@sveltejs/kit/hooks";
 import { api } from "#lib/server/api.ts";
+import { messages } from "#lib/messages.ts";
 import { publicRoutes } from "#lib/routes.ts";
 import type { Me } from "#lib/types.ts";
 
@@ -32,6 +33,15 @@ export const handle: Handle = async ({ event, resolve }) => {
   if (!event.locals.user && (route === null || !publicRoutes.has(route))) {
     const next = event.url.pathname + event.url.search;
     return redirectTo(next === "/" ? "/sign-in" : `/sign-in?next=${encodeURIComponent(next)}`);
+  }
+
+  // Admin pages are for admins (the layout checks page loads; form actions run before any load, so they
+  // are refused here too). The API checks every call again (SRV-34).
+  if (route?.startsWith("/admin") && event.locals.user?.role !== "admin" && event.request.method !== "GET") {
+    return new Response(messages.forbidden, {
+      status: 403,
+      headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" },
+    });
   }
 
   const response = await resolve(event);

@@ -39,14 +39,21 @@ COPY engine ./engine
 COPY web ./web
 RUN pnpm --filter @lore/web build
 
+# An optional local copy of models/, so a build that already has the model need not download it again:
+# --build-context model-cache=models (CI passes its cached copy). Empty by default.
+FROM scratch AS model-cache
+
 # The bundled embedding model (AI-10), downloaded at its pinned revision and checked against its pinned
-# checksums. Nothing downloads a model at runtime.
+# checksums. A copy from model-cache is checked against the same checksums and used only if every file
+# matches. Nothing downloads a model at runtime.
 FROM --platform=$BUILDPLATFORM ${NODE_IMAGE} AS models
 WORKDIR /src
 COPY tools/models/fetch.ts tools/models/
 COPY server/src/ai/embed/model.json server/src/ai/embed/
-RUN --mount=type=secret,id=ca,required=false \
+RUN --mount=type=bind,from=model-cache,target=/model-cache \
+  --mount=type=secret,id=ca,required=false \
   if [ -f /run/secrets/ca ]; then export NODE_EXTRA_CA_CERTS=/run/secrets/ca; fi \
+  && mkdir models && cp -R /model-cache/. models/ \
   && node tools/models/fetch.ts
 
 FROM ${NODE_IMAGE}

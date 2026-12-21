@@ -135,6 +135,13 @@ describe("Project Gutenberg importer (M20)", { tags: ["integration"] }, () => {
     });
     expect(rec.report.metadata.identifiers).toEqual([{ scheme: "gutenberg", value: "575" }]);
     expect(rec.report.metadata.title).toBe("The Essays or Counsels, Civil and Moral");
+    // The catalogue record fills what the file lacks: the summary and its subject heading, and the
+    // author in reading order, all marked as coming from the importer.
+    expect(rec.report.metadata.contributors).toEqual([
+      { name: "Francis Bacon", role: "author", sortName: "Bacon, Francis" },
+    ]);
+    expect(rec.report.metadata.description).toMatch(/^A test summary of a book of short essays\./);
+    expect(rec.report.metadata.subjects).toContain("Test subject heading");
     // Nothing of the source's wrapping survives into the sections.
     expect(rec.report.sections.some((s: Json) => /gutenberg|licen[cs]e/i.test(s.title ?? ""))).toBe(false);
     const done = await api(w.admin, "POST", `/api/v1/imports/${rec.id}/confirm`, { revision: rec.report.revision });
@@ -142,6 +149,9 @@ describe("Project Gutenberg importer (M20)", { tags: ["integration"] }, () => {
     const bookId = done.json.result.bookId as string;
     const book = (await api(w.member, "GET", `/api/v1/books/${bookId}`)).json;
     expect(book.rights).toMatchObject({ label: "public-domain", source: "Project Gutenberg", sourceId: "575" });
+    // The confirmed book keeps what the record filled in.
+    expect(JSON.stringify(book)).toContain("Francis Bacon");
+    expect(JSON.stringify(book)).toContain("Test subject heading");
     expect(book.importedFrom).toMatchObject({
       source: "gutenberg",
       sourceBookId: "575",

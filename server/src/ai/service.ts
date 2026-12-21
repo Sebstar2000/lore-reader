@@ -62,7 +62,12 @@ export function createAi(
   const records = new CallRecords(d.db, d.clock, d.ids);
   const tokens = new TokenCounter(d.db);
   const bundled =
-    opts.bundled ?? bundledEmbedder({ modelsDir: d.modelsDir, ...(d.embedThreads ? { threads: d.embedThreads } : {}) });
+    opts.bundled ??
+    bundledEmbedder({
+      modelsDir: d.modelsDir,
+      ...(d.embedThreads ? { threads: d.embedThreads } : {}),
+      onStarted: (info) => d.log.info("bundled embedding model started", info),
+    });
   const layer = new ProviderLayer({
     clock: d.clock,
     log: d.log,

@@ -1,0 +1,52 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Fills the Playwright browser cache on main, one entry per browser, so pull requests can restore it (a cache
+# saved on a pull request is visible only to that pull request). Runs when the lockfile changes (a new
+# Playwright version), weekly so an unused cache is not evicted, and by hand. The end-to-end jobs in
+# ci-full.yml read it through .github/actions/playwright-browsers.
+name: Browser cache
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - pnpm-lock.yaml
+      - .github/workflows/browsers.yml
+      - .github/actions/playwright-browsers/**
+  schedule:
+    - cron: "17 3 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: browsers
+  cancel-in-progress: false
+
+jobs:
+  cache:
+    name: Cache ${{ matrix.browser }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      matrix:
+        browser: [chromium, firefox, webkit]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - id: version
+        working-directory: web
+        run: echo "playwright=$(node -p "require('@playwright/test/package.json').version")" >> "$GITHUB_OUTPUT"
+      # Saves only when this version's entry is missing; an existing entry is left as it is.
+      - id: cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ steps.version.outputs.playwright }}-${{ matrix.browser }}
+      - if: steps.cache.outputs.cache-hit != 'true'
+        run: pnpm --filter @lore/web exec playwright install ${{ matrix.browser }}

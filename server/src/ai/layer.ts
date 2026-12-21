@@ -220,6 +220,22 @@ export class ProviderLayer {
         transient: false,
       });
     }
+    const pin = ctx.pinned?.[ctx.role];
+    if (pin) {
+      // An approved job sends text only where its approval said (ING-12, D27): the primary must still be
+      // the approved one, and only approved fallbacks are tried.
+      const same = (r: Resolved, t: { providerId: string | null; modelId: string }): boolean =>
+        (r.provider?.id ?? null) === t.providerId && r.model.id === t.modelId;
+      if (!fit[0] || !same(fit[0], pin)) {
+        this.d.records.write({ ...base(ctx), outcome: "NotConfigured" });
+        throw new AiError("NotConfigured", `the ${ctx.role} binding changed after the run was approved`, {
+          transient: false,
+        });
+      }
+      const allowed = [pin, ...(pin.fallbacks ?? [])];
+      const kept = fit.filter((r) => allowed.some((t) => same(r, t)));
+      return ctx.role === "embed" ? kept.slice(0, 1) : kept;
+    }
     return ctx.role === "embed" ? fit.slice(0, 1) : fit;
   }
 
@@ -297,7 +313,7 @@ export class ProviderLayer {
     a: Attempt,
     worst: number | null,
     hash: string,
-  ): { reservation: string | null; recordBase: ReturnType<typeof base>; held: number } {
+  ): { reservation: string | null; held: number; recordBase: ReturnType<typeof base> } {
     const { provider, model } = a.target;
     const recordBase = {
       ...base(ctx),
@@ -321,15 +337,14 @@ export class ProviderLayer {
         `the data notes for ${model.model} need an admin's acknowledgement before book text is sent`,
       );
     }
-    if (this.replaying) return { reservation: null, recordBase, held: 0 };
+    if (this.replaying) return { reservation: null, held: 0, recordBase };
     for (const cap of this.caps(ctx)) {
       if (cap.remaining < 1) refuse("CapReached", `the ${cap.name} call cap (${cap.limit}) is reached`);
     }
     for (const s of ctx.spend ?? []) {
       if (worst === null) refuse("CapReached", "the job's spending cap cannot bound a model with unknown prices");
       // Refused before it is sent if its worst case would take the job past its cap (RL3, ING-13).
-      else if (s.spentMicros + s.reservedMicros + worst > s.limitMicros)
-        refuse("CapReached", "the call would take the job past its spending cap");
+      else if (!s.fits(worst)) refuse("CapReached", "the call would take the job past its spending cap");
     }
     let reservation: string;
     try {
@@ -339,9 +354,10 @@ export class ProviderLayer {
       throw e;
     }
     for (const cap of this.caps(ctx)) cap.used++;
+    // Hold the worst case against every money cap until the attempt settles (RL3, ING-13).
     const held = worst ?? 0;
-    for (const s of ctx.spend ?? []) s.reservedMicros += held;
-    return { reservation, recordBase, held };
+    for (const s of ctx.spend ?? []) s.hold(held);
+    return { reservation, held, recordBase };
   }
 
   private adapterFor(t: Resolved): { adapter: Adapter; target: AdapterTarget } {
@@ -601,10 +617,7 @@ export class ProviderLayer {
             : 0
           : (costMicros(model.prices, u) ?? worst ?? 0);
       if (pre.reservation) this.d.budgets.settle(pre.reservation, actual);
-      for (const s of ctx.spend ?? []) {
-        s.reservedMicros -= pre.held;
-        s.spentMicros += actual;
-      }
+      for (const s of ctx.spend ?? []) s.settle(pre.held, actual);
       if (u.exact && !this.replaying) this.d.tokens.calibrate(model.id, partsChars(priced), u.inputTokens);
       state.recordId = this.d.records.write({
         ...pre.recordBase,
@@ -754,10 +767,7 @@ export class ProviderLayer {
         const actual =
           this.replaying || (outcome !== "ok" && !billable) ? 0 : (costMicros(t.model.prices, usage) ?? worst ?? 0);
         if (pre.reservation) this.d.budgets.settle(pre.reservation, actual);
-        for (const s of c.spend ?? []) {
-          s.reservedMicros -= pre.held;
-          s.spentMicros += actual;
-        }
+        for (const s of c.spend ?? []) s.settle(pre.held, actual);
         retryOf = this.d.records.write({
           ...pre.recordBase,
           inputTokens: usage.inputTokens,
@@ -793,8 +803,12 @@ export class ProviderLayer {
   /** One minimal call for the role, with no book text, recorded with purpose `provider-test`. */
   async test(role: Role, userId: string | undefined): Promise<TestResult> {
     const started = Date.now();
-    const ctx = { purpose: "provider-test", ...(userId ? { payerUserId: userId } : {}) };
-    const before = this.d.records.mark();
+    // Each test has its own operation id, so two admins testing at once never see each other's cost.
+    const ctx = {
+      purpose: "provider-test",
+      purposeRef: `provider-test:${this.d.records.mark()}:${++this.tests}`,
+      ...(userId ? { payerUserId: userId } : {}),
+    };
     let model: string | null = null;
     let structuredOk: boolean | null = null;
     try {
@@ -833,7 +847,7 @@ export class ProviderLayer {
         latencyMs: Date.now() - started,
         model,
         structuredOk,
-        cost: this.testCost(before),
+        cost: this.testCost(ctx.purposeRef),
         error: null,
       };
     } catch (e) {
@@ -845,16 +859,18 @@ export class ProviderLayer {
         latencyMs: Date.now() - started,
         model,
         structuredOk,
-        cost: this.testCost(before),
+        cost: this.testCost(ctx.purposeRef),
         error: { code: err.code, message: err.message },
       };
     }
   }
 
-  private testCost(before: number): number | null {
-    const recs = this.d.records.since(before).filter((r) => r.purpose === "provider-test");
-    if (recs.length === 0) return null;
-    return recs.reduce((n, r) => n + (r.actualCost ?? 0), 0);
+  private tests = 0;
+
+  private testCost(ref: string): number | null {
+    const u = this.d.records.usageOf(ref);
+    if (u.calls === 0 || u.costMicros === null) return null;
+    return u.costMicros / MICROS;
   }
 }
 
