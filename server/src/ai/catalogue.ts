@@ -59,7 +59,10 @@ export function needsDataAck(e: ModelEntry): boolean {
   return e.data.trainsOnInputs !== "no";
 }
 
-export const seedAsOf = "2026-12-13";
+export const seedAsOf = "2026-12-18";
+
+/** When the Google entries' prices and data notes were checked. */
+const googleCheckedAt = "2026-12-13";
 
 /** The bundled embedding model's catalogue id. */
 export const bundledEmbedModelId = "in-process:bge-small-en-v1.5";
@@ -84,7 +87,7 @@ export const seedCatalogue: Omit<ModelEntry, "source" | "asOf">[] = [
     reasoning: null,
     tokenizer: "wordpiece",
     prices: { input: 0, output: 0 },
-    data: { trainsOnInputs: "no", retention: "none: runs inside Lore", checkedAt: seedAsOf },
+    data: { trainsOnInputs: "no", retention: "none: runs inside Lore", checkedAt: googleCheckedAt },
     allowsMinors: true,
     weightsLicence: "MIT",
     evalStatus: [],
@@ -116,7 +119,7 @@ export const seedCatalogue: Omit<ModelEntry, "source" | "asOf">[] = [
     data: {
       trainsOnInputs: "opt-out" as const,
       retention: "see the provider's terms",
-      checkedAt: seedAsOf,
+      checkedAt: googleCheckedAt,
       notes:
         "Google's price page says paid-tier content is not used to improve its products and free-tier content is. Use a paid-tier key for book text. OpenAI-compatible base URL: https://generativelanguage.googleapis.com/v1beta/openai",
     },
@@ -124,7 +127,70 @@ export const seedCatalogue: Omit<ModelEntry, "source" | "asOf">[] = [
     weightsLicence: null,
     evalStatus: [],
   })),
+  ...openRouterSeed(),
 ];
+
+/**
+ * OpenRouter (https://openrouter.ai/api/v1), one key for many hosted models. Prices are OpenRouter's
+ * default-route prices per million tokens on 2026-12-18; a request can be routed to any of a model's
+ * providers, so the data notes are "unknown" and binding one needs the acknowledgement (AI-36).
+ * Structured output and reasoning are declared only where OpenRouter's model list says the model
+ * supports them; the rest use prompt-only JSON until an admin edits the entry.
+ */
+function openRouterSeed(): Omit<ModelEntry, "source" | "asOf">[] {
+  const checkedAt = "2026-12-18";
+  const entry = (
+    model: string,
+    family: string,
+    prices: Prices,
+    more: Partial<
+      Pick<ModelEntry, "contextWindow" | "maxOutput" | "structuredOutput" | "reasoning" | "promptCaching">
+    > = {},
+  ): Omit<ModelEntry, "source" | "asOf"> => ({
+    id: `openrouter:${model}`,
+    adapter: "openai-compatible",
+    model,
+    family,
+    roles: ["chat", "extract", "judge"],
+    contextWindow: more.contextWindow ?? 1_000_000,
+    maxOutput: more.maxOutput ?? 32_768,
+    structuredOutput: more.structuredOutput ?? "prompt",
+    promptCaching: more.promptCaching ?? "none",
+    streaming: true,
+    reasoning: more.reasoning ?? null,
+    tokenizer: "estimate",
+    prices,
+    data: {
+      trainsOnInputs: "unknown",
+      retention: "depends on the provider OpenRouter routes to",
+      checkedAt,
+      notes:
+        "Through OpenRouter: base URL https://openrouter.ai/api/v1. In OpenRouter's privacy settings, turn off providers that may train on inputs before sending book text.",
+    },
+    allowsMinors: null,
+    weightsLicence: null,
+    evalStatus: [],
+  });
+  return [
+    // The model the 2026-12-18 checkpoint's live check used.
+    entry(
+      "google/gemini-4-hydrogen",
+      "gemini",
+      { input: 1.5, cachedInput: 0.075, output: 7.5 },
+      {
+        contextWindow: 1_048_576,
+        maxOutput: 65_536,
+        structuredOutput: "json-schema",
+        reasoning: ["none", "low", "medium", "high"],
+        promptCaching: "automatic",
+      },
+    ),
+    entry("anthropic/claude-haiku-5.5", "claude", { input: 0.1, output: 0.5 }),
+    entry("anthropic/claude-sonnet-5.5", "claude", { input: 2, output: 10 }),
+    entry("openai/gpt-6-luna", "gpt", { input: 0.1, output: 0.5 }, { contextWindow: 1_050_000 }),
+    entry("deepseek/deepseek-v4.1-flash", "deepseek", { input: 0.05, output: 0.48 }),
+  ];
+}
 
 interface Row {
   id: string;

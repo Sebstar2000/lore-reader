@@ -477,6 +477,7 @@ export class ImporterService {
           preset: {
             rights: { label: "public-domain", source: a.displayName, sourceId: r.source_book_id, note: a.rightsNote },
             identifiers: fetched.identifiers,
+            ...(fetched.metadata ? { metadata: fetched.metadata } : {}),
             provenance: {
               source: a.id,
               sourceBookId: r.source_book_id,
