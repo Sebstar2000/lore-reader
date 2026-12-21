@@ -615,6 +615,12 @@ describe("provider layer edge cases (self-review)", { tags: ["unit"] }, () => {
     instance.db.prepare(`UPDATE ai_models SET entry = ? WHERE id = ?`).run(JSON.stringify(stale), id);
     ai.catalogue.seed();
     expect(ai.catalogue.get(id)).toMatchObject({ source: "seed", reasoning: ["none", "low", "medium", "high"] });
+    // An admin's edit of a seeded entry survives the refresh.
+    const seeded = ai.catalogue.get(id)!;
+    ai.catalogue.put({ ...seeded, reasoning: null });
+    ai.catalogue.seed();
+    expect(ai.catalogue.get(id)).toMatchObject({ source: "admin", reasoning: null });
+    ai.catalogue.put(seeded);
     // An extraction call's 4000-token answer cap reaches the provider with the thinking allowance on top.
     ai.providers.acknowledgeData(providerId, await seedUser(instance.db, t, "admin", "admin"));
     ai.providers.bind({ role: "extract", providerId, modelId: id }, null);
