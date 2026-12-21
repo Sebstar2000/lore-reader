@@ -21,14 +21,20 @@ describe("guard hook", () => {
     expect(bash("pnpm test tools/")).toBeUndefined();
   });
 
-  it("refuses secrets and instance data, and allows the example env file", () => {
+  it("refuses secrets and writes to instance data, and allows the example env file", () => {
     expect(edit("/repo/.env")).toBeDefined();
     expect(edit("/repo/.env.local")).toBeDefined();
     expect(edit("/repo/instance.key")).toBeDefined();
     expect(edit("/repo/lore-data/books/1.json")).toBeDefined();
-    expect(decide({ tool_name: "Read", tool_input: { file_path: "/repo/data/lore.sqlite" } })).toBeDefined();
+    expect(edit("/repo/data/lore.sqlite")).toBeDefined();
+    expect(decide({ tool_name: "Read", tool_input: { file_path: "/repo/.env" } })).toBeDefined();
     expect(edit("/repo/.env.example")).toBeUndefined();
     expect(edit("/repo/server/src/index.ts")).toBeUndefined();
+  });
+
+  it("lets instance data be read for debugging", () => {
+    expect(decide({ tool_name: "Read", tool_input: { file_path: "/repo/lore-data/books/1.json" } })).toBeUndefined();
+    expect(decide({ tool_name: "Read", tool_input: { file_path: "/repo/lore-data/lore.sqlite" } })).toBeUndefined();
   });
 });
 
