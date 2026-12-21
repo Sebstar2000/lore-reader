@@ -28,8 +28,8 @@ concurrency:
 
 jobs:
   web-e2e:
-    # One job per browser, run side by side, so the slowest browser sets the wall-clock time.
-    name: Web end-to-end (${{ matrix.browser }}; phone and desktop; scripts on and off)
+    # Each browser's tests split in two halves, all run side by side, so the slowest half sets the wall-clock time.
+    name: Web end-to-end (${{ matrix.browser }} ${{ matrix.shard }}/2; phone and desktop; scripts on and off)
     if: github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'full-ci')
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -37,6 +37,7 @@ jobs:
       fail-fast: false
       matrix:
         browser: [chromium, firefox, webkit]
+        shard: [1, 2]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
@@ -46,10 +47,13 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter @lore/web build
-      - run: pnpm --filter @lore/web exec playwright install --with-deps ${{ matrix.browser }}
+      - uses: ./.github/actions/playwright-browsers
+        with:
+          package: "@lore/web"
+          browsers: ${{ matrix.browser }}
       # Every test starts its own Lore server from the build, with axe-core checks and a network assertion
-      # that fails on any request to another origin (WEB-5, WEB-57).
-      - run: pnpm --filter @lore/web e2e --project '${{ matrix.browser }}-*' --workers 2
+      # that fails on any request to another origin (WEB-5, WEB-57). Public-repository runners have 4 cores.
+      - run: pnpm --filter @lore/web e2e --project '${{ matrix.browser }}-*' --shard ${{ matrix.shard }}/2 --workers 4
 
   web-quality:
     # Quality gates in one browser (web-app §10 items 7 and 10): performance budgets on the library and reader
@@ -68,7 +72,10 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter @lore/web build
       - run: pnpm --filter @lore/web build:pseudo
-      - run: pnpm --filter @lore/web exec playwright install --with-deps chromium
+      - uses: ./.github/actions/playwright-browsers
+        with:
+          package: "@lore/web"
+          browsers: chromium
       - run: pnpm --filter @lore/web e2e:quality
 
   engine-e2e:
@@ -87,7 +94,10 @@ jobs:
       # Fixture books through the server's own importer, then the engine and its test harness (M06).
       - run: node tools/engine/canonical.ts
       - run: pnpm --filter @lore/engine build:test
-      - run: pnpm --filter @lore/engine exec playwright install --with-deps chromium firefox webkit
+      - uses: ./.github/actions/playwright-browsers
+        with:
+          package: "@lore/engine"
+          browsers: chromium firefox webkit
       # Every test fails on any network request beyond the harness page and script (ENG-2).
       - run: pnpm --filter @lore/engine e2e
 
@@ -101,10 +111,19 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
+      # The bundled embedding model from the cache ci.yml keeps (same key), so the image build copies it
+      # instead of downloading it from Hugging Face again. The build still checks every checksum.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: models
+          key: embed-model-${{ hashFiles('server/src/ai/embed/model.json') }}
+      - run: node tools/models/fetch.ts
       # Builds the image, starts it on an empty volume with a read-only root filesystem, checks /healthz,
       # first-run setup and sign-in, the image health check, backup, restore, the reset-link command and a
       # graceful stop.
       - run: node tools/smoke/container.ts
+        env:
+          SMOKE_BUILD_FLAGS: --build-context model-cache=models
 
   image-arm64:
     name: Image builds for arm64
@@ -113,12 +132,22 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+      # The bundled embedding model from the cache ci.yml keeps (same key), so the image build copies it
+      # instead of downloading it from Hugging Face again. The build still checks every checksum.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: models
+          key: embed-model-${{ hashFiles('server/src/ai/embed/model.json') }}
+      - run: node tools/models/fetch.ts
       - name: Enable arm64 emulation
         run: docker run --privileged --rm tonistiigi/binfmt@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0 --install arm64
       - name: Build for linux/arm64 (SRV-3)
         run: |
           docker buildx create --use
-          docker buildx build --platform linux/arm64 --build-arg SOURCE_REVISION=${{ github.sha }} .
+          docker buildx build --platform linux/arm64 --build-context model-cache=models --build-arg SOURCE_REVISION=${{ github.sha }} .
 
   full-checks:
     # The one check to look for before merging. It passes only when every heavy job ran and passed in this run.
