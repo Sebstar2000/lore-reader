@@ -101,10 +101,19 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
+      # The bundled embedding model from the cache ci.yml keeps (same key), so the image build copies it
+      # instead of downloading it from Hugging Face again. The build still checks every checksum.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: models
+          key: embed-model-${{ hashFiles('server/src/ai/embed/model.json') }}
+      - run: node tools/models/fetch.ts
       # Builds the image, starts it on an empty volume with a read-only root filesystem, checks /healthz,
       # first-run setup and sign-in, the image health check, backup, restore, the reset-link command and a
       # graceful stop.
       - run: node tools/smoke/container.ts
+        env:
+          SMOKE_BUILD_FLAGS: --build-context model-cache=models
 
   image-arm64:
     name: Image builds for arm64
@@ -113,12 +122,22 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+      # The bundled embedding model from the cache ci.yml keeps (same key), so the image build copies it
+      # instead of downloading it from Hugging Face again. The build still checks every checksum.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: models
+          key: embed-model-${{ hashFiles('server/src/ai/embed/model.json') }}
+      - run: node tools/models/fetch.ts
       - name: Enable arm64 emulation
         run: docker run --privileged --rm tonistiigi/binfmt@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0 --install arm64
       - name: Build for linux/arm64 (SRV-3)
         run: |
           docker buildx create --use
-          docker buildx build --platform linux/arm64 --build-arg SOURCE_REVISION=${{ github.sha }} .
+          docker buildx build --platform linux/arm64 --build-context model-cache=models --build-arg SOURCE_REVISION=${{ github.sha }} .
 
   full-checks:
     # The one check to look for before merging. It passes only when every heavy job ran and passed in this run.
