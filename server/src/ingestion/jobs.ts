@@ -22,7 +22,7 @@ import { transaction } from "../db/database.ts";
 import type { Clock, Ids } from "../determinism.ts";
 import { uuid7 } from "../determinism.ts";
 import type { Logger } from "../log/logger.ts";
-import type { Role } from "../ai/types.ts";
+import type { PinnedTarget, Role } from "../ai/types.ts";
 import type { JobEstimate } from "./estimate.ts";
 
 export type JobState = "estimated" | "queued" | "running" | "succeeded" | "failed" | "cancelled";
@@ -39,7 +39,8 @@ export type JobErrorCode =
   | "validation_failed"
   | "incomplete_steps"
   | "not_found"
-  | "not_estimated";
+  | "not_estimated"
+  | "plan_changed";
 
 /** A refusal from the protocol, with one of the codes in ingestion §6.1. */
 export class JobError extends Error {
@@ -81,8 +82,9 @@ export interface JobView {
   state: JobState;
   options: Record<string, unknown>;
   estimate: JobEstimate | null;
-  actual: StepCost & { micros: number };
-  pinnedBindings: Record<string, { modelId: string; providerId: string | null }>;
+  /** Calls sent, tokens and cost; `refused` counts calls refused before sending (caps, budget). */
+  actual: StepCost & { micros: number; refused?: number };
+  pinnedBindings: Record<string, PinnedTarget | null>;
   approvedBy: string | null;
   approvedAt: string | null;
   autoApproved: boolean;
@@ -152,7 +154,20 @@ export interface Lease {
   /** The spending cap the runner's provider layer enforces (ING-13), and what is spent already. */
   spendingCapMicros: number;
   spentMicros: number;
+  /** Calls the job has sent already (its call cap carries across leases, AI-20). */
+  callsMade: number;
   payerUserId: string | null;
+  /** The targets approval pinned per role; the runner's calls may use only these (ING-12). */
+  pinned: Record<string, PinnedTarget | null>;
+}
+
+/** A job's usage from the provider's call records: sent calls, refused ones apart (ING-15). */
+export interface JobUsage {
+  calls: number;
+  refused: number;
+  inputTokens: number;
+  outputTokens: number;
+  costMicros: number;
 }
 
 export interface ProtocolOptions {
@@ -216,7 +231,8 @@ export class JobProtocol {
   private readonly handlers = new Map<string, KindHandler>();
   private readonly opts: ProtocolOptions;
   private readonly budgetRemaining: () => { enabled: boolean; remaining: number; currency: string };
-  private readonly bindingOf: (role: Role) => { modelId: string; providerId: string | null } | null;
+  private readonly bindingOf: (role: Role) => PinnedTarget | null;
+  private readonly usageOf: ((jobId: string) => JobUsage) | null;
   /** Told when a job becomes leasable, so an idle runner wakes. */
   onQueued: () => void = () => {};
   /** Told after any job's state changes. */
@@ -229,7 +245,12 @@ export class JobProtocol {
     log: Logger;
     options: ProtocolOptions;
     budgetRemaining: () => { enabled: boolean; remaining: number; currency: string };
-    bindingOf: (role: Role) => { modelId: string; providerId: string | null } | null;
+    bindingOf: (role: Role) => PinnedTarget | null;
+    /**
+     * What the provider records say a job's calls used (purpose ref = job id): the source of a job's
+     * `actual` when given, so parallel steps sharing one spending cap are never counted twice (ING-15).
+     */
+    usageOf?: (jobId: string) => JobUsage;
   }) {
     this.db = d.db;
     this.clock = d.clock;
@@ -238,6 +259,7 @@ export class JobProtocol {
     this.opts = d.options;
     this.budgetRemaining = d.budgetRemaining;
     this.bindingOf = d.bindingOf;
+    this.usageOf = d.usageOf ?? null;
   }
 
   register(h: KindHandler): void {
@@ -424,7 +446,7 @@ export class JobProtocol {
         "budget_exceeded",
         `the estimate (up to ${e.money.high.toFixed(2)} ${b.currency}) does not fit the ${b.remaining.toFixed(2)} ${b.currency} left in the budget`,
       );
-    const pinned: Record<string, { modelId: string; providerId: string | null } | null> = {};
+    const pinned: Record<string, PinnedTarget | null> = {};
     for (const role of Object.keys(job.pinnedBindings) as Role[]) {
       const bound = this.bindingOf(role);
       if (!bound) throw new JobError("no_binding", `no binding for ${role}`);
@@ -569,7 +591,9 @@ export class JobProtocol {
         steps: this.readySteps(r.id),
         spendingCapMicros: r.ceiling_micros ?? 0,
         spentMicros: leased.actual.micros,
+        callsMade: leased.actual.calls,
         payerUserId: r.approved_by ?? owner?.o ?? null,
+        pinned: leased.pinnedBindings,
       };
     }
     return null;
@@ -652,19 +676,7 @@ export class JobProtocol {
         )
         .run(hash, cached ? 1 : 0, cost?.calls ?? 0, cost?.micros ?? 0, job.id, key);
       this.handler(job.kind).apply(job, key, stored);
-      if (cost && (cost.calls || cost.micros || cost.tokensIn || cost.tokensOut)) {
-        const a = job.actual;
-        this.db.prepare(`UPDATE jobs SET actual = ?, updated_at = ? WHERE id = ?`).run(
-          JSON.stringify({
-            calls: a.calls + cost.calls,
-            tokensIn: a.tokensIn + cost.tokensIn,
-            tokensOut: a.tokensOut + cost.tokensOut,
-            micros: a.micros + cost.micros,
-          }),
-          this.now(),
-          job.id,
-        );
-      }
+      if (cost && (cost.calls || cost.micros || cost.tokensIn || cost.tokensOut)) this.addCost(job, cost);
     });
   }
 
@@ -726,17 +738,35 @@ export class JobProtocol {
     return { status: "accepted", ...(a.summary ? { summary: a.summary } : {}) };
   }
 
+  /**
+   * Updates a job's `actual`. From the provider's records when the protocol has them: every call the job
+   * made, retries, repairs and regenerations included, each once however steps overlap; calls refused
+   * before sending are counted apart and cost nothing. Without records (a worker's own report), the
+   * step's reported cost is added.
+   */
   private addCost(job: JobView, cost: StepCost): void {
-    const a = this.get(job.id)!.actual;
-    this.db.prepare(`UPDATE jobs SET actual = ? WHERE id = ?`).run(
-      JSON.stringify({
+    let next: JobView["actual"];
+    if (this.usageOf) {
+      const u = this.usageOf(job.id);
+      next = {
+        calls: u.calls,
+        tokensIn: u.inputTokens,
+        tokensOut: u.outputTokens,
+        micros: u.costMicros,
+        ...(u.refused ? { refused: u.refused } : {}),
+      };
+    } else {
+      const a = this.get(job.id)!.actual;
+      next = {
         calls: a.calls + cost.calls,
         tokensIn: a.tokensIn + cost.tokensIn,
         tokensOut: a.tokensOut + cost.tokensOut,
         micros: a.micros + cost.micros,
-      }),
-      job.id,
-    );
+      };
+    }
+    this.db
+      .prepare(`UPDATE jobs SET actual = ?, updated_at = ? WHERE id = ?`)
+      .run(JSON.stringify(next), this.now(), job.id);
   }
 
   /**

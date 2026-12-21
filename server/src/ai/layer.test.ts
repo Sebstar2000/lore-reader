@@ -114,6 +114,93 @@ describe("provider layer", { tags: ["unit"] }, () => {
     expect(tight.spentMicros).toBe(roomy.spentMicros);
   });
 
+  it("holds the shared job cap for calls in flight, so parallel calls cannot spend the same room (ING-13, RL3)", async () => {
+    // From the M28a review: two parallel calls, each under its own worst case, together passed the cap.
+    const { ai, fake } = fakeAi(instance, t);
+    fake.script = [{ text: "a".repeat(4000), delayMs: 20 }];
+    const spend = new SpendCap(1500);
+    const results = await Promise.allSettled(
+      [1, 2].map(() =>
+        collect(
+          ai.layer.stream(
+            { role: "chat", purpose: "test", spend: [spend] },
+            { parts: [{ kind: "user", text: "x".repeat(400) }], maxOutputTokens: 1000 },
+          ),
+        ),
+      ),
+    );
+    expect(spend.spentMicros).toBeLessThanOrEqual(1500);
+    expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+    expect(fake.chatCalls).toHaveLength(1);
+    expect(spend.reservedMicros).toBe(0);
+  });
+
+  it("releases a call's hold on the job cap when the call fails", async () => {
+    const { ai, fake } = fakeAi(instance, t);
+    fake.script = [{ error: new AiError("Refused", "no", { transient: false }) }];
+    const spend = new SpendCap(100_000);
+    await expect(
+      collect(ai.layer.stream({ role: "chat", purpose: "test", spend: [spend] }, { parts, maxOutputTokens: 1000 })),
+    ).rejects.toMatchObject({ code: "Refused" });
+    expect(spend.reservedMicros).toBe(0);
+  });
+
+  it("sends an approved job's calls only to the targets its approval pinned (ING-12)", async () => {
+    const { ai, fake } = fakeAi(instance, t);
+    fake.script = [{ text: "ok" }];
+    const bound = ai.providers.binding("chat")!;
+    const pinned = { chat: { providerId: "another-provider", modelId: bound.modelId } };
+    await expect(
+      collect(ai.layer.stream({ role: "chat", purpose: "extraction", pinned }, { parts, maxOutputTokens: 10 })),
+    ).rejects.toMatchObject({ code: "NotConfigured" });
+    expect(fake.chatCalls).toHaveLength(0);
+    const same = { chat: { providerId: bound.providerId, modelId: bound.modelId } };
+    await collect(
+      ai.layer.stream({ role: "chat", purpose: "extraction", pinned: same }, { parts, maxOutputTokens: 10 }),
+    );
+    expect(fake.chatCalls).toHaveLength(1);
+  });
+
+  it("does not try a fallback the approval did not pin", async () => {
+    const { ai, fake } = fakeAi(instance, t);
+    const bound = ai.providers.binding("chat")!;
+    ai.catalogue.put(chatModel("fake:chat-b"));
+    ai.providers.bind(
+      {
+        role: "chat",
+        providerId: bound.providerId,
+        modelId: bound.modelId,
+        fallbacks: [{ providerId: bound.providerId, modelId: "fake:chat-b" }],
+      },
+      null,
+    );
+    fake.script = [{ error: new AiError("Unavailable", "down", { transient: false }) }, { text: "ok" }];
+    const pinned = { chat: { providerId: bound.providerId, modelId: bound.modelId, fallbacks: [] } };
+    await expect(
+      collect(ai.layer.stream({ role: "chat", purpose: "extraction", pinned }, { parts, maxOutputTokens: 10 })),
+    ).rejects.toMatchObject({ code: "Unavailable" });
+    expect(fake.chatCalls).toHaveLength(1);
+  });
+
+  it("holds an in-flight call's worst case against the job's cap, so parallel steps cannot overshoot it (ING-13)", async () => {
+    const { ai, fake } = fakeAi(instance, t);
+    fake.script = [{ text: "ok" }, { text: "ok" }];
+    // Room for one worst case (about 1,000 micro-units) but not two.
+    const cap = new SpendCap(1_600);
+    const first = ai.layer.stream({ role: "chat", purpose: "test", spend: [cap] }, { parts, maxOutputTokens: 1000 });
+    const it1 = first[Symbol.asyncIterator]();
+    await it1.next();
+    expect(cap.reservedMicros).toBeGreaterThan(0);
+    await expect(
+      collect(ai.layer.stream({ role: "chat", purpose: "test", spend: [cap] }, { parts, maxOutputTokens: 1000 })),
+    ).rejects.toMatchObject({ code: "CapReached" });
+    while (!(await it1.next()).done);
+    // Settled: the hold is released and only what was spent remains.
+    expect(cap.reservedMicros).toBe(0);
+    expect(cap.spentMicros).toBeGreaterThan(0);
+    expect(fake.chatCalls).toHaveLength(1);
+  });
+
   it("enforces process, job and turn caps before sending (AI-20)", async () => {
     const script = fakeAi(instance, t, { processCap: capSizes.script });
     script.fake.script = [{ text: "ok" }];

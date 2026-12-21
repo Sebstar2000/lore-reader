@@ -1063,12 +1063,30 @@ paths:
               type: object
               properties:
                 ceiling: { type: number, minimum: 0, description: In the budget currency. }
+                revision:
+                  type: string
+                  description: The preview revision the admin reviewed. If given and no longer current (the plan, its estimate or its destinations changed), the approval is refused with ingestion.plan-changed.
       responses:
         "200":
           description: The queued job.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/IngestionJob" }
+        default: { $ref: "#/components/responses/Problem" }
+  /api/v1/admin/ingestion/jobs/{jobId}/preview:
+    get:
+      operationId: previewIngestionJob
+      tags: [admin, ingestion]
+      x-lore-access: admin
+      summary: What approving a waiting job would do, where its text may go (each role's model and fallbacks, and whether each is on this machine), and the revision to approve (ING-12, D27)
+      parameters:
+        - { name: jobId, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: The approval preview.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApprovalPreview" }
         default: { $ref: "#/components/responses/Problem" }
   /api/v1/admin/ingestion/jobs/{jobId}/cancel:
     post:
@@ -2630,6 +2648,13 @@ paths:
         - { name: model, in: query, required: false, schema: { type: string } }
         - { name: purpose, in: query, required: false, schema: { type: string } }
         - { name: userId, in: query, required: false, schema: { type: string } }
+        - {
+            name: outcome,
+            in: query,
+            required: false,
+            description: "Only these outcomes, comma-separated: ok or typed error codes such as BudgetExceeded,CapReached.",
+            schema: { type: string },
+          }
         - { name: limit, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 500, default: 100 } }
         - $ref: "#/components/parameters/Cursor"
       responses:
@@ -4939,6 +4964,27 @@ components:
         maxCallMoney:
           type: number
           description: The worst case of the largest single call; the job's spending cap adds this much room.
+    ApprovalPreview:
+      type: object
+      required: [jobId, revision, destinations]
+      additionalProperties: false
+      properties:
+        jobId: { type: string }
+        revision: { type: string }
+        destinations:
+          type: array
+          items:
+            type: object
+            required: [role, fallback, providerId, provider, modelId, model, local]
+            additionalProperties: false
+            properties:
+              role: { type: string }
+              fallback: { type: boolean }
+              providerId: { type: [string, "null"] }
+              provider: { type: [string, "null"], description: "The provider's name; null for a model inside Lore." }
+              modelId: { type: string }
+              model: { type: string }
+              local: { type: boolean, description: "Inside Lore or at a loopback address." }
     IngestionJob:
       type: object
       required:

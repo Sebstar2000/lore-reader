@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright and personal-data hygiene (C1, C2, C5, QA-9, QA-42).
 //
-// Checks every tracked file and every commit for:
+// Checks every tracked file and every commit reachable from HEAD for:
 //  - forbidden names and titles from copyrighted books, stored only as salted hashes so that
 //    the list itself names nothing;
 //  - restricted terms (the copyright holder's name) outside the files allowed to carry them;
@@ -251,8 +251,12 @@ export interface CommitInfo {
   message: string;
 }
 
+/**
+ * Commits in the checked-out history only. Other branches are checked by their own pull requests; scanning
+ * every fetched ref would fail every pull request over one unmerged branch.
+ */
 export function readCommits(cwd = repoRoot): CommitInfo[] {
-  const raw = git(["log", "--all", "--format=%H%x1f%ae%x1f%ce%x1f%B%x1e"], cwd);
+  const raw = git(["log", "HEAD", "--format=%H%x1f%ae%x1f%ce%x1f%B%x1e"], cwd);
   return raw
     .split("\x1e")
     .map((r) => r.replace(/^\n/, ""))

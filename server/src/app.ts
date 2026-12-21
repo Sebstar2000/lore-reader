@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // The server process: boot, serve, and shut down gracefully (SRV-1, SRV-5, SRV-14).
-import { releaseFacets } from "./facets/index.ts";
 import type { AddressInfo } from "node:net";
 import type { Server } from "node:http";
 import type { Config } from "./config/load.ts";
@@ -67,6 +66,7 @@ import { Templates } from "./conversation/persona.ts";
 import { ConversationStore } from "./conversation/store.ts";
 import { remapConversations } from "./conversation/remap.ts";
 import { conversationRoutes } from "./routes/conversations.ts";
+import { builtinFacets } from "./facets/index.ts";
 
 export interface AppOptions {
   config: Config;
@@ -315,7 +315,8 @@ export async function startApp(opts: AppOptions): Promise<App> {
     ai,
     terms,
     config: config.ingestion,
-    facets: opts.facets ?? releaseFacets,
+    // The built-in knowledge modules (D23): fiction's `narrative` (M16) and philosophy's `ideas` (M21). Tests may pass their own.
+    facets: opts.facets ?? builtinFacets,
     backup: (reason) => instance.backups.backupNow("pre-destructive", reason),
   });
   const passages = new PassageIndex({
@@ -369,7 +370,8 @@ export async function startApp(opts: AppOptions): Promise<App> {
       : {}),
     terms: (bookId, version) => terms.terms(text.view(bookId, version)),
     exemptions: (bookId) => terms.exemptions(bookId),
-    reveals: (bookId, version) => terms.reveals(bookId, version),
+    // Recorded pairs (admin and evals) and the pairs facets derive from served knowledge (FIC-6).
+    reveals: (bookId, version) => [...terms.reveals(bookId, version), ...ingestion.knowledge.reveals(bookId, version)],
     passages: async (bookId, query, k, within, turn) => {
       const r = await passages.searchUnbounded(bookId, query, { limit: k, within, ...(turn ? { turn } : {}) });
       return r.status === "ok" ? { status: "ok", contentVersion: r.contentVersion, hits: r.hits } : r;

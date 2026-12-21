@@ -120,9 +120,31 @@ export function sourceShapedEpub(
   return zip(names.map((n) => ({ name: n, data: f.get(n)!, store: n === "mimetype" })));
 }
 
-/** Catalogue record (RDF) with a rights statement. */
-export function catalogRecord(sourceId: string, rights: string): string {
-  return `<?xml version="1.0"?>\n<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:dcterms="http://purl.org/dc/terms/">\n<pgterms:ebook rdf:about="ebooks/${sourceId}">\n<dcterms:rights>${rights}</dcterms:rights>\n</pgterms:ebook>\n</rdf:RDF>\n`;
+export interface RecordExtras {
+  creators?: string[];
+  translators?: string[];
+  summary?: string;
+  subjects?: string[];
+  language?: string;
+}
+
+/** Catalogue record (RDF) with a rights statement, and optionally the metadata the source's record carries. */
+export function catalogRecord(sourceId: string, rights: string, extra: RecordExtras = {}): string {
+  const agent = (tag: string, name: string): string =>
+    `<${tag}><pgterms:agent><pgterms:name>${name}</pgterms:name></pgterms:agent></${tag}>\n`;
+  const body = [
+    ...(extra.creators ?? []).map((n) => agent("dcterms:creator", n)),
+    ...(extra.translators ?? []).map((n) => agent("marcrel:trl", n)),
+    extra.summary ? `<pgterms:marc520>${extra.summary}</pgterms:marc520>\n` : "",
+    extra.language
+      ? `<dcterms:language><rdf:Description><rdf:value>${extra.language}</rdf:value></rdf:Description></dcterms:language>\n`
+      : "",
+    ...(extra.subjects ?? []).map(
+      (x) =>
+        `<dcterms:subject><rdf:Description><dcam:memberOf rdf:resource="http://purl.org/dc/terms/LCSH"/><rdf:value>${x}</rdf:value></rdf:Description></dcterms:subject>\n`,
+    ),
+  ].join("");
+  return `<?xml version="1.0"?>\n<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:pgterms="http://www.gutenberg.org/2009/pgterms/" xmlns:marcrel="http://id.loc.gov/vocabulary/relators/" xmlns:dcam="http://purl.org/dc/dcam/">\n<pgterms:ebook rdf:about="ebooks/${sourceId}">\n<dcterms:rights>${rights}</dcterms:rights>\n${body}</pgterms:ebook>\n</rdf:RDF>\n`;
 }
 
 export interface FakeSource {
@@ -143,14 +165,22 @@ export function fakeSource(): FakeSource {
     rights = "Public domain in the USA.",
     mention = false,
     subject?: string,
+    extra: RecordExtras = {},
   ): void => {
-    routes.set(`${testMirrorUrl}cache/epub/${id}/pg${id}.rdf`, Buffer.from(catalogRecord(id, rights)));
+    routes.set(`${testMirrorUrl}cache/epub/${id}/pg${id}.rdf`, Buffer.from(catalogRecord(id, rights, extra)));
     routes.set(
       `${testMirrorUrl}cache/epub/${id}/pg${id}-images-3.epub`,
       sourceShapedEpub(fixture, id, { rights, mention, ...(subject ? { subject } : {}) }),
     );
   };
-  book("575", "bacon-essays");
+  // The record names the author as the catalogue writes names and has a summary and a subject heading
+  // the file lacks (both invented for the test).
+  book("575", "bacon-essays", "Public domain in the USA.", false, undefined, {
+    creators: ["Bacon, Francis"],
+    summary: "A test summary of a book of short essays. (This is an automatically generated summary.)",
+    subjects: ["Test subject heading"],
+    language: "en",
+  });
   book("43", "stevenson-jekyll-hyde", "Public domain in the USA.", false, "Horror tales; Fiction");
   book("16950", "rossetti-goblin-market", "Public domain in the USA.", true);
   book("99999", "bacon-essays", "Copyrighted. Read the copyright notice inside this book for details.");

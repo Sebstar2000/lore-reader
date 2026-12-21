@@ -223,10 +223,13 @@ export class ReadingProgress {
     }
   }
 
-  /** "Mark as read up to here" (SYNC-24). */
-  async markRead(locator: Locator): Promise<void> {
+  /**
+   * "Mark as read up to here" (SYNC-24). Nothing moves locally until the server answers: `accepted` when
+   * it applied the mark, `conflict` when it refused it as stale (the reader started again or moved back
+   * elsewhere; its current state is taken), `failed` when there was no usable answer (nothing changed).
+   */
+  async markRead(locator: Locator): Promise<"accepted" | "conflict" | "failed"> {
     await this.flush();
-    // A failure shows in the sync status; the question is asked again on the next jump.
     const res = await this.client
       .send("POST", `/api/v1/books/${encodeURIComponent(this.bookId)}/reading/mark-read`, {
         expectedOwner: this.client.ownerId,
@@ -236,12 +239,18 @@ export class ReadingProgress {
       })
       .catch(() => null);
     const answer = res && (await body<ReadingState | { record?: ReadingState }>(res));
-    // Refused as stale (the reader started again or moved back elsewhere): take the current state.
-    const state = !answer ? null : res.ok ? (answer as ReadingState) : "record" in answer ? answer.record : null;
-    if (state) {
-      this.state = state;
+    if (!res || !answer) return "failed";
+    if (res.ok) {
+      this.state = answer as ReadingState;
       this.onState(this.state, false);
+      return "accepted";
     }
+    if ("record" in answer && answer.record) {
+      this.state = answer.record;
+      this.onState(this.state, false);
+      return "conflict";
+    }
+    return "failed";
   }
 
   /** "Move my progress back to here" (SYNC-25), after the reader confirmed. */

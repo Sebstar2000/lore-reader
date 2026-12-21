@@ -52,6 +52,20 @@ export interface FactItem {
   payload: unknown;
   /** The words a voice may be given for this fact; absent means `factServedText(payload)`. */
   text?: string;
+  /**
+   * Who in the story knows the fact, from which reading point (data model §5; fiction's who knows what).
+   * Server-only, for horizons (BND-22, M18): an entry is never earlier than the fact.
+   */
+  knownBy?: { entityId: string; learnedAt: Point; mode?: string; citation?: Citation }[];
+  /** Common knowledge in the story world: known to every entity present from `learnedAt`. */
+  common?: boolean;
+  /** Where the fact became common knowledge in the story world, when that is later than `learnedAt`. */
+  commonAt?: Point;
+  /**
+   * The facet's statement of the fact with `{{entityId}}` for each entity (typed roles, FIC-D3). The bounded
+   * layer fills in names at the boundary and serves it as `text`; ids never reach a client.
+   */
+  template?: string;
 }
 
 /**
