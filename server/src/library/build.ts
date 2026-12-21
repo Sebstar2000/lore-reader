@@ -11,7 +11,9 @@
 import { createHash } from "node:crypto";
 import type { Block, Mark, Section, SectionRole, Unit } from "@lore/api";
 import { NORMALISATION_VERSION } from "./normalise.ts";
+import { detectStructure } from "./profiles.ts";
 import type { PreflightChoices, RawAsset, RawBlock, RawBook, RawSection } from "./types.ts";
+import { unitsFromStarts, sectionsOf, type UnitProposal } from "./units.ts";
 
 export interface CanonicalSection extends Section {
   sourceRef: string;
@@ -25,6 +27,8 @@ export interface CanonicalBook {
   sections: CanonicalSection[];
   blocks: Block[];
   units: Unit[];
+  /** Raw block key per block id: what preflight edits (splits, unit starts) refer to. */
+  rawKeys: [string, string][];
   assets: RawAsset[];
   stats: { sections: number; blocks: number; words: number; countingLength: number };
 }
@@ -251,7 +255,7 @@ export function buildCanonical(opts: {
 
   const usedAssets = new Set(blocks.map((b) => b.attrs.figure).filter((x): x is string => !!x));
   const assets = opts.raw.assets.filter((a) => usedAssets.has(a.id));
-  const units: Unit[] = [];
+  const units = buildUnits(opts.raw, chosen, opts.choices, keyToId, blocks);
   const contentVersion = contentVersionOf(sections, blocks, units, assets);
   let words = 0;
   let countingLength = 0;
@@ -266,6 +270,7 @@ export function buildCanonical(opts: {
     sections,
     blocks,
     units,
+    rawKeys: [...keyToId].map(([k, id]) => [id, k]),
     assets,
     stats: { sections: sections.length, blocks: blocks.length, words, countingLength },
   };
@@ -296,4 +301,52 @@ function sortKeys(v: unknown): unknown {
     );
   }
   return v;
+}
+
+/**
+ * Units from the structure facets, run on the chosen sections so merges, splits and exclusions are
+ * respected (LIB-18); the reader may reject them or replace their starts (LIB-23). Each unit's blocks
+ * carry its id. A unit id hashes its first and last block ids, so an unchanged unit keeps its id on
+ * re-import and a moved boundary gives a new one.
+ */
+function buildUnits(
+  raw: RawBook,
+  chosen: (RawSection & { role: SectionRole })[],
+  choices: PreflightChoices,
+  keyToId: Map<string, string>,
+  blocks: Block[],
+): Unit[] {
+  if (choices.units?.accept === false) return [];
+  const detected = detectStructure({ ...raw, sections: chosen })
+    .filter((r) => r.applied)
+    .flatMap((r) => r.units ?? []);
+  let proposals: UnitProposal[] = detected;
+  if (choices.units?.starts) {
+    // A unit starts only in the book's body: never in front matter, notes or back matter (apparatus is not
+    // the author's units, and per-unit would grant it as if it were).
+    const bodyKeys = new Set(chosen.filter((s) => s.role === "body").flatMap((s) => s.blocks.map((b) => b.key)));
+    for (const k of choices.units.starts) {
+      if (!keyToId.has(k)) throw new InvalidChoiceError("units.starts", `no block ${k} in the chosen sections`);
+      if (!bodyKeys.has(k)) throw new InvalidChoiceError("units.starts", `block ${k} is not in the book's body`);
+    }
+    proposals = unitsFromStarts(sectionsOf({ sections: chosen }), choices.units.starts, detected);
+  }
+  const seqOf = new Map(blocks.map((b) => [b.id, b]));
+  const out: Unit[] = [];
+  let lastEnd = -1;
+  for (const p of proposals) {
+    const start = seqOf.get(keyToId.get(p.startKey) ?? "");
+    const end = seqOf.get(keyToId.get(p.endKey) ?? "");
+    // Units are contiguous, in order, and never overlap (PD-1).
+    if (!start || !end || end.seq < start.seq || start.seq <= lastEnd) continue;
+    // The id names the unit's membership (first and last block, so every block between): a revision that
+    // moves a boundary gives a new id, so nothing keyed by the old one (reach, unit summaries) carries over
+    // to a unit with different text.
+    const u: Unit = { id: hashId("unt", start.id, end.id), kind: p.kind, startBlockId: start.id, endBlockId: end.id };
+    if (p.label) u.label = p.label;
+    out.push(u);
+    for (let i = start.seq; i <= end.seq; i++) blocks[i]!.unitId = u.id;
+    lastEnd = end.seq;
+  }
+  return out;
 }

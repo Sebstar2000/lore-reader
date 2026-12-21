@@ -129,6 +129,13 @@ const en = {
   policyProgressive: "Only what I have read (progressive)",
   policyOpen: "The whole book is open (open)",
   policyPerUnit: "Per essay, poem or entry (per-unit)",
+  preflightUnits: "Essays, poems and entries",
+  unitsHint:
+    "Lore found these units. Under the per-essay setting, a unit opens in full once you reach it, so check where each one starts. Untick a start to join it to the one before.",
+  unitsKeep: "Keep these units",
+  unitsNone: "No units: the book reads as continuous prose.",
+  unitsList: (n: number) => plural(n, { one: "# unit", other: "# units" }),
+  unitStart: (label: string | null, kind: string, text: string) => `${label ? `${label} ` : ""}(${kind}) “${text}”`,
   preflightSections: "Sections",
   sectionRole: "Role",
   sectionExclude: "Leave out",

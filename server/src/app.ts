@@ -315,7 +315,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     ai,
     terms,
     config: config.ingestion,
-    // The built-in knowledge modules (D23): fiction's `narrative` (M16). Tests may pass their own.
+    // The built-in knowledge modules (D23): fiction's `narrative` (M16) and philosophy's `ideas` (M21). Tests may pass their own.
     facets: opts.facets ?? builtinFacets,
     backup: (reason) => instance.backups.backupNow("pre-destructive", reason),
   });

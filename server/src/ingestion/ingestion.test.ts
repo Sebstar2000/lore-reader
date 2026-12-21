@@ -222,9 +222,12 @@ describe("resume (M15 done-when 2, RL4)", { tags: ["integration"] }, () => {
       }[]
     ).map((r) => r.step_key);
     expect(doneBefore.length).toBeGreaterThan(0);
+    // Verification steps can make one call per horizon (ING-25), so steps are counted apart from them.
     const modelDone = (
       w.app.instance.db
-        .prepare(`SELECT COUNT(*) AS n FROM job_steps WHERE job_id = ? AND state = 'done' AND model_step = 1`)
+        .prepare(
+          `SELECT COUNT(*) AS n FROM job_steps WHERE job_id = ? AND state = 'done' AND model_step = 1 AND step_key NOT LIKE 'ver:%'`,
+        )
         .get(job.id) as { n: number }
     ).n;
     await w.app.stop("crash");
@@ -239,10 +242,12 @@ describe("resume (M15 done-when 2, RL4)", { tags: ["integration"] }, () => {
     // Exactly the unfinished model steps were sent to the model, each once.
     const total = (
       w.app.instance.db
-        .prepare(`SELECT COUNT(*) AS n FROM job_steps WHERE job_id = ? AND model_step = 1`)
+        .prepare(
+          `SELECT COUNT(*) AS n FROM job_steps WHERE job_id = ? AND model_step = 1 AND step_key NOT LIKE 'ver:%'`,
+        )
         .get(job.id) as { n: number }
     ).n;
-    expect(w.calls.length).toBe(total - modelDone);
+    expect(w.calls.filter((k) => k !== "verify").length).toBe(total - modelDone);
     for (const key of doneBefore) {
       const s = w.app.instance.db
         .prepare(`SELECT attempts FROM job_steps WHERE job_id = ? AND step_key = ?`)

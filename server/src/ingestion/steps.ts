@@ -43,6 +43,14 @@ export interface DepFact {
   type: string;
   payload: unknown;
   learnedAt: Point;
+  /** The handle a pass may cite (`f3`) and the fact it stands for: facts of the facet's own earlier passes. */
+  h?: string;
+  id?: string;
+  /**
+   * The fact's own citations, with their end points. A fact that links this one by handle takes them on
+   * as its own required support, so its stamp and its eligibility follow everything it rests on.
+   */
+  support?: { range: TextRange; endPoint: Point }[];
 }
 
 interface Base {
@@ -89,6 +97,8 @@ export interface PassBundle extends Base {
     entityFields?: string[];
   }[];
   snapshotKinds: { kind: string; description: string }[];
+  /** A valid book-subject snapshot must come back (PassDecl.snapshotRequired). */
+  snapshotRequired?: boolean;
   maxOutputTokens: number;
   /** Earlier facts this step may record knowledge updates for (`PassDecl.updates`), by handle k1, k2, ... */
   updatable?: {
@@ -118,7 +128,17 @@ export interface SpeakersBundle extends Base {
 
 export interface VerifyBundle extends Base {
   kind: "verify";
-  candidates: { id: string; type: string; statement: string; cited: string[]; before: string }[];
+  candidates: {
+    id: string;
+    type: string;
+    /** The fact's stamp: candidates are sent together only when this is the same (ING-25). */
+    horizon: string;
+    statement: string;
+    /** The fact's entities, by name and kind as known at its stamp. */
+    entities: string[];
+    cited: string[];
+    before: string;
+  }[];
 }
 
 export type Bundle = RegistryBundle | PassBundle | SpeakersBundle | VerifyBundle;
@@ -303,8 +323,20 @@ const rules =
   "exact short quote from that block. Reply with JSON only.";
 
 function textPart(blocks: readonly StepBlock[]): string {
-  return blocks.map((x) => `[${x.h}]${x.speaker ? ` (${x.speaker})` : ""} ${x.text}`).join("\n");
+  // Unit starts are marked, so the model can keep each unit's items to that unit (a reader may reach one
+  // unit and not the next under per-unit, BND-3).
+  const out: string[] = [];
+  blocks.forEach((x, i) => {
+    if (x.unitId && x.unitId !== blocks[i - 1]?.unitId) out.push(unitMark);
+    else if (!x.unitId && i > 0 && blocks[i - 1]!.unitId) out.push(unitEndMark);
+    out.push(`[${x.h}]${x.speaker ? ` (${x.speaker})` : ""} ${x.text}`);
+  });
+  return out.join("\n");
 }
+
+const unitMark =
+  "--- A new unit begins here (an essay, entry, letter or discourse): cite and describe each item within one unit only. ---";
+const unitEndMark = "--- The unit ends here. ---";
 
 function registryPart(reg: readonly RegistryEntry[]): string {
   if (reg.length === 0) return "Known entities: none yet.";
@@ -356,7 +388,7 @@ export function requestParts(b: Bundle, hint?: string[]): Part[] {
       if (b.facts.length)
         parts.push({
           kind: "context",
-          text: `Known facts:\n${b.facts.map((f) => `${f.type}: ${JSON.stringify(f.payload)}`).join("\n")}`,
+          text: `Known facts:\n${b.facts.map((f) => `${f.h ? `${f.h}: ` : ""}${f.type}: ${JSON.stringify(f.payload)}`).join("\n")}`,
         });
       if (b.updatable?.length)
         parts.push({
@@ -391,12 +423,15 @@ export function requestParts(b: Bundle, hint?: string[]): Part[] {
         {
           kind: "system",
           cacheable: true,
-          text: "For each statement, say whether the cited text and the text before it support everything it states. A statement that says anything they do not support is not supported. Reply with JSON only.",
+          text: "For each statement, say whether the cited text and the text before it support everything it states, including who holds a view: a view given to a named holder must be attributed to that holder by the text, and a person merely mentioned is not its holder; a view given to the author must be the author's own, not one the text reports. A statement that says anything they do not support is not supported. Reply with JSON only.",
         },
         {
           kind: "user",
           text: b.candidates
-            .map((c) => `${c.id} (${c.type}): ${c.statement}\nText before: ${c.before}\nCited: ${c.cited.join(" / ")}`)
+            .map(
+              (c) =>
+                `${c.id} (${c.type}): ${c.statement}${c.entities.length ? `\nNames: ${c.entities.join("; ")}` : ""}\nText before: ${c.before}\nCited: ${c.cited.join(" / ")}`,
+            )
             .join("\n\n"),
         },
       );
@@ -433,7 +468,18 @@ export class Lint {
 export interface Rejection {
   item: string;
   rule:
-    "schema" | "citations" | "learned-at" | "entities" | "terms" | "story-time" | "support" | "speaker" | "registry";
+    | "schema"
+    | "citations"
+    | "learned-at"
+    | "entities"
+    | "terms"
+    | "story-time"
+    | "support"
+    | "speaker"
+    | "registry"
+    | "refs"
+    | "facet"
+    | "units";
   detail: string;
 }
 
@@ -505,8 +551,20 @@ function tooMany(total: number, rejected: number, share: number): boolean {
 export function validatePass(
   b: PassBundle,
   raw: unknown,
-  d: { lint: Lint; final: boolean; composite: ReadonlySet<string>; verify: ReadonlySet<string>; rejectShare: number },
+  d: {
+    lint: Lint;
+    final: boolean;
+    composite: ReadonlySet<string>;
+    verify: ReadonlySet<string>;
+    rejectShare: number;
+    /** Per fact type, payload fields that hold fact handles (FactTypeDecl.factRefs). */
+    factRefs?: ReadonlyMap<string, readonly string[]>;
+    /** The facet's own rules (FacetModule.check). */
+    check?: (fact: { type: string; payload: unknown; entityKinds: string[]; text: string }) => string | null;
+  },
 ): Outcome<PassResult> {
+  const handles = new Map(b.facts.filter((f) => f.h && f.id).map((f) => [f.h!, f.id!]));
+  const byId = new Map(b.facts.filter((f) => f.id).map((f) => [f.id!, f]));
   const reg = new Map(b.registry.map((e) => [e.h, e]));
   const rejected: Rejection[] = [];
   const facts: StoredFact[] = [];
@@ -522,6 +580,15 @@ export function validatePass(
       const o = (it && typeof it === "object" ? it : {}) as Record<string, unknown>;
       const errs = validate(t.schema, o["payload"]);
       if (errs.length) return rejected.push({ item, rule: "schema", detail: errs.slice(0, 3).join("; ") });
+      let payload: unknown = o["payload"];
+      const refPaths = d.factRefs?.get(t.type) ?? [];
+      const linked: { range: TextRange; endPoint: Point }[] = [];
+      if (refPaths.length) {
+        const r = rewriteRefs(payload, refPaths, handles);
+        if ("error" in r) return rejected.push({ item, rule: "refs", detail: r.error });
+        payload = r.value;
+        for (const id of r.ids) linked.push(...(byId.get(id)?.support ?? []));
+      }
       const cs = Array.isArray(o["citations"]) ? (o["citations"] as unknown[]) : [];
       if (cs.length === 0) return rejected.push({ item, rule: "citations", detail: "no citation" });
       const resolved = [];
@@ -535,8 +602,19 @@ export function validatePass(
       }
       const ends = resolved.map((r) => r.endPoint).sort(comparePoints);
       const composite = d.composite.has(t.type);
-      const learned = composite ? ends[ends.length - 1]! : ends[0]!;
-      const learnedRange = resolved.find((r) => comparePoints(r.endPoint, learned) === 0)!;
+      // A fact served when any one citation is in bounds must not draw on two units: a reader who reached
+      // one would get the other's content. Composite facts need every citation in bounds, so they may.
+      if (!composite) {
+        const unitOf = (r: { end: Locator }) => b.blocks.find((x) => x.blockId === r.end.blockId)?.unitId ?? "";
+        if (new Set(resolved.map(unitOf)).size > 1)
+          return rejected.push({ item, rule: "units", detail: "citations from more than one unit" });
+      }
+      // A linked fact's support is this fact's support too: the stamp is never before what it rests on.
+      const own = composite ? ends[ends.length - 1]! : ends[0]!;
+      const learned = linked.reduce((m, x) => (comparePoints(x.endPoint, m) > 0 ? x.endPoint : m), own);
+      const learnedRange =
+        resolved.find((r) => comparePoints(r.endPoint, learned) === 0) ??
+        linked.find((x) => comparePoints(x.endPoint, learned) === 0)!.range;
       if (comparePoints(learned, b.horizon) > 0)
         return rejected.push({ item, rule: "learned-at", detail: "after the step's input horizon" });
       const ents: string[] = [];
@@ -547,8 +625,8 @@ export function validatePass(
           return rejected.push({ item, rule: "entities", detail: `${e.h} is first seen after the fact is learned` });
         ents.push(e.id);
       }
-      // Entity references in the payload (FIC-D3): handles become ids, each first seen by the stamp.
-      let payload = o["payload"];
+      // Entity references in the payload (FIC-D3): handles become ids, each first seen by the stamp. Runs on
+      // the payload after fact handles were rewritten (M21 factRefs), so both kinds of reference resolve.
       if (t.entityFields?.length && payload && typeof payload === "object") {
         const p = { ...(payload as Record<string, unknown>) };
         for (const f of t.entityFields) {
@@ -602,6 +680,24 @@ export function validatePass(
           });
         }
       }
+      if (d.check) {
+        // The facet checks quotes against the fact's own support only: each cited block up to the end of
+        // its citation, for citations at or before the stamp. Text later in the window, even in the same
+        // paragraph, is not the fact's to quote.
+        const support = resolved
+          .filter((r) => comparePoints(r.endPoint, learned) <= 0)
+          .map((r) => b.blocks.find((x) => x.blockId === r.end.blockId)!.text.slice(0, r.end.offset))
+          .join("\n");
+        const why = d.check({
+          type: t.type,
+          payload: o["payload"],
+          entityKinds: (Array.isArray(o["entities"]) ? (o["entities"] as unknown[]) : []).map(
+            (h) => reg.get(str(h))?.kind ?? "",
+          ),
+          text: support,
+        });
+        if (why) return rejected.push({ item, rule: "facet", detail: why });
+      }
       const storyTime = t.storyTime ? str(o["storyTime"]) || null : null;
       if (storyTime && !isEdtf(storyTime)) return rejected.push({ item, rule: "story-time", detail: "not valid EDTF" });
       const hits = d.lint.hits(payloadStrings(payload), learned);
@@ -614,9 +710,9 @@ export function validatePass(
             detail: `names what the text has not yet introduced: ${hits.join(", ")}`,
           });
       }
-      const citations = resolved.map(rangeOf);
+      const citations = [...resolved.map(rangeOf), ...linked.map((x) => x.range)];
       facts.push({
-        id: `fct_${hashOf([b.facet, t.type, o["payload"], citations]).slice(0, 24)}`,
+        id: `fct_${hashOf([b.facet, t.type, payload, citations]).slice(0, 24)}`,
         type: t.type,
         payload,
         entities: ents,
@@ -746,6 +842,8 @@ export function validatePass(
   }
   const stored = { facts, snapshots, rejected, lintHits: [...lintHits].sort() };
   if (lintHits.size && !d.final) return { status: "regenerate", stored, rejected, hint: [...lintHits].sort() };
+  if (b.snapshotRequired && !snapshots.some((x) => x.subjectId === "book"))
+    return { status: "invalid", stored, rejected, hint: [], message: "the step returned no valid book snapshot" };
   if (tooMany(total, rejected.length, d.rejectShare))
     return {
       status: "invalid",
@@ -906,4 +1004,41 @@ export function validateVerify(b: VerifyBundle, raw: unknown): Record<string, bo
   for (const v of Array.isArray(list) ? (list as Record<string, unknown>[]) : [])
     if (str(v["id"]) in out) out[str(v["id"])] = v["supported"] === true;
   return out;
+}
+
+/**
+ * Rewrites fact handles at the given payload paths (`premises[].claimId`, `target`) to fact ids. An empty
+ * value stays empty; a handle the step was not given is an error.
+ */
+export function rewriteRefs(
+  payload: unknown,
+  paths: readonly string[],
+  handles: ReadonlyMap<string, string>,
+): { value: unknown; ids: string[] } | { error: string } {
+  const value = structuredClone(payload);
+  const ids: string[] = [];
+  let error: string | null = null;
+  const walk = (node: unknown, parts: string[]): void => {
+    if (error || node === null || typeof node !== "object") return;
+    const [head, ...rest] = parts;
+    if (!head) return;
+    const arr = head.endsWith("[]");
+    const key = arr ? head.slice(0, -2) : head;
+    const rec = node as Record<string, unknown>;
+    if (arr) {
+      if (Array.isArray(rec[key])) for (const x of rec[key] as unknown[]) walk(x, rest);
+      return;
+    }
+    if (rest.length) return walk(rec[key], rest);
+    const h = rec[key];
+    if (typeof h !== "string" || h === "") return;
+    const id = handles.get(h);
+    if (!id) error = `${key} names ${h}, which is not a fact this step was given`;
+    else {
+      rec[key] = id;
+      ids.push(id);
+    }
+  };
+  for (const p of paths) walk(value, p.split("."));
+  return error ? { error } : { value, ids };
 }

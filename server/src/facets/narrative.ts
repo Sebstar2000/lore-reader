@@ -82,10 +82,12 @@ const factsCost: CostModel = {
 };
 /**
  * N4 support checks: about 38 claims a section (facts, appearances, model-given knownBy entries and
- * "common" flags), each with up to 4,000 characters before it.
+ * "common" flags), each with up to 4,000 characters before it. Candidates share a call only at the same
+ * horizon (ING-25, since M21), so calls track distinct stamps: about 1,050 per 100,000 words on the
+ * flagship fixture's scripted run (provisional until the wave 3 live run measures it).
  */
 const verifyCost: CostModel = {
-  callsPer100k: 120,
+  callsPer100k: 1_050,
   inputTokensPer100k: 1_400_000,
   outputTokensPer100k: 45_000,
   perCall: { inputTokens: 300, outputTokens: 50 },

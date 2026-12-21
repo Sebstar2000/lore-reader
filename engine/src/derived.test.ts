@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 // Derived numbers, search and preferences without a browser (reading-engine §6.4, ENG-18 to ENG-21,
 // ENG-25, ENG-37, ENG-38).
-import type { Block } from "@lore/api";
+import { caseReaderPoint, eligibleUnitRanges, unitSearchBook, unitSearchCases, type Block } from "@lore/api";
 import { describe, expect, it } from "vitest";
 import { checkPreferences, DEFAULT_PREFERENCES, mergePreferences, preferenceVars } from "./preferences.ts";
 import { BookMetrics, countWords, Pace } from "./progress.ts";
@@ -138,5 +138,48 @@ describe("preferences (ENG-25 to ENG-27)", { tags: ["unit", "deterministic"] }, 
     expect(start["--lore-hyphens"]).toBe("manual");
     expect(justified["--lore-hyphens"]).toBe("auto");
     expect(preferenceVars(mergePreferences(DEFAULT_PREFERENCES, { fontSize: 10 }), "x")["--lore-size"]).toBe("37px");
+  });
+});
+
+describe("per-unit search conformance (ENG-38, BND-3)", { tags: ["unit", "deterministic"] }, () => {
+  const blocks: Block[] = unitSearchBook.texts.map((t, seq) => {
+    const u = unitSearchBook.units.find((x) => x.startSeq <= seq && seq <= x.endSeq);
+    return {
+      id: `b${seq}`,
+      sectionId: "s",
+      seq,
+      type: "paragraph",
+      text: t,
+      marks: [],
+      attrs: {},
+      ...(u ? { unitId: u.id } : {}),
+    };
+  });
+  const book = new BookText(blocks);
+  it.each(unitSearchCases)("$name", async (c) => {
+    // The host supplies the reader point and the eligible units (reached, or holding the stored position).
+    const p = caseReaderPoint(c);
+    const ctx =
+      p === null
+        ? { policy: c.policy }
+        : {
+            policy: c.policy,
+            boundary: { blockId: `b${p.seq}`, offset: p.offset },
+            eligible: eligibleUnitRanges(unitSearchBook.units, c.reachedUnits, c.page?.start.seq ?? null),
+          };
+    const seen: number[] = [];
+    for await (const h of runSearch(book, unitSearchBook.query, {}, ctx)) {
+      expect(h.later).toBe(false);
+      seen.push(h.block.seq);
+      // A snippet outside units never runs past the point; inside an eligible unit it may use the block.
+      if (p && h.block.unitId === undefined && h.block.seq === p.seq) expect(h.limitInBlock).toBe(p.offset);
+    }
+    expect(seen).toEqual(c.shown);
+    // Revealing later matches shows every block, the hidden ones marked as later.
+    const all: { seq: number; later: boolean }[] = [];
+    for await (const h of runSearch(book, unitSearchBook.query, { includeLater: true }, ctx))
+      all.push({ seq: h.block.seq, later: h.later });
+    expect(all.map((h) => h.seq)).toEqual(blocks.map((b) => b.seq));
+    if (p !== null) expect(all.filter((h) => !h.later).map((h) => h.seq)).toEqual(c.shown);
   });
 });

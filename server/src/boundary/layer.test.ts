@@ -83,6 +83,8 @@ const knowledge: KnowledgeSource = {
     snap("s-early", P(2, 33)),
     snap("s-late", P(5, 30)),
     snap("s-unit", P(6, 5), { scopeKind: "unit", unitId: "s1" }),
+    // A book summary as of the end of the first song.
+    snap("s-book-in-song", P(6, 18), { subjectId: "z" }),
     snap("s-cited-late", P(2, 33), { subjectId: "m", citations: [{ start: P(5, 0), end: P(5, 30) }] }),
   ],
 };
@@ -279,6 +281,15 @@ describe("bounded text (BND-12, BND-17, BND-17a)", { tags: ["unit", "determinist
     ]);
     expect(d.text(at(null, "whole"), "book-1").map((x) => x.seq)).toEqual([1, 2, 3, 4, 5, 6, 7]);
   });
+  it("serves a book summary inside a reached unit only when no unread text outside units lies before it", () => {
+    const d = layer();
+    const units = (frontier: Point): Boundary => at(frontier, "follow", { policy: "per-unit", reachedUnits: ["s1"] });
+    // Jumped into the first song early in the book: chapter two is unread, so the summary is refused.
+    expect(d.snapshot(units(P(2, 33)), "dossier", "z")).toEqual([]);
+    // Having read every chapter, the same summary is served.
+    expect(d.snapshot(units(view.blockEnd(5)), "dossier", "z").map((x) => x.item.id)).toEqual(["s-book-in-song"]);
+  });
+
   it("serves reached units in full under per-unit", () => {
     const b = computeBoundary({
       userId: "u",

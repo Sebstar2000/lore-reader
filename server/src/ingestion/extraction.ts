@@ -27,7 +27,8 @@ import { computeBoundary, type Boundary } from "../boundary/core.ts";
 import { factServedText } from "../boundary/knowledge.ts";
 import { BoundedData } from "../boundary/layer.ts";
 import type { TermContribution, TermEntry } from "../boundary/terms.ts";
-import { normaliseTerm } from "../boundary/terms.ts";
+import { normaliseTerm, rareWords, tokenize } from "../boundary/terms.ts";
+import { wordReference } from "../boundary/reference.ts";
 import { notStarted, type TextView } from "../boundary/view.ts";
 import type { Clock } from "../determinism.ts";
 import type { Logger } from "../log/logger.ts";
@@ -65,6 +66,7 @@ import {
   type Bundle,
   type PassBundle,
   type PassResult,
+  type DepFact,
   type PrevSnapshot,
   type RegistryBundle,
   type RegistryEntry,
@@ -73,7 +75,7 @@ import {
   type StoredQuote,
   type VerifyBundle,
 } from "./steps.ts";
-import { toStepBlocks, windows } from "./text.ts";
+import { toStepBlocks, unitWindows, windows } from "./text.ts";
 
 export const EXTRACT = "extract";
 
@@ -101,6 +103,8 @@ interface StepInfo {
   deps: string[];
   model: boolean;
   words: number;
+  /** A unit-scoped snapshot step: sees only this unit (PassDecl.unitSnapshots). */
+  unitId?: string;
 }
 
 interface Layout {
@@ -206,8 +210,9 @@ export class ExtractionKind implements KindHandler {
     if (model)
       for (const p of m.passes) {
         if (p.kind === "local") {
+          const maxChars = p.windowWords ? Math.min(o.maxChars, p.windowWords * 6) : o.maxChars;
           for (const { s, blocks } of sections)
-            windows(blocks, o.maxChars).forEach((w, i) => {
+            unitWindows(blocks, maxChars).forEach((w, i) => {
               const info: StepInfo = {
                 key: `loc:${p.id}:${s.id}:${i}`,
                 kind: "loc",
@@ -227,12 +232,7 @@ export class ExtractionKind implements KindHandler {
           let prev: StepInfo | null = null;
           let i = 0;
           for (const { s, blocks } of sections) {
-            const chunks: Block[][] = [];
-            if (p.granularity?.everyBlocks)
-              for (let k = 0; k < blocks.length; k += p.granularity.everyBlocks)
-                chunks.push(...windows(blocks.slice(k, k + p.granularity.everyBlocks), o.maxChars, 0));
-            else chunks.push(...windows(blocks, o.maxChars, 0));
-            for (const w of chunks) {
+            for (const w of progressiveChunks(v, blocks, p, o.maxChars)) {
               const info: StepInfo = {
                 key: `prog:${p.id}:${i++}`,
                 kind: "prog",
@@ -252,6 +252,51 @@ export class ExtractionKind implements KindHandler {
           }
         }
       }
+    // Unit-scoped snapshot steps: each sees one unit only (PassDecl.unitSnapshots).
+    if (model)
+      for (const p of m.passes) {
+        if (!p.unitSnapshots) continue;
+        for (const u of v.units) {
+          if (!p.unitSnapshots.includes(u.kind)) continue;
+          const sec = sections.find(({ blocks }) => blocks.some((b) => b.seq === u.startSeq));
+          if (!sec) continue;
+          const ub = sec.blocks.filter((b) => b.seq >= u.startSeq && b.seq <= u.endSeq);
+          if (!ub.length) continue;
+          windows(ub, o.maxChars, 0).forEach((w, i) =>
+            steps.push({
+              key: `unit:${p.id}:${u.id}:${i}`,
+              kind: "prog",
+              pass: p,
+              sectionId: sec.s.id,
+              blocks: w,
+              horizon: blockEnd(w[w.length - 1]!),
+              before: before(v, ub[0]!),
+              deps: i ? [`unit:${p.id}:${u.id}:${i - 1}`] : [],
+              model: true,
+              words: words(w),
+              unitId: u.id,
+            }),
+          );
+        }
+      }
+    // A pass that reads facts of the facet's own passes waits for every step whose facts it could be given
+    // (and their verification, since unverified facts are not stored): in its section for `window` reads,
+    // anywhere up to its horizon otherwise. So its inputs cannot change between fetch and accept.
+    for (const st of steps) {
+      const reads = st.pass?.reads ?? [];
+      if (!reads.length) continue;
+      const wide = new Set(reads.filter((r) => r.scope !== "window" && !st.unitId).map((r) => r.type));
+      const near = new Set(reads.map((r) => r.type));
+      for (const q of steps) {
+        if (q === st || q.unitId || !(q.kind === "loc" || q.kind === "ver" || q.kind === "prog")) continue;
+        const makes = q.pass?.facts ?? [];
+        const same = q.sectionId === st.sectionId && q.pass !== st.pass && makes.some((f) => near.has(f));
+        const earlier = comparePoints(q.horizon, st.horizon) <= 0 && makes.some((f) => wide.has(f));
+        // Never the step's own verification, nor a later window of its own pass (that would be a cycle).
+        if (q.parent === st.key || (q.pass === st.pass && comparePoints(q.horizon, st.horizon) >= 0)) continue;
+        if ((same || earlier) && !st.deps.includes(q.key)) st.deps.push(q.key);
+      }
+    }
     if (m.quotations)
       for (const { s, blocks } of sections) {
         const end = blockEnd(blocks[blocks.length - 1]!);
@@ -304,7 +349,11 @@ export class ExtractionKind implements KindHandler {
 
   /** Counting block ids from the start of the book to `p`: what a step's inputs can depend on. */
   private prefixIds(v: TextView, p: Point): string {
-    return hashOf(v.blocks.filter((b) => b.seq <= p.seq && v.counts(b.seq)).map((b) => b.id));
+    // Unit membership counts: a step's inputs carry each block's unit, so a unit-only edit is a cache miss
+    // and the plan must not predict a hit for it.
+    return hashOf(
+      v.blocks.filter((b) => b.seq <= p.seq && v.counts(b.seq)).map((b) => (b.unitId ? `${b.id}@${b.unitId}` : b.id)),
+    );
   }
 
   // ---- Plan ---------------------------------------------------------------------------------------
@@ -355,8 +404,12 @@ export class ExtractionKind implements KindHandler {
               ? m.quotations!.cost
               : s.kind === "ver"
                 ? (s.pass!.verifyCost ?? {
-                    callsPer100k: 0,
-                    inputTokensPer100k: s.pass!.cost.outputTokensPer100k * 3,
+                    // About one call per verified fact (one horizon each), a fact being about 60 output
+                    // tokens of the pass; each carries the text before it (verifyBeforeChars).
+                    callsPer100k: Math.ceil(s.pass!.cost.outputTokensPer100k / 60),
+                    inputTokensPer100k:
+                      Math.ceil(s.pass!.cost.outputTokensPer100k / 60) *
+                      Math.ceil((verifyBeforeChars + 600) / layerCharsPerToken),
                     outputTokensPer100k: s.pass!.cost.outputTokensPer100k / 4,
                   })
                 : s.pass!.cost;
@@ -394,7 +447,7 @@ export class ExtractionKind implements KindHandler {
         o.model,
         o.verifyRole,
         this.prefixIds(v, s.horizon),
-        s.blocks.map((b) => b.id),
+        s.blocks.map((b) => (b.unitId ? `${b.id}@${b.unitId}` : b.id)),
       ]);
       steps.push({ key: s.key, deps: s.deps, model: s.model, prefixKey });
       const depsCached = s.deps.every((d) => cached.has(d));
@@ -616,9 +669,18 @@ export class ExtractionKind implements KindHandler {
       case "prog": {
         const p = s.pass!;
         const at = this.boundaryAt(v, s.horizon);
-        const registry = this.registryAt(layer, at, m);
+        // A unit-scoped step sees its unit and nothing else: no registry, no earlier snapshots.
+        const registry = s.unitId ? [] : this.registryAt(layer, at, m);
         const snapshots: PrevSnapshot[] = [];
-        if (s.kind === "prog" && (p.snapshots ?? []).length) {
+        // An oversized unit is summarised window by window: each window starts from the one before it in
+        // the same unit, so the last summary covers the whole unit (it is the one the layer serves).
+        const unitStep = s.unitId ? /^(unit:.*:)(\d+)$/.exec(s.key) : null;
+        if (unitStep && Number(unitStep[2]) > 0) {
+          const prev = this.storedOf(job, `${unitStep[1]}${Number(unitStep[2]) - 1}`) as PassResult | undefined;
+          for (const x of prev?.snapshots ?? [])
+            snapshots.push({ kind: x.kind, subject: "book", asOf: x.asOfPoint, text: x.text });
+        }
+        if (s.kind === "prog" && !s.unitId && (p.snapshots ?? []).length) {
           const prev = this.boundaryAt(v, s.before);
           const subjects = ["book", ...registry.map((e) => e.id)];
           for (const kind of p.snapshots ?? [])
@@ -642,6 +704,7 @@ export class ExtractionKind implements KindHandler {
                 learnedAt: f.stamp,
               }))
           : [];
+        facts.push(...this.ownFacts(v, layer, at, m, s));
         const b: PassBundle = {
           ...base,
           kind: s.kind === "loc" ? "local" : "progressive",
@@ -652,7 +715,7 @@ export class ExtractionKind implements KindHandler {
           registry,
           snapshots,
           facts,
-          factTypes: (p.facts ?? []).map((t) => {
+          factTypes: (s.unitId ? [] : (p.facts ?? [])).map((t) => {
             const d = m.factTypes.find((x) => x.type === t)!;
             return {
               type: t,
@@ -669,6 +732,7 @@ export class ExtractionKind implements KindHandler {
             kind: k,
             description: m.snapshotKinds?.find((x) => x.kind === k)?.description ?? k,
           })),
+          ...(p.snapshotRequired ? { snapshotRequired: true } : {}),
           maxOutputTokens: p.maxOutputTokens ?? 4000,
           ...(p.updates
             ? {
@@ -730,7 +794,20 @@ export class ExtractionKind implements KindHandler {
               .join(" ");
           }
           const t = m.statement?.({ type: f.type, payload: (f.payload ?? {}) as Record<string, unknown> });
-          return t ? fill(t, name) : factServedText(f.payload);
+          return t ? fill(t, name) : JSON.stringify(readableIds(f.payload, linkedText));
+        };
+        // Linked facts by what they say and no internal ids, for payloads without a typed statement (M21).
+        const linkedText = new Map<string, string>();
+        for (const f of layer.factPayloads(this.boundaryAt(v, s.horizon), { facet: m.id }))
+          linkedText.set(f.item.id, describeLinked(f.item.payload));
+        const horizonOf = (p: Point): string => `${p.seq}:${p.offset}`;
+        // The fact's entities by name and kind as known at a point (M21), never a name learned later.
+        const entitiesAt = (ids: readonly string[], p: Point): string[] => {
+          const known = this.registryAt(layer, this.boundaryAt(v, p), m);
+          return ids.map((id) => {
+            const e = known.find((x) => x.id === id);
+            return e ? `${e.name} (${e.kind})` : "an entity not yet named";
+          });
         };
         const candidates: VerifyBundle["candidates"] = [];
         (parent?.facts ?? [])
@@ -747,7 +824,9 @@ export class ExtractionKind implements KindHandler {
             candidates.push({
               id: `f${i + 1}`,
               type: f.type,
+              horizon: horizonOf(f.learnedPoint),
               statement: stmt,
+              entities: entitiesAt(f.entities, f.learnedPoint),
               cited: cites.map(textOf),
               before: priorTo(first.c.start),
             });
@@ -756,10 +835,13 @@ export class ExtractionKind implements KindHandler {
             (f.knownBy ?? []).forEach((k, j) => {
               if (!k.citation) return;
               const at = { seq: seqOf(k.learnedAt), offset: k.learnedAt.offset };
-              const who = namesAt(comparePoints(at, f.learnedPoint) < 0 ? f.learnedPoint : at);
+              const point = comparePoints(at, f.learnedPoint) < 0 ? f.learnedPoint : at;
+              const who = namesAt(point);
               candidates.push({
                 id: `f${i + 1}k${j + 1}`,
                 type: `${f.type} (who knows)`,
+                horizon: horizonOf(point),
+                entities: entitiesAt([...new Set([...f.entities, k.entityId])], point),
                 statement: `${who(k.entityId)} knows this${k.mode ? ` (${k.mode})` : ""}: ${stmt}`,
                 cited: [...cites.map(textOf), textOf(k.citation)],
                 before: priorTo(k.citation.start),
@@ -769,6 +851,8 @@ export class ExtractionKind implements KindHandler {
               candidates.push({
                 id: `f${i + 1}c`,
                 type: `${f.type} (common knowledge)`,
+                horizon: horizonOf(f.learnedPoint),
+                entities: entitiesAt(f.entities, f.learnedPoint),
                 statement: `This is common knowledge in the story's world: ${stmt}`,
                 cited: cites.map(textOf),
                 before: priorTo(first.c.start),
@@ -786,6 +870,48 @@ export class ExtractionKind implements KindHandler {
       case "qd":
         throw new Error("quotation detection has no bundle");
     }
+  }
+
+  /** Facts of the facet's own earlier passes that a pass reads (PassDecl.reads), with handles to cite. */
+  private ownFacts(v: TextView, layer: BoundedData, at: Boundary, m: FacetModule, s: StepInfo): DepFact[] {
+    const reads = s.pass?.reads ?? [];
+    if (!reads.length) return [];
+    const scope = new Map(reads.map((r) => [r.type, r.scope]));
+    const first = s.blocks[0]!.seq;
+    const last = s.blocks[s.blocks.length - 1]!.seq;
+    return layer
+      .factPayloads(at, { facet: m.id, types: [...scope.keys()] })
+      .filter((f) => {
+        // A unit-scoped step reads only facts resting wholly inside its unit, up to its horizon: a fact
+        // with any support elsewhere (a premise in a skipped unit) would carry that into the unit's summary,
+        // and the summary's own citations could not show it.
+        if (s.unitId) {
+          const u = v.unit(s.unitId)!;
+          return f.citations.every(
+            (c) => c.start.seq >= u.startSeq && c.end.seq <= u.endSeq && comparePoints(c.end, s.horizon) <= 0,
+          );
+        }
+        const sc = scope.get(f.item.type);
+        if (sc === "window") return f.citations.some((c) => c.start.seq <= last && c.end.seq >= first);
+        if (sc === "new") return comparePoints(f.stamp, s.before) > 0;
+        return true;
+      })
+      .sort((a, c) => comparePoints(a.stamp, c.stamp) || a.item.id.localeCompare(c.item.id))
+      .map((f, i) => ({
+        facet: f.item.facet,
+        type: f.item.type,
+        payload: f.item.payload,
+        learnedAt: f.stamp,
+        h: `f${i + 1}`,
+        id: f.item.id,
+        support: f.citations.map((c) => ({
+          range: {
+            start: { blockId: v.blocks[c.start.seq]!.id, offset: c.start.offset },
+            end: { blockId: v.blocks[c.end.seq]!.id, offset: c.end.offset },
+          },
+          endPoint: c.end,
+        })),
+      }));
   }
 
   private storedOf(job: JobView, key: string): unknown {
@@ -865,6 +991,8 @@ export class ExtractionKind implements KindHandler {
             rejectShare: share,
             composite: new Set(m.factTypes.filter((t) => t.composite).map((t) => t.type)),
             verify: new Set(m.factTypes.filter((t) => t.verify).map((t) => t.type)),
+            factRefs: new Map(m.factTypes.filter((t) => t.factRefs).map((t) => [t.type, t.factRefs!])),
+            ...(m.check ? { check: m.check } : {}),
           }),
         );
       case "speakers": {
@@ -1019,11 +1147,26 @@ export class ExtractionKind implements KindHandler {
           .all(job.bookId, job.contentVersion, job.facet) as { term: string }[]
       ).map((r) => r.term),
     );
+    // Each kind says what its names add (EntityKindDecl.terms): all, only rare ones, or none.
+    const m = this.module(job.facet);
+    const policy = new Map(m.entityKinds.map((k) => [k.kind, k.terms ?? "name"]));
+    // "Rare" is the term index's own classifier (ING-35: length, book frequency, inflections, the
+    // language's reference list), so a facet never disagrees with the index about which words are rare.
+    const ref = wordReference(lang);
+    const rareSet = new Set(ref ? rareWords(v, ref).map((t) => normaliseTerm(t.term)) : []);
+    const rare = (term: string): boolean => tokenize(term).some((t) => rareSet.has(t.norm));
+    const adds = (kind: string, term: string): boolean => {
+      const p = policy.get(kind) ?? "name";
+      return p === "name" || (p === "rare" && rare(term));
+    };
+    const kindOf = new Map(built.entities.map((e) => [e.id, e.kind]));
     const add: TermContribution[] = [];
     for (const e of built.entities)
-      if (!have.has(e.name)) add.push({ term: e.name, kind: "name", source: job.facet, entityId: e.id });
+      if (!have.has(e.name) && adds(e.kind, e.name))
+        add.push({ term: e.name, kind: "name", source: job.facet, entityId: e.id });
     for (const a of built.aliases)
-      if (!have.has(a.text)) add.push({ term: a.text, kind: "alias", source: job.facet, entityId: a.entityId });
+      if (!have.has(a.text) && adds(kindOf.get(a.entityId) ?? "", a.text))
+        add.push({ term: a.text, kind: "alias", source: job.facet, entityId: a.entityId });
     if (add.length) this.d.contribute(v, add);
   }
 
@@ -1101,7 +1244,7 @@ export class ExtractionKind implements KindHandler {
     };
     const insSnap = db.prepare(
       `INSERT OR REPLACE INTO snapshots (run_id, id, step_key, kind, subject_id, as_of_block, as_of_offset, scope_kind, unit_id, text, citations)
-       VALUES (?, ?, ?, ?, ?, ?, ?, 'book', NULL, ?, ?)`,
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     );
     let haveSpeakers = false;
     // The section's facts first, so the facet's deterministic derivations see them all (fiction N5).
@@ -1163,12 +1306,14 @@ export class ExtractionKind implements KindHandler {
         for (const sn of r.snapshots)
           insSnap.run(
             run.id,
-            sn.id,
+            s.unitId ? `snp_${hashOf([sn.id, s.unitId]).slice(0, 24)}` : sn.id,
             s.key,
             sn.kind,
             sn.subjectId === "book" ? "book" : root(sn.subjectId),
             sn.asOf.blockId,
             sn.asOf.offset,
+            s.unitId ? "unit" : "book",
+            s.unitId ?? null,
             sn.text,
             JSON.stringify(sn.citations),
           );
@@ -1312,17 +1457,33 @@ function quoteFact(
   };
 }
 
+/** Verify candidates split by horizon, then into calls of at most verifyChunk. */
+function verifyGroups(cs: VerifyBundle["candidates"]): VerifyBundle["candidates"][] {
+  const by = new Map<string, VerifyBundle["candidates"]>();
+  for (const c of cs) {
+    const g = by.get(c.horizon) ?? [];
+    g.push(c);
+    by.set(c.horizon, g);
+  }
+  const out: VerifyBundle["candidates"][] = [];
+  for (const g of by.values()) for (let i = 0; i < g.length; i += verifyChunk) out.push(g.slice(i, i + verifyChunk));
+  return out;
+}
+
 /** The runner side of extraction: one structured call per bundle (two when asked again). */
 export const extractionExecutor: Executor = {
   kind: EXTRACT,
   async run(bundle: unknown, ctx: ExecContext): Promise<ExecResult> {
     let b = bundle as Bundle;
-    if (b.kind === "verify" && b.candidates.length > verifyChunk) {
-      // In bounded calls (see verifyChunk); the verdicts are joined into one answer.
+    const groups = b.kind === "verify" ? verifyGroups(b.candidates) : [];
+    if (b.kind === "verify" && groups.length > 1) {
+      // One call per horizon (ING-25): candidates sent together share one stamp, so the verifier judging
+      // an early statement never sees a later candidate or its citation. Large groups go in bounded calls
+      // (see verifyChunk); the verdicts are joined into one answer.
       const verdicts: unknown[] = [];
       const out: ExecResult = { raw: null, calls: 0, tokensIn: 0, tokensOut: 0 };
-      for (let i = 0; i < b.candidates.length; i += verifyChunk) {
-        const r = await extractionExecutor.run({ ...b, candidates: b.candidates.slice(i, i + verifyChunk) }, ctx);
+      for (const candidates of groups) {
+        const r = await extractionExecutor.run({ ...b, candidates }, ctx);
         verdicts.push(...((r.raw as { verdicts?: unknown[] })?.verdicts ?? []));
         out.calls += r.calls;
         out.tokensIn += r.tokensIn;
@@ -1350,3 +1511,47 @@ export const extractionExecutor: Executor = {
     return { raw, calls: 1, tokensIn: r.usage.inputTokens, tokensOut: r.usage.outputTokens };
   },
 };
+
+/**
+ * A progressive pass's steps over one section (ING-16): cut every N blocks, at least every N words, and
+ * at the end of each unit of the listed kinds, then windowed to the context (ING-22).
+ */
+function progressiveChunks(v: TextView, blocks: readonly Block[], p: PassDecl, maxChars: number): Block[][] {
+  const g = p.granularity ?? {};
+  const cuts: Block[][] = [];
+  let cur: Block[] = [];
+  let w = 0;
+  for (const b of blocks) {
+    cur.push(b);
+    w += words([b]);
+    const u = b.unitId ? v.unit(b.unitId) : undefined;
+    const unitEnd = !!u && u.endSeq === b.seq && (g.unitEnds ?? []).includes(u.kind);
+    if ((g.everyBlocks && cur.length >= g.everyBlocks) || (g.everyWords && w >= g.everyWords) || unitEnd) {
+      cuts.push(cur);
+      cur = [];
+      w = 0;
+    }
+  }
+  if (cur.length) cuts.push(cur);
+  return cuts.flatMap((c) => windows(c, maxChars, 0));
+}
+
+/** What a linked fact says, for the verifier: its statement or conclusion, never its id. */
+function describeLinked(payload: unknown): string {
+  const p = (payload ?? {}) as Record<string, unknown>;
+  for (const k of ["statement", "conclusion", "text"]) if (typeof p[k] === "string") return p[k] as string;
+  return "a linked item";
+}
+
+/** A payload with internal ids replaced by what they stand for (or a neutral word when unknown). */
+function readableIds(v: unknown, linked: ReadonlyMap<string, string>): unknown {
+  if (typeof v === "string") {
+    if (/^fct_[0-9a-f]+$/.test(v)) return linked.get(v) ?? "a linked item";
+    if (/^ent_[0-9a-z]+$/.test(v)) return "an entity";
+    return v;
+  }
+  if (Array.isArray(v)) return v.map((x) => readableIds(x, linked));
+  if (v && typeof v === "object")
+    return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, readableIds(x, linked)]));
+  return v;
+}
