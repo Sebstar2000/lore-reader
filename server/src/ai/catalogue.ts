@@ -226,11 +226,13 @@ export class Catalogue {
   /**
    * Insert seed entries the database does not have yet, and bring entries still as seeded up to the
    * current seed, so a corrected capability reaches existing instances. Admin edits are never
-   * overwritten.
+   * overwritten (AI-13), and a seed entry whose model an admin already added under another id is
+   * skipped: names are unique per adapter and model, and the admin's row wins.
    */
   seed(): void {
     const now = this.clock.now().toISOString();
     transaction(this.db, () => {
+      const taken = this.db.prepare(`SELECT 1 FROM ai_models WHERE adapter = ? AND model = ? AND id <> ?`);
       const ins = this.db.prepare(
         `INSERT INTO ai_models (id, adapter, model, family, entry, source, as_of, updated_at)
          VALUES (?, ?, ?, ?, ?, 'seed', ?, ?)
@@ -238,7 +240,10 @@ export class Catalogue {
            family = excluded.family, entry = excluded.entry, as_of = excluded.as_of, updated_at = excluded.updated_at
          WHERE ai_models.source = 'seed' AND ai_models.entry IS NOT excluded.entry`,
       );
-      for (const e of seedCatalogue) ins.run(e.id, e.adapter, e.model, e.family, JSON.stringify(e), seedAsOf, now);
+      for (const e of seedCatalogue) {
+        if (taken.get(e.adapter, e.model, e.id)) continue;
+        ins.run(e.id, e.adapter, e.model, e.family, JSON.stringify(e), seedAsOf, now);
+      }
     });
   }
 

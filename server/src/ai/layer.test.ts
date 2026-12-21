@@ -629,6 +629,24 @@ describe("provider layer edge cases (self-review)", { tags: ["unit"] }, () => {
     expect(fake.chatCalls.at(-1)!.maxOutputTokens).toBe(4000 + thinkingAllowance["medium"]!);
   });
 
+  it("skips a seed entry whose model an admin added under another id, and seeds the rest", () => {
+    const { ai } = fakeAi(instance, t);
+    const seedId = "openrouter:google/gemini-4-hydrogen";
+    const seeded = ai.catalogue.get(seedId)!;
+    // An instance where the admin added that model under their own id before the seed had it.
+    instance.db.prepare(`DELETE FROM ai_models WHERE id LIKE 'openrouter:%'`).run();
+    const own = ai.catalogue.put({ ...seeded, id: "openrouter-gemini-4-hydrogen", prices: { input: 9, output: 9 } });
+    expect(() => ai.catalogue.seed()).not.toThrow();
+    expect(ai.catalogue.get(own.id)).toEqual(own);
+    expect(ai.catalogue.get(seedId)).toBeUndefined();
+    const rows = instance.db
+      .prepare(`SELECT id FROM ai_models WHERE adapter = ? AND model = ?`)
+      .all(seeded.adapter, seeded.model) as { id: string }[];
+    expect(rows.map((r) => r.id)).toEqual([own.id]);
+    expect(ai.catalogue.get("openrouter:deepseek/deepseek-v4.1-flash")).toMatchObject({ source: "seed" });
+    expect(ai.catalogue.get("openrouter:openai/gpt-6-luna")).toMatchObject({ source: "seed" });
+  });
+
   it("records a repair as a retry of the call it repairs", async () => {
     const { ai, fake } = fakeAi(instance, t);
     fake.script = [{ text: '{"name": "x", "count": -1}' }, { text: '{"name": "x", "count": 2}' }];
