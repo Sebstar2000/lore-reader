@@ -606,6 +606,23 @@ describe("provider layer edge cases (self-review)", { tags: ["unit"] }, () => {
     expect(outputCap({ ...plain, maxOutput: 1000 }, { reasoningEffort: "low" }, 800)).toBe(1000);
   });
 
+  it("gives the seeded DeepSeek Flash room to think, also on an instance seeded before it was marked as reasoning", async () => {
+    const { ai, fake, providerId } = fakeAi(instance, t);
+    const id = "openrouter:deepseek/deepseek-v4.1-flash";
+    // An instance seeded before the fix holds the entry without reasoning; the next start refreshes it.
+    const row = instance.db.prepare(`SELECT entry FROM ai_models WHERE id = ?`).get(id) as { entry: string };
+    const stale = { ...(JSON.parse(row.entry) as Record<string, unknown>), reasoning: null };
+    instance.db.prepare(`UPDATE ai_models SET entry = ? WHERE id = ?`).run(JSON.stringify(stale), id);
+    ai.catalogue.seed();
+    expect(ai.catalogue.get(id)).toMatchObject({ source: "seed", reasoning: ["none", "low", "medium", "high"] });
+    // An extraction call's 4000-token answer cap reaches the provider with the thinking allowance on top.
+    ai.providers.acknowledgeData(providerId, await seedUser(instance.db, t, "admin", "admin"));
+    ai.providers.bind({ role: "extract", providerId, modelId: id }, null);
+    fake.script = [{ text: '{"name": "x", "count": 2}' }];
+    await ai.layer.structured({ role: "extract", purpose: "test" }, { parts, schema, maxOutputTokens: 4000 });
+    expect(fake.chatCalls.at(-1)!.maxOutputTokens).toBe(4000 + thinkingAllowance["medium"]!);
+  });
+
   it("records a repair as a retry of the call it repairs", async () => {
     const { ai, fake } = fakeAi(instance, t);
     fake.script = [{ text: '{"name": "x", "count": -1}' }, { text: '{"name": "x", "count": 2}' }];
