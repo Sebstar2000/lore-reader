@@ -188,7 +188,15 @@ function openRouterSeed(): Omit<ModelEntry, "source" | "asOf">[] {
     entry("anthropic/claude-haiku-5.5", "claude", { input: 0.1, output: 0.5 }),
     entry("anthropic/claude-sonnet-5.5", "claude", { input: 2, output: 10 }),
     entry("openai/gpt-6-luna", "gpt", { input: 0.1, output: 0.5 }, { contextWindow: 1_050_000 }),
-    entry("deepseek/deepseek-v4.1-flash", "deepseek", { input: 0.05, output: 0.48 }),
+    // A thinking model: OpenRouter's model list gives it `reasoning`, and it thinks unless told not to.
+    // Without the declaration the layer added no thinking allowance, and a 4000-token extraction cap
+    // went entirely on thinking (the first live ingestion).
+    entry(
+      "deepseek/deepseek-v4.1-flash",
+      "deepseek",
+      { input: 0.05, output: 0.48 },
+      { reasoning: ["none", "low", "medium", "high"] },
+    ),
   ];
 }
 
@@ -215,15 +223,27 @@ export class Catalogue {
     this.clock = clock;
   }
 
-  /** Insert seed entries the database does not have yet. Admin edits are never overwritten. */
+  /**
+   * Insert seed entries the database does not have yet, and bring entries still as seeded up to the
+   * current seed, so a corrected capability reaches existing instances. Admin edits are never
+   * overwritten (AI-13), and a seed entry whose model an admin already added under another id is
+   * skipped: names are unique per adapter and model, and the admin's row wins.
+   */
   seed(): void {
     const now = this.clock.now().toISOString();
     transaction(this.db, () => {
+      const taken = this.db.prepare(`SELECT 1 FROM ai_models WHERE adapter = ? AND model = ? AND id <> ?`);
       const ins = this.db.prepare(
         `INSERT INTO ai_models (id, adapter, model, family, entry, source, as_of, updated_at)
-         VALUES (?, ?, ?, ?, ?, 'seed', ?, ?) ON CONFLICT DO NOTHING`,
+         VALUES (?, ?, ?, ?, ?, 'seed', ?, ?)
+         ON CONFLICT (id) DO UPDATE SET adapter = excluded.adapter, model = excluded.model,
+           family = excluded.family, entry = excluded.entry, as_of = excluded.as_of, updated_at = excluded.updated_at
+         WHERE ai_models.source = 'seed' AND ai_models.entry IS NOT excluded.entry`,
       );
-      for (const e of seedCatalogue) ins.run(e.id, e.adapter, e.model, e.family, JSON.stringify(e), seedAsOf, now);
+      for (const e of seedCatalogue) {
+        if (taken.get(e.adapter, e.model, e.id)) continue;
+        ins.run(e.id, e.adapter, e.model, e.family, JSON.stringify(e), seedAsOf, now);
+      }
     });
   }
 
