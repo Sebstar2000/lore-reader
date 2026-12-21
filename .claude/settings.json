@@ -19,7 +19,7 @@
       "Bash(pnpm --filter @lore/web build)",
       "Bash(pnpm --filter @lore/web e2e *)"
     ],
-    "deny": ["Read(./.env)", "Read(./.env.*)", "Read(./lore-data/**)", "Read(**/instance.key)"]
+    "deny": ["Read(./.env)", "Read(./.env.*)", "Read(**/instance.key)"]
   },
   "hooks": {
     "PreToolUse": [
