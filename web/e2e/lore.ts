@@ -52,6 +52,8 @@ export interface Lore {
   fakeModel(): void;
   /** Plan a run of the stand-in narrative facet for a book, waiting for approval; returns the job id. */
   planFacet(bookId: string): string;
+  /** Bind "preparing books" to a stand-in model with no data notes to acknowledge (call fakeModel first). */
+  bindExtract(): void;
 }
 
 interface Options {
@@ -134,6 +136,12 @@ export const test = base.extend<Options & { lore: Lore; axe: (page: Page) => Pro
         const data = { trainsOnInputs: "opt-out" as const, retention: "30 days", checkedAt: "2026-12-01" };
         app.ai.catalogue.put(chatModel("fake:chat-a", { data }));
         app.ai.catalogue.put(chatModel("fake:chat-b", { data }));
+      },
+      bindExtract: () => {
+        const p = app.ai.providers.create({ name: "Hosted test", baseUrl: "https://ai.example.org/v1" });
+        app.ai.providers.setSecret(p.id, "test-key");
+        app.ai.catalogue.put(chatModel("fake:extract"));
+        app.ai.providers.bind({ role: "extract", providerId: p.id, modelId: "fake:extract" }, null);
       },
       planFacet: (bookId) => {
         const job = app.ingestion.schedule(bookId, "narrative", { by: adminId() });

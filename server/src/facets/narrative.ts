@@ -17,7 +17,8 @@
 // N4 verification: the framework verifies events, relationship states and descriptions (ING-25), and
 // re-asks low-confidence speakers (ING-33). N5 derivations: firstPresent from appearances (FIC-2, via
 // `presence`), witnessed entries, and names, aliases and reveal pairs for screening (FIC-6). N6 snapshots
-// are M17; N7 hindsight is after Release 1.
+// (M17, FIC-3): recaps, dossiers and character states, progressive, at section ends and about every 5,000
+// words (FIC-8), each from the previous snapshot and the new text only. N7 hindsight is after Release 1.
 import type { PortableSchema } from "../ai/schema.ts";
 import { comparePoints } from "@lore/api";
 import type { CostModel } from "../ingestion/estimate.ts";
@@ -105,6 +106,17 @@ const knowledgeVerifyCost: CostModel = {
   inputTokensPer100k: 180_000,
   outputTokensPer100k: 4_000,
   perCall: { inputTokens: 1_400, outputTokens: 50 },
+};
+/**
+ * N6 snapshots: one call per section and per 5,000-word checkpoint (about 45 per 100,000 words), each with
+ * the text, the registry, the previous recap and the dossiers and states of the characters the text names,
+ * and the step's new checked facts; back, a recap and the changed dossiers and states.
+ */
+const snapshotsCost: CostModel = {
+  callsPer100k: 45,
+  inputTokensPer100k: 330_000,
+  outputTokensPer100k: 55_000,
+  perCall: { inputTokens: 900, outputTokens: 150 },
 };
 /** Speakers: the section text as context, then the quotations (about 40% of a novel's words). */
 const speakersCost: CostModel = {
@@ -237,6 +249,18 @@ const knowledgeInstructions = [
   "(they are told it, read it, overhear it, see it happen or work it out), or where it becomes common",
   "knowledge in the story's world. Record each as an update naming the fact's handle, cited where the text",
   "shows it. Do not record facts again, and leave updates empty when the section shows no such learning.",
+].join(" ");
+
+const snapshotsInstructions = [
+  "Bring three kinds of snapshot up to date as of the end of this text, each starting from its previous",
+  "snapshot and changing only what this text changes. narrative.recap about the book, every time: what",
+  "happens in this text, then the story so far in a few sentences. For each character this text changes:",
+  "narrative.dossier, the reader's view of them (the name the text now uses, other names it has given, role,",
+  "traits, relationships, and voice notes on how they speak, drawn only from their own quoted words so far);",
+  "and narrative.character-state, their own view (what they know, believe, perhaps wrongly, want and intend),",
+  "built only from what they have seen, been told or worked out, never from what only the reader or another",
+  "character knows. Leave out a character this text does not change. Cite the blocks each snapshot rests on.",
+  "Use only names the text has given by this point, and never anticipate what happens later.",
 ].join(" ");
 
 // ---- Derivations (N5) ---------------------------------------------------------------------------------
@@ -410,6 +434,26 @@ export const narrative: FacetModule = {
       entityFields: ["aId", "bId"],
     },
   ],
+  snapshotKinds: [
+    {
+      kind: "narrative.recap",
+      description: "what happened in this text, then the story so far",
+      bookVoice: true,
+    },
+    {
+      kind: "narrative.dossier",
+      description: "the reader's view of a character: names, role, traits, relationships, voice notes",
+      subjects: { entityKinds: ["narrative.character"] },
+      // The book voice gets a dossier when the question names the character; character voices never do,
+      // since it holds what the character must not know (FIC-D4).
+      bookVoice: true,
+    },
+    {
+      kind: "narrative.character-state",
+      description: "a character's own view: what they know, believe, want and intend, from their horizon",
+      subjects: { entityKinds: ["narrative.character"] },
+    },
+  ],
   registry: { promptVersion: "n2-1", instructions: registryInstructions, cost: registryCost },
   passes: [
     {
@@ -440,6 +484,26 @@ export const narrative: FacetModule = {
       cost: knowledgeCost,
       verifyCost: knowledgeVerifyCost,
       maxOutputTokens: 3_000,
+    },
+    {
+      // N6 (FIC-3, FIC-8): previous snapshots plus the new text and its checked facts only (D14). Section
+      // ends always, checkpoints about every 5,000 words, and story ends in an anthology, where each story
+      // also gets a recap of its own text alone for the per-unit policy (fiction §1).
+      id: "snapshots",
+      kind: "progressive",
+      promptVersion: "n6-1",
+      instructions: snapshotsInstructions,
+      granularity: { everyWords: 5_000, unitEnds: ["story"] },
+      unitSnapshots: ["story"],
+      reads: [
+        { type: "narrative.event", scope: "new" },
+        { type: "narrative.relationship-state", scope: "new" },
+        { type: "narrative.description", scope: "new" },
+      ],
+      facts: [],
+      snapshots: ["narrative.recap", "narrative.dossier", "narrative.character-state"],
+      cost: snapshotsCost,
+      maxOutputTokens: 4_000,
     },
   ],
   quotations: { speakerKinds: ["narrative.character"], promptVersion: "spk-1", cost: speakersCost },

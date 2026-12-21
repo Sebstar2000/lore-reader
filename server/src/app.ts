@@ -61,7 +61,7 @@ import { KindClassifier } from "./context/kinds.ts";
 import { TraceStore } from "./context/traces.ts";
 import { contextRoutes } from "./routes/context.ts";
 import { ingestionRoutes } from "./routes/ingestion.ts";
-import { ConversationEngine } from "./conversation/engine.ts";
+import { bookVoiceDeclaration, bookVoicePersona, ConversationEngine } from "./conversation/engine.ts";
 import { Templates } from "./conversation/persona.ts";
 import { ConversationStore } from "./conversation/store.ts";
 import { remapConversations } from "./conversation/remap.ts";
@@ -441,6 +441,8 @@ export async function startApp(opts: AppOptions): Promise<App> {
     records: ai.records,
     traces,
     templates: new Templates(),
+    // The book voice speaks from the facets' recap and dossier snapshots (FIC-3); later voices join here.
+    voiceDeclarations: (v) => bookVoiceDeclaration(v, ingestion.facets.bookVoiceSnapshots()),
     clock,
     log,
     limits: config.conversation,
@@ -554,6 +556,8 @@ export async function startApp(opts: AppOptions): Promise<App> {
       engine,
       boundary,
       canAccess: (userId, bookId) => canAccess(instance.db, userId, bookId),
+      persona: (voiceId) =>
+        voiceId.startsWith("book:") ? bookVoicePersona(ingestion.facets.bookVoiceSnapshots()) : null,
     }),
     ...conversationRoutes({ engine: conversations }),
     ...devRoutes({ config, db: instance.db, sessions }),

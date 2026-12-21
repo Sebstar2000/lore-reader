@@ -96,7 +96,7 @@ export interface PassBundle extends Base {
     common?: boolean;
     entityFields?: string[];
   }[];
-  snapshotKinds: { kind: string; description: string }[];
+  snapshotKinds: { kind: string; description: string; subjects?: "book" | { entityKinds: string[] } }[];
   /**
    * Items carry a `key` (c1, c2, ...) that later items of the same answer may name in their fact
    * references, so one call can return facts and the facts that build on them (PassDecl facts with
@@ -415,7 +415,12 @@ export function requestParts(b: Bundle, hint?: string[]): Part[] {
               : ""
           }${
             b.snapshotKinds.length
-              ? ` Snapshot kinds: ${b.snapshotKinds.map((k) => `${k.kind}: ${k.description}`).join("; ")}.`
+              ? ` Snapshot kinds: ${b.snapshotKinds
+                  .map(
+                    (k) =>
+                      `${k.kind} (about ${k.subjects && k.subjects !== "book" ? "one entity, by handle" : "the book"}): ${k.description}`,
+                  )
+                  .join("; ")}.`
               : ""
           }`,
         },
@@ -498,14 +503,28 @@ export class Lint {
     this.matcher = new Matcher(list.map(matchTerm));
   }
 
-  /** Terms in `text` with no occurrence in counting text at or before `stamp` (a term's presence elsewhere in the step's input is not an exemption). */
+  /**
+   * Terms in `text` with no occurrence in counting text at or before `stamp` (a term's presence elsewhere in
+   * the step's input is not an exemption). A term inside a longer one that is in bounds is that term's
+   * part, not a use of its own: "Aunt" in an introduced "Aunt Merriwen" is no hit, even where "Aunt" alone
+   * (a common word, matched only capitalised mid-sentence) has not yet appeared so.
+   */
   hits(texts: readonly string[], stamp: Point): string[] {
     const out = new Set<string>();
-    for (const t of texts)
-      for (const m of this.matcher.scanAll(t)) {
-        const e = this.byId.get(m.term.id)!;
-        if (!e.first || comparePoints(e.first, stamp) > 0) out.add(e.term);
+    const inBounds = (id: string): boolean => {
+      const e = this.byId.get(id)!;
+      return !!e.first && comparePoints(e.first, stamp) <= 0;
+    };
+    for (const t of texts) {
+      const ms = this.matcher.scanAll(t);
+      for (const m of ms) {
+        if (inBounds(m.term.id)) continue;
+        const covered = ms.some(
+          (x) => x !== m && x.from <= m.from && x.to >= m.to && x.to - x.from > m.to - m.from && inBounds(x.term.id),
+        );
+        if (!covered) out.add(this.byId.get(m.term.id)!.term);
       }
+    }
     return [...out].sort();
   }
 }
@@ -871,6 +890,21 @@ export function validatePass(
     const subjectId = subject === "book" ? "book" : reg.get(subject)?.id;
     if (!subjectId) {
       rejected.push({ item, rule: "entities", detail: `unknown subject ${subject}` });
+      continue;
+    }
+    // The subject must be what the kind is about: the book, or an entity of the declared kinds.
+    const about = b.snapshotKinds.find((k) => k.kind === kind)!.subjects ?? "book";
+    const fits =
+      about === "book"
+        ? subjectId === "book"
+        : subjectId !== "book" && about.entityKinds.includes(reg.get(subject)!.kind);
+    if (!fits) {
+      rejected.push({ item, rule: "entities", detail: `${kind} is not about ${subject}` });
+      continue;
+    }
+    // An entity subject is first seen by the snapshot's point (it is learned at the step's end).
+    if (subjectId !== "book" && comparePoints(reg.get(subject)!.firstSeen, b.horizon) > 0) {
+      rejected.push({ item, rule: "entities", detail: `${subject} is first seen after the snapshot` });
       continue;
     }
     const cs: TextRange[] = [];

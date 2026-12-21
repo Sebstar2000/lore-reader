@@ -680,7 +680,13 @@ export class ExtractionKind implements KindHandler {
         }
         if (s.kind === "prog" && !s.unitId && (p.snapshots ?? []).length) {
           const prev = this.boundaryAt(v, s.before);
-          const subjects = ["book", ...registry.map((e) => e.id)];
+          // Earlier snapshots about the book and about the entities this step's text names (by name or
+          // alias): an entity not in this text keeps its snapshot unchanged, so it need not be sent.
+          const text = ` ${normaliseTerm(s.blocks.map((x) => x.text).join(" "))} `;
+          const named = registry.filter((e) =>
+            [e.name, ...e.aliases].some((n) => normaliseTerm(n) && text.includes(` ${normaliseTerm(n)} `)),
+          );
+          const subjects = ["book", ...named.map((e) => e.id)];
           for (const kind of p.snapshots ?? [])
             for (const subj of subjects)
               for (const x of layer.snapshot(prev, kind, subj))
@@ -729,6 +735,9 @@ export class ExtractionKind implements KindHandler {
           snapshotKinds: (p.snapshots ?? []).map((k) => ({
             kind: k,
             description: m.snapshotKinds?.find((x) => x.kind === k)?.description ?? k,
+            ...(m.snapshotKinds?.find((x) => x.kind === k)?.subjects
+              ? { subjects: m.snapshotKinds.find((x) => x.kind === k)!.subjects! }
+              : {}),
           })),
           ...(p.snapshotRequired ? { snapshotRequired: true } : {}),
           // A pass whose facts link facts can link items of its own answer by key (PassBundle.answerKeys).

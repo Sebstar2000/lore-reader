@@ -45,6 +45,11 @@ export interface VoiceInput {
 export interface PersonaPlan {
   /** Snapshots the voice speaks from (dossier, recap, argument state), most important first. */
   snapshots: { kind: string; subjectId: string; required?: boolean }[];
+  /**
+   * Snapshot kinds about entities the question names (a dossier, FIC-3), served as persona data after
+   * `snapshots`. A voice that must not see them (a character voice and the reader's dossier) leaves them out.
+   */
+  namedSnapshots?: string[];
   /** Facts to include as persona data; `samples` marks verbatim dialogue samples (their own floor). */
   facts: { facet?: string; types?: string[]; entityIds?: string[]; samples?: boolean }[];
 }
@@ -341,6 +346,29 @@ export class Assembler {
             }),
           );
       });
+      const namedKinds = voice.persona.namedSnapshots ?? [];
+      if (namedKinds.length) {
+        let i = voice.persona.snapshots.length;
+        for (const id of this.namedEntities(b, query))
+          for (const kind of namedKinds)
+            for (const s of L.snapshot(b, kind, id))
+              candidates.push(
+                mk({
+                  id: `snapshot:${s.item.id}`,
+                  kind: "snapshot",
+                  layer: 2,
+                  bookId: s.bookId,
+                  contentVersion: s.contentVersion,
+                  stamp: s.stamp,
+                  citations: s.citations,
+                  entityIds: [s.item.subjectId],
+                  score: rankScore(i++),
+                  sources: ["persona", "entity"],
+                  text: `${s.item.kind}: ${s.item.text}`,
+                  flags: s.flags,
+                }),
+              );
+      }
       for (const q of voice.persona.facts) {
         const got = L.facts(b, {
           ...(q.facet ? { facet: q.facet } : {}),

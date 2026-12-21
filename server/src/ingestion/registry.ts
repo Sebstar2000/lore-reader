@@ -75,6 +75,16 @@ export interface FactReveal {
 export interface SnapshotKindDecl {
   kind: string;
   description: string;
+  /**
+   * What a snapshot of this kind is about: the book (default), or one entity of these kinds (a dossier).
+   * Validation rejects any other subject.
+   */
+  subjects?: "book" | { entityKinds: string[] };
+  /**
+   * The book voice speaks from the latest in-bounds snapshot of this kind (CONV-3): about the book always,
+   * about an entity when the question names it. Character voices never get these unless they declare them.
+   */
+  bookVoice?: boolean;
 }
 
 export interface EntityKindDecl {
@@ -225,6 +235,11 @@ export class FacetRegistry {
     for (const p of m.passes)
       for (const f of p.facts ?? [])
         if (!m.factTypes.some((t) => t.type === f)) throw new Error(`pass ${p.id} produces undeclared type ${f}`);
+    for (const k of m.snapshotKinds ?? [])
+      if (k.subjects && k.subjects !== "book")
+        for (const e of k.subjects.entityKinds)
+          if (!m.entityKinds.some((x) => x.kind === e))
+            throw new Error(`snapshot kind ${k.kind} is about undeclared entity kind ${e}`);
     for (const p of m.passes) {
       if (p.updates && p.kind !== "progressive")
         throw new Error(`pass ${p.id}: knowledge updates need a progressive pass`);
@@ -234,6 +249,9 @@ export class FacetRegistry {
       for (const r of p.reads ?? [])
         if (!m.factTypes.some((t) => t.type === r.type))
           throw new Error(`pass ${p.id} reads undeclared type ${r.type}`);
+      for (const k of p.snapshots ?? [])
+        if (!(m.snapshotKinds ?? []).some((x) => x.kind === k))
+          throw new Error(`pass ${p.id} writes undeclared snapshot kind ${k}`);
       if (p.unitSnapshots && (p.kind !== "progressive" || !(p.snapshots ?? []).length))
         throw new Error(`pass ${p.id}: unit snapshots need a progressive pass with snapshots`);
     }
@@ -250,6 +268,18 @@ export class FacetRegistry {
 
   all(): FacetModule[] {
     return [...this.modules.values()];
+  }
+
+  /**
+   * Snapshot kinds the book voice speaks from (CONV-3): `book` about the book (a recap), `named` about an
+   * entity the question names (a dossier).
+   */
+  bookVoiceSnapshots(): { book: string[]; named: string[] } {
+    const kinds = this.all().flatMap((m) => (m.snapshotKinds ?? []).filter((k) => k.bookVoice));
+    return {
+      book: kinds.filter((k) => (k.subjects ?? "book") === "book").map((k) => k.kind),
+      named: kinds.filter((k) => (k.subjects ?? "book") !== "book").map((k) => k.kind),
+    };
   }
 
   /** Voice entity kinds across modules, for the bounded layer (BND-18). */

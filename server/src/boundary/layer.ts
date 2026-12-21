@@ -897,9 +897,32 @@ export class BoundedData {
     }
     for (const k of known) future.delete(k);
     const list = [...future.values()];
+    // Shields: in-bounds phrases that contain a future term. A common word ("Aunt") counts only where it is
+    // capitalised mid-sentence, so it can be future while the name around it ("Aunt Merriwen") is known.
+    const futureByFirst = new Map<string, MatchTerm[]>();
+    for (const t of list.map(matchTerm)) {
+      const k = t.tokens[0];
+      if (k) futureByFirst.set(k, [...(futureByFirst.get(k) ?? []), t]);
+    }
+    const shields: MatchTerm[] = [];
+    const seen = new Set<string>();
+    for (const e of b.books)
+      for (const t of this.d.terms(e.bookId, e.contentVersion)) {
+        if (!known.has(t.normalised) || seen.has(t.normalised)) continue;
+        const m = matchTerm(t);
+        if (m.tokens.length < 2) continue;
+        const covers = m.tokens.some((tok, j) =>
+          (futureByFirst.get(tok) ?? []).some(
+            (f) => f.tokens.length < m.tokens.length && f.tokens.every((x, k) => m.tokens[j + k] === x),
+          ),
+        );
+        if (!covers) continue;
+        seen.add(t.normalised);
+        shields.push({ ...m, common: false, shield: true });
+      }
     const out: FutureTerms = {
       terms: list.map((t) => ({ id: t.id, kind: t.kind, term: t.term })),
-      matcher: new Matcher(list.map(matchTerm)),
+      matcher: new Matcher([...list.map(matchTerm), ...shields]),
     };
     if (this.futureCache.size >= 256) this.futureCache.delete(this.futureCache.keys().next().value!);
     this.futureCache.set(b.key, out);

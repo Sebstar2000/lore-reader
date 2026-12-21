@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// The narrative facet on a real instance (M16; fiction FIC-1, FIC-2, FIC-5, FIC-6). The model is the
+// The narrative facet on a real instance (M16 and M17; fiction FIC-1, FIC-2, FIC-3, FIC-5, FIC-6, FIC-8). The model is the
 // scripted stand-in (testing/narrative.ts): no live calls. It runs the real module through the real
 // framework on the synthetic story and the flagship fixture, then checks what the bounded layer serves at
 // every block boundary: no name, alias, fact, identity or reveal before the text gives it.
@@ -14,7 +14,7 @@ import { factServedText } from "../boundary/knowledge.ts";
 import type { TextView } from "../boundary/view.ts";
 import { chatModel, FakeAdapter } from "../testing/ai.ts";
 import { cookieFor, startTestApp, testEnv, type TestEnv } from "../testing/harness.ts";
-import { api, fixtureEpub, fixturesDir, importBook, type Client } from "../testing/library.ts";
+import { api, fixtureEpub, fixturesDir, importBook, readingBasis, type Client } from "../testing/library.ts";
 import {
   narrativeResponder,
   stevensonCast,
@@ -37,6 +37,7 @@ interface World {
   providerId: string;
   adminId: string;
   admin: Client;
+  fake: FakeAdapter;
 }
 
 let worlds: World[] = [];
@@ -69,6 +70,7 @@ async function world(cast: readonly CastMember[]): Promise<World> {
     providerId: p.id,
     adminId,
     admin: { app, headers: cookieFor(app, adminId) },
+    fake,
   };
   worlds.push(w);
   return w;
@@ -504,6 +506,267 @@ describe(
             .map((e) => e.id),
         ),
       );
+    });
+  },
+);
+
+describe(
+  "progressive snapshots and reveal pairs (M17: FIC-3, FIC-6, FIC-8)",
+  { tags: ["integration"], timeout: 60000 },
+  () => {
+    it("keeps recaps, dossiers and character states progressively, each in bounds where served (FIC-3)", async () => {
+      const w = await world(syntheticCast);
+      const { bookId, version } = await extracted(w, synthetic(), "lamplighter.txt");
+      const view = w.app.text.view(bookId);
+      const snaps = w.app.ingestion.knowledge.source().snapshots(bookId, version);
+      const kinds = new Set(snaps.map((x) => x.kind));
+      for (const k of ["narrative.recap", "narrative.dossier", "narrative.character-state"])
+        expect(kinds, k).toContain(k);
+      const characters = new Set(
+        w.app.ingestion.knowledge
+          .source()
+          .entities(bookId, version)
+          .filter((e) => e.kind === "narrative.character")
+          .map((e) => e.id),
+      );
+      for (const x of snaps) {
+        // Nothing after its point went into it (D14, B4).
+        for (const c of x.citations) expect(comparePoints(c.end, x.asOf), x.id).toBeLessThanOrEqual(0);
+        if (x.kind === "narrative.recap") expect(x.subjectId).toBe("book");
+        else expect(characters, x.id).toContain(x.subjectId);
+      }
+      // Written only when something changed: a character's snapshots come from the steps that name them.
+      const recaps = snaps.filter((x) => x.kind === "narrative.recap").length;
+      const dossiers = snaps.filter((x) => x.kind === "narrative.dossier").length;
+      expect(dossiers).toBeLessThan(recaps * characters.size);
+      // Each step starts from the previous snapshot: a character's state carries its count forward.
+      const fenwick = [...characters].find((id) =>
+        snaps.some((x) => x.subjectId === id && x.text.startsWith("Fenwick Orrow")),
+      )!;
+      const states = snaps
+        .filter((x) => x.kind === "narrative.character-state" && x.subjectId === fenwick)
+        .sort((a, b) => comparePoints(a.asOf, b.asOf));
+      expect(states.length).toBeGreaterThan(1);
+      expect(states.at(-1)!.text).toContain(`in ${states.length} parts`);
+
+      // At every block end the reader gets the latest snapshot at or before it, naming only what was read.
+      const names = allNames(syntheticCast);
+      let before = "";
+      let served = 0;
+      for (const blk of view.blocks) {
+        if (!view.counts(blk.seq)) continue;
+        before += blk.text + "\n";
+        const p = { seq: blk.seq, offset: blk.text.length };
+        const b = at(view, p);
+        const got = [
+          ...w.app.bounded.snapshot(b, "narrative.recap", "book"),
+          ...[...characters].flatMap((id) => w.app.bounded.snapshot(b, "narrative.dossier", id)),
+        ];
+        for (const x of got) {
+          served++;
+          expect(comparePoints(x.stamp, p)).toBeLessThanOrEqual(0);
+          for (const n of names) if (x.item.text.includes(n)) expect(before, `${x.item.kind}: ${n}`).toContain(n);
+        }
+        const recap = w.app.bounded.snapshot(b, "narrative.recap", "book");
+        const latest = snaps
+          .filter((x) => x.kind === "narrative.recap" && comparePoints(x.asOf, p) <= 0)
+          .sort((a, b) => comparePoints(b.asOf, a.asOf))[0];
+        expect(recap.map((x) => x.item.id)).toEqual(latest ? [latest.id] : []);
+      }
+      expect(served).toBeGreaterThan(50);
+    });
+
+    it("regenerates a snapshot that names someone the text has not introduced, storing none of it", async () => {
+      const w = await world(syntheticCast);
+      // The first answer of every snapshot step plants a name the story introduces late (M17 done-when).
+      w.options.plantSnapshot = "Red Callow";
+      const { bookId, version } = await extracted(w, synthetic(), "lamplighter.txt");
+      const view = w.app.text.view(bookId);
+      const named = endOf(view, "a man called Red Callow");
+      const hits = w.app.instance.db
+        .prepare(
+          `SELECT step_key, detail FROM ingestion_events WHERE book_id = ? AND kind = 'lint-hit' AND step_key LIKE 'prog:snapshots:%'`,
+        )
+        .all(bookId) as { step_key: string; detail: string }[];
+      expect(hits.length).toBeGreaterThan(0);
+      expect(hits.map((h) => h.detail)).toContain("Callow");
+      const snaps = w.app.ingestion.knowledge.source().snapshots(bookId, version);
+      const early = snaps.filter((x) => comparePoints(x.asOf, named) < 0);
+      expect(early.length).toBeGreaterThan(0);
+      for (const x of early) expect(x.text, x.id).not.toContain("Callow");
+      // The regenerated answers were clean, so every step before the name still has its recap.
+      const stepsBefore = new Set(hits.map((h) => h.step_key)).size;
+      expect(early.filter((x) => x.kind === "narrative.recap").length).toBeGreaterThanOrEqual(stepsBefore);
+      // Regenerated attempts count for their step, so step costs still add up to the provider's records.
+      const job = w.app.ingestion.jobs.latest(bookId, "extract", "narrative")!;
+      const db = w.app.instance.db;
+      const recorded = (
+        db
+          .prepare(`SELECT COALESCE(SUM(actual_micros), 0) AS m FROM call_records WHERE purpose_ref = ?`)
+          .get(job.id) as {
+          m: number;
+        }
+      ).m;
+      const steps = (
+        db.prepare(`SELECT SUM(cost_micros) AS m FROM job_steps WHERE job_id = ?`).get(job.id) as { m: number }
+      ).m;
+      expect(steps).toBe(recorded);
+      // Once the text has said it, the planted name is no longer a future term and stands.
+      expect(snaps.some((x) => comparePoints(x.asOf, named) >= 0 && x.text.includes("Red Callow"))).toBe(true);
+    });
+
+    it("gives the book voice the recap at the reader's place and the dossier of a named character (CONV-3)", async () => {
+      const w = await world(syntheticCast);
+      const { bookId, version } = await extracted(w, synthetic(), "lamplighter.txt");
+      const view = w.app.text.view(bookId);
+      // The consumer: a real conversation turn through the app's wiring, with a chat model that records
+      // what it was given.
+      w.app.ai.providers.bind({ role: "chat", providerId: w.providerId, modelId: "fake:chat-a" }, null);
+      const prev = w.fake.respond!;
+      let given = "";
+      w.fake.respond = (req) => {
+        if (!req.parts.some((x) => x.kind === "system" && x.text.includes("AI simulation"))) return prev(req);
+        given = req.parts
+          .filter((x) => x.kind === "context")
+          .map((x) => x.text)
+          .join("\n");
+        return { text: "Not yet." };
+      };
+      // The admin has read to the end of the block where Haske is named Red Callow.
+      const p = endOf(view, "Toverin Haske was Red Callow");
+      const next = view.blocks[p.seq + 1]!;
+      const read = await api(w.admin, "POST", `/api/v1/books/${bookId}/reading/mark-read`, {
+        expectedOwner: w.adminId,
+        basis: await readingBasis(w.admin, w.adminId, bookId),
+        contentVersion: version,
+        locator: { blockId: next.id, offset: 0 },
+      });
+      expect(read.status, JSON.stringify(read.json)).toBe(200);
+      const c = await api(w.admin, "POST", "/api/v1/conversations", {
+        id: "conv_m17consumer01",
+        bookIds: [bookId],
+        participants: [{ voiceId: `book:${bookId}` }],
+        boundaryMode: "follow",
+      });
+      expect(c.status, JSON.stringify(c.json)).toBe(201);
+      const res = await fetch(`http://127.0.0.1:${w.app.port()}/api/v1/conversations/conv_m17consumer01/turns`, {
+        method: "POST",
+        headers: { ...w.admin.headers, "content-type": "application/json" },
+        body: JSON.stringify({ clientTurnId: "turn_m17consumer01", text: "What do we know about Fenwick Orrow?" }),
+      });
+      await res.text();
+      expect(res.status).toBe(200);
+      expect(given).not.toBe("");
+      const snaps = w.app.ingestion.knowledge.source().snapshots(bookId, version);
+      const upTo = (kind: string, subject?: string): typeof snaps =>
+        snaps
+          .filter((x) => x.kind === kind && (!subject || x.subjectId === subject))
+          .sort((a, b) => comparePoints(a.asOf, b.asOf));
+      const reader = w.app.boundary.resolve(w.adminId, { bookIds: [bookId] }, "follow");
+      const point = reader.books[0]!.point!;
+      const recaps = upTo("narrative.recap");
+      const inBounds = recaps.filter((x) => comparePoints(x.asOf, point) <= 0);
+      const later = recaps.filter((x) => comparePoints(x.asOf, point) > 0);
+      expect(inBounds.length).toBeGreaterThan(0);
+      expect(later.length).toBeGreaterThan(0);
+      // The latest recap in bounds, and none written later.
+      expect(given).toContain(`narrative.recap: ${inBounds.at(-1)!.text}`);
+      for (const x of later) if (x.text !== inBounds.at(-1)!.text) expect(given).not.toContain(x.text);
+      // The dossier of the character the question names; character states are a character voice's (FIC-D4).
+      const fenwick = snaps.find((x) => x.kind === "narrative.dossier" && x.text.startsWith("Fenwick Orrow"))!;
+      const dossier = upTo("narrative.dossier", fenwick.subjectId).filter((x) => comparePoints(x.asOf, point) <= 0);
+      expect(given).toContain(`narrative.dossier: ${dossier.at(-1)!.text}`);
+      expect(given).not.toContain("narrative.character-state");
+      // The recap names Aunt Merriwen, read at a sentence start only so far: "Aunt" alone (a common word,
+      // counted only capitalised mid-sentence) is still a future term, but not inside the name around it.
+      expect(inBounds.at(-1)!.text).toContain("Aunt Merriwen");
+      expect(w.app.bounded.lintContext(reader, [{ id: "a", text: "Then Aunt Merriwen wrote." }]).dropped).toEqual([]);
+      expect(w.app.bounded.lintContext(reader, [{ id: "b", text: "Then Aunt said so." }]).dropped).toHaveLength(1);
+      // The admin dry run gives the book voice the same plan.
+      const dry = await api(w.admin, "POST", "/api/v1/admin/context/dry-run", {
+        bookId,
+        question: "What do we know about Fenwick Orrow?",
+      });
+      expect(dry.status, JSON.stringify(dry.json)).toBe(200);
+      const dryText = JSON.stringify(dry.json.parts);
+      expect(dryText).toContain(`narrative.recap: ${inBounds.at(-1)!.text}`);
+      expect(dryText).toContain(`narrative.dossier: ${dossier.at(-1)!.text}`);
+      // A character the question does not name brings no dossier.
+      expect(given).not.toContain("narrative.dossier: Ilsabet");
+      w.fake.respond = prev;
+    });
+
+    it("records the flagship reveal as a pair at the right point, and checkpoints long chapters (FIC-8)", async () => {
+      const w = await world(stevensonCast);
+      const { bookId, version } = await extracted(w, fixtureEpub("stevenson-jekyll-hyde"), "jh.epub");
+      const view = w.app.text.view(bookId);
+      // The reveal pair: the two entities, established at the end of the block where the text reveals it.
+      const R = endOf(view, "there stood Henry Jekyll");
+      const pairs = w.app.ingestion.knowledge
+        .reveals(bookId, version)
+        .filter((x) => "entityId" in x.a && "entityId" in x.b);
+      expect(pairs).toHaveLength(1);
+      const names = new Map(
+        w.app.ingestion.knowledge
+          .source()
+          .entities(bookId, version)
+          .map((e) => [e.id, e.name]),
+      );
+      const pair = pairs[0]!;
+      expect(
+        [(pair.a as { entityId: string }).entityId, (pair.b as { entityId: string }).entityId]
+          .map((id) => names.get(id))
+          .sort(),
+      ).toEqual(["Hyde", "Jekyll"]);
+      expect(pair.established).toEqual({ seq: R.seq, offset: view.blocks[R.seq]!.text.length });
+      const justBefore = at(view, { seq: R.seq - 1, offset: view.blocks[R.seq - 1]!.text.length });
+      const inside = at(view, R);
+      const after = at(view, { seq: R.seq, offset: view.blocks[R.seq]!.text.length });
+      for (const x of ["Mr. Hyde is really Dr. Jekyll.", "Henry Jekyll and Edward Hyde are one and the same."]) {
+        expect(screens(w, justBefore, x), x).toBe(true);
+        expect(screens(w, inside, x), `${x} (inside)`).toBe(true);
+        expect(screens(w, after, x), `${x} (after)`).toBe(false);
+      }
+      // No snapshot served before the reveal gives it away.
+      const served = [
+        ...w.app.bounded.snapshot(justBefore, "narrative.recap", "book"),
+        ...[...names.keys()].flatMap((id) => w.app.bounded.snapshot(justBefore, "narrative.dossier", id)),
+      ];
+      expect(served.length).toBeGreaterThan(1);
+      for (const x of served) expect(screens(w, justBefore, x.item.text), x.item.text).toBe(false);
+
+      // Checkpoints: a recap at every chapter end, and inside a long chapter about every 5,000 words.
+      const recaps = w.app.ingestion.knowledge
+        .source()
+        .snapshots(bookId, version)
+        .filter((x) => x.kind === "narrative.recap" && x.scopeKind === "book")
+        .sort((a, b) => comparePoints(a.asOf, b.asOf));
+      const words = (from: number, to: number): number =>
+        view.blocks
+          .slice(from, to + 1)
+          .filter((x) => view.counts(x.seq))
+          .reduce((n, x) => n + x.text.split(/\s+/).filter(Boolean).length, 0);
+      const bySection = new Map<string, number[]>();
+      for (const r of recaps) {
+        const id = view.section(r.asOf.seq)!.id;
+        bySection.set(id, [...(bySection.get(id) ?? []), r.asOf.seq]);
+      }
+      const checkpointed = [...bySection.values()].filter((xs) => xs.length > 1);
+      expect(checkpointed.length).toBeGreaterThan(0);
+      for (const xs of checkpointed)
+        for (let i = 1; i < xs.length; i++) {
+          const gap = words(xs[i - 1]! + 1, xs[i]!);
+          const last = words(xs[i]!, xs[i]!);
+          expect(gap - last).toBeLessThan(5000);
+        }
+      // Every chapter with counting text ends with a recap.
+      for (const sec of view.sections) {
+        const seqs = view.blocks
+          .filter((x) => view.section(x.seq)?.id === sec.id && view.counts(x.seq))
+          .map((x) => x.seq);
+        if (!seqs.length || words(seqs[0]!, seqs.at(-1)!) < 50) continue;
+        expect(bySection.get(sec.id), sec.id).toContain(seqs.at(-1));
+      }
     });
   },
 );
