@@ -23,6 +23,7 @@ import {
   switchableStances,
 } from "../policy/policy.ts";
 import type { Settings } from "../settings.ts";
+import { bookNotFound, canAccess } from "../access/books.ts";
 import { me } from "./accounts.ts";
 
 /** One person in a book as the admin's list shows them. */
@@ -109,6 +110,12 @@ export function policyRoutes(d: {
   onPeopleChanged: (bookId: string) => void;
 }): RouteDef[] {
   const { policy, settings } = d;
+  const book = (ctx: RequestContext): string => {
+    // A private book of another user answers as a missing one, to an admin too (P2).
+    const id = ctx.params["policyBookId"]!;
+    if (!canAccess(d.db, me(ctx).userId, id)) throw bookNotFound();
+    return id;
+  };
   const listKeys = { disabledIdentities: switchableIdentities, disabledStances: switchableStances };
 
   const libraryView = () => ({
@@ -172,22 +179,22 @@ export function policyRoutes(d: {
     },
     {
       method: "GET",
-      path: "/api/v1/admin/books/{bookId}/policy",
+      path: "/api/v1/admin/books/{policyBookId}/policy",
       access: "admin",
       operationId: "getBookPolicy",
-      handler: (ctx) => ({ status: 200, json: bookView(ctx.params["bookId"]!) }),
+      handler: (ctx) => ({ status: 200, json: bookView(book(ctx)) }),
     },
     {
       method: "PUT",
-      path: "/api/v1/admin/books/{bookId}/policy",
+      path: "/api/v1/admin/books/{policyBookId}/policy",
       access: "admin",
       operationId: "updateBookPolicy",
       handler: async (ctx) => {
+        const bookId = book(ctx);
         const b = await object(ctx);
         const switches = ["profileDisabled", "livingFirstPersonOff", "accusedEnabled", "perpetratorEnabled"] as const;
         only(b, [...switches, ...Object.keys(listKeys)]);
         const patch: Partial<BookPolicy> = { ...flags(b, switches), ...lists(b, listKeys) };
-        const bookId = ctx.params["bookId"]!;
         const by = me(ctx).userId;
         transaction(d.db, () => {
           const before = policy.book(bookId);
@@ -198,22 +205,22 @@ export function policyRoutes(d: {
     },
     {
       method: "GET",
-      path: "/api/v1/admin/books/{bookId}/people",
+      path: "/api/v1/admin/books/{policyBookId}/people",
       access: "admin",
       operationId: "listBookPeople",
       handler: (ctx) => {
+        const bookId = book(ctx);
         spoilersRevealed(ctx);
-        const bookId = ctx.params["bookId"]!;
         return { status: 200, json: { contributors: policy.contributors(bookId), people: d.people(bookId) } };
       },
     },
     {
       method: "PUT",
-      path: "/api/v1/admin/books/{bookId}/people/{entityId}",
+      path: "/api/v1/admin/books/{policyBookId}/people/{entityId}",
       access: "admin",
       operationId: "classifyBookPerson",
       handler: async (ctx) => {
-        const bookId = ctx.params["bookId"]!;
+        const bookId = book(ctx);
         const entityId = ctx.params["entityId"]!;
         const next = classification(await object(ctx));
         const before = d.people(bookId).find((x) => x.id === entityId);

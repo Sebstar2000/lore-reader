@@ -4,6 +4,7 @@
 import { describe, expect, it } from "vitest";
 import type { VoiceDecl } from "../boundary/horizon.ts";
 import type { Voice } from "../boundary/layer.ts";
+import { composePersona, Templates } from "./persona.ts";
 import { defaultPeopleSettings as defaults, personRule } from "./people.ts";
 import { entityVoiceDeclaration } from "./voices.ts";
 
@@ -71,5 +72,27 @@ describe("real-person rules (S2, S3)", { tags: ["unit"] }, () => {
       policies: { realPerson: true, perpetrator: false },
       persona: { facts: [{ types: ["x.said"], entityIds: ["e"], samples: true }] },
     });
+  });
+
+  it("put each clause in the persona only where its rule applies", () => {
+    const t = new Templates();
+    const names = (identity: string, policies: object): string[] =>
+      composePersona(t, {
+        identity,
+        voiceName: "E",
+        title: "T",
+        stance: "conversation",
+        progress: "up to chapter 2",
+        policies,
+      })
+        .templates.map((x) => x.name)
+        .filter((n) => /^policy-(real|perp|hist)/.test(n));
+    expect(names("character", {})).toEqual([]);
+    expect(names("character", { realPerson: true })).toEqual(["policy-real-person"]);
+    expect(names("character", { realPerson: true, perpetrator: true })).toEqual([
+      "policy-real-person",
+      "policy-perpetrator",
+    ]);
+    expect(names("book", { historian: true })).toEqual(["policy-historian"]);
   });
 });

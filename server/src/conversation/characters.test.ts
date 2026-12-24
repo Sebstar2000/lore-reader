@@ -69,6 +69,14 @@ describe("character voices on the synthetic story", { tags: ["integration"], tim
     const t = await api(w.admin, "GET", `/api/v1/conversations/${there.conversationId}`);
     expect(t.status).toBe(200);
     expect(JSON.stringify(t.json.voices)).not.toContain("Merriwen");
+    const md = await fetch(
+      `http://127.0.0.1:${w.app.port()}/api/v1/conversations/${there.conversationId}/export?format=markdown`,
+      { headers: w.admin.headers },
+    );
+    expect(md.status).toBe(200);
+    const text = await md.text();
+    expect(text).toContain("A character");
+    expect(text).not.toContain("Merriwen");
   });
 
   it("give a character only what they were there for or were told (FIC-4, BND-22, BND-23)", async () => {
@@ -124,6 +132,45 @@ describe("character voices on the synthetic story", { tags: ["integration"], tim
     expect(system).toContain("careful historian");
     // The admin knows the whole book and the reader may not yet: the model is not told that there is one (B4).
     expect(system).not.toContain("is about someone who did serious harm");
+    // Only an admin's word for this book gives a perpetrator a voice, and that voice may not soften it (S3).
+    await api(w.admin, "PUT", `/api/v1/admin/books/${bookId}/policy`, { perpetratorEnabled: true });
+    const enabled = named(await voicesOf(w, bookId), "Ilsabet")!.id;
+    expect((await ask(enabled, "Why?")).system).toContain("Do not excuse it, play it down");
+  });
+
+  it("tell a character nothing of a chapter they are not in, its title included (BND-22)", async () => {
+    const w = await world(syntheticCast);
+    const { bookId, version } = await extracted(w, synthetic(), "lamplighter.txt");
+    const ask = asker(w);
+    await readTo(w, bookId, version, endOf(w.app.text.view(bookId), "He did not dig").seq);
+    const book = await ask(`book:${bookId}`, "Where is the true ledger?");
+    const ilsabet = await ask(named(await voicesOf(w, bookId), "Ilsabet")!.id, "Where is the true ledger?");
+    expect(ilsabet.status).toBe(200);
+    expect(book.system).toMatch(/boathouse/i);
+    expect(ilsabet.system + ilsabet.context).not.toMatch(/boathouse/i);
+  });
+
+  it("start with someone met on the page on screen, as the voice list offers them (BND-34, WEB-27)", async () => {
+    const w = await world(syntheticCast);
+    const { bookId, version } = await extracted(w, synthetic(), "lamplighter.txt");
+    const view = w.app.text.view(bookId);
+    const last = endOf(view, "Toverin Haske was Red Callow").seq;
+    const met = view.blocks.findIndex((x) => x.seq > last && view.counts(x.seq) && x.text.includes("Merriwen"));
+    await readTo(w, bookId, version, met - 1);
+    const block = view.blocks[met]!;
+    const range = { start: { blockId: block.id, offset: 0 }, end: { blockId: block.id, offset: block.text.length } };
+    const q = new URLSearchParams({
+      version,
+      range: `${block.id}.0,${block.id}.${block.text.length}`,
+    });
+    expect(named(await voicesOf(w, bookId), "Merriwen")).toBeUndefined();
+    const listed = await api(w.admin, "GET", `/api/v1/books/${bookId}/voices?${q}`);
+    const voiceId = named(listed.json.voices as VoiceListing[], "Merriwen")!.id;
+    const create = (id: string, extra: object) =>
+      api(w.admin, "POST", "/api/v1/conversations", { id, bookIds: [bookId], participants: [{ voiceId }], ...extra });
+    expect((await create("conv_page_0001", {})).json.code).toBe("conversation.voice-unavailable");
+    const position = { bookId, contentVersion: version, range };
+    expect((await create("conv_page_0002", { position })).status).toBe(201);
   });
 
   it("refuse a passage the character was not there for (BND-22)", async () => {

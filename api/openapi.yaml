@@ -1530,7 +1530,8 @@ paths:
       summary: Start a conversation with a voice (CONV-10)
       description: >-
         The id is client-generated; a retried create returns the same conversation. Every participant is
-        checked for availability under the boundary before anything is stored. One voice per conversation
+        checked for availability under the boundary, with `position` as the page on screen, before anything is
+        stored. One voice per conversation
         until compare and ensembles (after the first release).
       requestBody:
         required: true
@@ -1558,6 +1559,7 @@ paths:
                       voiceId: { type: string }
                       stance: { type: string }
                 boundaryMode: { $ref: "#/components/schemas/BoundaryMode" }
+                position: { $ref: "#/components/schemas/PositionHint" }
       responses:
         "201":
           description: The conversation and its header.
@@ -1991,14 +1993,14 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/ContentPolicy" }
         default: { $ref: "#/components/responses/Problem" }
-  /api/v1/admin/books/{bookId}/policy:
+  /api/v1/admin/books/{policyBookId}/policy:
     get:
       operationId: getBookPolicy
       tags: [admin]
       x-lore-access: admin
       summary: One book's policy, and what holds for it with the library's
       parameters:
-        - { name: bookId, in: path, required: true, schema: { type: string } }
+        - { name: policyBookId, in: path, required: true, schema: { type: string } }
       responses:
         "200":
           description: The book's own settings and the effective ones.
@@ -2015,7 +2017,7 @@ paths:
         Only the fields sent change. A book can only be stricter than the library, except `accusedEnabled` and
         `perpetratorEnabled`, which exist per book and are off by default (SRV-43, SRV-44).
       parameters:
-        - { name: bookId, in: path, required: true, schema: { type: string } }
+        - { name: policyBookId, in: path, required: true, schema: { type: string } }
       requestBody:
         required: true
         content:
@@ -2037,7 +2039,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/BookPolicy" }
         default: { $ref: "#/components/responses/Problem" }
-  /api/v1/admin/books/{bookId}/people:
+  /api/v1/admin/books/{policyBookId}/people:
     get:
       operationId: listBookPeople
       tags: [admin]
@@ -2047,7 +2049,7 @@ paths:
         It names the people of the whole book, which can spoil it for an admin who is also a reader. Without
         `reveal=true` the answer is `policy.spoilers` and names and counts nobody.
       parameters:
-        - { name: bookId, in: path, required: true, schema: { type: string } }
+        - { name: policyBookId, in: path, required: true, schema: { type: string } }
         - { name: reveal, in: query, schema: { type: boolean } }
       responses:
         "200":
@@ -2072,14 +2074,14 @@ paths:
                         source: { $ref: "#/components/schemas/ClassificationSource" }
                   people: { type: array, items: { $ref: "#/components/schemas/PolicyPerson" } }
         default: { $ref: "#/components/responses/Problem" }
-  /api/v1/admin/books/{bookId}/people/{entityId}:
+  /api/v1/admin/books/{policyBookId}/people/{entityId}:
     put:
       operationId: classifyBookPerson
       tags: [admin]
       x-lore-access: admin
       summary: Classify a person in a book
       parameters:
-        - { name: bookId, in: path, required: true, schema: { type: string } }
+        - { name: policyBookId, in: path, required: true, schema: { type: string } }
         - { name: entityId, in: path, required: true, schema: { type: string } }
       requestBody: { $ref: "#/components/requestBodies/Classification" }
       responses:

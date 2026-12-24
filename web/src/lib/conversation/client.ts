@@ -131,7 +131,7 @@ export interface Turn {
 export interface Transcript {
   conversation: Conversation;
   header: Header;
-  voices?: Speaker[];
+  voices: Speaker[];
   turns: Turn[];
   banners: { kind: "gone-back" | "read-on"; label: string; hidden?: number }[];
   active: string | null;
@@ -204,8 +204,17 @@ export interface Visible {
 }
 
 export const conversationApi = {
-  voices: (bookId: string, mode: BoundaryMode = "follow") =>
-    call<{ header: Header; voices: Voice[] }>("GET", `/api/v1/books/${enc(bookId)}/voices?mode=${mode}`),
+  voices: (bookId: string, mode: BoundaryMode = "follow", visible?: Visible | null) => {
+    const q = new URLSearchParams({ mode });
+    if (visible && visible.bookId === bookId) {
+      q.set("version", visible.contentVersion);
+      q.set("range", formatRange(visible.range));
+    }
+    return call<{ header: Header; voices: Voice[]; memoryNotice: { id: string } | null }>(
+      "GET",
+      `/api/v1/books/${enc(bookId)}/voices?${q}`,
+    );
+  },
   list: (bookId: string, visible?: Visible | null) => {
     const q = new URLSearchParams({ bookId });
     if (visible && visible.bookId === bookId) {
@@ -214,12 +223,13 @@ export const conversationApi = {
     }
     return call<{ items: Conversation[]; nextCursor: string | null }>("GET", `/api/v1/conversations?${q}`);
   },
-  create: (bookId: string, voiceId: string, stance: string, mode: BoundaryMode = "follow") =>
+  create: (bookId: string, voiceId: string, stance: string, mode: BoundaryMode = "follow", visible?: Visible | null) =>
     call<{ conversation: Conversation; header: Header }>("POST", "/api/v1/conversations", {
       id: newId("c"),
       bookIds: [bookId],
       participants: [{ voiceId, stance }],
       boundaryMode: mode,
+      ...(visible ? { position: visible } : {}),
     }),
   transcript: (id: string, visible?: Visible | null, includeLater = false) => {
     const q = new URLSearchParams();

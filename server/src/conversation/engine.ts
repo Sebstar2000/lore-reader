@@ -494,6 +494,8 @@ export class ConversationEngine {
       participants: { voiceId: string; stance?: string }[];
       bookIds: string[];
       boundaryMode: BoundaryMode;
+      /** The page on screen, as `send` takes it. */
+      position?: PositionHint;
     },
   ): { conversation: Conversation; header: Header } {
     const existing = this.d.store.exists(input.id);
@@ -517,7 +519,8 @@ export class ConversationEngine {
       boundaryMode: input.boundaryMode,
       unstartedMembers: "signpost" as const,
     };
-    const b = this.resolve(userId, c);
+    // At the page on screen, as the voice list was: someone met on this page may be talked to from it.
+    const b = this.resolve(userId, c, input.position);
     const voices = this.d.bounded.voices(b);
     const participants: Participant[] = input.participants.map((p, i) => {
       const { voice: v, decl, stance } = this.speakerFor(voices, p, p.stance);
@@ -944,7 +947,9 @@ export class ConversationEngine {
             : `${voice.name}, from ${title}`,
       title,
       stance,
-      progress: progressOf(b),
+      // A section title can say what this voice was not there for ("The Boathouse"), so a voice with a
+      // horizon is told only that there is more (BND-22).
+      progress: decl.horizon && progressOf(b) !== null ? "only part of the book" : progressOf(b),
       ...(decl.phrasing ? { phrasing: decl.phrasing } : {}),
       ...(translators.length ? { translator: translators.join(" and ") } : {}),
       policies: {

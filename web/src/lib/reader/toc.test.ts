@@ -29,7 +29,7 @@ const entry = (id: string, label: string, units: number, extra: Partial<TocEntry
 });
 
 function toc(entries: TocEntry[]) {
-  const calls = { onsection: vi.fn(), onunit: vi.fn(), onask: vi.fn() };
+  const calls = { onsection: vi.fn(), onunit: vi.fn(), onask: vi.fn(), onrecap: vi.fn() };
   const r = render(TocPanel, { entries, ...calls });
   cleanup.push(r.destroy);
   const button = (name: string): HTMLButtonElement =>

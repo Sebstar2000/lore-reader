@@ -51,6 +51,8 @@ describe("what a character knows (FIC-4)", { tags: ["unit"] }, () => {
     expect(seqs(run([scene(0, 4, "ann")]))).toEqual([0, 1, 2, 3, 4]);
     // A letter shows its writer's words, not the writer in the room.
     expect(seqs(run([scene(0, 4), appears("ann", 2, "writes")]))).toEqual([2]);
+    // Someone only seen may be asleep, far off or dead: no more than that block.
+    expect(seqs(run([scene(0, 4), appears("ann", 2, "perceived")]))).toEqual([2]);
     // A block two scenes share opens the later one.
     expect(seqs(run([scene(0, 4), scene(4, 6), appears("ann", 4)]))).toEqual([4, 5, 6]);
   });
@@ -93,9 +95,15 @@ describe("what a character knows (FIC-4)", { tags: ["unit"] }, () => {
     const seen = fact("event", 3);
     const link = fact("identity-reveal", 9, { entities: ["ann", "bob"], payload: { aId: "ann", bId: "bob" } });
     expect(run([...others, seen]).facts).not.toContain(seen.id);
-    const joined = run([...others, seen, link]);
+    const joined = run([...others, seen, link, appears("ann", 9)]);
     expect(joined.facts).toContain(seen.id);
+    expect(joined.facts).toContain(link.id);
     expect(joined.self).toEqual(new Set(["ann", "bob"]));
+    // Told to the reader while neither was there: the character learns neither it nor what the other knows.
+    const secret = fact("event", 3, { knownBy: [{ entityId: "bob" }] });
+    const unaware = run([...others, seen, secret, link]);
+    expect(unaware.self).toEqual(new Set(["ann"]));
+    for (const f of [seen, secret, link]) expect(unaware.facts).not.toContain(f.id);
   });
 
   it("speaks in the manner of its own lines, spread over the story, never of a line with no speaker", () => {

@@ -7,6 +7,7 @@
      outside knowledge and safety replies (WEB-32); the list resumes, renames, deletes and exports
      (WEB-35). The client sends ids, words, ranges and the page on screen, never history or a boundary. -->
 <script lang="ts">
+  import { untrack } from "svelte";
   import type { Locator } from "@lore/api";
   import { messages } from "#lib/messages.ts";
   import { problemMessage } from "#lib/problem.ts";
@@ -46,13 +47,33 @@
     /** The essay, entry or other unit the reader asks about, until dismissed (philosophy-and-essays §4.1). */
     unit?: { id: string; name: string } | null;
     onunitdone?: () => void;
+    /** Nothing was sent: the passage goes back to the message it was attached to. */
+    onselectionkept: (s: { range: { start: Locator; end: Locator }; text: string }) => void;
+    /** Start a new conversation with this voice (the book when left out) and these words, once. */
+    begin: { voiceId: string | null; draft: string } | null;
+    onbegun: () => void;
     /** Go to a cited passage (WEB-29): the reader moves there and highlights it briefly. */
     ongo: (range: { start: Locator; end: Locator }) => void;
   }
-  let { bookId, open, textLang, visible, selection, onselectionused, unit = null, onunitdone, ongo }: Props = $props();
+  let {
+    bookId,
+    open,
+    textLang,
+    visible,
+    selection,
+    onselectionused,
+    onselectionkept,
+    unit = null,
+    onunitdone,
+    begin,
+    onbegun,
+    ongo,
+  }: Props = $props();
 
   let view = $state<"chat" | "list">("chat");
   let loaded = $state(false);
+  /** The first load has finished. */
+  let ready = $state(false);
   let voices = $state<Voice[]>([]);
   let voiceId = $state("");
   let stance = $state("conversation");
@@ -85,22 +106,41 @@
   /** Who the reader is talking with: the open conversation's own voice, or the one picked for a new one. */
   const speaker = $derived.by(
     (): Pick<Speaker, "displayName" | "stances" | "translators" | "realPersonLabel"> | null =>
-      transcript ? (transcript.voices?.[0] ?? null) : voice,
+      transcript ? (transcript.voices[0] ?? null) : voice,
   );
-  const openVoice = $derived(transcript ? voices.find((v) => v.id === conv?.participants[0]?.voiceId) : voice);
   const byAuthor = $derived((conv?.participants[0]?.identity.kind ?? voice?.identityKind) === "author");
-  /** The open conversation's voice was switched off, or is not known at the reader's place now. */
-  const gone = $derived(!!transcript?.voices && !speaker?.displayName);
   const quick = $derived(
     [
       { stance: "steelman", label: messages.convStrongest, ask: messages.convStrongestAsk },
       { stance: "sparring", label: messages.convChallenge, ask: messages.convChallengeAsk },
-    ].filter((q) => (transcript ? !gone && !!speaker?.stances.includes(q.stance) : !!voiceFor(q.stance))),
+    ].filter((q) => (transcript ? !away && !!speaker?.stances.includes(q.stance) : !!voiceFor(q.stance))),
   );
   const shownHeader = $derived(transcript?.header ?? header);
+  /** The open conversation's voice may not speak now: not met at the reader's place, or switched off. */
+  const away = $derived(!!transcript && !speaker?.displayName);
+  const byCharacter = $derived(conv?.participants[0]?.identity.kind === "character");
+  const speakerName = $derived(
+    transcript
+      ? (speaker?.displayName ?? (byCharacter ? messages.convVoiceAway : messages.convVoiceOff))
+      : messages.convTitle,
+  );
+  /** The listed voice in play: the open conversation's, or the one picked for a new one. */
+  const active = $derived(transcript ? (voices.find((v) => v.id === transcript?.voices[0]?.voiceId) ?? null) : voice);
+  /** A model may remember this book (FIC-9): shown until the reader leaves, and only ever once. */
+  let memoryNotice = $state(false);
 
+  let wasOpen = false;
   $effect(() => {
-    if (open && !loaded) void load();
+    if (open === wasOpen) return;
+    wasOpen = open;
+    if (!open) return;
+    // Opened again: the reader may have met someone, or gone back, since (CONV-7).
+    if (loaded) void untrack(() => refreshVoices());
+    else void untrack(() => load());
+  });
+  $effect(() => {
+    // Wait for the voices and the last conversation, so opening it cannot replace the new one.
+    if (open && begin && ready) untrack(() => void beginWith(begin));
   });
   $effect(() => {
     // Another voice may not talk the way the last one did.
@@ -115,18 +155,48 @@
 
   async function load(): Promise<void> {
     loaded = true;
-    const [v, l] = await Promise.all([api.voices(bookId), api.list(bookId, visible())]);
-    if (v.ok) {
-      voices = v.data.voices;
-      header = v.data.header;
-      const first = voices.find((x) => x.available) ?? voices[0];
-      voiceId ||= first?.id ?? "";
-      stance = first?.defaultStance ?? "conversation";
-    } else error = problemMessage(v.problem);
+    const [, l] = await Promise.all([refreshVoices(), api.list(bookId, visible())]);
     if (l.ok) {
       conversations = l.data.items;
-      if (conversations[0]) await openConversation(conversations[0].id);
+      if (conversations[0] && !begin) await openConversation(conversations[0].id);
     }
+    ready = true;
+  }
+
+  async function refreshVoices(): Promise<void> {
+    const v = await api.voices(bookId, newMode, visible());
+    if (!v.ok) {
+      error = problemMessage(v.problem);
+      return;
+    }
+    voices = v.data.voices;
+    header = v.data.header;
+    if (!voices.some((x) => x.id === voiceId)) pick((voices.find((x) => x.available) ?? voices[0])?.id ?? "");
+    if (v.data.memoryNotice) {
+      memoryNotice = true;
+      void api.noticeSeen(v.data.memoryNotice.id);
+    }
+  }
+
+  /** Choose the voice for a new conversation, with its own way of talking. */
+  function pick(id: string): void {
+    voiceId = id;
+    stance = voices.find((v) => v.id === id)?.defaultStance ?? "conversation";
+  }
+
+  /** From a card elsewhere in the reader: a new conversation, ready to send. */
+  async function beginWith(b: { voiceId: string | null; draft: string }): Promise<void> {
+    onbegun();
+    if (busy) return;
+    transcript = null;
+    laterShown = false;
+    newMode = "follow";
+    view = "chat";
+    error = "";
+    draft = b.draft;
+    // The card may name someone met since the voices were last listed.
+    await refreshVoices();
+    pick((voices.find((v) => v.id === b.voiceId) ?? voices.find((v) => v.identityKind === "book"))?.id ?? "");
   }
 
   async function refreshList(): Promise<void> {
@@ -143,7 +213,7 @@
       return;
     }
     transcript = t.data;
-    stance = t.data.voices?.[0]?.stance ?? stance;
+    stance = t.data.voices[0]?.stance ?? stance;
     dismissedBanner = false;
     view = "chat";
     error = "";
@@ -174,6 +244,7 @@
     stance = voice?.defaultStance ?? "conversation";
     view = "chat";
     error = "";
+    void refreshVoices();
   }
 
   /** The voice that can take a stance for a new conversation: the one picked, else the first that offers it. */
@@ -277,7 +348,11 @@
       error = problemMessage(r.problem);
       // Nothing was stored: take the optimistic turns away and give the words back.
       if (transcript) transcript.turns = transcript.turns.filter((t) => t !== pending.reader && t !== pending.reply);
-      if (pending.reader) draft = pending.reader.text ?? "";
+      if (pending.reader) {
+        draft = pending.reader.text ?? "";
+        const s = pending.reader.selection;
+        if (s?.range) onselectionkept({ range: s.range, text: s.exact });
+      }
       return;
     }
     // Announced once, and only when the reply has really ended (WEB-28); a lost stream says so.
@@ -285,7 +360,7 @@
     announcement =
       !r.data.ended || done.status === "failed" || done.error
         ? messages.convReplyFailed
-        : messages.convReplyDone(speaker?.displayName ?? messages.convTitle);
+        : messages.convReplyDone(speakerName);
     await reload();
     await refreshList();
   }
@@ -318,7 +393,7 @@
     if (!text || busy) return;
     if (!transcript) {
       if (!voice) return;
-      const c = await api.create(bookId, voice.id, stance, newMode);
+      const c = await api.create(bookId, voice.id, stance, newMode, visible());
       if (!c.ok) {
         error = problemMessage(c.problem);
         return;
@@ -413,11 +488,8 @@
     }
     laterShown = false;
     if (!conv) {
-      const v = await api.voices(bookId, mode);
-      if (v.ok) {
-        header = v.data.header;
-        newMode = mode;
-      }
+      newMode = mode;
+      await refreshVoices();
       return;
     }
     const r = await api.update(conv.id, conv.revision, { boundaryMode: mode });
@@ -642,21 +714,28 @@
       </div>
     </div>
 
+    {#if memoryNotice}<p class="note" role="note">{messages.convMemoryNote}</p>{/if}
+    <details class="help">
+      <summary>{messages.convHelp}</summary>
+      {#each messages.convHelpText as p, i (i)}<p>{p}</p>{/each}
+    </details>
+
     {#if !transcript}
       {#if voices.length > 0}
         <div class="picker">
           {#if voices.length > 1}
             <label>
               <span>{messages.convVoice}</span>
-              <select bind:value={voiceId}>
+              <select value={voiceId} onchange={(e) => pick(e.currentTarget.value)}>
                 {#each voices as v (v.id)}
-                  <option value={v.id} translate="no">
-                    {v.identityKind === "book" ? messages.convTheBook(v.displayName) : v.displayName}
+                  <option value={v.id}>
+                    {v.identityKind === "book" ? messages.convVoiceBook(v.displayName) : v.displayName}
                   </option>
                 {/each}
               </select>
             </label>
           {/if}
+          {#if voice?.identityKind === "character"}<p class="muted">{messages.convCharacterNote}</p>{/if}
         </div>
         {#if voice && (!voice.noticeSeen || noticeShown === voice.id)}
           <p class="note" {@attach () => void seen(voice)}>{messages.convSimulationNote}</p>
@@ -668,9 +747,12 @@
         {#if voice?.degraded.includes("passages-only")}<p class="muted">{messages.convPassagesOnly}</p>{/if}
       {/if}
     {:else}
-      {#if openVoice && !openVoice.noticeSeen}
-        <p class="note" {@attach () => void seen(openVoice)}>{messages.convSimulationNote}</p>
+      {#if active && (!active.noticeSeen || noticeShown === active.id)}
+        <p class="note" {@attach () => void seen(active)}>{messages.convSimulationNote}</p>
       {/if}
+      {#if away}<p class="note" role="status">
+          {byCharacter ? messages.convVoiceAwayNote : messages.convVoiceGone}
+        </p>{/if}
       {#if transcript.banners.length && !dismissedBanner}
         {#each transcript.banners as b, i (i)}
           {#if b.kind === "gone-back"}
@@ -695,14 +777,13 @@
             {@const t = row.turn}
             <li class="turn {t.author}" class:collapsed={t.collapsed}>
               <p class="who">
-                {t.author === "reader"
-                  ? messages.convYou
-                  : t.author === "lore"
-                    ? messages.convLore
-                    : (speaker?.displayName ?? messages.convTitle)}
+                {t.author === "reader" ? messages.convYou : t.author === "lore" ? messages.convLore : speakerName}
                 {#if t.author === "voice"}<span class="sim-tag">{messages.convSimulation}</span>{/if}
                 {#if t.author === "voice" && stanceLabel(t.stance)}
                   <span class="stance">{stanceLabel(t.stance)}</span>
+                {/if}
+                {#if t.author === "voice" && !byAuthor && speaker?.realPersonLabel}
+                  <span class="portrayal">{speaker.realPersonLabel}</span>
                 {/if}
               </p>
               {#if t.unitFocus?.unit}
@@ -778,7 +859,6 @@
     {/if}
 
     {#if error}<p class="error" role="alert">{error}</p>{/if}
-    {#if gone}<p class="warn" role="status">{messages.convVoiceGone}</p>{/if}
 
     <form
       class="composer"
@@ -839,7 +919,7 @@
       {#if busy}
         <button type="button" onclick={() => void stop()}>{messages.convStop}</button>
       {:else}
-        <button type="submit" class="primary" disabled={!draft.trim() || gone || (!transcript && !voice?.available)}>
+        <button type="submit" class="primary" disabled={!draft.trim() || (transcript ? away : !voice?.available)}>
           {messages.convSend}
         </button>
       {/if}
@@ -969,6 +1049,14 @@
   .picker {
     display: grid;
     gap: 0.5rem;
+  }
+  .help {
+    font-size: 0.9rem;
+    color: var(--muted);
+  }
+  .portrayal {
+    margin-inline-start: 0.5rem;
+    font-weight: 400;
   }
   .note,
   .muted {

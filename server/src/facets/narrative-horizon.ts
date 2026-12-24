@@ -8,7 +8,8 @@
 // - a fact nobody is recorded as knowing (BND-23), only when they were there where the text gives it;
 // - their own words, and words spoken while they were there.
 // Never an outside or hindsight fact. Once the text has shown two characters to be one, both count as the
-// voice; without that link (an extraction can miss it) each keeps its own knowledge, which is less.
+// voice, when the character was there for it: a reveal made to the reader alone tells the character nothing.
+// Without that link (an extraction can miss it) each keeps its own knowledge, which is less.
 import { comparePoints, type Point } from "@lore/api";
 import type { HorizonFact, HorizonInput, HorizonOutput } from "../boundary/horizon.ts";
 import type { Citation } from "../boundary/knowledge.ts";
@@ -28,14 +29,20 @@ const endOf = (f: HorizonFact): Point =>
     .at(-1)!;
 const str = (v: unknown): string => (typeof v === "string" ? v : "");
 
-/** The character and every other the text has shown, in bounds, to be the same one. */
-function selves(id: string, facts: readonly HorizonFact[]): Set<string> {
+/** There for all of it: every cited block lies in a stretch the character was there for. */
+const there = (f: HorizonFact, present: readonly Citation[]): boolean =>
+  f.citations.length > 0 &&
+  f.citations.every((c) => present.some((p) => c.start.seq >= p.start.seq && c.end.seq <= p.end.seq));
+
+/** The character and every other the text has shown, in bounds and while they were there, to be the same one. */
+function selves(id: string, input: HorizonInput): Set<string> {
   const self = new Set([id]);
-  const links = facts.filter((f) => f.type === "narrative.identity-reveal");
+  const links = input.facts.filter((f) => f.type === "narrative.identity-reveal");
   for (let grew = true; grew;) {
     grew = false;
+    const present = presence(self, input);
     for (const f of links)
-      if (f.entities.some((x) => self.has(x)))
+      if (f.entities.some((x) => self.has(x)) && there(f, present))
         for (const x of f.entities)
           if (!self.has(x)) {
             self.add(x);
@@ -48,7 +55,8 @@ function selves(id: string, facts: readonly HorizonFact[]): Set<string> {
 /**
  * The stretches of text the character was there for: from the block where they first act in a scene to the
  * scene's end, or the whole scene when it is told from their view. A letter puts its writer's words on the
- * page, not the writer in the room, so it counts for itself alone. A scene still going on has no end in
+ * page, not the writer in the room, and someone only seen or heard may be asleep, far off or dead, so each of
+ * these counts for its own block alone. A scene still going on has no end in
  * bounds, so an appearance after the last finished scene of the section being read runs to the reader's
  * place; any other appearance with no scene around it counts for its own block.
  */
@@ -63,7 +71,7 @@ function presence(self: ReadonlySet<string>, input: HorizonInput): Citation[] {
     if (f.type !== "narrative.appearance" || !self.has(str(f.payload["characterId"]))) continue;
     const at = startOf(f);
     const own = { start: at, end: endOf(f) };
-    if (f.payload["how"] === "writes") {
+    if (f.payload["how"] === "writes" || f.payload["how"] === "perceived") {
       out.push(own);
       continue;
     }
@@ -97,18 +105,13 @@ function samples(self: ReadonlySet<string>, facts: readonly HorizonFact[]): stri
 }
 
 export function characterHorizon(input: HorizonInput): HorizonOutput {
-  const self = selves(input.entityId, input.facts);
+  const self = selves(input.entityId, input);
   const present = presence(self, input);
-  /** There for all of it: every cited block lies in a stretch the character was there for. */
-  const there = (f: HorizonFact): boolean =>
-    f.citations.length > 0 &&
-    f.citations.every((c) => present.some((p) => c.start.seq >= p.start.seq && c.end.seq <= p.end.seq));
   const knows = (f: HorizonFact): boolean => {
     if (f.hindsight || f.outside) return false;
     if (f.common || f.knownBy.some((k) => self.has(k.entityId))) return true;
-    if (f.type === "narrative.identity-reveal" || f.type === "narrative.quotation")
-      return f.entities.some((x) => self.has(x)) || there(f);
-    return f.knownBy.length === 0 && there(f);
+    if (f.type === "narrative.quotation") return f.entities.some((x) => self.has(x)) || there(f, present);
+    return f.knownBy.length === 0 && there(f, present);
   };
   return {
     facts: new Set(input.facts.filter(knows).map((f) => f.id)),

@@ -111,7 +111,7 @@ test.describe("author voice and ways of talking (M22)", () => {
     await page.getByRole("button", { name: "Ask", exact: true }).click();
     await page
       .getByRole("combobox", { name: "Voice", exact: true })
-      .selectOption({ label: "The Garden Essays (the book)" });
+      .selectOption({ label: "The book: The Garden Essays" });
     await page.getByRole("combobox", { name: "Way of talking" }).selectOption("steelman");
     await ask(page, "Why examine each judgement?");
     await expect(page.locator(".turn.voice").last()).toContainText("That is my view.", { timeout: 30_000 });

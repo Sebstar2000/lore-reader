@@ -42,6 +42,19 @@
     PreferenceSync,
     type ReaderPreferences,
   } from "./prefs.ts";
+  import {
+    type Answer,
+    emptyRecap,
+    getRecap,
+    looksLikeName,
+    type Recap,
+    recapDue,
+    whoIs,
+    type Who,
+    type WhoCard,
+  } from "./views.ts";
+  import RecapPanel from "./RecapPanel.svelte";
+  import WhoPanel from "./WhoPanel.svelte";
   import { MarkReadOffer } from "./mark-offer.ts";
   import { ReadingProgress, type ReadingState } from "./progress.ts";
   import { SyncClient } from "../sync/client.svelte.ts";
@@ -50,7 +63,7 @@
   import TocPanel, { type TocEntry } from "./TocPanel.svelte";
   import NotebookPanel from "../notebook/NotebookPanel.svelte";
   import ConversationPanel from "../conversation/ConversationPanel.svelte";
-  import { parseRange } from "../conversation/client.ts";
+  import { parseRange, type Visible } from "../conversation/client.ts";
   import { AnnotationStore, type NotebookItem } from "../notebook/store.svelte.ts";
 
   interface Props {
@@ -76,11 +89,20 @@
   let prefs = $state<ReaderPreferences>({ ...DEFAULT_READER_PREFERENCES });
   let spreadPossible = $state(false);
   let chromeShown = $state(true);
-  let panel = $state<"toc" | "search" | "settings" | "notebook" | "listen" | "conversation" | null>(null);
+  let panel = $state<"toc" | "search" | "settings" | "notebook" | "listen" | "conversation" | "who" | "recap" | null>(
+    null,
+  );
   /** A passage the reader chose to ask about (CONV-17), until it is sent or dismissed. */
   /** The essay, entry or other unit the reader asks about, until dismissed (philosophy-and-essays §4.1). */
   let askUnit = $state<{ id: string; name: string } | null>(null);
   let askAbout = $state<{ range: { start: Locator; end: Locator }; text: string } | null>(null);
+  /** A conversation to start from a card: its voice (the book when null) and first words. */
+  let beginTalk = $state<{ voiceId: string | null; draft: string } | null>(null);
+  /** "Who is this?" for the selected words (EXP-18). */
+  let who = $state<{ text: string; answer: Answer<Who> | null }>({ text: "", answer: null });
+  /** "Where was I?" (WEB-58), and whether it is being offered; once per opening of the book. */
+  let recap = $state<Answer<Recap> | null>(null);
+  let recapOffered = $state(false);
   /** The notebook entry to open first (a tapped highlight or marker). */
   let focusId = $state<string | null>(null);
   /** An item being reattached: the next selection offers "Attach here" (NOTE-10). */
@@ -359,10 +381,53 @@
     citationTimer = setTimeout(() => void engine?.decorate("citation", []), 4000);
   }
 
+  /** A panel closed: nothing is open now, unless another took its place (a card that leads to a conversation). */
+  function closed(id: typeof panel): void {
+    if (panel === id) panel = null;
+  }
+
+  /** The page on screen now, for a server that places it (BND-1). */
+  const visiblePage = (): Visible | null =>
+    position ? { bookId: book.id, contentVersion: manifest.contentVersion, range: position.visibleRange } : null;
+
+  async function askWho(): Promise<void> {
+    if (!selection) return;
+    const text = selection.text;
+    selection = null;
+    // The engine lets go of it too, or choosing the same words again would say nothing new.
+    void engine?.clearSelection();
+    who = { text, answer: null };
+    panel = "who";
+    const answer = await whoIs(book.id, text, visiblePage());
+    // A later question may have replaced this one while it was on its way.
+    if (who.text === text) who = { text, answer };
+  }
+
+  function talkAbout(card: WhoCard, voiceId: string | null): void {
+    beginTalk = { voiceId, draft: voiceId ? "" : messages.whoAskDraft(card.name) };
+    panel = "conversation";
+  }
+
+  async function openRecap(): Promise<void> {
+    recapOffered = false;
+    panel = "recap";
+    // Always the current place: the reader may have read on since the last look.
+    recap = null;
+    recap = await getRecap(book.id);
+  }
+
+  /** Offer the recap to a reader coming back after some days (WEB-58), and only when it has something to say. */
+  async function offerRecap(): Promise<void> {
+    if (!recapDue(book.progress?.lastReadAt ?? null, prefs.recapAfterDays, Date.now())) return;
+    const r = await getRecap(book.id);
+    if (r.ok && !emptyRecap(r.data) && panel === null) recapOffered = true;
+  }
+
   function askPassage(): void {
     if (!selection) return;
     askAbout = { range: selection.range, text: selection.text };
     selection = null;
+    void engine?.clearSelection();
     panel = "conversation";
   }
 
@@ -907,7 +972,9 @@
     classify();
     medium.addEventListener("change", classify);
     expanded.addEventListener("change", classify);
-    void loadPrefs().then(() => start());
+    void loadPrefs()
+      .then(() => start())
+      .then(() => offerRecap());
     client.watch(() => void onRemoteChange());
     // Voices arrive after load in some browsers (voiceschanged).
     const synth = typeof speechSynthesis === "undefined" ? null : speechSynthesis;
@@ -1036,6 +1103,9 @@
               ></button>
             {/each}
             <button type="button" onclick={startNote}>{messages.readerAddNote}</button>
+            {#if looksLikeName(selection.text)}
+              <button type="button" onclick={() => void askWho()}>{messages.readerWho}</button>
+            {/if}
             <button type="button" onclick={askPassage}>{messages.readerAskPassage}</button>
           {/if}
           <button type="button" onclick={() => void copySelection()}>
@@ -1197,16 +1267,7 @@
     <div class="sr" aria-live="polite">{announcement}</div>
   </div>
 
-  <!-- Asking about a unit opens the conversation as this panel closes: its close event must not shut that. -->
-  <Panel
-    id="toc"
-    title={messages.readerContents}
-    open={panel === "toc"}
-    {docked}
-    onclose={() => {
-      if (panel === "toc") panel = null;
-    }}
-  >
+  <Panel id="toc" title={messages.readerContents} open={panel === "toc"} {docked} onclose={() => closed("toc")}>
     <TocPanel
       entries={toc}
       textLang={bookLang(book.language)}
@@ -1216,9 +1277,10 @@
         askUnit = u;
         panel = "conversation";
       }}
+      onrecap={() => void openRecap()}
     />
   </Panel>
-  <Panel id="search" title={messages.readerSearch} open={panel === "search"} {docked} onclose={() => (panel = null)}>
+  <Panel id="search" title={messages.readerSearch} open={panel === "search"} {docked} onclose={() => closed("search")}>
     <SearchPanel
       {search}
       {label}
@@ -1233,7 +1295,7 @@
     open={panel === "notebook"}
     {docked}
     onclose={() => {
-      panel = null;
+      closed("notebook");
       focusId = null;
       void paint();
     }}
@@ -1252,20 +1314,35 @@
     open={panel === "conversation"}
     {docked}
     flush
-    onclose={() => (panel = null)}
+    onclose={() => closed("conversation")}
   >
     <ConversationPanel
       bookId={book.id}
       open={panel === "conversation"}
       textLang={bookLang(book.language)}
-      visible={() =>
-        position ? { bookId: book.id, contentVersion: manifest.contentVersion, range: position.visibleRange } : null}
+      visible={visiblePage}
       selection={askAbout}
       onselectionused={() => (askAbout = null)}
+      onselectionkept={(s) => (askAbout ??= s)}
+      begin={beginTalk}
+      onbegun={() => (beginTalk = null)}
       unit={askUnit}
       onunitdone={() => (askUnit = null)}
       ongo={(r) => void goCitation(r)}
     />
+  </Panel>
+  <Panel id="who" title={messages.readerWho} open={panel === "who"} {docked} onclose={() => closed("who")}>
+    <WhoPanel
+      text={who.text}
+      answer={who.answer}
+      textLang={bookLang(book.language)}
+      ongo={(r) => void goCitation(r)}
+      onask={(c) => talkAbout(c, null)}
+      ontalk={(c) => talkAbout(c, c.voiceId)}
+    />
+  </Panel>
+  <Panel id="recap" title={messages.recapTitle} open={panel === "recap"} {docked} onclose={() => closed("recap")}>
+    <RecapPanel answer={recap} textLang={bookLang(book.language)} ongo={(r) => void goCitation(r)} />
   </Panel>
   <dialog bind:this={noteDialog} class="mark" aria-labelledby="note-title" onclose={() => (noteFor = null)}>
     <h2 id="note-title">{messages.notebookNewNote}</h2>
@@ -1286,7 +1363,7 @@
     title={messages.readerSettings}
     open={panel === "settings"}
     {docked}
-    onclose={() => (panel = null)}
+    onclose={() => closed("settings")}
     clear
   >
     <SettingsPanel
@@ -1298,7 +1375,7 @@
     />
   </Panel>
 
-  <Panel id="listen" title={messages.listenOptions} open={panel === "listen"} {docked} onclose={() => (panel = null)}>
+  <Panel id="listen" title={messages.listenOptions} open={panel === "listen"} {docked} onclose={() => closed("listen")}>
     <div class="listen-options">
       <label class="field">
         <span>{messages.listenSpeed}: {messages.listenSpeedValue(prefs.readAloudRate)}</span>
@@ -1376,6 +1453,17 @@
         </button>
         <button type="button" onclick={() => answerMarkRead("no")}>{messages.readerMarkReadNo}</button>
         <button type="button" onclick={() => answerMarkRead("never")}>{messages.readerMarkReadNever}</button>
+      </div>
+    </section>
+  {/if}
+
+  {#if recapOffered && !markRead && panel === null}
+    <section class="offer" aria-labelledby="recap-offer-title">
+      <h2 id="recap-offer-title">{messages.recapTitle}</h2>
+      <p>{messages.recapOffer}</p>
+      <div class="actions">
+        <button type="button" class="primary" onclick={() => void openRecap()}>{messages.recapShow}</button>
+        <button type="button" onclick={() => (recapOffered = false)}>{messages.recapNo}</button>
       </div>
     </section>
   {/if}

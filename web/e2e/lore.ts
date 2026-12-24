@@ -20,9 +20,11 @@ import {
 import type { ChatRequest } from "../../server/src/ai/adapters/adapter.ts";
 import { chatModel, FakeAdapter, type Scripted } from "../../server/src/testing/ai.ts";
 import { essaysEpub } from "../../server/src/testing/ideas.ts";
-import { importBook } from "../../server/src/testing/library.ts";
 import { fakeSource, importerEnv } from "../../server/src/testing/importers.ts";
 import { demoNarrative, demoResponder } from "../../server/src/testing/ingestion.ts";
+import { api, importBook, readingBasis } from "../../server/src/testing/library.ts";
+import { narrativeResponder, syntheticCast } from "../../server/src/testing/narrative.ts";
+import { synthetic } from "../../server/src/testing/story-world.ts";
 
 export { expect, testPassword };
 
@@ -46,6 +48,13 @@ export interface Lore {
   invite(role?: "member" | "admin"): Promise<string>;
   /** Import the bundled sample book into the library as the admin; returns its book id. */
   sampleBook(): Promise<string>;
+  /**
+   * Import the project's own short story as the admin and prepare its story knowledge with the scripted
+   * extraction; chat answers with `respond`. Returns its book id. No request leaves the process.
+   */
+  storyBook(respond: (req: ChatRequest) => Scripted): Promise<string>;
+  /** Put a user at the end of the first block that holds `quote`, their last visit `daysAgo` days ago; returns the `at` there. */
+  readTo(username: string, bookId: string, quote: string, daysAgo?: number): Promise<string>;
   /** Import an invented book of essays by one author, with the `searchable` option ready for its author to answer; returns its book id. */
   essays(): Promise<string>;
   /** Set up a stand-in chat provider that answers with `respond`; no request leaves the process. */
@@ -151,6 +160,42 @@ export const test = base.extend<Options & { lore: Lore; axe: (page: Page) => Pro
         const r = await importBook({ app, headers }, essaysEpub(), "garden.epub");
         await app.ingestion.runner.idle();
         return r.result!.bookId;
+      },
+      storyBook: async (respond) => {
+        const story = narrativeResponder(syntheticCast).respond;
+        fake.respond = (req) => (req.schema ? story(req) : respond(req));
+        const p = app.ai.providers.create({ name: "fake", baseUrl: "http://127.0.0.1:9/v1" });
+        app.ai.providers.setSecret(p.id, "test-key");
+        app.ai.catalogue.put(chatModel("fake:chat-a", { contextWindow: 200_000 }));
+        for (const role of ["chat", "extract", "judge"] as const)
+          app.ai.providers.bind({ role, providerId: p.id, modelId: "fake:chat-a" }, null);
+        const client = { app, headers: { cookie: `${app.accounts.sessions.cookieName}=${admin()}`, origin } };
+        const bookId = (await importBook(client, synthetic(), "lamplighter.txt")).result!.bookId;
+        await app.ingestion.runner.idle();
+        app.ingestion.schedule(bookId, "narrative", { by: adminId(), approve: true });
+        await app.ingestion.runner.idle();
+        expect(app.ingestion.jobs.latest(bookId, "extract", "narrative")?.state).toBe("succeeded");
+        return bookId;
+      },
+      readTo: async (username, bookId, quote, daysAgo = 0) => {
+        const db = app.instance.db;
+        const { id } = db.prepare(`SELECT id FROM users WHERE username = ?`).get(username) as { id: string };
+        const token = app.accounts.sessions.create(id, "cookie").token;
+        const client = { app, headers: { cookie: `${app.accounts.sessions.cookieName}=${token}`, origin } };
+        const view = app.text.view(bookId);
+        const blk = view.blocks.find((b) => view.counts(b.seq) && b.text.includes(quote))!;
+        const res = await api(client, "POST", `/api/v1/books/${bookId}/reading/mark-read`, {
+          expectedOwner: id,
+          basis: await readingBasis(client, id, bookId),
+          contentVersion: view.contentVersion,
+          locator: { blockId: blk.id, offset: blk.text.length },
+        });
+        expect(res.status, JSON.stringify(res.json)).toBe(200);
+        const at = new Date(Date.now() - daysAgo * 86_400_000).toISOString();
+        db.prepare(
+          `UPDATE sync_records SET updated_at = ? WHERE owner_id = ? AND type = 'readingState' AND book_id = ?`,
+        ).run(at, id, bookId);
+        return `${blk.id}.0`;
       },
       bindChat: (respond) => {
         fake.respond = respond;

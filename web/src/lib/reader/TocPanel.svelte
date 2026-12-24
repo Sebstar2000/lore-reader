@@ -28,10 +28,12 @@
     onunit: (unit: { sectionId: string; startSeq: number }) => void;
     /** Ask the book about one unit; left out where nobody can be asked. */
     onask?: (unit: { id: string; name: string }) => void;
+    /** Open "Where was I?" (WEB-58). */
+    onrecap: () => void;
     /** The book's language and direction, for its own titles (WEB-54). */
     textLang?: { lang?: string; dir?: "ltr" | "rtl" };
   }
-  let { entries, onsection, onunit, onask, textLang = {} }: Props = $props();
+  let { entries, onsection, onunit, onask, onrecap, textLang = {} }: Props = $props();
 </script>
 
 {#snippet ask(id: string, name: string)}
@@ -55,6 +57,7 @@
   </ol>
 {/snippet}
 
+<button type="button" class="recap" onclick={onrecap}>{messages.recapTitle}</button>
 <nav aria-label={messages.readerContents}>
   <ol>
     {#each entries as e (e.id)}
@@ -81,6 +84,9 @@
 </nav>
 
 <style>
+  .recap {
+    margin-block-end: 0.75rem;
+  }
   ol {
     list-style: none;
     margin: 0;

@@ -195,8 +195,10 @@ export function ingestionRoutes(d: { ingestion: IngestionService; db: DatabaseSy
       access: "admin",
       operationId: "getBookRegistry",
       handler: (ctx) => {
+        const id = book(ctx);
+        const f = facet(ctx);
         spoilersRevealed(ctx);
-        return { status: 200, json: ingestion.registry(book(ctx), facet(ctx)) };
+        return { status: 200, json: ingestion.registry(id, f) };
       },
     },
     {
