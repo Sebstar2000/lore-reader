@@ -3,10 +3,22 @@
 // registry's merge rules (ING-29 to ING-31), citation resolution, output validation (ING-20, ING-26,
 // G6), the hindsight lint (ING-34) and windows (ING-22). No database, no model.
 import { describe, expect, it } from "vitest";
+import { validate } from "../ai/schema.ts";
 import type { TermEntry } from "../boundary/terms.ts";
-import { buildRegistry, resolveMentions, type Mention } from "./entities.ts";
+import { buildRegistry, resolveMentions, type Mention, type RegistryOp } from "./entities.ts";
 import { checkSpeakers, detectQuotes } from "./quotes.ts";
-import { Lint, validatePass, type PassBundle } from "./steps.ts";
+import {
+  Lint,
+  alikeNames,
+  itemEnvelope,
+  linkAlike,
+  markInvalidItems,
+  outputSchema,
+  validatePass,
+  validateRegistry,
+  type PassBundle,
+  type RegistryBundle,
+} from "./steps.ts";
 import { resolveCitation, unitWindows, windows, type StepBlock } from "./text.ts";
 
 const blocks = (texts: string[], type = "paragraph"): StepBlock[] =>
@@ -103,6 +115,72 @@ describe("the entity registry (ING-29 to ING-31)", { tags: ["unit"] }, () => {
     );
     expect(merged.proposals).toHaveLength(0);
     expect(merged.aliases.map((a) => [a.text, a.learned.point.seq])).toEqual([["Voss", 3]]);
+  });
+
+  it("links names of one person in one answer, and refuses a link to someone the name does not fit", () => {
+    const names = [
+      mention("Mr. Pell", 0),
+      mention("Dr. Vane", 1),
+      mention("Tobias Vane", 2, { aliasOf: "Dr. Vane" }),
+      mention("Ada Vane", 3, { aliasOf: "Mr. Pell" }),
+      mention("the Grey Factor", 4, { aliasOf: "Mr. Pell" }),
+    ];
+    const r = resolveMentions(d, [], names);
+    const built = buildRegistry(d, r.ops, []);
+    expect(built.entities.map((e) => e.name)).toEqual(["Mr. Pell", "Dr. Vane", "Ada Vane"]);
+    expect(built.aliases.map((a) => a.text)).toEqual(["Tobias Vane", "the Grey Factor"]);
+    expect(r.rejected).toEqual([{ name: "Ada Vane", rule: "alias-of-another-name" }]);
+    // A description with no name in it is linked where it is read and never becomes a name of theirs.
+    const people = new Set(["narrative.character"]);
+    const doctor = resolveMentions(
+      { ...d, people },
+      [],
+      [mention("Dr. Vane", 0), mention("the doctor", 1, { aliasOf: "Dr. Vane" })],
+    );
+    const one = buildRegistry(d, doctor.ops, []);
+    expect([one.entities.length, one.aliases.length]).toEqual([1, 0]);
+  });
+
+  it("asks once whether a new name that ends like a known one is the same person, and links only a yes", () => {
+    const text = ["Vane came in.", "Tobias Vane sat down.", "Ada Vane laughed."];
+    const b: RegistryBundle = {
+      bookId: "bk",
+      facet: "narrative",
+      lang: "en",
+      kind: "registry",
+      role: "extract",
+      promptVersion: "1",
+      instructions: "",
+      blocks: blocks(text),
+      registry: [],
+      entityKinds: [{ kind: "narrative.character", description: "a person", people: true }],
+    } as unknown as RegistryBundle;
+    const say = (name: string, h: string) => ({ name, h, quote: name, present: true, aliasOf: "", sameAs: "" });
+    const first = {
+      mentions: { "narrative.character": [say("Vane", "b1"), say("Tobias Vane", "b2"), say("Ada Vane", "b3")] },
+    };
+    const opts = { lint: new Lint([]), rejectShare: 0.5 };
+    const asked = validateRegistry(b, first, { ...opts, final: false }) as unknown as {
+      status: string;
+      hint: string[];
+    };
+    expect(asked.status).toBe("regenerate");
+    const pairs = alikeNames(asked.hint);
+    expect(pairs.map((p) => [p.name, p.like])).toEqual([
+      ["Tobias Vane", "Vane"],
+      ["Ada Vane", "Vane"],
+      ["Ada Vane", "Tobias Vane"],
+    ]);
+    const second = linkAlike(first, pairs, {
+      pairs: [
+        { pair: "p1", same: true },
+        { pair: "p2", same: false },
+      ],
+    });
+    const r = validateRegistry(b, second, { ...opts, final: true }) as unknown as { stored: { ops: RegistryOp[] } };
+    const built = buildRegistry(d, r.stored.ops, []);
+    expect(built.entities.map((e) => e.name)).toEqual(["Vane", "Ada Vane"]);
+    expect(built.aliases.map((a) => a.text)).toEqual(["Tobias Vane"]);
   });
 
   it("is deterministic and keeps the earliest first point (ING-30)", () => {
@@ -247,6 +325,61 @@ describe("citations, lint and validation (ING-20, ING-26, ING-34)", { tags: ["un
       "entities",
       "story-time",
     ]);
+  });
+
+  it("keeps a snapshot without its misquoted citation, and drops one whose citations mostly fail", () => {
+    const snapshot = (...quotes: string[]) => {
+      const r = validatePass(
+        bundle({ snapshotKinds: [{ kind: "test.recap", description: "what has happened" }] }),
+        {
+          facts: {},
+          snapshots: [
+            {
+              kind: "test.recap",
+              subject: "book",
+              text: "A net is mended.",
+              citations: quotes.map((quote) => ({ h: "b1", quote })),
+            },
+          ],
+        },
+        { lint: new Lint(terms), final: true, composite: new Set(), verify: new Set(), rejectShare: 1 },
+      );
+      return r as unknown as {
+        stored: { snapshots: { citations: unknown[] }[] };
+        rejected: { rule: string }[];
+      };
+    };
+    const kept = snapshot("mended the net", "never written");
+    expect(kept.stored.snapshots).toHaveLength(1);
+    expect(kept.stored.snapshots[0]!.citations).toHaveLength(1);
+    expect(kept.rejected).toEqual([]);
+    const dropped = snapshot("mended the net", "never written", "nor this");
+    expect(dropped.stored.snapshots).toHaveLength(0);
+    expect(dropped.rejected.map((x) => x.rule)).toEqual(["citations"]);
+  });
+
+  it("reads snapshots the model put among the facts, and gives up a citation with a slip, not the snapshot", () => {
+    const b = bundle({ snapshotKinds: [{ kind: "test.recap", description: "what has happened" }] });
+    const recap = {
+      kind: "test.recap",
+      subject: "book",
+      text: "A net is mended.",
+      citations: [
+        { h: "b1", quote: "mended the net" },
+        { h2: "b1", quote: "net" },
+      ],
+    };
+    const answer = { facts: { "narrative.event": [], snapshots: [recap] } };
+    expect(validate(itemEnvelope(outputSchema(b)), answer)).toEqual([]);
+    const r = validatePass(b, markInvalidItems(outputSchema(b), answer), {
+      lint: new Lint(terms),
+      final: true,
+      composite: new Set(),
+      verify: new Set(),
+      rejectShare: 0.5,
+    }) as unknown as { stored: { snapshots: { citations: unknown[] }[] } };
+    expect(r.stored.snapshots).toHaveLength(1);
+    expect(r.stored.snapshots[0]!.citations).toHaveLength(1);
   });
 
   it("asks for one regeneration when a fact names a later character, then rejects it (ING-34)", () => {

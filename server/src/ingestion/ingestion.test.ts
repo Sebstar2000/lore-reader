@@ -406,7 +406,7 @@ describe("validation and the hindsight lint (ING-20, ING-34)", { tags: ["integra
     }
   });
 
-  it("rejects only the malformed item of an answer, reads {h} entities, and retries a cut-off answer", async () => {
+  it("rejects only the malformed item of an answer, reads wrapped entity handles, and retries a cut-off answer", async () => {
     const w = await world();
     const { bookId } = await importDemo(w);
     const respond = w.fake.respond!;
@@ -419,8 +419,18 @@ describe("validation and the hindsight lint (ING-20, ING-34)", { tags: ["integra
       if (!events?.length) return r;
       // The first answer is cut off by the length limit; the next ones carry one malformed item.
       if (++passes === 1) return { text: r.text.slice(0, 40), finish: "length" };
-      const wrapped = events.map((e) => ({ ...e, entities: (e["entities"] as string[]).map((h) => ({ h })) }));
-      const first = wrapped[0] as unknown as { payload: { summary: string } };
+      // Three ways real models have wrapped a handle: as a citation, under another key, and as the key.
+      const wrap = (h: string, i: number) => [{ h }, { type: h }, { [h]: "" }][i % 3];
+      const wrapped = events.map((e, n) => ({
+        ...e,
+        entities: (e["entities"] as string[]).map((h, i) => wrap(h, n + i)),
+      }));
+      const first = wrapped[0] as unknown as { payload: { summary: string }; citations?: unknown };
+      // The citations put inside the payload instead of beside it.
+      Object.assign(first.payload, { citations: first.citations });
+      delete first.citations;
+      // A key nobody asked for.
+      Object.assign(first, { mood: "calm" });
       first.payload.summary = `c3: ${first.payload.summary}`;
       return { text: JSON.stringify({ facts: { "narrative.event": [...wrapped, { payload: { summary: 7 } }] } }) };
     };

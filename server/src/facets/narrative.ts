@@ -71,14 +71,14 @@ export const revealLinks = [
 const registryCost: CostModel = {
   callsPer100k: 40,
   inputTokensPer100k: 160_000,
-  outputTokensPer100k: 50_000,
+  outputTokensPer100k: 90_000,
   perCall: { inputTokens: 900, outputTokens: 150 },
 };
-/** N3: the text once with the registry; about 35 facts a section back. */
+/** N3: the text once with the registry; about 35 facts a section back (a real run wrote twice what was first assumed). */
 const factsCost: CostModel = {
   callsPer100k: 40,
   inputTokensPer100k: 160_000,
-  outputTokensPer100k: 110_000,
+  outputTokensPer100k: 210_000,
   perCall: { inputTokens: 2_200, outputTokens: 200 },
 };
 /**
@@ -90,7 +90,7 @@ const factsCost: CostModel = {
 const verifyCost: CostModel = {
   callsPer100k: 50,
   inputTokensPer100k: 470_000,
-  outputTokensPer100k: 76_000,
+  outputTokensPer100k: 80_000,
   perCall: { inputTokens: 1_400, outputTokens: 150 },
 };
 /** N5 knowledge updates: the section text, the registry and up to 30 earlier facts; few updates back. */
@@ -115,14 +115,14 @@ const knowledgeVerifyCost: CostModel = {
 const snapshotsCost: CostModel = {
   callsPer100k: 45,
   inputTokensPer100k: 330_000,
-  outputTokensPer100k: 55_000,
+  outputTokensPer100k: 75_000,
   perCall: { inputTokens: 900, outputTokens: 150 },
 };
 /** Speakers: the section text as context, then the quotations (about 40% of a novel's words). */
 const speakersCost: CostModel = {
   callsPer100k: 40,
   inputTokensPer100k: 190_000,
-  outputTokensPer100k: 45_000,
+  outputTokensPer100k: 50_000,
   perCall: { inputTokens: 700, outputTokens: 100 },
 };
 
@@ -212,18 +212,24 @@ const identityRevealSchema = object({
 // ---- Instructions -----------------------------------------------------------------------------------
 
 const registryInstructions = [
-  "Characters are people and other beings who act or speak, including those only talked about.",
-  "Places are named settings. Objects are named or singled-out things that matter to the story. Groups are",
-  "families, crews or factions the text treats as one actor.",
+  "Characters are people and other beings who act or speak in the story, including those only talked about.",
+  "Leave out figures the text only compares someone to or swears by (gods, saints, legends, famous names).",
+  "Places are named settings; a street, square, house or town is a place, never a character. Objects are the",
+  "few singled-out things the plot turns on, not ordinary furniture. Groups are families, crews or factions",
+  "the text treats as one actor.",
   "Report every mention of a named entity in this text, in reading order, with the name exactly as written.",
-  "A name already among the known entities, written the same, is that entity. When the text gives a known",
-  "entity another name here (a nickname, a title, a first name alone, a true name), set aliasOf to its handle.",
-  "When a description is used as a name the way the text does (the Grey Factor, the stranger), report it.",
+  "A name already among the known entities, written the same, is that entity.",
+  "One person must be one entity. Before you list a new name, ask whether it is someone already named, in the",
+  "known entities or earlier in this text: the same surname with a title, a first name, a nickname or letters",
+  "after it (Mr. Vane, Tobias Vane, Toby Vane, Vane), or a surname given later to someone known by a title. Then",
+  "set aliasOf. Give two people with one surname separate entries only when the text shows that they are two.",
+  "Report a description only when the text uses it again and again in place of a name (the Grey Factor); leave",
+  "out passing ones (her master, the older man, the lawyer) and list the person under their name instead.",
   "Set present when the entity is on the page here: it acts, speaks, is directly seen or heard, or writes a",
   "letter shown in the text. A character only talked about or remembered is not present.",
   "Set sameAs only when the text itself establishes here that two entities the reader has met as different",
-  "people are one (an identity reveal): name the newly connected entity and give the other's handle. Do not",
-  "guess, and do not connect them before the text does.",
+  "people are one (an identity reveal): name the newly connected entity and give the other's handle. Another",
+  "name for one person is aliasOf, never sameAs. Do not guess, and do not connect them before the text does.",
 ].join(" ");
 
 const factsInstructions = [
@@ -260,6 +266,9 @@ const snapshotsInstructions = [
   "and narrative.character-state, their own view (what they know, believe, perhaps wrongly, want and intend),",
   "built only from what they have seen, been told or worked out, never from what only the reader or another",
   "character knows. Leave out a character this text does not change. Cite the blocks each snapshot rests on.",
+  "Each snapshot replaces the one before it and is read alone: write out what still holds instead of saying",
+  "that nothing else has changed, and keep the recap under 300 words and the others under 150 each, dropping",
+  "the least important first.",
   "Use only names the text has given by this point, and never anticipate what happens later.",
 ].join(" ");
 
@@ -372,7 +381,11 @@ export const narrative: FacetModule = {
   version: "1.0.0",
   extractionVersion: 1,
   entityKinds: [
-    { kind: "narrative.character", description: "a person or other being in the story who acts or speaks" },
+    {
+      kind: "narrative.character",
+      description: "a person or other being in the story who acts or speaks",
+      people: true,
+    },
     { kind: "narrative.place", description: "a named setting" },
     { kind: "narrative.object", description: "a thing that matters to the plot" },
     { kind: "narrative.group", description: "a family, crew or faction the text treats as one actor" },
@@ -454,7 +467,7 @@ export const narrative: FacetModule = {
       subjects: { entityKinds: ["narrative.character"] },
     },
   ],
-  registry: { promptVersion: "n2-1", instructions: registryInstructions, cost: registryCost },
+  registry: { promptVersion: "n2-2", instructions: registryInstructions, cost: registryCost },
   passes: [
     {
       id: "facts",
@@ -491,7 +504,7 @@ export const narrative: FacetModule = {
       // also gets a recap of its own text alone for the per-unit policy (fiction §1).
       id: "snapshots",
       kind: "progressive",
-      promptVersion: "n6-1",
+      promptVersion: "n6-2",
       instructions: snapshotsInstructions,
       granularity: { everyWords: 5_000, unitEnds: ["story"] },
       unitSnapshots: ["story"],

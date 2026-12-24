@@ -362,6 +362,13 @@ describe("the ideas facet's own rules", { tags: ["unit"] }, () => {
     expect(claim({ holder: "author", mode: "asserts", quote: "we are troubled by events" })).toMatch(/verbatim/);
     expect(claim({ holder: "author", mode: "asserts", quote: "WE ARE  disturbed" })).toBeNull();
   });
+  it("refuses evidence that says what it supports by a key of its answer, which a reader would see", () => {
+    const evidence = (supports: string) =>
+      checkIdeasFact({ type: "ideas.evidence", payload: { supports, quote: "" }, entityKinds: [], text: "" });
+    expect(evidence("c5")).toMatch(/not by a key/);
+    expect(evidence("That a garden needs patience.")).toBeNull();
+  });
+
   it("keeps implicit premises unquoted and at most two (PHIL-5)", () => {
     const arg = (premises: object[]): string | null =>
       checkIdeasFact({ type: "ideas.argument", payload: { holder: "author", premises }, entityKinds: [], text });

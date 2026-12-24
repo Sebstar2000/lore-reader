@@ -56,7 +56,11 @@ import {
 } from "./registry.ts";
 import type { ExecContext, ExecResult, Executor } from "./runner.ts";
 import {
+  alikeNames,
+  alikeParts,
+  alikeSchema,
   itemEnvelope,
+  linkAlike,
   Lint,
   markInvalidItems,
   outputSchema,
@@ -668,6 +672,7 @@ export class ExtractionKind implements KindHandler {
             kind: k.kind,
             description: k.description,
             ...(k.payloadSchema ? { payloadSchema: k.payloadSchema } : {}),
+            ...(k.people ? { people: true } : {}),
           })),
         };
         return b;
@@ -994,7 +999,8 @@ export class ExtractionKind implements KindHandler {
       message?: string;
     }): Accepted => {
       if (o.status === "regenerate") {
-        if (b.kind !== "speakers") for (const h of o.hint) this.event(job, key, "", "lint-hit", "terms", h);
+        if (b.kind !== "speakers" && !(b.kind === "registry" && alikeNames(o.hint).length))
+          for (const h of o.hint) this.event(job, key, "", "lint-hit", "terms", h);
         return { status: "regenerate", hint: o.hint };
       }
       for (const r of o.rejected) this.event(job, key, r.item, "rejected", r.rule, r.detail);
@@ -1609,6 +1615,19 @@ export const extractionExecutor: Executor = {
       return { ...out, raw: { verdicts } };
     }
     if (b.kind === "speakers" && ctx.hint?.length) b = { ...b, again: ctx.hint };
+    const pairs = b.kind === "registry" ? alikeNames(ctx.hint) : [];
+    if (b.kind === "registry" && pairs.length) {
+      const r = await ctx.layer.structured(
+        { ...ctx.call, role: b.role },
+        { parts: alikeParts(b, pairs), schema: alikeSchema, maxOutputTokens: 1_000 },
+      );
+      return {
+        raw: linkAlike(ctx.previous, pairs, r.value),
+        calls: 1,
+        tokensIn: r.usage.inputTokens,
+        tokensOut: r.usage.outputTokens,
+      };
+    }
     const schema = outputSchema(b);
     // Facts, updates and snapshots are judged one by one, so a malformed one costs itself, not the answer.
     const byItem = b.kind === "local" || b.kind === "progressive";

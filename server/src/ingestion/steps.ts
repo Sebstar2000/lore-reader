@@ -75,7 +75,7 @@ export interface RegistryBundle extends Base {
   instructions: string;
   blocks: StepBlock[];
   registry: RegistryEntry[];
-  entityKinds: { kind: string; description: string; payloadSchema?: PortableSchema }[];
+  entityKinds: { kind: string; description: string; payloadSchema?: PortableSchema; people?: boolean }[];
 }
 
 export interface PassBundle extends Base {
@@ -188,20 +188,46 @@ function itemLists(
 
 /** The answer's shape with its items left open, for a reply judged item by item (StructuredInput.accept). */
 export function itemEnvelope(schema: PortableSchema): PortableSchema {
-  return itemLists(schema, () => ({ type: "array", items: { type: "object", properties: {} } }));
+  const open = itemLists(schema, () => ({ type: "array", items: { type: "object", properties: {} } }));
+  // Keys the schema does not name are left for markInvalidItems and validation, which ignore or place them.
+  const loose = (s: PortableSchema): PortableSchema =>
+    s.type === "object"
+      ? {
+          type: "object",
+          properties: Object.fromEntries(Object.entries(s.properties).map(([k, v]) => [k, loose(v)])),
+          ...(s.required ? { required: s.required } : {}),
+        }
+      : s;
+  return loose(open);
 }
 
 /**
- * The normaliser ING-20 allows, for slips that lose nothing: an entity given as `{ "h": "e2" }`, the way
- * citations are, is the handle "e2"; a missing citation list is an empty one; and the handle of another item
- * put before the words that describe it ("c31: people do wrong ...") is not part of those words.
+ * The normaliser ING-20 allows, for slips that lose nothing:
+ * - an entity given as an object that holds nothing but one handle (`{ "h": "e2" }`, the way citations are, or
+ *   `{ "e2": "" }`) is the handle "e2";
+ * - a missing entity list is an empty one, and a citation list put inside the payload is the item's;
+ * - the handle of another item put before the words that describe it ("c31: people do wrong ...") is not part
+ *   of those words.
+ * Keys the schema does not name are dropped after it (dropUnknownKeys).
  */
 function tidyItem(raw: unknown): unknown {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return raw;
   const item = { citations: [], ...(raw as Record<string, unknown>) } as Record<string, unknown>;
+  if ("payload" in item) item["entities"] ??= [];
+  const { citations: nested, ...payload } = (item["payload"] ?? {}) as Record<string, unknown>;
+  if (Array.isArray(nested) && Array.isArray(item["citations"]) && item["citations"].length === 0) {
+    item["citations"] = nested;
+    item["payload"] = payload;
+  }
+  // A snapshot's citation with a slip in it counts as one that does not resolve (validatePass).
+  if ("subject" in item && Array.isArray(item["citations"]))
+    item["citations"] = item["citations"].map((c) => (validate(citationSchema, c).length ? { h: "", quote: "" } : c));
   const plain = (e: unknown): unknown => {
-    const h = e && typeof e === "object" ? (e as Record<string, unknown>)["h"] : undefined;
-    return typeof h === "string" && Object.keys(e as object).length === 1 ? h : e;
+    if (!e || typeof e !== "object") return e;
+    const [only, ...more] = Object.entries(e);
+    if (!only || more.length) return e;
+    const handle = [only[1], only[0]].find((v) => typeof v === "string" && /^e\d+$/.test(v));
+    return handle ?? e;
   };
   if (Array.isArray(item["entities"])) item["entities"] = item["entities"].map(plain);
   const words = (v: unknown): unknown =>
@@ -216,9 +242,25 @@ function tidyItem(raw: unknown): unknown {
   return item;
 }
 
+/** The value without the keys its schema does not name: nothing would read them, and the rest is judged as it is. */
+function dropUnknownKeys(schema: PortableSchema, v: unknown): unknown {
+  if (schema.type === "array") return Array.isArray(v) ? v.map((x) => dropUnknownKeys(schema.items, x)) : v;
+  if (schema.type !== "object" || !v || typeof v !== "object" || Array.isArray(v)) return v;
+  return Object.fromEntries(
+    Object.entries(v)
+      .filter(([k]) => k in schema.properties)
+      .map(([k, x]) => [k, dropUnknownKeys(schema.properties[k]!, x)]),
+  );
+}
+
 /** Replaces each item that does not fit its schema by `{ invalid: why }`, which validation rejects. */
 export function markInvalidItems(schema: PortableSchema, value: unknown): unknown {
-  let out = value;
+  // Snapshots put inside the facts object are the answer's own.
+  const { snapshots, ...facts } = itemsOf(value, "facts");
+  let out =
+    Array.isArray(snapshots) && !("snapshots" in (value as object))
+      ? { ...(value as object), facts, snapshots }
+      : value;
   itemLists(schema, (list, path) => {
     // Updates carry no citation list, so only an item whose schema has one is given an empty one.
     const cites = list.items.type === "object" && "citations" in list.items.properties;
@@ -228,7 +270,7 @@ export function markInvalidItems(schema: PortableSchema, value: unknown): unknow
         return p[0]! in o ? { ...o, [p[0]!]: set(o[p[0]!], p.slice(1)) } : o;
       }
       return (v as unknown[]).map((raw) => {
-        const x = cites ? tidyItem(raw) : raw;
+        const x = dropUnknownKeys(list.items, cites ? tidyItem(raw) : raw);
         const errs = validate(list.items, x);
         return errs.length ? { invalid: errs.slice(0, 3).join("; ") } : x;
       });
@@ -249,7 +291,11 @@ export function outputSchema(b: Bundle): PortableSchema {
           h: { type: "string" },
           quote: { type: "string", description: "An exact substring of that block containing the name." },
           present: { type: "boolean", description: "Whether the entity appears on the page here, not only mentioned." },
-          aliasOf: { type: "string", description: "The handle of a known entity this is another name for, or empty." },
+          aliasOf: {
+            type: "string",
+            description:
+              "When this name belongs to a person or thing already named under a different name: the handle of that known entity, or, if it is not among them, that other name exactly as you listed it (for Toby Vane: Mr. Vane). Otherwise empty.",
+          },
           sameAs: {
             type: "string",
             description: "The handle of a known entity the text reveals here to be the same, or empty.",
@@ -448,6 +494,74 @@ const unitEndMark = "--- The unit ends here. ---";
 function registryPart(reg: readonly RegistryEntry[]): string {
   if (reg.length === 0) return "Known entities: none yet.";
   return `Known entities:\n${reg.map((e) => `${e.h}: ${e.name} (${e.kind})${e.aliases.length ? `, also ${e.aliases.join(", ")}` : ""}`).join("\n")}`;
+}
+
+/** Two names of a registry answer that may be one person's, as a hint for the second question (ING-29). */
+interface AlikeNames {
+  name: string;
+  kind: string;
+  like: string;
+}
+const alikeMark = "alike:";
+const alikeHint = (a: AlikeNames): string => alikeMark + JSON.stringify([a.kind, a.name, a.like]);
+
+/** The pairs a registry step's hint asks about; empty when the hint is about terms (ING-34). */
+export function alikeNames(hint: readonly string[] | undefined): AlikeNames[] {
+  return (hint ?? [])
+    .filter((h) => h.startsWith(alikeMark))
+    .map((h) => {
+      const [kind, name, like] = JSON.parse(h.slice(alikeMark.length)) as [string, string, string];
+      return { kind, name, like };
+    });
+}
+
+export const alikeSchema: PortableSchema = {
+  type: "object",
+  properties: {
+    pairs: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: { pair: { type: "string", description: "p1, p2, ..." }, same: { type: "boolean" } },
+        required: ["pair", "same"],
+        additionalProperties: false,
+      },
+    },
+  },
+  required: ["pairs"],
+  additionalProperties: false,
+};
+
+/** Asks only whether the names in each pair are one person's; the rest of the first answer stands. */
+export function alikeParts(b: RegistryBundle, pairs: readonly AlikeNames[]): Part[] {
+  return [
+    {
+      kind: "system",
+      cacheable: true,
+      text: `${rules}\nEach pair below gives two names used in the text or among the known entities. Say for each whether they name one person: the same surname with a title, a first name or a nickname usually does. Answer false when the text shows two people (relatives, for example), or leaves it open.`,
+    },
+    { kind: "context", text: registryPart(b.registry) },
+    { kind: "user", text: textPart(b.blocks) },
+    { kind: "user", text: pairs.map((p, i) => `p${i + 1}: ${p.name} | ${p.like}`).join("\n") },
+  ];
+}
+
+/** The first registry answer with each name found to be another's marked as its alias. */
+export function linkAlike(first: unknown, pairs: readonly AlikeNames[], answer: unknown): unknown {
+  const said = (answer as { pairs?: { pair: string; same: boolean }[] } | null)?.pairs ?? [];
+  const same = pairs.filter((_, i) => said.some((s) => s.pair === `p${i + 1}` && s.same));
+  const mentions = Object.fromEntries(
+    Object.entries(itemsOf(first, "mentions")).map(([kind, list]) => [
+      kind,
+      !Array.isArray(list)
+        ? list
+        : (list as Record<string, unknown>[]).map((m) => {
+            const p = same.find((x) => x.kind === kind && x.name === str(m?.["name"]).trim());
+            return p ? { ...m, aliasOf: p.like } : m;
+          }),
+    ]),
+  );
+  return { ...(first as object), mentions };
 }
 
 /** The request parts for a bundle: stable rules and instructions first (cacheable), then the text. */
@@ -735,6 +849,7 @@ export function validatePass(
   const snapshots: StoredSnapshot[] = [];
   const lintHits = new Set<string>();
   let total = 0;
+  let repeats = 0;
   // Keys of this answer's accepted items (PassBundle.answerKeys), and their support for linking facts.
   const keyed = new Map<string, string>();
   const keyedSupport = new Map<string, { range: TextRange; endPoint: Point }[]>();
@@ -936,6 +1051,10 @@ export function validatePass(
       continue;
     }
     if (comparePoints(r.endPoint, target.learnedPoint) < 0) {
+      // The fact's own pass already recorded who knew it from the start (knownBy): this repeats it, so it is
+      // left out without counting towards a failed step.
+      total--;
+      repeats++;
       rejected.push({ item, rule: "learned-at", detail: "before the reader learns the fact" });
       continue;
     }
@@ -982,6 +1101,10 @@ export function validatePass(
   for (const [i, s] of (Array.isArray(snaps) ? (snaps as Record<string, unknown>[]) : []).entries()) {
     total++;
     const item = `snapshot[${i}]`;
+    if (typeof s?.["invalid"] === "string") {
+      rejected.push({ item, rule: "schema", detail: s["invalid"] });
+      continue;
+    }
     const kind = str(s?.["kind"]);
     if (!b.snapshotKinds.some((k) => k.kind === kind)) {
       rejected.push({ item, rule: "schema", detail: "unknown snapshot kind" });
@@ -1008,18 +1131,20 @@ export function validatePass(
       rejected.push({ item, rule: "entities", detail: `${subject} is first seen after the snapshot` });
       continue;
     }
+    // A snapshot's point is the step's horizon whatever it cites, so a misquoted citation is dropped, never
+    // stored; when fewer than half of them resolve the snapshot is not trusted and goes too.
+    const given = Array.isArray(s["citations"]) ? (s["citations"] as Record<string, unknown>[]) : [];
     const cs: TextRange[] = [];
-    let bad = false;
-    for (const c of Array.isArray(s["citations"]) ? (s["citations"] as Record<string, unknown>[]) : []) {
+    let unresolved = "";
+    for (const c of given) {
       const r = resolveCitation(b.blocks, { h: str(c["h"]), quote: str(c["quote"]) });
-      if ("error" in r) {
-        rejected.push({ item, rule: "citations", detail: r.error });
-        bad = true;
-        break;
-      }
-      cs.push(rangeOf(r));
+      if ("error" in r) unresolved ||= r.error;
+      else cs.push(rangeOf(r));
     }
-    if (bad) continue;
+    if (cs.length < given.length / 2) {
+      rejected.push({ item, rule: "citations", detail: unresolved });
+      continue;
+    }
     const hits = d.lint.hits([str(s["text"])], b.horizon);
     if (hits.length) {
       for (const h of hits) lintHits.add(h);
@@ -1047,7 +1172,7 @@ export function validatePass(
   if (lintHits.size && !d.final) return { status: "regenerate", stored, rejected, hint: [...lintHits].sort() };
   if (b.snapshotRequired && !snapshots.some((x) => x.subjectId === "book"))
     return { status: "invalid", stored, rejected, hint: [], message: "the step returned no valid book snapshot" };
-  if (tooMany(total, rejected.length, d.rejectShare))
+  if (tooMany(total, rejected.length - repeats, d.rejectShare))
     return {
       status: "invalid",
       stored,
@@ -1114,10 +1239,14 @@ export function validateRegistry(
   }
   mentions.sort((x, y) => comparePoints(x.point, y.point));
   const known: KnownEntity[] = b.registry.map((e) => ({ id: e.id, kind: e.kind, name: e.name, aliases: e.aliases }));
-  const r = resolveMentions({ bookId: b.bookId, facet: b.facet, lang: b.lang }, known, mentions);
+  const people = new Set(b.entityKinds.filter((k) => k.people).map((k) => k.kind));
+  const r = resolveMentions({ bookId: b.bookId, facet: b.facet, lang: b.lang, people }, known, mentions);
   for (const x of r.rejected) rejected.push({ item: x.name, rule: "registry", detail: x.rule });
   const stored = { ops: r.ops, payloads, rejected };
   if (lintHits.size && !d.final) return { status: "regenerate", stored, rejected, hint: [...lintHits].sort() };
+  const alike = r.alike.filter((a) => people.has(a.kind));
+  if (alike.length && !d.final && !tooMany(total, rejected.length, d.rejectShare))
+    return { status: "regenerate", stored, rejected, hint: alike.map(alikeHint) };
   if (tooMany(total, rejected.length, d.rejectShare))
     return {
       status: "invalid",

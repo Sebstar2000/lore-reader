@@ -103,6 +103,11 @@ export interface EntityKindDecl {
    * common-word list (ING-35), so a concept called "virtue" never hides the word; `none` adds nothing.
    */
   terms?: "name" | "rare" | "none";
+  /**
+   * The kind's names are people's: a new name that ends like a known one ("Tobias Vane" beside "Vane") is
+   * asked about once more before it makes a second entity (ING-29).
+   */
+  people?: boolean;
 }
 
 export interface PassDecl {
