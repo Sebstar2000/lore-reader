@@ -31,11 +31,24 @@
     return messages.aiModelPrices(p(m.prices.input), p(m.prices.output));
   }
 
-  /** The values a role's form starts with: what was just sent if it was refused, else the binding. */
+  /**
+   * The values a role's form starts with: what was just sent if it was refused, else the binding, else
+   * the suggestion when a provider that can serve it is set up.
+   */
   function chosen(role: string): { provider: string; model: string } {
     if ((form?.bindRole === role || form?.ack?.role === role) && form.values) return form.values;
     const b = data.bindings[role as keyof typeof data.bindings];
-    return { provider: b ? (b.providerId ?? "builtin") : "", model: b?.modelId ?? "" };
+    if (b) return { provider: b.providerId ?? "builtin", model: b.modelId };
+    const s = data.suggested[role as keyof typeof data.suggested];
+    return s?.providerId ? { provider: s.providerId, model: s.modelId } : { provider: "", model: "" };
+  }
+
+  function option(m: (typeof data.models)[number], role: string): string {
+    if (m.builtIn) return m.model;
+    const text = messages.aiModelOption(m.model, prices(m));
+    return data.suggested[role as keyof typeof data.suggested]?.modelId === m.id
+      ? messages.aiModelSuggested(text)
+      : text;
   }
 </script>
 
@@ -217,7 +230,9 @@
         {/if}
         {#if !data.available[role]?.ok}<Alert>{messages.aiUnavailable}</Alert>{/if}
       {:else}
+        {@const suggestion = data.models.find((m) => m.id === data.suggested[role]?.modelId)}
         <p>{messages.aiNotBound}</p>
+        {#if suggestion}<p>{messages.aiSuggested(suggestion.model)}</p>{/if}
       {/if}
 
       <form method="POST" action="?/bind">
@@ -238,7 +253,7 @@
           <select id="model-{role}" name="model" required>
             {#each models as m (m.id)}
               <option value={m.id} selected={start.model === m.id} translate="no">
-                {m.builtIn ? m.model : messages.aiModelOption(m.model, prices(m))}
+                {option(m, role)}
               </option>
             {/each}
           </select>

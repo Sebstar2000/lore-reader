@@ -31,6 +31,11 @@ export interface ModelEntry {
   promptCaching: "automatic" | "explicit" | "none";
   streaming: boolean;
   reasoning: string[] | null;
+  /**
+   * The effort sent when neither the binding nor the caller sets one. For models whose own default is
+   * high: left alone, they think past the allowance and cut the answer short.
+   */
+  defaultEffort?: string;
   /** `wordpiece` counts exactly with the bundled tokenizer; `estimate` is calibrated from usage. */
   tokenizer: "wordpiece" | "estimate";
   prices: Prices;
@@ -61,6 +66,19 @@ export function needsDataAck(e: ModelEntry): boolean {
 
 export const seedAsOf = "2026-12-18";
 
+/** A release's catalogue entry; `asOf` is given only where it was checked later than `seedAsOf`. */
+type SeedEntry = Omit<ModelEntry, "source" | "asOf"> & { asOf?: string };
+
+/**
+ * The models suggested when an admin has not chosen one (D-AI-6). A suggestion only: nothing is bound,
+ * sent or spent until the admin accepts the data notes and saves (AI-36). The judge has none, because it
+ * should come from another family than chat (AI-40).
+ */
+export const suggestedModels: Partial<Record<Role, { adapter: ModelEntry["adapter"]; model: string }>> = {
+  chat: { adapter: "openai-compatible", model: "deepseek/deepseek-v4.1-flash-1214" },
+  extract: { adapter: "openai-compatible", model: "deepseek/deepseek-v4.1-flash-1214" },
+};
+
 /** When the Google entries' prices and data notes were checked. */
 const googleCheckedAt = "2026-12-13";
 
@@ -72,7 +90,7 @@ export const bundledEmbedModelId = "in-process:bge-small-en-v1.5";
  * "as of" date (paid tier); admins correct them and set the instance currency. No quality claims: every
  * entry is "not evaluated" until it passes the eval suites (AI-39).
  */
-export const seedCatalogue: Omit<ModelEntry, "source" | "asOf">[] = [
+export const seedCatalogue: SeedEntry[] = [
   {
     id: bundledEmbedModelId,
     adapter: "in-process",
@@ -132,21 +150,23 @@ export const seedCatalogue: Omit<ModelEntry, "source" | "asOf">[] = [
 
 /**
  * OpenRouter (https://openrouter.ai/api/v1), one key for many hosted models. Prices are OpenRouter's
- * default-route prices per million tokens on 2026-12-18; a request can be routed to any of a model's
+ * default-route prices per million tokens on the "as of" date, except where noted; a request can be routed to any of a model's
  * providers, so the data notes are "unknown" and binding one needs the acknowledgement (AI-36).
  * Structured output and reasoning are declared only where OpenRouter's model list says the model
  * supports them; the rest use prompt-only JSON until an admin edits the entry.
  */
-function openRouterSeed(): Omit<ModelEntry, "source" | "asOf">[] {
-  const checkedAt = "2026-12-18";
+function openRouterSeed(): SeedEntry[] {
   const entry = (
     model: string,
     family: string,
     prices: Prices,
     more: Partial<
-      Pick<ModelEntry, "contextWindow" | "maxOutput" | "structuredOutput" | "reasoning" | "promptCaching">
+      Pick<
+        SeedEntry,
+        "contextWindow" | "maxOutput" | "structuredOutput" | "reasoning" | "defaultEffort" | "promptCaching" | "asOf"
+      >
     > = {},
-  ): Omit<ModelEntry, "source" | "asOf"> => ({
+  ): SeedEntry => ({
     id: `openrouter:${model}`,
     adapter: "openai-compatible",
     model,
@@ -158,19 +178,22 @@ function openRouterSeed(): Omit<ModelEntry, "source" | "asOf">[] {
     promptCaching: more.promptCaching ?? "none",
     streaming: true,
     reasoning: more.reasoning ?? null,
+    ...(more.defaultEffort !== undefined ? { defaultEffort: more.defaultEffort } : {}),
     tokenizer: "estimate",
     prices,
     data: {
       trainsOnInputs: "unknown",
       retention: "depends on the provider OpenRouter routes to",
-      checkedAt,
+      checkedAt: more.asOf ?? seedAsOf,
       notes:
         "Through OpenRouter: base URL https://openrouter.ai/api/v1. In OpenRouter's privacy settings, turn off providers that may train on inputs before sending book text.",
     },
     allowsMinors: null,
     weightsLicence: null,
     evalStatus: [],
+    ...(more.asOf !== undefined ? { asOf: more.asOf } : {}),
   });
+  const flashPrices: Prices = { input: 0.15, output: 0.6 };
   return [
     // The model the 2026-12-18 checkpoint's live check used.
     entry(
@@ -190,13 +213,25 @@ function openRouterSeed(): Omit<ModelEntry, "source" | "asOf">[] {
     entry("openai/gpt-6-luna", "gpt", { input: 0.1, output: 0.5 }, { contextWindow: 1_050_000 }),
     // A thinking model: OpenRouter's model list gives it `reasoning`, and it thinks unless told not to.
     // Without the declaration the layer added no thinking allowance, and a 4000-token extraction cap
-    // went entirely on thinking (the first live ingestion).
-    entry(
-      "deepseek/deepseek-v4.1-flash",
-      "deepseek",
-      { input: 0.05, output: 0.48 },
-      { reasoning: ["none", "low", "medium", "high"] },
-    ),
+    // went entirely on thinking (the first live ingestion). Its own default effort is high, and
+    // even at low, live extraction calls (2026-12-24) thought for 3,200 to 6,900 tokens and were cut short, so
+    // thinking is off unless a binding turns it on.
+    //
+    // The prices are deliberately above the headline ones ($0.02 and $0.10 for the December version):
+    // dozens of hosts serve it, OpenRouter picks one per request, and spending caps are counted from these
+    // numbers. Most hosts charge this or less, so a cap errs towards stopping early.
+    entry("deepseek/deepseek-v4.1-flash-1214", "deepseek", flashPrices, {
+      contextWindow: 1_048_576,
+      structuredOutput: "json-schema",
+      reasoning: ["none", "low", "high"],
+      defaultEffort: "none",
+      asOf: "2026-12-24",
+    }),
+    entry("deepseek/deepseek-v4.1-flash", "deepseek", flashPrices, {
+      reasoning: ["none", "low", "high"],
+      defaultEffort: "none",
+      asOf: "2026-12-24",
+    }),
   ];
 }
 
@@ -242,7 +277,7 @@ export class Catalogue {
       );
       for (const e of seedCatalogue) {
         if (taken.get(e.adapter, e.model, e.id)) continue;
-        ins.run(e.id, e.adapter, e.model, e.family, JSON.stringify(e), seedAsOf, now);
+        ins.run(e.id, e.adapter, e.model, e.family, JSON.stringify(e), e.asOf ?? seedAsOf, now);
       }
     });
   }
@@ -254,6 +289,12 @@ export class Catalogue {
   get(id: string): ModelEntry | undefined {
     const r = this.db.prepare(`SELECT * FROM ai_models WHERE id = ?`).get(id) as Row | undefined;
     return r ? fromRow(r) : undefined;
+  }
+
+  /** The suggested model for a role, under whatever id this instance lists it. */
+  suggested(role: Role): ModelEntry | undefined {
+    const s = suggestedModels[role];
+    return s && this.list().find((m) => m.adapter === s.adapter && m.model === s.model && m.roles.includes(role));
   }
 
   /** Create or replace an entry; an edited seed entry becomes the admin's (AI-13). */
