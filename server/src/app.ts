@@ -436,7 +436,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
   });
   events.on("book.deleted", ({ bookId }) => traces.bookDeleted(bookId));
   // The content policy (SRV-44) decides these per book once it is stored; until then, S2 and S3's defaults.
-  const peoplePolicy = (_bookId: string): PeopleSettings => defaultPeopleSettings;
+  const peoplePolicy = (): PeopleSettings => defaultPeopleSettings;
   const conversations = new ConversationEngine({
     store: conversationStore,
     boundary,
@@ -451,7 +451,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     voiceDeclarations: (v) =>
       v.kind === "book"
         ? bookVoiceDeclaration(v, ingestion.facets.bookVoiceSnapshots())
-        : entityVoiceDeclaration(v, ingestion.facets.voiceFor(v.entityKind ?? ""), peoplePolicy(v.bookId)),
+        : entityVoiceDeclaration(v, ingestion.facets.voiceFor(v.entityKind ?? ""), peoplePolicy()),
     peoplePolicy,
     clock,
     log,
