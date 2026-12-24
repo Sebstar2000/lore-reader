@@ -38,6 +38,7 @@ tags:
   - name: boundary
   - name: context
   - name: conversation
+  - name: explorer
   - name: ingestion
 paths:
   /healthz:
@@ -622,6 +623,7 @@ paths:
                 revision: { type: integer }
                 metadata: { $ref: "#/components/schemas/MetadataEdit" }
                 rights: { $ref: "#/components/schemas/Rights" }
+                wellKnown: { type: boolean }
       responses:
         "200":
           description: The book.
@@ -1333,6 +1335,7 @@ paths:
       tags: [conversation]
       x-lore-access: user
       summary: Record that the caller has seen this voice's simulation note (CONV-34)
+      description: Also records a `memoryNotice` from the voices listing, by its id (FIC-9).
       parameters:
         - { name: voiceId, in: path, required: true, schema: { type: string } }
       responses:
@@ -1347,10 +1350,18 @@ paths:
       description: >-
         A function of the boundary (CONV-I4): voices not yet available are never named, counted or hinted
         at. The book voice is always listed for a readable book; it is unavailable with a reason when no
-        chat model is set up.
+        chat model is set up. A character is listed only once present in the story so far (FIC-2).
       parameters:
         - { name: bookId, in: path, required: true, schema: { type: string } }
         - { name: mode, in: query, schema: { $ref: "#/components/schemas/BoundaryMode" } }
+        - name: range
+          in: query
+          description: "The page on screen (`<blockId>.<offset>,<blockId>.<offset>`), so a character it brings in is listed (BND-1). Needs `version`."
+          schema: { type: string }
+        - name: version
+          in: query
+          description: "With `range`: the content version the range is in."
+          schema: { type: string }
       responses:
         "200":
           description: The voices and the header.
@@ -1358,10 +1369,106 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [header, voices]
+                required: [header, voices, memoryNotice]
                 properties:
                   header: { $ref: "#/components/schemas/ConversationHeader" }
                   voices: { type: array, items: { $ref: "#/components/schemas/VoiceListing" } }
+                  memoryNotice:
+                    description: >-
+                      Set until the caller has been told that a model may remember this well-known book
+                      (FIC-9, D19); mark `id` seen with `voiceNoticeSeen`.
+                    oneOf:
+                      - type: object
+                        required: [id]
+                        additionalProperties: false
+                        properties:
+                          id: { type: string }
+                      - { type: "null" }
+        default: { $ref: "#/components/responses/Problem" }
+  /api/v1/books/{bookId}/who-is:
+    post:
+      operationId: whoIs
+      tags: [explorer]
+      x-lore-access: user
+      summary: Who the selected words name, from what the caller has read (EXP-18)
+      description: >-
+        Changes nothing; a POST so the selected words stay out of URLs and logs. The words are matched
+        against names and aliases inside the caller's boundary only. A name the book has not given yet and
+        a name it never gives answer the same: `matches` is empty. No model is called.
+      parameters:
+        - $ref: "#/components/parameters/BookId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [text]
+              properties:
+                text: { type: string, minLength: 1, maxLength: 2000 }
+                position: { $ref: "#/components/schemas/PositionHint" }
+      responses:
+        "200":
+          description: The matches, best first.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [label, matches]
+                additionalProperties: false
+                properties:
+                  label: { type: string, description: What the answer covers (EXP-6). }
+                  matches:
+                    type: array
+                    maxItems: 5
+                    items: { $ref: "#/components/schemas/WhoCard" }
+        default: { $ref: "#/components/responses/Problem" }
+  /api/v1/books/{bookId}/recap:
+    get:
+      operationId: getRecap
+      tags: [explorer]
+      x-lore-access: user
+      summary: Where the caller was in the book (WEB-58)
+      description: >-
+        The latest stored recap at or before the caller's place, what the book has said since, and their own
+        latest highlights and notes. It ends at the reader point under every policy. No model is called.
+      parameters:
+        - $ref: "#/components/parameters/BookId"
+      responses:
+        "200":
+          description: The recap; every part may be empty.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [label, summary, since, notes]
+                additionalProperties: false
+                properties:
+                  label: { type: string, description: Where the recap ends. }
+                  summary:
+                    oneOf:
+                      - { $ref: "#/components/schemas/ViewElement" }
+                      - { type: "null" }
+                  since: { type: array, maxItems: 3, items: { $ref: "#/components/schemas/ViewElement" } }
+                  notes:
+                    type: array
+                    maxItems: 3
+                    items:
+                      type: object
+                      required: [id, kind, quote, note, range]
+                      additionalProperties: false
+                      properties:
+                        id: { type: string }
+                        kind: { type: string, enum: [highlight, note] }
+                        quote: { type: string }
+                        note: { type: [string, "null"] }
+                        range:
+                          type: object
+                          required: [start, end]
+                          additionalProperties: false
+                          properties:
+                            start: { $ref: "#/components/schemas/Locator" }
+                            end: { $ref: "#/components/schemas/Locator" }
         default: { $ref: "#/components/responses/Problem" }
   /api/v1/conversations:
     get:
@@ -1492,10 +1599,24 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [conversation, header, turns, banners, active]
+                required: [conversation, header, voices, turns, banners, active]
                 properties:
                   conversation: { $ref: "#/components/schemas/Conversation" }
                   header: { $ref: "#/components/schemas/ConversationHeader" }
+                  voices:
+                    type: array
+                    description: Who each participant is, by the name the caller knows them by now.
+                    items:
+                      type: object
+                      required: [participantId, voiceId, displayName, realPersonLabel]
+                      additionalProperties: false
+                      properties:
+                        participantId: { type: string }
+                        voiceId: { type: string }
+                        displayName:
+                          type: [string, "null"]
+                          description: Null when the voice is not available where the caller is now.
+                        realPersonLabel: { type: [string, "null"] }
                   turns: { type: array, items: { $ref: "#/components/schemas/TurnView" } }
                   banners:
                     type: array
@@ -3414,6 +3535,41 @@ components:
               mode: { $ref: "#/components/schemas/BoundaryMode" }
               confirm: { type: boolean }
         simulationLabel: { type: string }
+    ViewElement:
+      type: object
+      description: One statement about the book, with the places inside the boundary that say it (EXP-4).
+      required: [text, citations, later]
+      additionalProperties: false
+      properties:
+        text: { type: string }
+        citations:
+          type: array
+          minItems: 1
+          items:
+            type: object
+            required: [start, end]
+            additionalProperties: false
+            properties:
+              start: { $ref: "#/components/schemas/Locator" }
+              end: { $ref: "#/components/schemas/Locator" }
+        later: { type: boolean, description: Past the caller's place in an open book (EXP-8). }
+    WhoCard:
+      type: object
+      required: [entityId, kind, name, aliases, summary, facts, voiceId]
+      additionalProperties: false
+      properties:
+        entityId: { type: string }
+        kind: { type: string, description: "The facet's entity kind, for example `narrative.character`." }
+        name: { type: string }
+        aliases: { type: array, items: { type: string } }
+        summary:
+          oneOf:
+            - { $ref: "#/components/schemas/ViewElement" }
+            - { type: "null" }
+        facts: { type: array, maxItems: 3, items: { $ref: "#/components/schemas/ViewElement" } }
+        voiceId:
+          type: [string, "null"]
+          description: Their voice, when they can be talked to at the caller's place (B9).
     VoiceListing:
       type: object
       required:
@@ -3426,6 +3582,7 @@ components:
           defaultStance,
           description,
           simulationLabel,
+          realPersonLabel,
           available,
           unavailableReason,
           degraded,
@@ -3440,6 +3597,9 @@ components:
         defaultStance: { type: string }
         description: { type: string }
         simulationLabel: { type: string }
+        realPersonLabel:
+          type: [string, "null"]
+          description: Shown with a real person's voice (S1, S2); null for an invented character.
         available: { type: boolean }
         unavailableReason: { type: [string, "null"] }
         degraded: { type: array, items: { type: string } }
@@ -3998,6 +4158,7 @@ components:
           workId,
           provenance,
           rights,
+          wellKnown,
           importedFrom,
           cover,
           profile,
@@ -4042,6 +4203,9 @@ components:
         workId: { type: [string, "null"] }
         provenance: { $ref: "#/components/schemas/Provenance" }
         rights: { $ref: "#/components/schemas/Rights" }
+        wellKnown:
+          type: boolean
+          description: A model may remember this book, so readers are told once (FIC-9). On for importer books and samples.
         importedFrom: { $ref: "#/components/schemas/ImportedFrom" }
         cover:
           type: object

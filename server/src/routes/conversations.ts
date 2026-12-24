@@ -116,7 +116,7 @@ function rangeOf(v: unknown, path: string): { bookId: string; start: Locator; en
  * content version is required, so a range from an older edition is carried forward or refused, never read
  * against the wrong text.
  */
-function positionOf(v: unknown): PositionHint | undefined {
+export function positionOf(v: unknown): PositionHint | undefined {
   if (v === undefined || v === null) return undefined;
   const p = v as { bookId?: unknown; contentVersion?: unknown; range?: { start?: unknown; end?: unknown } };
   if (typeof p.contentVersion !== "string" || !p.contentVersion)
@@ -183,6 +183,13 @@ async function stream(ctx: RequestContext, events: AsyncIterable<TurnEvent>): Pr
   return { streamed: true };
 }
 
+/** The page on screen in the book the path names. */
+function visible(ctx: RequestContext): PositionHint | undefined {
+  const q = new URLSearchParams(ctx.url.searchParams);
+  q.set("bookId", ctx.params["bookId"]!);
+  return visibleOf(q).position;
+}
+
 export function conversationRoutes(d: { engine: ConversationEngine }): RouteDef[] {
   const e = d.engine;
   return [
@@ -194,7 +201,7 @@ export function conversationRoutes(d: { engine: ConversationEngine }): RouteDef[
       handler: (ctx) => {
         const mode = modeOf(ctx.url.searchParams.get("mode") ?? "follow", "mode");
         try {
-          return { status: 200, json: e.listVoices(me(ctx).userId, [ctx.params["bookId"]!], mode) };
+          return { status: 200, json: e.listVoices(me(ctx).userId, [ctx.params["bookId"]!], mode, visible(ctx)) };
         } catch (err) {
           fail(err);
         }

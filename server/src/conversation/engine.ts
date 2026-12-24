@@ -104,6 +104,8 @@ export interface VoiceListing {
   noticeSeen: boolean;
 }
 
+/** The notice that a model may remember a well-known book, as an id beside the voices' own notices. */
+export const memoryNoticeId = (bookId: string): string => `memory:${bookId}`;
 export const simulationLabel = "AI simulation";
 export const realPersonLabel = "As this book portrays them";
 
@@ -214,6 +216,8 @@ export interface EngineDeps {
   outsideKnowledge: () => boolean;
   /** Library metadata: the book's title, for naming the voice. */
   bookTitle: (bookId: string) => string;
+  /** Whether a model may remember this book (FIC-9); left out, none. */
+  wellKnown?: (bookId: string) => boolean;
   /** Canonical-text locator conversion (no text): reader locators to points and back. */
   /** Whether the user can still open the book (shelf access, BND-7); checked as an answer streams. */
   canAccess: (userId: string, bookId: string) => boolean;
@@ -346,7 +350,7 @@ export class ConversationEngine {
     bookIds: string[],
     mode: BoundaryMode,
     hint?: PositionHint,
-  ): { header: Header; voices: VoiceListing[] } {
+  ): { header: Header; voices: VoiceListing[]; memoryNotice: { id: string } | null } {
     const b = this.resolve(userId, { scope: { bookIds }, boundaryMode: mode, unstartedMembers: "signpost" }, hint);
     const reason = this.providerReason();
     const seen = this.d.store.noticesSeen(userId);
@@ -374,7 +378,10 @@ export class ConversationEngine {
         noticeSeen: seen.has(v.id),
       });
     }
-    return { header: headerOf(b), voices };
+    // Told once per reader and book, before the first conversation about it (FIC-9, D19). Seen through the
+    // same route and record as a voice's own notice.
+    const known = bookIds.find((x) => this.d.wellKnown?.(x) && !seen.has(memoryNoticeId(x)));
+    return { header: headerOf(b), voices, memoryNotice: known ? { id: memoryNoticeId(known) } : null };
   }
 
   /** The reader has seen the simulation note for this voice (CONV-34: shown the first time they open it). */
