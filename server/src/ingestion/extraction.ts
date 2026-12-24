@@ -25,6 +25,7 @@ import type { ProviderLayer } from "../ai/layer.ts";
 import type { Role } from "../ai/types.ts";
 import { computeBoundary, type Boundary } from "../boundary/core.ts";
 import { factServedText } from "../boundary/knowledge.ts";
+import { lexicalTerms } from "../boundary/lexical.ts";
 import { BoundedData } from "../boundary/layer.ts";
 import type { TermContribution, TermEntry } from "../boundary/terms.ts";
 import { normaliseTerm, rareWords, tokenize } from "../boundary/terms.ts";
@@ -52,6 +53,7 @@ import {
   type FacetModule,
   type FacetRegistry,
   type KnownByEntry,
+  type LatestReads,
   type PassDecl,
 } from "./registry.ts";
 import type { ExecContext, ExecResult, Executor } from "./runner.ts";
@@ -82,7 +84,7 @@ import {
   type Verdict,
   type VerifyBundle,
 } from "./steps.ts";
-import { toStepBlocks, unitWindows, windows } from "./text.ts";
+import { payloadStrings, toStepBlocks, unitWindows, windows } from "./text.ts";
 
 export const EXTRACT = "extract";
 
@@ -906,7 +908,7 @@ export class ExtractionKind implements KindHandler {
     const scope = new Map(reads.map((r) => [r.type, r.scope]));
     const first = s.blocks[0]!.seq;
     const last = s.blocks[s.blocks.length - 1]!.seq;
-    return layer
+    const own = layer
       .factPayloads(at, { facet: m.id, types: [...scope.keys()] })
       .filter((f) => {
         // A unit-scoped step reads only facts resting wholly inside its unit, up to its horizon: a fact
@@ -923,7 +925,10 @@ export class ExtractionKind implements KindHandler {
         if (sc === "new") return comparePoints(f.stamp, s.before) > 0;
         return true;
       })
-      .sort((a, c) => comparePoints(a.stamp, c.stamp) || a.item.id.localeCompare(c.item.id))
+      .sort((a, c) => comparePoints(a.stamp, c.stamp) || a.item.id.localeCompare(c.item.id));
+    const words = new Set(s.blocks.flatMap((b) => lexicalTerms(b.text)));
+    return reads
+      .reduce((all, r) => (r.scope === "latest" ? latestOnly(all, r, m, words) : all), own)
       .map((f, i) => ({
         facet: f.item.facet,
         type: f.item.type,
@@ -1020,6 +1025,7 @@ export class ExtractionKind implements KindHandler {
             composite: new Set(m.factTypes.filter((t) => t.composite).map((t) => t.type)),
             verify: new Set(m.factTypes.filter((t) => t.verify).map((t) => t.type)),
             factRefs: new Map(m.factTypes.filter((t) => t.factRefs).map((t) => [t.type, t.factRefs!])),
+            refTypes: new Map(m.factTypes.filter((t) => t.refTypes).map((t) => [t.type, t.refTypes!])),
             quoteFields: new Map(m.factTypes.filter((t) => t.quoteFields).map((t) => [t.type, t.quoteFields!])),
             ...(m.check ? { check: m.check } : {}),
           }),
@@ -1674,6 +1680,36 @@ function progressiveChunks(v: TextView, blocks: readonly Block[], p: PassDecl, m
   }
   if (cur.length) cuts.push(cur);
   return cuts.flatMap((c) => windows(c, maxChars, 0));
+}
+
+/**
+ * The current versions of one type's facts (`LatestReads`), given and returned in reading order, with the
+ * facts of other types untouched. Pure and deterministic: the same inputs always give the same handles.
+ */
+export function latestOnly<F extends { item: { id: string; type: string; entities: string[]; payload: unknown } }>(
+  facts: readonly F[],
+  r: LatestReads,
+  m: Pick<FacetModule, "factTypes">,
+  words: ReadonlySet<string>,
+): F[] {
+  const mine = facts.filter((f) => f.item.type === r.type);
+  const refs = m.factTypes.find((t) => t.type === r.type)?.factRefs ?? [];
+  const field = (f: F, k: string): unknown => (f.item.payload as Record<string, unknown> | null)?.[k];
+  const replaced = new Set(mine.flatMap((f) => refs.map((k) => field(f, k))));
+  const last = new Map<string, F>();
+  for (const f of mine) {
+    if (replaced.has(f.item.id)) continue;
+    const key = [...r.by.map((k) => lexicalTerms(String(field(f, k) ?? "")).join(" ")), ...f.item.entities.toSorted()];
+    last.set(JSON.stringify(key), f);
+  }
+  const near = (f: F): number =>
+    new Set(lexicalTerms(payloadStrings(f.item.payload).join(" ")).filter((w) => words.has(w))).size;
+  const kept = [...last.values()]
+    .map((f) => ({ f, near: near(f), at: mine.indexOf(f) }))
+    .sort((a, b) => b.near - a.near || b.at - a.at)
+    .slice(0, r.max);
+  const keep = new Set(kept.map((x) => x.f));
+  return facts.filter((f) => f.item.type !== r.type || keep.has(f));
 }
 
 /** What a linked fact says, for the verifier: its statement or conclusion, never its id. */

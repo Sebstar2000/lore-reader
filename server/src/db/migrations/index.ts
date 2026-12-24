@@ -14,6 +14,7 @@ import { m0010 } from "./0010-context.ts";
 import { m0011 } from "./0011-conversations.ts";
 import { m0012 } from "./0012-conversation-integrity.ts";
 import { m0013 } from "./0013-call-reasoning.ts";
+import { m0015 } from "./0015-content-policy.ts";
 
 export const migrations: readonly Migration[] = [
   m0001,
@@ -29,4 +30,7 @@ export const migrations: readonly Migration[] = [
   m0011,
   m0012,
   m0013,
+  // TEMP until M18 lands with its 0014.
+  { version: 14, name: "placeholder", up() {} },
+  m0015,
 ];

@@ -42,6 +42,8 @@ export interface FactTypeDecl {
    * rewrites each handle to that fact's id, and rejects the item when a handle is not one it was given.
    */
   factRefs?: string[];
+  /** The fact types those handles may name (a reply names an objection); any type when absent. */
+  refTypes?: string[];
   /**
    * Payload fields that quote the text ("quote", "premises[].quote"). A quote that starts inside a
    * citation and runs past its end widens that citation to cover it, so the stamp moves later, never earlier.
@@ -108,6 +110,19 @@ export interface EntityKindDecl {
    * asked about once more before it makes a second entity (ING-29).
    */
   people?: boolean;
+  /**
+   * This kind names people an admin may classify (SRV-44), and how one without a decision counts: `none`
+   * for people of a story, `historical` for the thinkers a text reports. Kinds without it are never listed.
+   */
+  realPerson?: "none" | "historical" | "living-public";
+}
+
+export interface LatestReads {
+  type: string;
+  scope: "latest";
+  /** Payload fields that say two facts are versions of one thing (a question and its holder). */
+  by: string[];
+  max: number;
 }
 
 export interface PassDecl {
@@ -138,9 +153,11 @@ export interface PassDecl {
    * Facts of this facet the pass is given, each with a handle it may cite (ING-21 within a facet). The
    * step waits for the local steps that produce them in its section. `window`: facts cited in the step's
    * own blocks; `new`: learned since the previous progressive step; `all`: every one in bounds at the
-   * step's horizon.
+   * step's horizon; `latest`: only the facts none of the others replaced (one names another through its
+   * factRefs, or has the same `by` fields and entities and comes later), and at most `max` of them, those
+   * nearest the step's own words first, so what a step reads stays the same size however long the book is.
    */
-  reads?: { type: string; scope: "window" | "new" | "all" }[];
+  reads?: ({ type: string; scope: "window" | "new" | "all" } | LatestReads)[];
   /**
    * Progressive snapshot passes: also one unit-scoped step for each unit of these kinds, which sees only
    * that unit's text (no earlier snapshots, no registry), so the per-unit policy has a summary to serve
@@ -220,6 +237,12 @@ export interface FacetModule {
    * verification fills in names at the fact's stamp. Null leaves the payload's served words.
    */
   statement?: (f: { type: string; payload: Record<string, unknown> }) => string | null;
+  /**
+   * The words a voice is given for a fact, in the same `{{entityId}}` form, where the payload's bare
+   * strings would lose who holds a view (PHIL-4) or that a premise is reconstructed (PHIL-5). Only for
+   * serving: verification still judges `statement`, or the payload itself. `entities` are the fact's own.
+   */
+  served?: (f: { type: string; payload: Record<string, unknown>; entities: readonly string[] }) => string | null;
   /**
    * The facet's own rules on one candidate fact, after the framework's (schema, citations, learnedAt,
    * lint): return why it is rejected, or null. Pure: it sees the payload, the kinds of the entities it

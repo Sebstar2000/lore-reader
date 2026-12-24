@@ -57,6 +57,11 @@ export interface RunRow {
   completed_at: string | null;
 }
 
+export interface EntityClassification {
+  realPerson: NonNullable<EntityItem["realPerson"]>;
+  policyRole: EntityItem["policyRole"] | null;
+}
+
 interface Items {
   entities: EntityItem[];
   aliases: AliasItem[];
@@ -81,6 +86,7 @@ export class KnowledgeStore {
   private readonly exemptions: (bookId: string) => ReadonlySet<string>;
   private readonly cache = new Map<string, Items>();
   private readonly facets: FacetRegistry | null;
+  private readonly classifications: (bookId: string) => ReadonlyMap<string, EntityClassification>;
   /** Told when a book's served knowledge may have changed. */
   onChange: (bookId: string) => void = () => {};
 
@@ -91,7 +97,10 @@ export class KnowledgeStore {
     exemptions: (bookId: string) => ReadonlySet<string>;
     /** Facet declarations: presence, same-as facts and reveal pairs (M16). */
     facets?: FacetRegistry;
+    /** The admin's real-person classifications of a book's entities, by entity id (SRV-44). */
+    classifications?: (bookId: string) => ReadonlyMap<string, EntityClassification>;
   }) {
+    this.classifications = d.classifications ?? (() => new Map());
     this.facets = d.facets ?? null;
     this.db = d.db;
     this.view = d.view;
@@ -192,13 +201,19 @@ export class KnowledgeStore {
       }
       return Object.keys(o).length ? o : undefined;
     };
+    const classified = this.classifications(run.book_id);
+    const kinds = new Map((this.facets?.get(run.facet)?.entityKinds ?? []).map((k) => [k.kind, k.realPerson]));
     for (const e of r.entities) {
       const first = pt(e["first_block"], e["first_offset"]);
       const citations = ranges(e["citations"]);
       if (!first || !citations || !within(first)) continue;
       const present = e["present_block"] ? pt(e["present_block"], e["present_offset"]) : null;
       const uf = units(e["unit_first"]);
+      const own = classified.get(String(e["id"]));
+      const realPerson = own?.realPerson ?? kinds.get(String(e["kind"]));
       out.entities.push({
+        ...(realPerson ? { realPerson } : {}),
+        ...(own?.policyRole ? { policyRole: own.policyRole } : {}),
         id: String(e["id"]),
         kind: String(e["kind"]),
         name: String(e["name"]),
@@ -371,9 +386,13 @@ export class KnowledgeStore {
         (a, b) => comparePoints(a.learnedAt, b.learnedAt) || a.entityId.localeCompare(b.entityId),
       );
     }
-    if (m.statement)
+    if (m.statement || m.served)
       for (const f of out.facts) {
-        const t = m.statement({ type: f.type, payload: (f.payload ?? {}) as Record<string, unknown> });
+        const payload = (f.payload ?? {}) as Record<string, unknown>;
+        const t =
+          m.statement?.({ type: f.type, payload }) ??
+          m.served?.({ type: f.type, payload, entities: f.entities }) ??
+          null;
         if (t) f.template = t;
       }
     const links: { a: string; b: string; at: Point; citations: Citation[] }[] = [];

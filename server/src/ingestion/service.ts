@@ -26,7 +26,7 @@ import type { Capability, PassageIndex, StatusState, Tier } from "../search/inde
 import { passagesExecutor } from "../search/indexer.ts";
 import { EXTRACT, ExtractionKind, extractionExecutor, type JobOptions } from "./extraction.ts";
 import { isJobError, JobError, JobProtocol, type JobView } from "./jobs.ts";
-import { KnowledgeStore } from "./knowledge.ts";
+import { type EntityClassification, KnowledgeStore } from "./knowledge.ts";
 import { FacetRegistry, structureFacets, type FacetModule } from "./registry.ts";
 import { Runner } from "./runner.ts";
 
@@ -110,6 +110,8 @@ export class IngestionService {
     terms: TermStore;
     config: IngestionConfig;
     facets?: readonly FacetModule[];
+    /** The admin's real-person classifications of a book's entities (SRV-44). */
+    classifications?: (bookId: string) => ReadonlyMap<string, EntityClassification>;
     backup: (reason: string) => Promise<unknown>;
   }) {
     this.db = d.db;
@@ -135,6 +137,7 @@ export class IngestionService {
       terms: (v) => d.terms.terms(v),
       exemptions: (b) => d.terms.exemptions(b),
       facets: this.facets,
+      ...(d.classifications ? { classifications: d.classifications } : {}),
     });
     this.jobs = new JobProtocol({
       db: d.db,
@@ -782,6 +785,29 @@ export class IngestionService {
       revertedAt: r.reverted_at,
     }));
     return { runId: run?.id ?? null, proposals, decisions };
+  }
+
+  /**
+   * Everyone a book's knowledge names who can carry a real-person classification (SRV-44), wherever they
+   * come in the book. Unbounded, for the admin's list behind its spoiler warning only.
+   */
+  people(bookId: string): (EntityClassification & { id: string; name: string; kind: string })[] {
+    const kinds = new Set(
+      this.facets.all().flatMap((m) => m.entityKinds.filter((k) => k.realPerson).map((k) => k.kind)),
+    );
+    const v = this.text.view(bookId);
+    return this.knowledge
+      .source()
+      .entities(bookId, v.contentVersion)
+      .filter((e) => kinds.has(e.kind))
+      .map((e) => ({
+        id: e.id,
+        name: e.name,
+        kind: e.kind,
+        realPerson: e.realPerson ?? "living-public",
+        policyRole: e.policyRole ?? null,
+      }))
+      .sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
   }
 
   /** Records an admin's registry decision and re-materialises the runs that serve (no model call, ING-I6). */

@@ -19,9 +19,11 @@ import { comparePoints, type Point } from "@lore/api";
 import type { Boundary } from "../boundary/service.ts";
 import type { Citation } from "../boundary/knowledge.ts";
 import type { BoundaryStamp, BoundedData, Flags } from "../boundary/layer.ts";
+import { lexicalTerms } from "../boundary/lexical.ts";
 import { turnScope, type Part, type TurnScope } from "../ai/types.ts";
 import { KindClassifier, type KindResult } from "./kinds.ts";
 import type { Recipe } from "./recipes.ts";
+import { relevance, wordForms } from "./relevance.ts";
 import { estimateCount, TokenCache, type CountFn, type CountMethod } from "./tokens.ts";
 
 export const traceVersion = 1;
@@ -50,8 +52,27 @@ export interface PersonaPlan {
    * `snapshots`. A voice that must not see them (a character voice and the reader's dossier) leaves them out.
    */
   namedSnapshots?: string[];
-  /** Facts to include as persona data; `samples` marks verbatim dialogue samples (their own floor). */
-  facts: { facet?: string; types?: string[]; entityIds?: string[]; samples?: boolean }[];
+  /**
+   * Facts to include as persona data; `samples` marks verbatim dialogue samples (their own floor). With
+   * `match: "question"` only the facts that share the question's words are taken, the nearest first (an
+   * author's positions on what is asked); otherwise the latest.
+   */
+  facts: { facet?: string; types?: string[]; entityIds?: string[]; samples?: boolean; match?: "question" }[];
+  /**
+   * Tell the model which of the question's words occur nowhere in what it may use, so silence is said and
+   * not filled (G5, CONV-39). Retrieval always finds something, near or not.
+   */
+  absentWords?: boolean;
+}
+
+/**
+ * The unit the reader asks about ("ask about this essay", philosophy-and-essays §4.1): a ranking hint that
+ * prefers its passages without leaving others out, or, with `only`, everything the answer may draw on.
+ */
+export interface UnitFocus {
+  bookId: string;
+  unitId: string;
+  only?: boolean;
 }
 
 /** A facet's horizon rule (B10): it may only remove candidates, never add or change them. */
@@ -86,6 +107,7 @@ export interface AssembleInput {
   boundary: Boundary;
   question: string;
   selection?: { bookId: string; start: Point; end: Point };
+  unitFocus?: UnitFocus;
   conversationId?: string;
   recipe: Recipe;
   /** The most input the user's budget allows for this turn (RL3), if the caller computed one. */
@@ -235,6 +257,8 @@ const headers = {
   grounding: "Passages and facts from the book, each with its own number (cite them by number; […] marks a gap):",
   empty: "No passages from the book were found for this question.",
   selection: "The reader selected this passage",
+  apparatus: "a note or introduction, not the author's own text",
+  absent: "Words of the question that occur nowhere in the text you may use",
 } as const;
 
 function labelOf(f: Flags): string {
@@ -314,6 +338,14 @@ export class Assembler {
       };
     }
 
+    // The focused unit's in-bounds text. A unit with none is ahead of the reader: there is nothing to
+    // prefer, and nothing at all to answer from when it is the whole scope.
+    const focus = input.unitFocus;
+    const unitText = focus ? L.text(b, focus.bookId).filter((t) => t.unitId === focus.unitId && t.text.trim()) : [];
+    const inUnit = new Set(unitText.map((t) => t.seq));
+    if (focus?.only && !unitText.length)
+      throw new ContextError("selection-outside-boundary", "the piece asked about is past the boundary");
+
     // 2. Gather.
     const candidates: Candidate[] = [];
     const degraded: string[] = [];
@@ -322,7 +354,16 @@ export class Assembler {
 
     if (recipe.layers.persona) {
       voice.persona.snapshots.forEach((p, i) => {
-        const got = L.snapshot(b, p.kind, p.subjectId);
+        // Every unit has its own summary. The book's covers them all, so where it is served the units' are
+        // left out but for the one asked about; otherwise a book of a hundred essays would bring a hundred.
+        const all = L.snapshot(b, p.kind, p.subjectId);
+        const asked = (s: (typeof all)[number]): boolean => !!focus && s.item.unitId === focus.unitId;
+        const whole = new Set(all.filter((s) => s.item.scopeKind === "book").map((s) => s.bookId));
+        const got = all
+          .filter((s) =>
+            s.item.scopeKind === "book" ? !focus?.only : asked(s) || (!focus?.only && !whole.has(s.bookId)),
+          )
+          .sort((x, y) => Number(asked(y)) - Number(asked(x)));
         if (got.length === 0 && p.required)
           throw new ContextError(
             "capability-missing",
@@ -377,7 +418,20 @@ export class Assembler {
         });
         // Latest first: the voice as of now matters more than the voice as it began.
         got.sort((x, y) => comparePoints(y.stamp, x.stamp));
-        got.slice(0, recipe.retrieve.facts).forEach((f, i) =>
+        const near = q.match
+          ? relevance(
+              query,
+              got.map((f) => f.item.text),
+            )
+          : null;
+        const picked = near
+          ? got
+              .map((f, i) => ({ f, n: near[i]! }))
+              .filter((x) => x.n > 0)
+              .sort((x, y) => y.n - x.n)
+              .map((x) => x.f)
+          : got;
+        picked.slice(0, recipe.retrieve.facts).forEach((f, i) =>
           candidates.push(
             mk({
               id: `fact:${f.item.id}`,
@@ -460,6 +514,20 @@ export class Assembler {
           toSeq: s.end.seq + recipe.retrieve.neighbours,
         });
         for (const t of near) add(s.bookId, t.seq, Math.abs(t.seq - s.start.seq), "neighbour", 2);
+      }
+      // The unit asked about: its own passages nearest the question, or its opening when none share a word
+      // with it, and twice the weight for any of its passages another search found.
+      if (focus && unitText.length) {
+        const near = relevance(
+          query,
+          unitText.map((t) => t.text),
+        );
+        unitText
+          .map((t, i) => ({ t, n: near[i]! }))
+          .sort((x, y) => y.n - x.n || x.t.seq - y.t.seq)
+          .slice(0, recipe.retrieve.lexical)
+          .forEach(({ t }, i) => add(focus.bookId, t.seq, i, "unit"));
+        for (const x of blocks.values()) if (x.bookId === focus.bookId && inUnit.has(x.seq)) x.score *= 2;
       }
       // Fetch each scored block's in-bounds text through the layer (clipped at the boundary).
       const byBook = new Map<string, number[]>();
@@ -553,6 +621,16 @@ export class Assembler {
       );
       horizon = { id: voice.horizon.id, removed: before - pool.length };
     }
+
+    // "This essay" as the scope: nothing from outside the unit, whichever search found it.
+    if (focus?.only)
+      pool = pool.filter(
+        (c) =>
+          c.kind === "turn" ||
+          (c.bookId === focus.bookId &&
+            c.citations.length > 0 &&
+            c.citations.every((r) => inUnit.has(r.start.seq) && inUnit.has(r.end.seq))),
+      );
 
     // 3. Context lint (BND-29): book-derived items and history; the reader's own words are not linted.
     const lintable = selection ? [...pool, selection] : pool;
@@ -729,11 +807,13 @@ export class Assembler {
       t4.push(traceItem(c, h));
       lines.push(`[${h}]${labelOf(c.flags)} ${c.text}`);
     }
+    const missing = voice.persona.absentWords ? this.absentWords(b, input.question) : [];
+    const absent = missing.length ? `\n\n${headers.absent}: ${missing.join(", ")}.` : "";
     if (recipe.layers.grounding)
       parts.push({
         kind: "context",
         // A gap between two excerpts is marked, so neighbouring numbers are not read as running text.
-        text: lines.length ? `${headers.grounding}\n\n${lines.join("\n\n[…]\n\n")}` : headers.empty,
+        text: `${lines.length ? `${headers.grounding}\n\n${lines.join("\n\n[…]\n\n")}` : headers.empty}${absent}`,
       });
 
     const t5: TraceItem[] = [];
@@ -741,7 +821,8 @@ export class Assembler {
     if (selection) {
       const h = cite(selection);
       t5.push(traceItem(selection, h));
-      userText = `${headers.selection} [${h}]:\n"${selection.text}"\n\n${input.question}`;
+      const note = selection.sources.includes("apparatus") ? ` (${headers.apparatus})` : "";
+      userText = `${headers.selection} [${h}]${note}:\n"${selection.text}"\n\n${input.question}`;
     }
     parts.push({ kind: "user", text: userText });
     t5.push({
@@ -824,6 +905,12 @@ export class Assembler {
     };
     trace.ms = Math.round(((this.d.clock ?? performance.now.bind(performance))() - t0) * 10) / 10;
     return { parts, citationMap, trace, excerpts };
+  }
+
+  /** The question's content words that no in-bounds text of any book uses, in any form (CONV-39). */
+  private absentWords(b: Boundary, question: string): string[] {
+    const words = [...new Set(lexicalTerms(question))];
+    return words.filter((w) => !wordForms(w).some((f) => this.d.bounded.searchLexical(b, f, 1).length > 0)).slice(0, 8);
   }
 
   /** Entities whose in-bounds names or aliases the question contains, by whole word. */

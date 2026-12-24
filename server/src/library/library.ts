@@ -759,6 +759,11 @@ export class LibraryService {
       ]);
       alts.delete(into.name_key);
       db.prepare(`UPDATE contributors SET alt_names = ? WHERE id = ?`).run(JSON.stringify([...alts]), intoId);
+      // The kept record's own real-person classification wins; without one it takes the merged one's (S2).
+      db.prepare(
+        `INSERT OR IGNORE INTO contributor_classifications (contributor_id, real_person, policy_role, updated_by, updated_at)
+         SELECT ?, real_person, policy_role, updated_by, updated_at FROM contributor_classifications WHERE contributor_id = ?`,
+      ).run(intoId, id);
       db.prepare(`DELETE FROM contributors WHERE id = ?`).run(id);
       for (const b of books) refreshSearchText(db, b);
     });
