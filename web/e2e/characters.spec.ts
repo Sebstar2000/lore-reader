@@ -171,7 +171,7 @@ test.describe("characters and coming back (M18)", () => {
     await page.getByLabel("Password", { exact: true }).fill(testPassword);
     await page.getByRole("button", { name: "Sign in" }).click();
     await expect(page.getByRole("heading", { level: 1, name: "Library" })).toBeVisible();
-    // The mark is changed before the page's scripts arrive: they must keep the choice.
+    // The mark is changed before the page's scripts arrive: they must keep the choice, and the section open.
     let release = (): void => {};
     const held = new Promise<void>((resolve) => (release = resolve));
     await page.route(/\.js$/, async (route) => {
@@ -185,8 +185,6 @@ test.describe("characters and coming back (M18)", () => {
     await mark.uncheck();
     release();
     await page.waitForLoadState("networkidle");
-    // Loading folds the section away again; what it holds stays as the owner left it.
-    if (!(await mark.isVisible())) await page.getByText("Edit details").click();
     await expect(mark).not.toBeChecked();
     const saved = page.waitForResponse((r) => r.request().method() === "POST");
     await page.getByRole("button", { name: "Save details" }).click();
