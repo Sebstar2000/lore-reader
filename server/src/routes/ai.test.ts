@@ -59,8 +59,8 @@ describe("provider admin routes", { tags: ["integration"] }, () => {
       "openrouter:google/gemini-4-hydrogen",
       "openrouter:openai/gpt-6-luna",
     ]);
-    // Only Hydrogen declares structured output; the rest use prompt-only JSON. Hydrogen and DeepSeek
-    // Flash, which thinks unless told not to, declare reasoning.
+    // Only Hydrogen declares enforced schemas, and the December DeepSeek Flash declares JSON mode; the
+    // rest use prompt-only JSON. Hydrogen and DeepSeek Flash, which thinks unless told not to, declare reasoning.
     const caps = Object.fromEntries(
       (openRouter as unknown as { id: string; structuredOutput: string; reasoning: string[] | null }[]).map((m) => [
         m.id,
@@ -69,7 +69,7 @@ describe("provider admin routes", { tags: ["integration"] }, () => {
     );
     expect(caps["openrouter:google/gemini-4-hydrogen"]).toEqual(["json-schema", true]);
     expect(caps["openrouter:deepseek/deepseek-v4.1-flash"]).toEqual(["prompt", true]);
-    expect(caps["openrouter:deepseek/deepseek-v4.1-flash-1214"]).toEqual(["prompt", true]);
+    expect(caps["openrouter:deepseek/deepseek-v4.1-flash-1214"]).toEqual(["json-mode", true]);
     for (const [id, c] of Object.entries(caps))
       if (id !== "openrouter:google/gemini-4-hydrogen" && !id.startsWith("openrouter:deepseek/"))
         expect(c).toEqual(["prompt", false]);

@@ -153,7 +153,7 @@ export const seedCatalogue: SeedEntry[] = [
  * default-route prices per million tokens on the "as of" date, except where noted; a request can be routed to any of a model's
  * providers, so the data notes are "unknown" and binding one needs the acknowledgement (AI-36).
  * Structured output and reasoning are declared only where OpenRouter's model list says the model
- * supports them (DeepSeek Flash excepted, see below); the rest use prompt-only JSON until an admin edits the entry.
+ * supports them (DeepSeek Flash is noted below); the rest use prompt-only JSON until an admin edits the entry.
  */
 function openRouterSeed(): SeedEntry[] {
   const entry = (
@@ -215,15 +215,17 @@ function openRouterSeed(): SeedEntry[] {
     // Without the declaration the layer added no thinking allowance, and a 4000-token extraction cap
     // went entirely on thinking (the first live ingestion). Its own default effort is high, and
     // even at low, live extraction calls (2026-12-24) thought for 3,200 to 6,900 tokens and were cut short, so
-    // thinking is off unless a binding turns it on. Structured output is left at prompt-only although
-    // OpenRouter lists it: with the schema enforced, the same live call often came back with every list empty
-    // or ran past its limit, and with the schema in the prompt it returned real content each time (3 of 3).
+    // thinking is off unless a binding turns it on. It uses JSON mode with the schema in the prompt,
+    // although OpenRouter lists enforced schemas: enforced, live calls often came back with every list empty
+    // or ran past the limit, and with neither a long answer came back as invalid JSON. A whole book was
+    // ingested on these settings.
     //
     // The prices are deliberately above the headline ones ($0.02 and $0.10 for the December version):
     // dozens of hosts serve it, OpenRouter picks one per request, and spending caps are counted from these
     // numbers. Most hosts charge this or less, so a cap errs towards stopping early.
     entry("deepseek/deepseek-v4.1-flash-1214", "deepseek", flashPrices, {
       contextWindow: 1_048_576,
+      structuredOutput: "json-mode",
       reasoning: ["none", "low", "high"],
       defaultEffort: "none",
       asOf: "2026-12-24",
