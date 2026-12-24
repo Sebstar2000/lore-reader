@@ -174,7 +174,8 @@
 </div>
 
 {#if book.permissions.edit}
-  <details open={!!form?.fields && Object.keys(form.fields).length > 0}>
+  <!-- Set only to open it: `open={false}` would shut a section the reader opened before the scripts loaded. -->
+  <details {...form?.fields && Object.keys(form.fields).length > 0 ? { open: true } : {}}>
     <summary>{messages.bookEdit}</summary>
     <form method="POST" action="?/details" class="stack">
       <input type="hidden" name="revision" value={book.revision} />
