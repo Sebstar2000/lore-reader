@@ -84,6 +84,31 @@ test.describe("conversation (M14)", () => {
     await expect(peek).toBeHidden();
   });
 
+  test("nothing shows below the message box while a long answer scrolls (WEB-26)", async ({ page, lore }) => {
+    test.setTimeout(120_000);
+    lore.bindChat(() => ({ text: `${"The book has not said so yet.\n\n".repeat(60)}That is all so far.` }));
+    const bookId = await lore.sampleBook();
+    await signIn(page);
+    await openReader(page, bookId);
+    await page.getByRole("button", { name: "Ask" }).click();
+    await page.getByLabel("Your message").fill("What does this page say?");
+    await page.getByRole("button", { name: "Send" }).click();
+    await expect(page.getByText("That is all so far.")).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByRole("button", { name: "Stop" })).toBeHidden();
+    // The space between the message box and the bottom of the scrolling panel, part way and at the end.
+    const gaps = await page.locator("form.composer").evaluate((form) => {
+      let body = form.parentElement!;
+      while (getComputedStyle(body).overflowY !== "auto") body = body.parentElement!;
+      const gap = (): number => Math.round(body.getBoundingClientRect().bottom - form.getBoundingClientRect().bottom);
+      body.scrollTop = 200;
+      const middle = gap();
+      const scrolled = body.scrollTop;
+      body.scrollTop = body.scrollHeight;
+      return { scrolled, middle, end: gap() };
+    });
+    expect(gaps).toEqual({ scrolled: 200, middle: 0, end: 0 });
+  });
+
   test("a conversation started on the whole book keeps that mode once a message is sent (B8)", async ({
     page,
     lore,

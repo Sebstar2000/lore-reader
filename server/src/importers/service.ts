@@ -327,12 +327,15 @@ export class ImporterService {
       const t = cat.folded[i]!;
       if (words.every((w) => (/^#?\d+$/.test(w) && e.id === w.replace("#", "")) || t.includes(w))) hits.push(i);
     }
-    // Exact id matches first, then title order.
+    // Exact id matches first, then titles that are just what was typed, then title order.
     const idWord = words.find((w) => /^#?\d+$/.test(w))?.replace("#", "");
+    const wanted = titleKey(q);
+    const exact = new Set(wanted ? hits.filter((i) => titleKey(cat.entries[i]!.title) === wanted) : []);
     hits.sort((x, y) => {
       const ex = cat.entries[x]!;
       const ey = cat.entries[y]!;
       if (idWord && (ex.id === idWord) !== (ey.id === idWord)) return ex.id === idWord ? -1 : 1;
+      if (exact.has(x) !== exact.has(y)) return exact.has(x) ? -1 : 1;
       return ex.title.localeCompare(ey.title) || Number(ex.id) - Number(ey.id);
     });
     const start = page.cursor?.o ?? 0;
@@ -518,6 +521,11 @@ export class ImporterService {
       }
     }
   }
+}
+
+/** A title for telling whether a search names it exactly: folded, without punctuation or a leading article. */
+function titleKey(s: string): string {
+  return fold(s.replace(/['’]/g, "").replace(/[^\p{L}\p{M}\p{N}]+/gu, " ")).replace(/^(?:the|an?) (?=.)/, "");
 }
 
 function searchText(e: CatalogEntry): string {

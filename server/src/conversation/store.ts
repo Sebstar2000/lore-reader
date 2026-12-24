@@ -209,16 +209,22 @@ function turnOf(r: TurnRow): Turn {
   };
 }
 
+/** Text cut to about `max` characters at a word boundary, with an ellipsis when something was left out. */
+export function clipText(text: string, max: number): string {
+  if (text.length <= max) return text;
+  // Never half a surrogate pair, for text with no space to cut at.
+  const cut = text.slice(0, max).replace(/[\uD800-\uDBFF]$/, "");
+  const space = cut.search(/\s\S*$/);
+  return `${(space > max / 2 ? cut.slice(0, space) : cut).replace(/[\s,;:.]+$/, "")}…`;
+}
+
 /**
  * A title from the reader's first message, with no model call (CONV-15): the first line, whitespace
  * collapsed, cut at a word boundary near 60 characters.
  */
 export function titleFrom(text: string): string {
   const line = (text.split(/\r?\n/).find((l) => l.trim()) ?? "").replace(/\s+/g, " ").trim();
-  if (line.length <= 60) return line;
-  const cut = line.slice(0, 60);
-  const space = cut.lastIndexOf(" ");
-  return `${(space > 30 ? cut.slice(0, space) : cut).replace(/[\s,;:.]+$/, "")}…`;
+  return clipText(line, 60);
 }
 
 export interface NewTurn {

@@ -933,7 +933,7 @@
     position: sticky;
     inset-block-end: 0;
     background: var(--surface, inherit);
-    padding-block: 0.5rem;
+    padding-block: 0.5rem 1rem;
   }
   .composer textarea {
     inline-size: 100%;
@@ -949,6 +949,9 @@
     flex: 1;
     max-block-size: 6rem;
     overflow: auto;
+  }
+  .list {
+    margin-block-end: 1.5rem;
   }
   .list li {
     border: 1px solid var(--border);

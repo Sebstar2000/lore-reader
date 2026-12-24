@@ -74,9 +74,10 @@ const map: CitationEntry[] = [
 function run(
   chunks: string[],
   outsideAllowed = false,
+  citationMap = map,
 ): { text: string; events: ReleaseEvent[]; hit: ReleaseHit | null; steps: string[] } {
   const screen = bounded.screen(b)!;
-  const r = new Release({ bounded, boundary: b, citationMap: map, outsideAllowed, screen: screen() });
+  const r = new Release({ bounded, boundary: b, citationMap, outsideAllowed, screen: screen() });
   const events: ReleaseEvent[] = [];
   // What the reader had seen after each step: released text only ever grows.
   const steps: string[] = [];
@@ -103,6 +104,19 @@ describe("screened release (CONV-27, §6.4)", { tags: ["unit"] }, () => {
       expect(kinds(r.events, "citation")).toHaveLength(1);
       expect(r.events).toContainEqual({ type: "check", check: { kind: "citation-dropped", handle: 7 } });
     }
+  });
+
+  it("cuts a long cited passage at a word, with an ellipsis (WEB-29)", () => {
+    const cited = (text: string): string => {
+      const r = run(["Kelmora had a lantern [1]."], false, [{ ...map[0]!, text }]);
+      return (kinds(r.events, "citation")[0] as Extract<ReleaseEvent, { type: "citation" }>).citation.text;
+    };
+    const long = "lantern ".repeat(100).trim();
+    expect(cited(long)).toBe(`${"lantern ".repeat(75).trim()}…`);
+    expect(cited(`x${long}`)).toBe(`x${"lantern ".repeat(74).trim()}…`);
+    // A passage that fits is shown as it is, and text without spaces is never cut inside a character.
+    expect(cited(long.slice(0, 600))).toBe(long.slice(0, 600));
+    expect(cited(`x${"\u{20000}".repeat(400)}`)).toBe(`x${"\u{20000}".repeat(299)}…`);
   });
 
   it("labels an exact quotation verified and relabels a changed one as paraphrase (G2)", () => {

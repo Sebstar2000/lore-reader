@@ -16,8 +16,10 @@
     clear?: boolean;
     /** Docked beside the text (expanded windows): not modal, so the text stays usable. */
     docked?: boolean;
+    /** The content ends in its own bar stuck to the bottom edge, so the body leaves no space below it. */
+    flush?: boolean;
   }
-  let { open, title, id, onclose, children, clear = false, docked = false }: Props = $props();
+  let { open, title, id, onclose, children, clear = false, docked = false, flush = false }: Props = $props();
   let dialog: HTMLDialogElement | undefined = $state();
   /** What had focus when the panel opened, to return to on close (WEB-52). */
   let returnTo: HTMLElement | null = null;
@@ -94,7 +96,7 @@
       {messages.readerClose}
     </button>
   </div>
-  <div class="body">
+  <div class="body" class:flush>
     {#if open}{@render children()}{/if}
   </div>
 </dialog>
@@ -169,5 +171,9 @@
     overflow-y: auto;
     padding: 0.75rem 1rem 1.5rem;
     overscroll-behavior: contain;
+  }
+  /* A sticky bar stops at the body's padding, and what scrolls past would show in the space below it. */
+  .body.flush {
+    padding-block-end: 0;
   }
 </style>

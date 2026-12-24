@@ -1854,7 +1854,8 @@ paths:
       description: >-
         Every word must match the title, authors or subjects, case- and diacritic-insensitively; a number (or
         #number) also matches the source's id. Works the source excludes are left out. Exact id matches come
-        first, then title order.
+        first, then titles that match the whole search (ignoring case, punctuation and a leading article),
+        then title order.
       parameters:
         - $ref: "#/components/parameters/ImporterSource"
         - $ref: "#/components/parameters/Limit"
@@ -3506,7 +3507,11 @@ components:
                 start: { $ref: "#/components/schemas/Locator" }
                 end: { $ref: "#/components/schemas/Locator" }
         labels: { type: array, items: { type: string, enum: [ahead, not-started] } }
-        text: { type: string, description: The cited text as the voice was shown it (in bounds when released). }
+        text:
+          {
+            type: string,
+            description: "The cited text as the voice was shown it (in bounds when released); a long passage is cut at a word and ends with an ellipsis.",
+          }
         orphaned: { type: boolean }
     TurnView:
       type: object
