@@ -11,7 +11,7 @@
 import type { Locator, Point, TextRange } from "@lore/api";
 import type { PortableSchema } from "../ai/schema.ts";
 import type { CostModel } from "./estimate.ts";
-import type { HorizonRule } from "../boundary/horizon.ts";
+import type { HorizonRule, VoiceDecl } from "../boundary/horizon.ts";
 
 export interface FactTypeDecl {
   /** Namespaced by facet id: `narrative.event`. */
@@ -95,49 +95,6 @@ export interface SnapshotKindDecl {
    * about an entity when the question names it. Character voices never get these unless they declare them.
    */
   bookVoice?: boolean;
-}
-
-/**
- * A voice a facet declares (facet contract part 5, CONV-2, CONV-6): which identity its entities speak as,
- * the stances it offers, the persona data it speaks from and the horizon that narrows what it knows. The
- * conversation engine reads only this; it never looks at a facet's or a genre's name.
- */
-export interface VoiceDecl {
-  /** The identity kind: picks the `voice-<identity>` template. */
-  identity: string;
-  /** The entity kinds that speak as this identity; left out for a voice that is not an entity. */
-  entityKinds?: string[];
-  /**
-   * For a voice that is not an entity: the book's `author`, or the `book` itself, whose stances and persona
-   * data here add to the ones every book voice has. Offered where the book's profile enables the facet.
-   */
-  speaker?: "author" | "book";
-  stances: string[];
-  defaultStance: string;
-  /** One line for the voice picker. */
-  description: string;
-  persona: {
-    /** Snapshot kinds about the voice's own entity. */
-    snapshots?: string[];
-    /** Fact types that hold the voice's own words, as samples of how it speaks (CONV-4). */
-    samples?: string[];
-    /** Fact types about the voice's own entity to always include, the latest first. */
-    facts?: string[];
-    /** Fact types to draw on where they bear on the question, the nearest first. */
-    matching?: string[];
-    /** Name the question's words that occur nowhere in what the voice may use, so it says so (G5). */
-    absentWords?: boolean;
-  };
-  /** The horizon rule (BND-22), by its id in `horizons`. */
-  horizon?: string;
-  /**
-   * What an entity with no real-person classification counts as (S2, CONV-35): `none` for a kind whose
-   * members are invented, `living-public` (the default) for a kind whose members are people.
-   */
-  unclassified?: "none" | "living-public";
-  policies?: { political?: boolean; datedViews?: boolean; outsideKnowledge?: boolean };
-  /** Stances that may add labelled outside considerations, where the instance allows them (G3, CONV-41). */
-  outsideStances?: string[];
 }
 
 export interface EntityKindDecl {

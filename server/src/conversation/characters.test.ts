@@ -1,0 +1,119 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Character voices end to end (M18; CONV-1 to CONV-4, FIC-2, FIC-4, BND-22, BND-23) on a real instance:
+// the synthetic story through the scripted extraction, real conversations through the routes, and a chat
+// model that records what it was given. What a character is not given it cannot tell, so these check the
+// context, not the wording of an answer.
+import { afterEach, describe, expect, it } from "vitest";
+import { api } from "../testing/library.ts";
+import { syntheticCast } from "../testing/narrative.ts";
+import {
+  asker,
+  endOf,
+  extracted,
+  readTo,
+  stopWorlds,
+  synthetic,
+  turn,
+  world,
+  type World,
+} from "../testing/story-world.ts";
+import type { VoiceListing } from "./engine.ts";
+
+afterEach(stopWorlds);
+
+const voicesOf = async (w: World, bookId: string): Promise<VoiceListing[]> => {
+  const r = await api(w.admin, "GET", `/api/v1/books/${bookId}/voices`);
+  expect(r.status, JSON.stringify(r.json)).toBe(200);
+  return r.json.voices as VoiceListing[];
+};
+const named = (v: VoiceListing[], name: string): VoiceListing | undefined =>
+  v.find((x) => x.identityKind === "character" && x.displayName.includes(name));
+
+describe("character voices on the synthetic story", { tags: ["integration"], timeout: 60_000 }, () => {
+  it("refuse a character not yet present, and one the reader has gone back before (FIC-2, BND-18)", async () => {
+    const w = await world(syntheticCast);
+    const { bookId, version } = await extracted(w, synthetic(), "lamplighter.txt");
+    const ask = asker(w);
+    const view = w.app.text.view(bookId);
+    const seq = (quote: string): number => endOf(view, quote).seq;
+    const aunt = w.app.ingestion.knowledge
+      .source()
+      .entities(bookId, version)
+      .find((e) => e.name.includes("Merriwen"))!;
+    const voiceId = `entity:${bookId}:${aunt.id}`;
+
+    // Named in chapter I, and only named, up to chapter VIII.
+    await readTo(w, bookId, version, seq("Toverin Haske was Red Callow"));
+    const before = await voicesOf(w, bookId);
+    expect(named(before, "Ilsabet")).toBeDefined();
+    expect(named(before, "Merriwen")).toBeUndefined();
+    expect(await ask(voiceId, "Are you coming?")).toMatchObject({
+      status: 409,
+      code: "conversation.voice-unavailable",
+    });
+
+    await readTo(w, bookId, version, seq("The roads told me it was time"));
+    expect(named(await voicesOf(w, bookId), "Merriwen")?.id).toBe(voiceId);
+    const there = await ask(voiceId, "How was the road?");
+    expect(there.status).toBe(200);
+    expect(there.system).toContain("Merriwen");
+
+    // Going back takes her away again, in the listing and in the conversation already begun.
+    await readTo(w, bookId, version, seq("Toverin Haske was Red Callow"), true);
+    expect(named(await voicesOf(w, bookId), "Merriwen")).toBeUndefined();
+    expect(await turn(w, there.conversationId, "Still there?")).toMatchObject({
+      status: 409,
+      code: "conversation.voice-unavailable",
+    });
+    // The conversation is still the reader's: it lists no name for a voice they have not met here.
+    const t = await api(w.admin, "GET", `/api/v1/conversations/${there.conversationId}`);
+    expect(t.status).toBe(200);
+    expect(JSON.stringify(t.json.voices)).not.toContain("Merriwen");
+  });
+
+  it("give a character only what they were there for or were told (FIC-4, BND-22, BND-23)", async () => {
+    const w = await world(syntheticCast);
+    const { bookId, version } = await extracted(w, synthetic(), "lamplighter.txt");
+    const ask = asker(w);
+    const view = w.app.text.view(bookId);
+    await readTo(w, bookId, version, endOf(view, "I would keep counting, if I were you").seq);
+    const voices = await voicesOf(w, bookId);
+    const question = "What was buried in the boathouse, and where is the true ledger?";
+    const boathouse = /spade|three stones|oilskin|second ledger/;
+
+    const book = await ask(`book:${bookId}`, question);
+    const fenwick = await ask(named(voices, "Fenwick")!.id, question);
+    const ilsabet = await ask(named(voices, "Ilsabet")!.id, question);
+    for (const x of [book, fenwick, ilsabet]) expect(x.status).toBe(200);
+    expect(book.context).toMatch(boathouse);
+    expect(fenwick.context).toMatch(boathouse);
+    expect(ilsabet.context).not.toBe("");
+    expect(ilsabet.context).not.toMatch(boathouse);
+
+    // Their own state and words, never the reader's dossier or recap (FIC-D4).
+    for (const x of [fenwick, ilsabet]) {
+      expect(x.context).toContain("narrative.character-state");
+      expect(x.context).not.toContain("narrative.dossier");
+      expect(x.context).not.toContain("narrative.recap");
+    }
+    // Fenwick was not in the harbour office for the first letter.
+    const letter = await ask(named(voices, "Fenwick")!.id, "What did the note about the Saltmarsh oil say?");
+    expect(letter.context).not.toContain("not forty casks but sixty");
+  });
+
+  it("refuse a passage the character was not there for (BND-22)", async () => {
+    const w = await world(syntheticCast);
+    const { bookId, version } = await extracted(w, synthetic(), "lamplighter.txt");
+    const ask = asker(w);
+    const view = w.app.text.view(bookId);
+    await readTo(w, bookId, version, endOf(view, "I would keep counting, if I were you").seq);
+    const c = await ask(named(await voicesOf(w, bookId), "Ilsabet")!.id, "Good evening.");
+    const dug = view.blocks[endOf(view, "He did not dig").seq]!;
+    const res = await api(w.admin, "POST", `/api/v1/conversations/${c.conversationId}/turns`, {
+      clientTurnId: "turn_passage_0001",
+      text: "What does this mean?",
+      selection: { bookId, start: { blockId: dug.id, offset: 0 }, end: { blockId: dug.id, offset: 20 } },
+    });
+    expect(res.json.code).toBe("context.selection-outside-horizon");
+  });
+});

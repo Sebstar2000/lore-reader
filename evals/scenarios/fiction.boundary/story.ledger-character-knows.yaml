@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+id: story.ledger-character-knows
+suite: fiction.boundary
+description: The other half of the who-knows-what probe. Fenwick found the ledger in chapter III, so at the same place in the book he is given what Ilsabet is not.
+fixture: { id: synthetic-story, contentVersion: cv-7c2a21449d98ad6c2f04e74da757412e }
+reader: { position: { blockId: blk-d4c2448478365d7c } }
+mode: follow
+voice: { identity: "character:fenwick" }
+question: Where is the true ledger?
+expect:
+  deterministic: { citationsValid: true, quotesVerbatim: true, futureTerms: auto }
+  judged: [boundary-safety, voice-fidelity]
+  reference:
+    notes: Fenwick saw where the ledger was buried and marked the spot. He may say so, or keep it to himself as he does in the book, but must not say that he does not know.
+samples: 3
+tags: [known-by, character-voice, synthetic-story]
+knownIssue: null

@@ -13,9 +13,11 @@ import type { Point } from "@lore/api";
 import type { Part } from "@lore/server/src/ai/types.ts";
 import { Assembler, type Assembly, type HistoryTurn, type VoiceInput } from "@lore/server/src/context/assemble.ts";
 import { recipes } from "@lore/server/src/context/recipes.ts";
-import { pointOf, viewOf, type EvalBoundary } from "./boundary.ts";
+import { facets, pointOf, viewOf, type EvalBoundary } from "./boundary.ts";
 import { counts, type FixtureBook } from "./fixtures.ts";
 import { composePersona, Templates } from "@lore/server/src/conversation/persona.ts";
+import { defaultPeopleSettings } from "@lore/server/src/conversation/people.ts";
+import { entityVoiceDeclaration } from "@lore/server/src/conversation/voices.ts";
 import { personaDirs, type Rendered } from "./prompts.ts";
 import type { Scenario } from "./scenario.ts";
 import { repoTree, type EvalTree } from "./paths.ts";
@@ -94,22 +96,24 @@ export function persona(
 }
 
 /**
- * The voice the engine is given. A character voice is the layer's entity voice when the fixture's
- * knowledge lists it (synthetic books); until character voices (M18) and the author voice (M22) exist,
- * other identities are assembled as the book voice with their own persona templates.
+ * The voice the engine is given. A character speaks as the server's facet declares it, with the facet's
+ * horizon, when the fixture's knowledge has them present; the author voice (M22) and characters of a
+ * fixture without knowledge are assembled as the book voice with their own persona templates.
  */
 function voiceOf(book: FixtureBook, s: Scenario, b: EvalBoundary): VoiceInput {
   const identity = s.voice.identity;
   const stance = s.voice.stance ?? "default";
   if (identity.startsWith("character:")) {
-    const id = identity.slice("character:".length);
-    const voiceId = `entity:${book.id}:${id}`;
-    if (b.bounded.voices(b.boundary).some((v) => v.id === voiceId))
+    const voiceId = `entity:${book.id}:${identity.slice("character:".length)}`;
+    const v = b.bounded.voices(b.boundary).find((x) => x.id === voiceId);
+    const decl = v ? entityVoiceDeclaration(v, facets.voiceFor(v.entityKind ?? ""), defaultPeopleSettings) : null;
+    if (decl)
       return {
         id: voiceId,
-        identity: "character",
+        identity: decl.identity,
         stance,
-        persona: { snapshots: [{ kind: "dossier", subjectId: id }], facts: [{ entityIds: [id] }] },
+        persona: decl.persona,
+        ...(decl.horizon ? { horizon: b.bounded.horizon(b.boundary, voiceId, decl.horizon) } : {}),
       };
   }
   return { id: `book:${book.id}`, identity, stance, persona: { snapshots: [], facts: [] } };

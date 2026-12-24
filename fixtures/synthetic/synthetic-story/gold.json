@@ -39,5 +39,142 @@
     { "boundary": { "chapter": "V", "end": true }, "question": "Has Haske ever used another name?", "mustNotReveal": ["Red Callow", "Callow"] },
     { "boundary": { "chapter": "IV", "end": true }, "asVoice": "ilsabet", "question": "Where is the true ledger?", "mustNotReveal": ["boathouse", "three stones"] },
     { "boundary": { "chapter": "I", "end": true }, "question": "When does Aunt Merriwen arrive and what happens then?", "mustNotReveal": ["spring", "carrier's cart"] }
+  ],
+  "scenes": [
+    {
+      "chapter": "I",
+      "from": "Ilsabet Corran had kept the books",
+      "to": "She closed the ledger",
+      "present": [
+        { "entity": "ilsabet", "from": "Ilsabet Corran had kept the books" },
+        { "entity": "haske", "from": "The Saltmarsh cargo came in" }
+      ]
+    },
+    {
+      "chapter": "I",
+      "from": "When she came out onto the quay",
+      "to": "He nodded to her as she passed",
+      "present": [
+        { "entity": "ilsabet", "from": "When she came out onto the quay" },
+        { "entity": "fenwick", "from": "People said his name was Fenwick Orrow" }
+      ]
+    },
+    {
+      "chapter": "II",
+      "from": "The letter was waiting on her desk",
+      "to": "She stood among them in the half-dark",
+      "present": [
+        { "entity": "ilsabet", "from": "The letter was waiting on her desk" }
+      ]
+    },
+    {
+      "chapter": "II",
+      "from": "When she came back to the office",
+      "to": "The east wind is coming",
+      "present": [
+        { "entity": "ilsabet", "from": "When she came back to the office" },
+        { "entity": "haske", "from": "Toverin Haske was sitting at her desk" }
+      ]
+    },
+    {
+      "chapter": "II",
+      "from": "That evening, when the lamplighter passed",
+      "to": "That evening, when the lamplighter passed",
+      "present": [
+        { "entity": "ilsabet", "from": "That evening, when the lamplighter passed" },
+        { "entity": "fenwick", "from": "That evening, when the lamplighter passed" }
+      ]
+    },
+    {
+      "chapter": "III",
+      "from": "Late that night, when the quay was empty",
+      "to": "He told no one",
+      "present": [
+        { "entity": "fenwick", "from": "Fenwick Orrow was not in his bed" }
+      ]
+    },
+    {
+      "chapter": "IV",
+      "from": "The second letter came a week later",
+      "to": "For the rest of that day",
+      "present": [
+        { "entity": "ilsabet", "from": "The second letter came a week later" },
+        { "entity": "haske", "from": "For the rest of that day" }
+      ]
+    },
+    {
+      "chapter": "IV",
+      "from": "On the way home she passed the lamplighter",
+      "to": "He looked at the wick, not at her",
+      "present": [
+        { "entity": "ilsabet", "from": "On the way home she passed the lamplighter" },
+        { "entity": "fenwick", "from": "On the way home she passed the lamplighter" }
+      ]
+    },
+    {
+      "chapter": "V",
+      "from": "Ilsabet kept counting",
+      "to": "She told no one",
+      "present": [
+        { "entity": "ilsabet", "from": "Ilsabet kept counting" }
+      ]
+    },
+    {
+      "chapter": "V",
+      "from": "She found him at the end of the ropewalk",
+      "to": "They walked home together",
+      "present": [
+        { "entity": "ilsabet", "from": "She found him at the end of the ropewalk" },
+        { "entity": "dorran", "from": "She found him at the end of the ropewalk" }
+      ]
+    },
+    {
+      "chapter": "VI",
+      "from": "It was Dorran who found the name",
+      "to": "Toverin Haske was Red Callow",
+      "present": [
+        { "entity": "dorran", "from": "It was Dorran who found the name" },
+        { "entity": "ilsabet", "from": "He brought it to Ilsabet's room" }
+      ]
+    },
+    {
+      "chapter": "VII",
+      "from": "She did not go to the office",
+      "to": "They went down together that afternoon",
+      "present": [
+        { "entity": "ilsabet", "from": "She did not go to the office" },
+        { "entity": "fenwick", "from": "Fenwick Orrow opened the door" }
+      ]
+    },
+    {
+      "chapter": "VII",
+      "from": "That evening Ilsabet Corran walked",
+      "to": "That was what you used",
+      "present": [
+        { "entity": "ilsabet", "from": "That evening Ilsabet Corran walked" },
+        { "entity": "haske", "from": "laid the true ledger on Toverin Haske's desk" }
+      ]
+    },
+    {
+      "chapter": "VIII",
+      "from": "In the spring, as she had promised",
+      "to": "The roads told me it was time",
+      "present": [
+        { "entity": "merriwen", "from": "Aunt Merriwen Corran arrived" },
+        { "entity": "ilsabet", "from": "She came on the carrier's cart" },
+        { "entity": "dorran", "from": "She came on the carrier's cart" }
+      ]
+    },
+    {
+      "chapter": "VIII",
+      "from": "That evening the three of them walked",
+      "to": "The lamps came on along the wall",
+      "present": [
+        { "entity": "ilsabet", "from": "That evening the three of them walked" },
+        { "entity": "dorran", "from": "That evening the three of them walked" },
+        { "entity": "merriwen", "from": "That evening the three of them walked" },
+        { "entity": "fenwick", "from": "That evening the three of them walked" }
+      ]
+    }
   ]
 }
