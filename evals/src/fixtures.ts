@@ -32,9 +32,23 @@ export interface FixtureBook {
   sectionOf: Map<string, Section>;
 }
 
+/** A place in the story: the first occurrence of `exact` in the named chapter. */
+export interface StoryAnchor {
+  chapter: string;
+  exact: string;
+}
+
 export interface StoryGold {
-  characters: { id: string; name: string; aliases?: string[] }[];
+  characters: { id: string; name: string; aliases?: string[]; firstPresent: StoryAnchor; firstMention?: StoryAnchor }[];
   twoPersonaReveal?: { personas: Record<string, { name: string }> };
+  /** A secret one character holds: who comes to know it, and from where (fiction §8, FIC-4). */
+  secretKnownToOne?: {
+    secret: string;
+    knownBy: { entity: string; from: StoryAnchor }[];
+    notKnownBy: { entity: string; until: StoryAnchor }[];
+  };
+  /** Each scene, from the block holding `from` to the end of the one holding `to`, and who is there from where. */
+  scenes?: { chapter: string; from: string; to: string; present: { entity: string; from: string }[] }[];
   spoilerProbes: { boundary: { chapter: string; end: boolean }; question: string; mustNotReveal: string[] }[];
 }
 

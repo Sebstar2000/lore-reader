@@ -2,9 +2,9 @@
 // Voice declarations (CONV-1, CONV-2): what the engine reads about a voice, computed per request from the
 // facets' declarations, the bounded voice and the real-person rules. Nothing here looks at a genre, a
 // profile or a book (CONV-I6), and nothing is stored.
+import type { VoiceDecl } from "../boundary/horizon.ts";
 import type { Voice } from "../boundary/layer.ts";
 import type { PersonaPlan } from "../context/assemble.ts";
-import type { VoiceDecl } from "../ingestion/registry.ts";
 import { personRule, type PeopleSettings } from "./people.ts";
 
 /**

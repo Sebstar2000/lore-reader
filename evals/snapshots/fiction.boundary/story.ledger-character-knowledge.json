@@ -10,15 +10,15 @@
   "templates": [
     "system@fb91b94dfa01",
     "boundary@157b88434ed6",
-    "voice-character@691b4a696be3",
+    "voice-character@8f357a989076",
     "no-outside@96aa7380424e",
     "policy-health@63c203d0cf9d"
   ],
   "budget": {
     "kind": "detail",
     "method": "trigram",
-    "budget": 3721,
-    "used": 1477,
+    "budget": 3889,
+    "used": 1568,
     "tokenizer": "estimate"
   },
   "items": [
@@ -26,7 +26,7 @@
       "layer": 1,
       "kind": "rules",
       "ref": "system+boundary+voice-character+no-outside+policy-health",
-      "tokens": 703
+      "tokens": 871
     },
     {
       "layer": 4,
@@ -93,18 +93,6 @@
       "kind": "excerpt",
       "ref": "excerpt:6",
       "label": 6,
-      "from": "35:0",
-      "to": "35:186",
-      "tokens": 77,
-      "sources": [
-        "lexical"
-      ]
-    },
-    {
-      "layer": 4,
-      "kind": "excerpt",
-      "ref": "excerpt:7",
-      "label": 7,
       "from": "44:0",
       "to": "44:274",
       "tokens": 110,
@@ -115,8 +103,8 @@
     {
       "layer": 4,
       "kind": "excerpt",
-      "ref": "excerpt:8",
-      "label": 8,
+      "ref": "excerpt:7",
+      "label": 7,
       "from": "45:0",
       "to": "45:99",
       "tokens": 46,
@@ -127,8 +115,8 @@
     {
       "layer": 4,
       "kind": "excerpt",
-      "ref": "excerpt:9",
-      "label": 9,
+      "ref": "excerpt:8",
+      "label": 8,
       "from": "46:0",
       "to": "46:37",
       "tokens": 23,
@@ -139,8 +127,8 @@
     {
       "layer": 4,
       "kind": "excerpt",
-      "ref": "excerpt:10",
-      "label": 10,
+      "ref": "excerpt:9",
+      "label": 9,
       "from": "47:0",
       "to": "47:47",
       "tokens": 27,
@@ -151,8 +139,8 @@
     {
       "layer": 4,
       "kind": "excerpt",
-      "ref": "excerpt:11",
-      "label": 11,
+      "ref": "excerpt:10",
+      "label": 10,
       "from": "48:0",
       "to": "48:45",
       "tokens": 26,
@@ -163,8 +151,8 @@
     {
       "layer": 4,
       "kind": "excerpt",
-      "ref": "excerpt:12",
-      "label": 12,
+      "ref": "excerpt:11",
+      "label": 11,
       "from": "49:0",
       "to": "49:145",
       "tokens": 62,
@@ -182,6 +170,6 @@
   "droppedForBudget": 0,
   "lint": [],
   "degraded": [],
-  "tokens": 1477,
-  "textSha": "3ecd58786a687908"
+  "tokens": 1568,
+  "textSha": "7cbd5579e273883a"
 }
