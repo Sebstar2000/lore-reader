@@ -23,6 +23,7 @@ import type { PortableSchema } from "../ai/schema.ts";
 import { comparePoints } from "@lore/api";
 import type { CostModel } from "../ingestion/estimate.ts";
 import type { FacetModule, FactReveal, KnownByEntry, SectionFact } from "../ingestion/registry.ts";
+import { characterHorizon, characterHorizonId } from "./narrative-horizon.ts";
 
 export const NARRATIVE = "narrative";
 
@@ -411,6 +412,7 @@ export const narrative: FacetModule = {
     },
     {
       type: "narrative.event",
+      about: true,
       description: "something that happens",
       schema: eventSchema,
       verify: true,
@@ -422,6 +424,7 @@ export const narrative: FacetModule = {
     },
     {
       type: "narrative.relationship-state",
+      about: true,
       description: "how two entities stand with each other, or how that changed",
       schema: relationshipSchema,
       verify: true,
@@ -433,6 +436,7 @@ export const narrative: FacetModule = {
     },
     {
       type: "narrative.description",
+      about: true,
       description: "what the text says about an entity",
       schema: descriptionSchema,
       verify: true,
@@ -443,6 +447,7 @@ export const narrative: FacetModule = {
     },
     {
       type: "narrative.identity-reveal",
+      about: true,
       description: "two entities the reader met separately are revealed to be one (served from same-as links)",
       schema: identityRevealSchema,
       entityFields: ["aId", "bId"],
@@ -522,6 +527,26 @@ export const narrative: FacetModule = {
   ],
   quotations: { speakerKinds: ["narrative.character"], promptVersion: "spk-1", cost: speakersCost },
   voiceKinds: ["narrative.character"],
+  voices: [
+    {
+      identity: "character",
+      entityKinds: ["narrative.character"],
+      stances: ["conversation"],
+      defaultStance: "conversation",
+      description: "Talk with a character, who knows only what they have lived through so far.",
+      // Their own view and their own words. Never the dossier or the recap: those hold what the reader
+      // knows and the character may not (FIC-D4).
+      persona: {
+        snapshots: ["narrative.character-state"],
+        samples: ["narrative.quotation"],
+        facts: ["narrative.event", "narrative.relationship-state", "narrative.description"],
+      },
+      horizon: characterHorizonId,
+      // Characters are invented unless a classification says otherwise (FIC-P4).
+      unclassified: "none",
+    },
+  ],
+  horizons: { [characterHorizonId]: characterHorizon },
   presence: { type: "narrative.appearance", field: "characterId" },
   deriveKnownBy: witnessed,
   sameAsFact: "narrative.identity-reveal",

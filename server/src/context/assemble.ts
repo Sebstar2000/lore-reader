@@ -20,6 +20,7 @@ import type { Boundary } from "../boundary/service.ts";
 import type { Citation } from "../boundary/knowledge.ts";
 import type { BoundaryStamp, BoundedData, Flags } from "../boundary/layer.ts";
 import { lexicalTerms } from "../boundary/lexical.ts";
+import type { Horizon, HorizonItem } from "../boundary/horizon.ts";
 import { turnScope, type Part, type TurnScope } from "../ai/types.ts";
 import { KindClassifier, type KindResult } from "./kinds.ts";
 import type { Recipe } from "./recipes.ts";
@@ -41,6 +42,7 @@ export interface VoiceInput {
   identity: string;
   stance: string;
   persona: PersonaPlan;
+  /** What the voice may know of what the layer serves (B10), from `BoundedData.horizon`. */
   horizon?: Horizon;
 }
 
@@ -75,12 +77,6 @@ export interface UnitFocus {
   only?: boolean;
 }
 
-/** A facet's horizon rule (B10): it may only remove candidates, never add or change them. */
-export interface Horizon {
-  id: string;
-  keep(c: { kind: Candidate["kind"]; bookId: string; stamp: Point | null; entityIds: readonly string[] }): boolean;
-}
-
 /** Persona instructions composed by conversation (CONV-3): the rules-and-identity layer. */
 export interface Rules {
   text: string;
@@ -108,6 +104,8 @@ export interface AssembleInput {
   question: string;
   selection?: { bookId: string; start: Point; end: Point };
   unitFocus?: UnitFocus;
+  /** How that unit is named to the model. */
+  unitName?: string;
   conversationId?: string;
   recipe: Recipe;
   /** The most input the user's budget allows for this turn (RL3), if the caller computed one. */
@@ -150,6 +148,8 @@ export interface Candidate {
   text: string;
   flags: Flags;
   tokens: number;
+  /** The snapshot kind, for a snapshot. */
+  type?: string;
   /** Block candidates: the block's seq and shown end. */
   seq?: number;
   end?: Point;
@@ -235,7 +235,11 @@ export interface Assembly {
 }
 
 export type ContextErrorCode =
-  "selection-outside-boundary" | "voice-unavailable" | "capability-missing" | "budget-refused";
+  | "selection-outside-boundary"
+  | "selection-outside-horizon"
+  | "voice-unavailable"
+  | "capability-missing"
+  | "budget-refused";
 
 export class ContextError extends Error {
   readonly code: ContextErrorCode;
@@ -258,6 +262,7 @@ const headers = {
   empty: "No passages from the book were found for this question.",
   selection: "The reader selected this passage",
   apparatus: "a note or introduction, not the author's own text",
+  focus: "The reader is asking about",
   absent: "Words of the question that occur nowhere in the text you may use",
 } as const;
 
@@ -268,6 +273,9 @@ function labelOf(f: Flags): string {
   if (f.outside) l.push("outside knowledge");
   return l.length ? ` (${l.join("; ")})` : "";
 }
+
+/** Said beside a line that shows how the voice speaks, so the model does not take it for a passage about them. */
+const sampleLabel = " (your own words in the book, showing how you speak)";
 
 /** Cut a long block at a word before `max` characters. */
 function cutBlock(text: string, max: number): string {
@@ -321,6 +329,21 @@ export class Assembler {
     if (input.selection) {
       const s = L.selection(b, input.selection.bookId, { start: input.selection.start, end: input.selection.end });
       if (!s) throw new ContextError("selection-outside-boundary", "the selection ends past the boundary");
+      // The selection is the one thing the reader puts in front of the voice, so a passage the voice was
+      // not there for is refused by name rather than quietly dropped (BND-22, FIC-I1).
+      const seqs: number[] = [];
+      for (let q = input.selection.start.seq; q <= input.selection.end.seq; q++) seqs.push(q);
+      if (
+        voice.horizon &&
+        !voice.horizon.keep({
+          id: "selection",
+          kind: "selection",
+          bookId: input.selection.bookId,
+          entityIds: [],
+          seqs: s.apparatus ? [] : seqs,
+        })
+      )
+        throw new ContextError("selection-outside-horizon", "the voice does not know that passage");
       selection = {
         id: "selection",
         kind: "selection",
@@ -351,6 +374,25 @@ export class Assembler {
     const degraded: string[] = [];
     const query = selection ? `${input.question}\n${selection.text}` : input.question;
     const mk = (c: Omit<Candidate, "tokens">): Candidate => ({ ...c, tokens: 0 });
+    // The horizon (B10, BND-I4) is a filter over what the layer served, so it can only remove. It runs as
+    // each list is gathered, before the list is cut to size, so what a voice may not know never crowds out
+    // what it does.
+    const horizon = voice.horizon;
+    const beyond = new Set<string>();
+    const known = (c: HorizonItem, id: string): boolean => {
+      if (!horizon || horizon.keep(c)) return true;
+      beyond.add(id);
+      return false;
+    };
+    const knownFact = (f: { bookId: string; item: { id: string; entities: string[] } }): boolean =>
+      known({ id: f.item.id, kind: "fact", bookId: f.bookId, entityIds: f.item.entities }, `fact:${f.item.id}`);
+    const knownBlock = (bookId: string, seq: number): boolean =>
+      known(
+        { id: `block:${bookId}:${seq}`, kind: "block", bookId, entityIds: [], seqs: [seq] },
+        `block:${bookId}:${seq}`,
+      );
+    /** Look further when a horizon will take some of what is found. */
+    const wide = horizon ? 4 : 1;
 
     if (recipe.layers.persona) {
       voice.persona.snapshots.forEach((p, i) => {
@@ -374,6 +416,7 @@ export class Assembler {
             mk({
               id: `snapshot:${s.item.id}`,
               kind: "snapshot",
+              type: s.item.kind,
               layer: 2,
               bookId: s.bookId,
               contentVersion: s.contentVersion,
@@ -397,6 +440,7 @@ export class Assembler {
                 mk({
                   id: `snapshot:${s.item.id}`,
                   kind: "snapshot",
+                  type: s.item.kind,
                   layer: 2,
                   bookId: s.bookId,
                   contentVersion: s.contentVersion,
@@ -411,11 +455,13 @@ export class Assembler {
               );
       }
       for (const q of voice.persona.facts) {
+        // A horizon names the lines that show how the voice speaks, spread over the book so far (CONV-4).
+        const order = q.samples ? horizon?.samples : undefined;
         const got = L.facts(b, {
           ...(q.facet ? { facet: q.facet } : {}),
           ...(q.types ? { types: q.types } : {}),
-          ...(q.entityIds ? { entityIds: q.entityIds } : {}),
-        });
+          ...(q.entityIds && !order ? { entityIds: q.entityIds } : {}),
+        }).filter((f) => (order ? order.includes(f.item.id) : knownFact(f)));
         // Latest first: the voice as of now matters more than the voice as it began.
         got.sort((x, y) => comparePoints(y.stamp, x.stamp));
         const near = q.match
@@ -493,14 +539,28 @@ export class Assembler {
       for (const e of b.books) {
         if (this.d.searchable && !this.d.searchable(e.bookId)) degraded.push(`lexical-only:${e.bookId}`);
       }
-      const vec = await L.searchPassages(b, query, recipe.retrieve.vector, turn);
-      vec.forEach((h, i) => {
-        for (let s = h.startSeq; s <= h.endSeq; s++) add(h.bookId, s, i, "vector");
-      });
-      L.searchLexical(b, query, recipe.retrieve.lexical).forEach((h, i) => add(h.bookId, h.seq, i, "lexical"));
+      const vec = await L.searchPassages(b, query, recipe.retrieve.vector * wide, turn);
+      vec
+        .map((h) => {
+          const seqs: number[] = [];
+          for (let s = h.startSeq; s <= h.endSeq; s++) if (knownBlock(h.bookId, s)) seqs.push(s);
+          return { bookId: h.bookId, seqs };
+        })
+        .filter((h) => h.seqs.length)
+        .slice(0, recipe.retrieve.vector * b.books.length)
+        .forEach((h, i) => h.seqs.forEach((s) => add(h.bookId, s, i, "vector")));
+      L.searchLexical(b, query, recipe.retrieve.lexical * wide)
+        .filter((h) => knownBlock(h.bookId, h.seq))
+        .slice(0, recipe.retrieve.lexical * b.books.length)
+        .forEach((h, i) => add(h.bookId, h.seq, i, "lexical"));
       // The text just before the reader point: the page on screen (CONV, "about the page").
       for (const e of b.books) {
         if (e.kind === "none" || recipe.retrieve.recent === 0) continue;
+        // A voice with a horizon has its own "just now": the last of the text it was there for.
+        if (horizon?.recent) {
+          horizon.recent(e.bookId, recipe.retrieve.recent).forEach((seq, i) => add(e.bookId, seq, i, "recent"));
+          continue;
+        }
         const at = e.readerPoint.seq;
         const near = L.text(b, e.bookId, { fromSeq: Math.max(0, at - recipe.retrieve.recent * 3), toSeq: at })
           .filter((t) => t.text.trim())
@@ -513,7 +573,8 @@ export class Assembler {
           fromSeq: Math.max(0, s.start.seq - recipe.retrieve.neighbours),
           toSeq: s.end.seq + recipe.retrieve.neighbours,
         });
-        for (const t of near) add(s.bookId, t.seq, Math.abs(t.seq - s.start.seq), "neighbour", 2);
+        for (const t of near)
+          if (knownBlock(s.bookId, t.seq)) add(s.bookId, t.seq, Math.abs(t.seq - s.start.seq), "neighbour", 2);
       }
       // The unit asked about: its own passages nearest the question, or its opening when none share a word
       // with it, and twice the weight for any of its passages another search found.
@@ -574,7 +635,7 @@ export class Assembler {
       // Facts about entities the question names (BND-35: facts by entity and type).
       const named = this.namedEntities(b, query);
       if (named.length) {
-        const facts = L.facts(b, { entityIds: named });
+        const facts = L.facts(b, { entityIds: named }).filter(knownFact);
         facts.sort((x, y) => comparePoints(y.stamp, x.stamp));
         facts.slice(0, recipe.retrieve.facts).forEach((f, i) =>
           candidates.push(
@@ -610,17 +671,21 @@ export class Assembler {
     }
     let pool = [...unique.values()];
 
-    // Horizon (B10, BND-I4): a filter over what the layer served, so it can only remove.
-    let horizon: ContextTrace["horizon"] = null;
-    if (voice.horizon) {
-      const before = pool.length;
-      pool = pool.filter(
-        (c) =>
-          c.kind === "turn" ||
-          voice.horizon!.keep({ kind: c.kind, bookId: c.bookId!, stamp: c.stamp, entityIds: c.entityIds }),
+    // The horizon over the whole pool, whichever way an item came in: nothing reaches the model without it.
+    if (horizon)
+      pool = pool.filter((c) =>
+        known(
+          {
+            id: c.kind === "fact" || c.kind === "sample" ? c.id.slice("fact:".length) : c.id,
+            kind: c.kind,
+            bookId: c.bookId,
+            entityIds: c.entityIds,
+            ...(c.type ? { type: c.type } : {}),
+            ...(c.seq !== undefined ? { seqs: [c.seq] } : {}),
+          },
+          c.id,
+        ),
       );
-      horizon = { id: voice.horizon.id, removed: before - pool.length };
-    }
 
     // "This essay" as the scope: nothing from outside the unit, whichever search found it.
     if (focus?.only)
@@ -741,7 +806,7 @@ export class Assembler {
       const lines = layer2.map((c) => {
         const h = cite(c);
         t2.push(traceItem(c, h));
-        return `[${h}]${labelOf(c.flags)} ${c.text}`;
+        return `[${h}]${c.kind === "sample" ? sampleLabel : ""}${labelOf(c.flags)} ${c.text}`;
       });
       parts.push({ kind: "context", text: `${headers.persona}\n\n${lines.join("\n\n")}`, cacheable: true });
     }
@@ -824,6 +889,8 @@ export class Assembler {
       const note = selection.sources.includes("apparatus") ? ` (${headers.apparatus})` : "";
       userText = `${headers.selection} [${h}]${note}:\n"${selection.text}"\n\n${input.question}`;
     }
+    // "This essay" means nothing to the model without its name; an unreached one is never named (B3).
+    if (focus && input.unitName && unitText.length) userText = `${headers.focus} ${input.unitName}.\n\n${userText}`;
     parts.push({ kind: "user", text: userText });
     t5.push({
       kind: "question",
@@ -857,7 +924,7 @@ export class Assembler {
       },
       voice: { id: voice.id, identity: voice.identity, stance: voice.stance },
       templates: input.rules.templates.map((t) => `${t.name}@${t.sha}`),
-      horizon,
+      horizon: horizon ? { id: horizon.id, removed: beyond.size } : null,
       budget: {
         kind: kind.kind,
         kindMethod: kind.method,

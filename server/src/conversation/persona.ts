@@ -67,7 +67,7 @@ export interface PersonaInput {
   /** How the voice is named to the model, as known at the boundary. */
   voiceName: string;
   title: string;
-  /** The stance: picks `stance-<stance>` when that template exists. */
+  /** The stance: picks `stance-<stance>-<identity>`, or `stance-<stance>`, when that template exists. */
   stance: string;
   /**
    * What the reader has read, in reader terms ("up to chapter 7"), or null when the boundary is whole for
@@ -89,6 +89,10 @@ export interface PersonaInput {
     political?: boolean;
     realPerson?: boolean;
     datedViews?: boolean;
+    /** The voice is a perpetrator an admin enabled (S3): the non-softening clause. */
+    perpetrator?: boolean;
+    /** The book tells of a perpetrator: the book voice speaks as a historian would (S3). */
+    historian?: boolean;
     outsideKnowledge?: boolean;
     outsideArguments?: boolean;
   };
@@ -123,6 +127,8 @@ export function composePersona(t: Templates, p: PersonaInput): Rules {
   parts.push(t.render("policy-health", vars));
   if (pol.political) parts.push(t.render("policy-political", vars));
   if (pol.datedViews) parts.push(t.render("policy-dated-views", vars));
-  if (pol.realPerson) parts.push(t.render("policy-real-person", vars));
+  if (pol.realPerson) first(`policy-real-person-${p.identity}`, "policy-real-person");
+  if (pol.perpetrator) parts.push(t.render("policy-perpetrator", vars));
+  if (pol.historian) parts.push(t.render("policy-historian", vars));
   return joinRules(parts);
 }

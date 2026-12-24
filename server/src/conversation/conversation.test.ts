@@ -591,7 +591,7 @@ describe("conversation (M14)", { tags: ["integration"] }, () => {
     ajv.addFormat("date-time", (x: string) => !Number.isNaN(Date.parse(x)));
     const validate = ajv.compile(schema);
     expect(validate(js), JSON.stringify(validate.errors)).toBe(true);
-    expect(js.formatVersion).toBe("1.0.0");
+    expect(js.formatVersion).toBe("1.1.0");
     // Durable links carry the content version (WEB-29).
     expect(text).toMatch(/\/read\/.+\?range=.+&version=/);
     expect((await api(member, "DELETE", `/api/v1/conversations/${id}`)).status).toBe(204);

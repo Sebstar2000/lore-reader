@@ -54,6 +54,17 @@ const cost = {
 const common =
   "Paraphrase in your own plain words; put the author's exact words only in `quote` fields. Return nothing for a passage that does not argue: never impose structure on narrative, description or exhortation that makes no claim. Attribute every view: `author` only where the author asserts it in their own voice; a view the text reports, rebuts or puts in another's mouth belongs to that thinker. Notes, introductions and translators' comments are not the author.";
 
+/** What a voice draws on where it bears on the question: positions, arguments with their objections, terms. */
+const argued = [
+  "ideas.position",
+  "ideas.claim",
+  "ideas.argument",
+  "ideas.objection",
+  "ideas.reply",
+  "ideas.evidence",
+  "ideas.definition",
+];
+
 export const ideas: FacetModule = {
   id: "ideas",
   version: "1.3.0",
@@ -74,6 +85,7 @@ export const ideas: FacetModule = {
   factTypes: [
     {
       type: "ideas.definition",
+      about: true,
       quoteFields: ["quote"],
       description: "what a concept means in this book",
       verify: true,
@@ -87,6 +99,7 @@ export const ideas: FacetModule = {
     },
     {
       type: "ideas.claim",
+      about: true,
       quoteFields: ["quote"],
       description: "a thesis, precept, principle or distinction stated in the text",
       verify: true,
@@ -209,6 +222,30 @@ export const ideas: FacetModule = {
       kind: "ideas.argument-state",
       description:
         "where the argument stands: theses advanced so far, the author's current position on each question, concepts defined, open objections, how positions have developed, and a two-sentence recap",
+      bookVoice: true,
+    },
+  ],
+  // The author in the first person and the book in more stances (§4.2 part 5). Thinkers have no voice: the
+  // text gives only what its author says of them.
+  voices: [
+    {
+      identity: "author",
+      speaker: "author",
+      stances: ["conversation", "socratic", "sparring"],
+      defaultStance: "conversation",
+      description: "Talk with the author about what this book says.",
+      persona: { snapshots: ["ideas.argument-state"], matching: argued, absentWords: true },
+      policies: { political: true, datedViews: true },
+    },
+    {
+      identity: "book",
+      speaker: "book",
+      stances: ["conversation", "tutor", "socratic", "sparring", "steelman"],
+      defaultStance: "conversation",
+      description: "Ask the book about its ideas.",
+      persona: { matching: argued, absentWords: true },
+      policies: { political: true, datedViews: true },
+      outsideStances: ["sparring", "steelman"],
     },
   ],
   registry: {

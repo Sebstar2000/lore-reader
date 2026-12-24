@@ -118,7 +118,7 @@ export interface Turn {
    * an answer stays labelled when a later one takes another stance. Null on turns made before M22.
    */
   stance: string | null;
-  /** The unit the reader asked about, on the reader turn ("ask about this essay"). */
+  /** The unit the reader asked about, on the reader turn (§4.1). */
   unitFocus: UnitFocus | null;
   templateVersion: string | null;
   contextTraceId: string | null;

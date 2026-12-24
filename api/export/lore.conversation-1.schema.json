@@ -72,6 +72,25 @@
           "variantIndex": { "type": "integer", "minimum": 0 },
           "selected": { "type": "boolean" },
           "text": { "type": "string" },
+          "stance": {
+            "type": ["string", "null"],
+            "description": "From 1.1: the stance of a reply, and on a reader turn the one asked for (PHIL-8)."
+          },
+          "unitFocus": {
+            "description": "From 1.1: the unit the reader asked about; with only, the answer drew on nothing else.",
+            "oneOf": [
+              { "type": "null" },
+              {
+                "type": "object",
+                "required": ["bookId", "unitId"],
+                "properties": {
+                  "bookId": { "type": "string" },
+                  "unitId": { "type": "string" },
+                  "only": { "type": "boolean" }
+                }
+              }
+            ]
+          },
           "selection": {
             "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/anchored", "required": ["exact"] }]
           },
