@@ -78,6 +78,8 @@
   let chromeShown = $state(true);
   let panel = $state<"toc" | "search" | "settings" | "notebook" | "listen" | "conversation" | null>(null);
   /** A passage the reader chose to ask about (CONV-17), until it is sent or dismissed. */
+  /** The essay, entry or other unit the reader asks about, until dismissed (philosophy-and-essays §4.1). */
+  let askUnit = $state<{ id: string; name: string } | null>(null);
   let askAbout = $state<{ range: { start: Locator; end: Locator }; text: string } | null>(null);
   /** The notebook entry to open first (a tapped highlight or marker). */
   let focusId = $state<string | null>(null);
@@ -178,6 +180,12 @@
     return sectionLabel(s, n, reached(sectionId), hideTitles, messages.readerUntitled);
   }
 
+  /** The unit a section is the whole of: an essay carries its section's title (§4.1). */
+  function wholeUnit(s: (typeof sections)[number], show: boolean): { unitId?: string } {
+    const u = show && s.unitIds?.length === 1 ? manifest.units?.find((x) => x.id === s.unitIds![0]) : undefined;
+    return u && u.startSeq === s.firstSeq && u.endSeq === s.lastSeq && !u.label ? { unitId: u.id } : {};
+  }
+
   const toc: TocEntry[] = $derived(
     sections.map((s) => {
       const show = !hideTitles || reached(s.id);
@@ -187,12 +195,17 @@
         level: s.level ?? 1,
         apparatus: s.role === "body" ? "" : messages.readerApparatus(s.role),
         current: position?.sectionId === s.id,
+        ...wholeUnit(s, show),
         units: show
           ? (manifest.units ?? [])
-              .filter(
-                (u) => u.label && seqBlock.has(u.startSeq) && blockSection.get(seqBlock.get(u.startSeq)!) === s.id,
-              )
-              .map((u) => ({ id: u.id, label: u.label!, locator: { blockId: seqBlock.get(u.startSeq)!, offset: 0 } }))
+              .filter((u) => u.label && u.startSeq >= s.firstSeq && u.startSeq <= s.lastSeq)
+              .map((u) => ({
+                id: u.id,
+                label: u.label!,
+                name: messages.unitName(u.kind, u.label, u.title ?? null),
+                sectionId: s.id,
+                startSeq: u.startSeq,
+              }))
           : [],
       };
     }),
@@ -536,6 +549,13 @@
   async function goLocator(l: Locator): Promise<void> {
     panel = null;
     await engine?.goTo({ locator: l, source: "toc" });
+  }
+
+  /** Goes to a unit's first block; its section may not have been opened yet, and only its text names blocks. */
+  async function goUnit(u: { sectionId: string; startSeq: number }): Promise<void> {
+    if (!seqBlock.has(u.startSeq)) await fetchSection?.(u.sectionId);
+    const blockId = seqBlock.get(u.startSeq);
+    if (blockId) await goLocator({ blockId, offset: 0 });
   }
 
   async function back(): Promise<void> {
@@ -1177,12 +1197,25 @@
     <div class="sr" aria-live="polite">{announcement}</div>
   </div>
 
-  <Panel id="toc" title={messages.readerContents} open={panel === "toc"} {docked} onclose={() => (panel = null)}>
+  <!-- Asking about a unit opens the conversation as this panel closes: its close event must not shut that. -->
+  <Panel
+    id="toc"
+    title={messages.readerContents}
+    open={panel === "toc"}
+    {docked}
+    onclose={() => {
+      if (panel === "toc") panel = null;
+    }}
+  >
     <TocPanel
       entries={toc}
       textLang={bookLang(book.language)}
       onsection={(id) => void goSection(id)}
-      onunit={(l) => void goLocator(l)}
+      onunit={(u) => void goUnit(u)}
+      onask={(u) => {
+        askUnit = u;
+        panel = "conversation";
+      }}
     />
   </Panel>
   <Panel id="search" title={messages.readerSearch} open={panel === "search"} {docked} onclose={() => (panel = null)}>
@@ -1229,6 +1262,8 @@
         position ? { bookId: book.id, contentVersion: manifest.contentVersion, range: position.visibleRange } : null}
       selection={askAbout}
       onselectionused={() => (askAbout = null)}
+      unit={askUnit}
+      onunitdone={() => (askUnit = null)}
       ongo={(r) => void goCitation(r)}
     />
   </Panel>

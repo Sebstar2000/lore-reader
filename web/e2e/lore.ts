@@ -10,6 +10,7 @@ import { test as base, expect, type Page } from "@playwright/test";
 import type { App } from "../../server/src/app.ts";
 import {
   completeTestSetup,
+  cookieFor,
   seedUser,
   startTestApp,
   testEnv,
@@ -18,6 +19,8 @@ import {
 } from "../../server/src/testing/harness.ts";
 import type { ChatRequest } from "../../server/src/ai/adapters/adapter.ts";
 import { chatModel, FakeAdapter, type Scripted } from "../../server/src/testing/ai.ts";
+import { essaysEpub } from "../../server/src/testing/ideas.ts";
+import { importBook } from "../../server/src/testing/library.ts";
 import { fakeSource, importerEnv } from "../../server/src/testing/importers.ts";
 import { demoNarrative, demoResponder } from "../../server/src/testing/ingestion.ts";
 
@@ -43,6 +46,8 @@ export interface Lore {
   invite(role?: "member" | "admin"): Promise<string>;
   /** Import the bundled sample book into the library as the admin; returns its book id. */
   sampleBook(): Promise<string>;
+  /** Import an invented book of essays by one author, ready to search by meaning; returns its book id. */
+  essays(): Promise<string>;
   /** Set up a stand-in chat provider that answers with `respond`; no request leaves the process. */
   bindChat(respond: (req: ChatRequest) => Scripted): void;
   /**
@@ -121,6 +126,24 @@ export const test = base.extend<Options & { lore: Lore; axe: (page: Page) => Pro
       app,
       origin,
       sampleBook: async () => (await app.samples.import("stevenson-jekyll-hyde", adminId())).bookId,
+      essays: async () => {
+        // Passages are embedded by the stand-in, so the test needs no model on disk.
+        const p = app.ai.providers.create({ name: "fake-embed", baseUrl: "http://127.0.0.1:9/v1" });
+        app.ai.providers.setSecret(p.id, "test-key");
+        app.ai.catalogue.put(
+          chatModel("fake:embed", {
+            roles: ["embed"],
+            prices: { input: 0, output: 0 },
+            embedding: { dimensions: 8, normalisation: "l2", revision: "r1", maxInputTokens: 512 },
+          }),
+        );
+        app.ai.providers.bind({ role: "embed", providerId: p.id, modelId: "fake:embed" }, null);
+        const headers = { ...cookieFor(app, adminId()), origin };
+        const r = await importBook({ app, headers }, essaysEpub(), "garden.epub");
+        app.ingestion.passages.approve([r.result!.bookId], adminId());
+        await app.ingestion.runner.idle();
+        return r.result!.bookId;
+      },
       bindChat: (respond) => {
         fake.respond = respond;
         const p = app.ai.providers.create({ name: "fake", baseUrl: "http://127.0.0.1:9/v1" });
