@@ -199,12 +199,13 @@ export const conversationApi = {
     }
     return call<{ items: Conversation[]; nextCursor: string | null }>("GET", `/api/v1/conversations?${q}`);
   },
-  create: (bookId: string, voiceId: string, stance: string, mode: BoundaryMode = "follow") =>
+  create: (bookId: string, voiceId: string, stance: string, mode: BoundaryMode = "follow", visible?: Visible | null) =>
     call<{ conversation: Conversation; header: Header }>("POST", "/api/v1/conversations", {
       id: newId("c"),
       bookIds: [bookId],
       participants: [{ voiceId, stance }],
       boundaryMode: mode,
+      ...(visible ? { position: visible } : {}),
     }),
   transcript: (id: string, visible?: Visible | null, includeLater = false) => {
     const q = new URLSearchParams();

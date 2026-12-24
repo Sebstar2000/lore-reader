@@ -334,7 +334,7 @@
     if (!text || busy) return;
     if (!transcript) {
       if (!voice) return;
-      const c = await api.create(bookId, voice.id, stance, newMode);
+      const c = await api.create(bookId, voice.id, stance, newMode, visible());
       if (!c.ok) {
         error = problemMessage(c.problem);
         return;

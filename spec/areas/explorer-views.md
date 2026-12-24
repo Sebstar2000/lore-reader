@@ -293,4 +293,4 @@ Built directly, without the view framework, in `server/src/explorer/` over the b
 - **EXP-18**: `POST /api/v1/books/{bookId}/who-is` with the selected text (up to 80 characters). It matches a whole name or alias first, then a part of one, then a name inside the selection, and returns at most five cards. An unknown name and one not yet learned give the same empty answer.
 - **The card** has the name and aliases as known here, the latest dossier when there is one, up to three recent facts, and a button to talk with the person when their voice may speak. It calls no model.
 - **EXP-16**: every element's citations open the reader at the passage.
-- **EXP-17 (part)**: the card offers "Ask the book more" and "Talk with". Saving to the notebook waits for M24, which adds the generated cards.
+- **EXP-17 (part)**: the card offers "Ask the book more" and "Talk with". Asking about one element with its citation selected, and saving it to the notebook, wait for M24 ([acceptance ledger](../acceptance-ledger.md)).

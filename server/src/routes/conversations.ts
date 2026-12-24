@@ -248,12 +248,14 @@ export function conversationRoutes(d: { engine: ConversationEngine }): RouteDef[
           )
         )
           throw problems.validation([{ path: "participants", code: "invalid" }]);
+        const position = positionOf(b["position"]);
         try {
           const r = e.create(me(ctx).userId, {
             id,
             bookIds: bookIds as string[],
             participants: participants as { voiceId: string; stance?: string }[],
             boundaryMode: modeOf(b["boundaryMode"] ?? "follow"),
+            ...(position ? { position } : {}),
           });
           return { status: 201, json: r };
         } catch (err) {

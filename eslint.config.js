@@ -60,10 +60,10 @@ export default tseslint.config(
     },
   },
   {
-    // The context and conversation modules (B3, D26): no database, canonical text, search index, ingestion
+    // The context, conversation, explorer and recap modules (B3, D26): no database, canonical text, search index, ingestion
     // or unbounded boundary helpers. Their two stores keep their own tables, so only they may open the
     // database; the static check keeps their SQL off the knowledge tables.
-    files: ["server/src/{context,conversation}/**/*.ts"],
+    files: ["server/src/{context,conversation,explorer,recaps}/**/*.ts"],
     ignores: ["**/*.test.ts", "server/src/conversation/store.ts", "server/src/context/traces.ts"],
     rules: {
       "no-restricted-imports": ["error", { patterns: [...bounded, database] }],

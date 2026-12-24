@@ -1524,7 +1524,8 @@ paths:
       summary: Start a conversation with a voice (CONV-10)
       description: >-
         The id is client-generated; a retried create returns the same conversation. Every participant is
-        checked for availability under the boundary before anything is stored. One voice per conversation
+        checked for availability under the boundary, with `position` as the page on screen, before anything is
+        stored. One voice per conversation
         until compare and ensembles (after the first release).
       requestBody:
         required: true
@@ -1552,6 +1553,7 @@ paths:
                       voiceId: { type: string }
                       stance: { type: string }
                 boundaryMode: { $ref: "#/components/schemas/BoundaryMode" }
+                position: { $ref: "#/components/schemas/PositionHint" }
       responses:
         "201":
           description: The conversation and its header.
