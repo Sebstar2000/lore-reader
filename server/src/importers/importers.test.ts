@@ -263,6 +263,38 @@ describe("automatic confirmation of importer jobs (LIB-26)", { tags: ["integrati
   });
 });
 
+describe("the order of search results (WEB-17)", { tags: ["integration"] }, () => {
+  it("lists an exact title before titles that only contain the words", async () => {
+    const w = await world();
+    try {
+      const row = (id: string, title: string): string =>
+        `${id},Text,2000-01-01,"${title}",en,"Example, Invented",Testing`;
+      const csv = [
+        "Text#,Type,Issued,Title,Language,Authors,Subjects",
+        row("1", "A Guide to the Placeholder Title"),
+        row("2", "Return of the Placeholder Title"),
+        row("3", "The Placeholder Title"),
+        row("4", "The Placeholder Title"),
+        row("5", "A Title for the Placeholder"),
+      ].join("\n");
+      w.source.routes.set(importerEnv.LORE_IMPORTERS__GUTENBERG_CATALOG_URL, Buffer.from(csv));
+      await enableAndRefresh(w);
+      const ids = async (q: string): Promise<string[]> =>
+        (await api(w.member, "GET", `/api/v1/importers/gutenberg/catalog?q=${encodeURIComponent(q)}`)).json.items.map(
+          (e: Json) => e.id,
+        );
+      expect(await ids("The Placeholder Title")).toEqual(["3", "4", "1", "5", "2"]);
+      // Case, punctuation and the leading article do not matter.
+      expect(await ids("placeholder title")).toEqual(["3", "4", "1", "5", "2"]);
+      // With no exact title, title order as before.
+      expect(await ids("placeholder")).toEqual(["1", "5", "2", "3", "4"]);
+    } finally {
+      await w.app.stop("test");
+      w.t.cleanup();
+    }
+  });
+});
+
 describe("the cached catalogue across a restart (LIB-54)", { tags: ["integration"] }, () => {
   it("keeps the catalogue and its summary without asking the source again", async () => {
     const w = await world();

@@ -23,7 +23,7 @@ import type { Boundary } from "../boundary/service.ts";
 import type { BoundedData } from "../boundary/layer.ts";
 import type { ScreenHit, StreamScreen } from "../boundary/screen.ts";
 import type { CitationEntry } from "../context/assemble.ts";
-import type { CheckEvent, TurnCitation, TurnLabel } from "./store.ts";
+import { type CheckEvent, clipText, type TurnCitation, type TurnLabel } from "./store.ts";
 
 export type ReleaseHit = ScreenHit | { kind: "quote-beyond" } | { kind: "quote-overflow" };
 
@@ -442,7 +442,7 @@ export class Release {
       start: e.start,
       end: e.end,
       labels,
-      text: e.text.slice(0, 600),
+      text: clipText(e.text, 600),
     };
   }
 }

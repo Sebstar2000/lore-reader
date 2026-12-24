@@ -1218,6 +1218,7 @@
     title={messages.convTitle}
     open={panel === "conversation"}
     {docked}
+    flush
     onclose={() => (panel = null)}
   >
     <ConversationPanel
