@@ -156,7 +156,7 @@
           name="name"
           required
           maxlength="100"
-          value={form?.add?.values.name ?? ""}
+          defaultValue={form?.add?.values.name ?? ""}
           aria-invalid={err["name"] ? "true" : undefined}
           aria-describedby={err["name"] ? "add-name-error add-name-hint" : "add-name-hint"}
         />
@@ -172,7 +172,7 @@
           required
           maxlength="500"
           spellcheck="false"
-          value={form?.add?.values.baseUrl ?? ""}
+          defaultValue={form?.add?.values.baseUrl ?? ""}
           aria-invalid={err["baseUrl"] ? "true" : undefined}
           aria-describedby={err["baseUrl"] ? "add-url-error add-url-hint" : "add-url-hint"}
         />

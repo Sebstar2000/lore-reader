@@ -171,6 +171,24 @@ test("the suggested model is preselected through OpenRouter, and used only once 
   expect(lore.app.ai.providers.binding("chat")?.modelId).toBe(model);
 });
 
+test("what an admin types before the page's scripts arrive is kept", async ({ page, javaScriptEnabled }) => {
+  test.skip(!javaScriptEnabled, "nothing replaces the fields without scripts");
+  await signIn(page, "admin");
+  let release = (): void => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  await page.route(/\.js$/, async (route) => {
+    await held;
+    await route.continue();
+  });
+  await page.goto("/admin/ai", { waitUntil: "commit" });
+  await page.getByLabel("Name", { exact: true }).fill("Typed early");
+  await page.getByLabel("API address").fill("https://ai.example.org/v1");
+  release();
+  await page.waitForLoadState("networkidle");
+  await expect(page.getByLabel("Name", { exact: true })).toHaveValue("Typed early");
+  await expect(page.getByLabel("API address")).toHaveValue("https://ai.example.org/v1");
+});
+
 test("M28a: members and other sites cannot use the AI admin actions", async ({ page, lore, baseURL }) => {
   lore.fakeModel();
   await signIn(page, "reader");
