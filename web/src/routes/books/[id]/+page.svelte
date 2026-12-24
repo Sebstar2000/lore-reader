@@ -196,7 +196,7 @@
       {/if}
       <input type="hidden" name="wellKnownShown" value="1" />
       <label class="inline">
-        <input type="checkbox" name="wellKnown" checked={book.wellKnown} aria-describedby="well-known-hint" />
+        <input type="checkbox" name="wellKnown" defaultChecked={book.wellKnown} aria-describedby="well-known-hint" />
         {messages.bookWellKnown}
       </label>
       <p id="well-known-hint">{messages.bookWellKnownHint}</p>

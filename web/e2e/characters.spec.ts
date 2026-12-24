@@ -171,12 +171,27 @@ test.describe("characters and coming back (M18)", () => {
     await page.getByLabel("Password", { exact: true }).fill(testPassword);
     await page.getByRole("button", { name: "Sign in" }).click();
     await expect(page.getByRole("heading", { level: 1, name: "Library" })).toBeVisible();
-    await page.goto(`/books/${bookId}`);
+    // The mark is changed before the page's scripts arrive: they must keep the choice.
+    let release = (): void => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    await page.route(/\.js$/, async (route) => {
+      await held;
+      await route.continue();
+    });
+    await page.goto(`/books/${bookId}`, { waitUntil: "commit" });
     await page.getByText("Edit details").click();
     const mark = page.getByRole("checkbox", { name: /well-known/i });
     await expect(mark).toBeChecked();
     await mark.uncheck();
+    release();
+    await page.waitForLoadState("networkidle");
+    // Loading folds the section away again; what it holds stays as the owner left it.
+    if (!(await mark.isVisible())) await page.getByText("Edit details").click();
+    await expect(mark).not.toBeChecked();
+    const saved = page.waitForResponse((r) => r.request().method() === "POST");
     await page.getByRole("button", { name: "Save details" }).click();
+    await saved;
+    await page.waitForLoadState();
     await page.goto(`/books/${bookId}`);
     await page.getByText("Edit details").click();
     await expect(mark).not.toBeChecked();
