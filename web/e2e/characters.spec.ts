@@ -188,10 +188,10 @@ test.describe("characters and coming back (M18)", () => {
     // Loading folds the section away again; what it holds stays as the owner left it.
     if (!(await mark.isVisible())) await page.getByText("Edit details").click();
     await expect(mark).not.toBeChecked();
-    const saved = page.waitForResponse((r) => r.request().method() === "POST");
+    // Saving posts the form and loads the page again; leaving sooner would cut it off.
+    const saved = page.waitForEvent("load");
     await page.getByRole("button", { name: "Save details" }).click();
     await saved;
-    await page.waitForLoadState();
     await page.goto(`/books/${bookId}`);
     await page.getByText("Edit details").click();
     await expect(mark).not.toBeChecked();
