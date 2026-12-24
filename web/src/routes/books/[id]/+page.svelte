@@ -194,6 +194,12 @@
         <TextField name="rightsSource" label={messages.rightsSource} value={book.rights.source ?? ""} />
         <TextField name="rightsNote" label={messages.rightsNote} value={book.rights.note ?? ""} />
       {/if}
+      <input type="hidden" name="wellKnownShown" value="1" />
+      <label class="inline">
+        <input type="checkbox" name="wellKnown" checked={book.wellKnown} aria-describedby="well-known-hint" />
+        {messages.bookWellKnown}
+      </label>
+      <p id="well-known-hint">{messages.bookWellKnownHint}</p>
       <Button>{messages.preflightSave}</Button>
     </form>
   </details>

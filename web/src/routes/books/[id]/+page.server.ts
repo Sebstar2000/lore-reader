@@ -80,6 +80,7 @@ export const actions: Actions = {
         body["rights"] = rights;
       }
     }
+    if (f.has("wellKnownShown") && f.has("wellKnown") !== b.wellKnown) body["wellKnown"] = f.has("wellKnown");
     if (Object.keys(body).length === 1) return { saved: true };
     const r = await api<Book>(event, "PATCH", `${path(event)}/metadata`, body);
     if (!r.ok) return failed(r);

@@ -32,6 +32,8 @@ export interface Voice {
   defaultStance: string;
   description: string;
   simulationLabel: string;
+  /** Shown with a real person's voice (S1, S2). */
+  realPersonLabel: string | null;
   available: boolean;
   unavailableReason: string | null;
   degraded: string[];
@@ -104,6 +106,8 @@ export interface Turn {
 export interface Transcript {
   conversation: Conversation;
   header: Header;
+  /** Who each participant is, by the name the reader knows them by now; null when they are not here. */
+  voices: { participantId: string; voiceId: string; displayName: string | null; realPersonLabel: string | null }[];
   turns: Turn[];
   banners: { kind: "gone-back" | "read-on"; label: string; hidden?: number }[];
   active: string | null;
@@ -176,8 +180,17 @@ export interface Visible {
 }
 
 export const conversationApi = {
-  voices: (bookId: string, mode: BoundaryMode = "follow") =>
-    call<{ header: Header; voices: Voice[] }>("GET", `/api/v1/books/${enc(bookId)}/voices?mode=${mode}`),
+  voices: (bookId: string, mode: BoundaryMode = "follow", visible?: Visible | null) => {
+    const q = new URLSearchParams({ mode });
+    if (visible && visible.bookId === bookId) {
+      q.set("version", visible.contentVersion);
+      q.set("range", formatRange(visible.range));
+    }
+    return call<{ header: Header; voices: Voice[]; memoryNotice: { id: string } | null }>(
+      "GET",
+      `/api/v1/books/${enc(bookId)}/voices?${q}`,
+    );
+  },
   list: (bookId: string, visible?: Visible | null) => {
     const q = new URLSearchParams({ bookId });
     if (visible && visible.bookId === bookId) {
