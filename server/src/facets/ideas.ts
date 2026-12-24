@@ -255,7 +255,7 @@ export function checkIdeasFact(f: {
 }): string | null {
   const p = (f.payload ?? {}) as Record<string, unknown>;
   // A reader would see the key itself, which means nothing outside the answer it came from.
-  if (typeof p["supports"] === "string" && /^c\d+$/.test(p["supports"].trim()))
+  if (typeof p["supports"] === "string" && /^[cf]\d+$/.test(p["supports"].trim()))
     return "evidence says in words what it supports, not by a key";
   const text = fold(f.text);
   const verbatim = (q: unknown): boolean => typeof q !== "string" || q === "" || text.includes(fold(q));

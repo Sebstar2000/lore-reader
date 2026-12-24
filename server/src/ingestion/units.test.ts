@@ -130,15 +130,21 @@ describe("the entity registry (ING-29 to ING-31)", { tags: ["unit"] }, () => {
     expect(built.entities.map((e) => e.name)).toEqual(["Mr. Pell", "Dr. Vane", "Ada Vane"]);
     expect(built.aliases.map((a) => a.text)).toEqual(["Tobias Vane", "the Grey Factor"]);
     expect(r.rejected).toEqual([{ name: "Ada Vane", rule: "alias-of-another-name" }]);
-    // A description with no name in it is linked where it is read and never becomes a name of theirs.
+    // A description with no name in it is theirs where the model says so, and never matched by its words.
     const people = new Set(["narrative.character"]);
-    const doctor = resolveMentions(
+    const doctors = resolveMentions(
       { ...d, people },
       [],
-      [mention("Dr. Vane", 0), mention("the doctor", 1, { aliasOf: "Dr. Vane" })],
+      [
+        mention("Dr. Vane", 0),
+        mention("the doctor", 1, { aliasOf: "Dr. Vane" }),
+        mention("Dr. Pell", 2),
+        mention("the doctor", 3, { aliasOf: "Dr. Pell" }),
+      ],
     );
-    const one = buildRegistry(d, doctor.ops, []);
-    expect([one.entities.length, one.aliases.length]).toEqual([1, 0]);
+    const two = buildRegistry(d, doctors.ops, []);
+    expect(two.entities.map((e) => e.name)).toEqual(["Dr. Vane", "Dr. Pell"]);
+    expect(two.aliases.map((a) => a.learned.point.seq)).toEqual([1, 3]);
   });
 
   it("asks once whether a new name that ends like a known one is the same person, and links only a yes", () => {
@@ -171,16 +177,21 @@ describe("the entity registry (ING-29 to ING-31)", { tags: ["unit"] }, () => {
       ["Ada Vane", "Vane"],
       ["Ada Vane", "Tobias Vane"],
     ]);
-    const second = linkAlike(first, pairs, {
+    const answer = (h: string, quote: string) => ({
       pairs: [
-        { pair: "p1", same: true },
-        { pair: "p2", same: false },
+        { pair: "p1", same: true, h, quote },
+        { pair: "p2", same: false, h: "", quote: "" },
       ],
     });
+    // Shown only after the name is read, or not shown at all: two entities, and no early identity.
+    for (const late of [answer("b3", "Ada Vane laughed"), answer("b2", "never written")])
+      expect(linkAlike(b, first, pairs, late)).toEqual(first);
+    const second = linkAlike(b, first, pairs, answer("b2", "Tobias Vane sat down"));
     const r = validateRegistry(b, second, { ...opts, final: true }) as unknown as { stored: { ops: RegistryOp[] } };
     const built = buildRegistry(d, r.stored.ops, []);
     expect(built.entities.map((e) => e.name)).toEqual(["Vane", "Ada Vane"]);
-    expect(built.aliases.map((a) => a.text)).toEqual(["Tobias Vane"]);
+    // Learned at the end of the words that show it.
+    expect(built.aliases.map((a) => [a.text, a.learned.point])).toEqual([["Tobias Vane", { seq: 1, offset: 20 }]]);
   });
 
   it("is deterministic and keeps the earliest first point (ING-30)", () => {
@@ -352,7 +363,7 @@ describe("citations, lint and validation (ING-20, ING-26, ING-34)", { tags: ["un
     const kept = snapshot("mended the net", "never written");
     expect(kept.stored.snapshots).toHaveLength(1);
     expect(kept.stored.snapshots[0]!.citations).toHaveLength(1);
-    expect(kept.rejected).toEqual([]);
+    expect(kept.rejected.map((x) => x.rule)).toEqual(["citations"]); // recorded, never silent
     const dropped = snapshot("mended the net", "never written", "nor this");
     expect(dropped.stored.snapshots).toHaveLength(0);
     expect(dropped.rejected.map((x) => x.rule)).toEqual(["citations"]);

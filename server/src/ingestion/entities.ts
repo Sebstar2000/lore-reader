@@ -104,7 +104,13 @@ export function resolveMentions(
   rejected: { name: string; rule: string }[];
   alike: { name: string; kind: string; like: string }[];
 } {
-  const reg = known.map((e) => ({ ...e, norms: new Set([e.name, ...e.aliases].map((n) => normaliseName(n, d.lang))) }));
+  // A description of a person with no name in it ("the doctor") is an alias where the model says so, but the
+  // next one may be somebody else, so it is never matched by its words alone.
+  const passing = (kind: string, name: string): boolean => !!d.people?.has(kind) && !/\p{Lu}/u.test(name);
+  const reg = known.map((e) => ({
+    ...e,
+    norms: new Set([e.name, ...e.aliases.filter((n) => !passing(e.kind, n))].map((n) => normaliseName(n, d.lang))),
+  }));
   const ops: RegistryOp[] = [];
   const rejected: { name: string; rule: string }[] = [];
   const alike: { name: string; kind: string; like: string }[] = [];
@@ -122,16 +128,12 @@ export function resolveMentions(
     let e = reg.find((x) => x.kind === m.kind && x.norms.has(norm));
     if (!e && m.aliasOf) {
       const target = byRef(m.aliasOf);
-      // A description of a person with no name in it ("the doctor") is theirs where it is read, not from then
-      // on: the next one may be somebody else.
-      const passing = d.people?.has(m.kind) && !/\p{Lu}/u.test(m.name);
       // A name that shares a word with someone else and none with the target is a slip ("Ada Vane" given as
       // another name of Mr. Pell when a Mr. Vane is known): two people made one is worse than one made two.
       const shares = (x: (typeof reg)[number]): boolean =>
         norm.split(" ").some((w) => [...x.norms].some((n) => n.split(" ").includes(w)));
       const slip = target && !shares(target) && reg.some((x) => x.kind === m.kind && x !== target && shares(x));
       if (slip) rejected.push({ name: m.name, rule: "alias-of-another-name" });
-      else if (target && target.kind === m.kind && passing) e = target;
       else if (target && target.kind === m.kind) {
         ops.push({
           op: "alias",
@@ -142,7 +144,7 @@ export function resolveMentions(
           unitId: m.unitId,
           by: "model",
         });
-        target.norms.add(norm);
+        if (!passing(m.kind, m.name)) target.norms.add(norm);
         e = target;
       }
     }

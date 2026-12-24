@@ -110,6 +110,8 @@ const firstWords = (t: string, n = 5): string => t.split(" ").slice(0, n).join("
 export interface IdeasOptions {
   /** Attribute every thinker's view to the author (PHIL-4: the facet must reject it). */
   misattribute?: boolean;
+  /** Cite each claim by its quote's first two words only. */
+  citeOpening?: boolean;
   /** Quote an implicit premise (PHIL-5: the facet must reject it). */
   quoteImplicit?: boolean;
   /** Plant this name in every snapshot (the hindsight lint must catch it where not yet introduced). */
@@ -200,7 +202,7 @@ export function ideasResponder(o: IdeasOptions = {}): { respond: (req: ChatReque
               quote: firstWords(b.text),
             },
             entities: who ? [reg.get(who)!] : [],
-            citations: [{ h: b.h, quote: b.text }],
+            citations: [{ h: b.h, quote: o.citeOpening ? firstWords(b.text, 2) : b.text }],
           };
         });
         facts["ideas.definition"] = [];

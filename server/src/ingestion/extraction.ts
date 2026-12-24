@@ -1622,7 +1622,7 @@ export const extractionExecutor: Executor = {
         { parts: alikeParts(b, pairs), schema: alikeSchema, maxOutputTokens: 1_000 },
       );
       return {
-        raw: linkAlike(ctx.previous, pairs, r.value),
+        raw: linkAlike(b, ctx.previous, pairs, r.value),
         calls: 1,
         tokensIn: r.usage.inputTokens,
         tokensOut: r.usage.outputTokens,

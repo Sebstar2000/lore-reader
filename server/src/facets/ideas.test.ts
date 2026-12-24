@@ -397,6 +397,23 @@ describe("rejected output on a real run", { tags: ["integration"], timeout: 60_0
     expect(claims.every((c) => c.holder === "author")).toBe(true);
   });
 
+  it("learns a claim at the end of its quote when the citation gives only the quote's first words", async () => {
+    const w = await world({ citeOpening: true });
+    const { bookId } = await importEssays(w);
+    await extract(w, bookId);
+    const claims = rows(
+      w,
+      `SELECT payload, learned_block, learned_offset FROM facts WHERE facet = 'ideas' AND type = 'ideas.claim'`,
+    );
+    expect(claims.length).toBeGreaterThan(0);
+    const view = w.app.text.view(bookId);
+    for (const c of claims) {
+      const { quote } = JSON.parse(String(c["payload"])) as { quote: string };
+      const text = view.blocks.find((b) => b.id === c["learned_block"])!.text;
+      expect(Number(c["learned_offset"])).toBeGreaterThanOrEqual(text.indexOf(quote) + quote.length);
+    }
+  });
+
   it("drops an argument whose implicit premise is quoted, with the reason recorded (PHIL-5)", async () => {
     const w = await world({ quoteImplicit: true });
     const { bookId } = await importEssays(w);

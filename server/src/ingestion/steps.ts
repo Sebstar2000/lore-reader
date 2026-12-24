@@ -522,8 +522,13 @@ export const alikeSchema: PortableSchema = {
       type: "array",
       items: {
         type: "object",
-        properties: { pair: { type: "string", description: "p1, p2, ..." }, same: { type: "boolean" } },
-        required: ["pair", "same"],
+        properties: {
+          pair: { type: "string", description: "p1, p2, ..." },
+          same: { type: "boolean" },
+          h: { type: "string", description: "The block that shows they are one person, or empty." },
+          quote: { type: "string", description: "The exact words of that block that show it, or empty." },
+        },
+        required: ["pair", "same", "h", "quote"],
         additionalProperties: false,
       },
     },
@@ -532,13 +537,13 @@ export const alikeSchema: PortableSchema = {
   additionalProperties: false,
 };
 
-/** Asks only whether the names in each pair are one person's; the rest of the first answer stands. */
+/** Asks only whether the names in each pair are one person's, and where; the rest of the first answer stands. */
 export function alikeParts(b: RegistryBundle, pairs: readonly AlikeNames[]): Part[] {
   return [
     {
       kind: "system",
       cacheable: true,
-      text: `${rules}\nEach pair below gives two names used in the text or among the known entities. Say for each whether they name one person: the same surname with a title, a first name or a nickname usually does. Answer false when the text shows two people (relatives, for example), or leaves it open.`,
+      text: `${rules}\nEach pair below gives a name used in the text and one already met, there or among the known entities. Say for each pair whether the text has shown, by the first place it uses the first name, that they name one person: the same surname with a title, a first name or a nickname, used of someone already in view, does. Quote the first place that uses the first name, with the words that show it. Answer false when the text shows two people (relatives, for example), leaves it open there, or reveals only later that they are one.`,
     },
     { kind: "context", text: registryPart(b.registry) },
     { kind: "user", text: textPart(b.blocks) },
@@ -546,19 +551,44 @@ export function alikeParts(b: RegistryBundle, pairs: readonly AlikeNames[]): Par
   ];
 }
 
-/** The first registry answer with each name found to be another's marked as its alias. */
-export function linkAlike(first: unknown, pairs: readonly AlikeNames[], answer: unknown): unknown {
-  const said = (answer as { pairs?: { pair: string; same: boolean }[] } | null)?.pairs ?? [];
-  const same = pairs.filter((_, i) => said.some((s) => s.pair === `p${i + 1}` && s.same));
+/**
+ * The first registry answer with each name found to be another's marked as its alias. The alias is learned
+ * where the name is first read, so a yes counts only with a quote that shows it there: what the text shows
+ * afterwards is a reveal (ING-31), and the names stay two entities.
+ */
+export function linkAlike(b: RegistryBundle, first: unknown, pairs: readonly AlikeNames[], answer: unknown): unknown {
+  const groups = itemsOf(first, "mentions");
+  const mentionsOf = (kind: string): Record<string, unknown>[] =>
+    Array.isArray(groups[kind]) ? (groups[kind] as Record<string, unknown>[]) : [];
+  const said = (answer as { pairs?: Record<string, unknown>[] } | null)?.pairs ?? [];
+  const at = (m: Record<string, unknown>) => resolveCitation(b.blocks, { h: str(m["h"]), quote: str(m["quote"]) });
+  const edits = new Map<Record<string, unknown>, Record<string, unknown>>();
+  pairs.forEach((p, i) => {
+    const s = said.find((x) => x["pair"] === `p${i + 1}`);
+    if (s?.["same"] !== true) return;
+    const shown = at(s);
+    const read = mentionsOf(p.kind)
+      .filter((m) => str(m?.["name"]).trim() === p.name)
+      .flatMap((m) => {
+        const r = at(m);
+        return "error" in r ? [] : [{ m, r }];
+      })
+      .sort((x, y) => comparePoints(x.r.endPoint, y.r.endPoint));
+    const [use, next] = read;
+    if ("error" in shown || !use || edits.has(use.m)) return;
+    const link = { ...use.m, aliasOf: p.like };
+    if (comparePoints(shown.endPoint, use.r.endPoint) <= 0) return edits.set(use.m, link);
+    // The words that show it run on past the name: the alias is learned at their end, before any other use.
+    const around =
+      comparePoints(shown.startPoint, use.r.startPoint) <= 0 &&
+      shown.end.blockId === use.r.end.blockId &&
+      (!next || comparePoints(next.r.endPoint, shown.endPoint) >= 0);
+    if (around) edits.set(use.m, { ...link, h: s["h"], quote: s["quote"] });
+  });
   const mentions = Object.fromEntries(
-    Object.entries(itemsOf(first, "mentions")).map(([kind, list]) => [
+    Object.entries(groups).map(([kind, list]) => [
       kind,
-      !Array.isArray(list)
-        ? list
-        : (list as Record<string, unknown>[]).map((m) => {
-            const p = same.find((x) => x.kind === kind && x.name === str(m?.["name"]).trim());
-            return p ? { ...m, aliasOf: p.like } : m;
-          }),
+      Array.isArray(list) ? mentionsOf(kind).map((m) => edits.get(m) ?? m) : list,
     ]),
   );
   return { ...(first as object), mentions };
@@ -849,7 +879,8 @@ export function validatePass(
   const snapshots: StoredSnapshot[] = [];
   const lintHits = new Set<string>();
   let total = 0;
-  let repeats = 0;
+  // Recorded with their reason, but no sign of a bad answer: they do not count towards a failed step.
+  let uncounted = 0;
   // Keys of this answer's accepted items (PassBundle.answerKeys), and their support for linking facts.
   const keyed = new Map<string, string>();
   const keyedSupport = new Map<string, { range: TextRange; endPoint: Point }[]>();
@@ -1054,7 +1085,7 @@ export function validatePass(
       // The fact's own pass already recorded who knew it from the start (knownBy): this repeats it, so it is
       // left out without counting towards a failed step.
       total--;
-      repeats++;
+      uncounted++;
       rejected.push({ item, rule: "learned-at", detail: "before the reader learns the fact" });
       continue;
     }
@@ -1135,15 +1166,19 @@ export function validatePass(
     // stored; when fewer than half of them resolve the snapshot is not trusted and goes too.
     const given = Array.isArray(s["citations"]) ? (s["citations"] as Record<string, unknown>[]) : [];
     const cs: TextRange[] = [];
-    let unresolved = "";
+    const unresolved: string[] = [];
     for (const c of given) {
       const r = resolveCitation(b.blocks, { h: str(c["h"]), quote: str(c["quote"]) });
-      if ("error" in r) unresolved ||= r.error;
+      if ("error" in r) unresolved.push(r.error);
       else cs.push(rangeOf(r));
     }
     if (cs.length < given.length / 2) {
-      rejected.push({ item, rule: "citations", detail: unresolved });
+      rejected.push({ item, rule: "citations", detail: unresolved[0]! });
       continue;
+    }
+    for (const detail of unresolved) {
+      uncounted++;
+      rejected.push({ item: `${item} citation`, rule: "citations", detail });
     }
     const hits = d.lint.hits([str(s["text"])], b.horizon);
     if (hits.length) {
@@ -1172,7 +1207,7 @@ export function validatePass(
   if (lintHits.size && !d.final) return { status: "regenerate", stored, rejected, hint: [...lintHits].sort() };
   if (b.snapshotRequired && !snapshots.some((x) => x.subjectId === "book"))
     return { status: "invalid", stored, rejected, hint: [], message: "the step returned no valid book snapshot" };
-  if (tooMany(total, rejected.length - repeats, d.rejectShare))
+  if (tooMany(total, rejected.length - uncounted, d.rejectShare))
     return {
       status: "invalid",
       stored,
