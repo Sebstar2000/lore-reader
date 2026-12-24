@@ -389,3 +389,11 @@ Changed after the external review and the first live check (2026-12-18):
 - When a check takes an answer back to write it again, the dock says it is rewriting the answer rather than letting the text vanish.
 - Call records keep a thinking model's reasoning tokens (`reasoningTokens`, migration `0013-call-reasoning`).
 
+### Built at M22 (2026-12-24)
+
+- **Voices come from facets** (CONV-2): a facet declares voices for the author, the book or an entity (identity, stances, persona data, policy flags, stances that may use outside material). The engine joins them with the admin's policy each time voices are listed and each time a turn starts, so a change holds from the next turn (SRV-46). A voice that has been switched off stops an open conversation with `conversation.voice-disabled`; its record stays readable.
+- **Stance per turn**: `stance` on a send is optional and must be one the voice offers now. It is stored on the reader's turn and the reply, sent in the `voice` start event, kept by regenerate, continue and resume, and written in both exports (JSON format 1.1.0). A standing stance that is switched off falls back to plain conversation.
+- **Unit focus**: `unitFocus` on a send names a unit of the book, with `only` to keep the answer inside it.
+- **The transcript** carries the conversation's voice as it is now (`voices`), so the header is right when a conversation is opened again.
+- **CONV-35**: a living or unclassified author speaks in the first person unless an admin switched that off; then the voice is "the book's position". Victims and living private people have no voice under any setting.
+- **CONV-41**: outside blocks from an author or a character are removed in the release step, whatever the prompt or the settings say.

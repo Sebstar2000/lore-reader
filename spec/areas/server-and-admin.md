@@ -273,7 +273,8 @@ Refinements of [data model](../foundation/data-model.md) section 10, plus record
 | Invite | *kind* `invite` or `reset`, *target user (reset)*, *used at, used by* |
 | SetupState | setup complete, setup token hash |
 | InstanceSetting | key, typed value, revision, updated by, updated at |
-| PolicyOverride | scope (`library` or book id), target (profile, identity kind, entity id, stance), effect (`disable`, `enable-as-portrayed`), set by, set at |
+| ContentPolicy | scope (`library` or book id), one typed body per scope (what is off, living people's first person, and per book the explicit enables), revision, updated by, updated at |
+| Classification | contributor, or book and entity id; `realPerson`; policy role; updated by, updated at. Kept apart from extracted knowledge, so a new extraction never forgets it |
 | Secret | id, purpose, ciphertext, nonce, key id, created, rotated; flag `needs-reentry` |
 | WorkerRegistration | id, name, token hash, capabilities, version, last seen, status, created by |
 | Backup | id, kind (`scheduled`, `manual`, `pre-migration`, `pre-destructive`), reason, started, finished, size, app version, schema version, pinned. Kept as each backup's `manifest.json` in the backup directory, not as a database row, so a restore never forgets backups taken after the restored one (M01) |
@@ -404,3 +405,12 @@ Which [roadmap](../roadmap.md) milestone builds each requirement (owner decision
 - **SRV-45 (importers)**: instance settings `importers.gutenberg.enabled` (off) and `importers.autoConfirm` (off), changed through the admin API with the audit log. The source's catalogue and mirror URLs are boot config (`importers.gutenbergCatalogUrl`, `importers.gutenbergMirrorUrl`), set only by whoever runs the instance.
 - **SRV-16**: setup's optional importer step turns on the Project Gutenberg importer and starts its catalogue download.
 - **SRV-56, SRV-75**: an enabled importer is the only new outbound connection, in one file (`server/src/importers/http.ts`, on the privacy test's allow list). A reader starting a fetch picks a catalogue entry; the URL is built from the configured mirror and the entry's number, never taken from user input.
+
+### Built at M22 (2026-12-24)
+
+Code in `server/src/policy/policy.ts` and `server/src/routes/policy.ts`; migration `0015-content-policy`.
+
+- **SRV-43**: `GET` and `PUT /api/v1/admin/policy` and `/api/v1/admin/books/{bookId}/policy`. What is off in either place is off, so a book can only be stricter. The plain book voice, and plain conversation, cannot be switched off (CONV-9). Switching a profile off leaves the plain book voice with `conversation` and `tutor`.
+- **SRV-44**: `livingFirstPerson` is on by default. Voices for accused or convicted people, and for perpetrators (S3), are enabled per book only and are off by default. A contributor or entity nobody has classified counts as `living-public`; the server does not guess from dates. `GET /api/v1/admin/books/{bookId}/people` refuses with `policy.spoilers` until it is asked with `reveal=true`, and says no names and no count.
+- **SRV-45**: the crisis text, general outside knowledge and outside material in Steelman and Challenge are set through the same policy call. Importers keep their own page (M20).
+- **SRV-46**: `effective(bookId)` resolves everything in one read, and conversation asks for it on every listing and every turn. Changes are in the audit log. A deleted book takes its policy and classifications with it.

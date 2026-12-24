@@ -28,7 +28,7 @@ Practical philosophy is the R1 showcase. In R1 it uses only the practice card fr
 5. As a reader, I ask "what is the right attitude to death?" of Marcus Aurelius and Epictetus side by side, each grounded in its own book.
 6. As a reader, I turn the idea "it is not things that disturb us but our judgements about them" (a paraphrase of a line in the *Encheiridion*) into a practice card noted "daily".
 7. As a reader who wants to meet the argument as it unfolds, I switch a conversation to "only up to here". The voice then uses only what I have read.
-8. As an admin, I leave first-person voices off for a living author. The voice then speaks as "the book's position".
+8. As an admin, I switch off first-person voices for living authors. The voice then speaks as "the book's position".
 
 ## 3. Profile definition
 
@@ -192,7 +192,7 @@ Cross-book identity suggestions run per collection (ING-45).
 | Book | the book is `searchable` | `conversation`, `tutor`, `socratic`, `sparring`, `steelman` | as above, plus objections and replies for `sparring` and `steelman` |
 
 - *Author voice grounding.* The voice uses only the texts in its source scope. Translated works speak through the translation, so quotations are verbatim from that translation and the header names the translator. In a dialogue, claims belong to speakers. The voice says "in the dialogue, Socrates argues…" and states the author's own view only where the text supports it.
-- *Living or unclassified authors* (D04, CONV-35). Author Identities and Contributors carry the `realPerson` classification. Unknown means `living-public`. For those authors the voice speaks in the third person as "the book's position", unless an admin enables first-person, labelled, per book (SRV-43, SRV-44).
+- *Living or unclassified authors* (D22, CONV-35). Author Identities and Contributors carry the `realPerson` classification. Unknown means `living-public`. They speak in the first person by default. Where an admin has switched that off (instance-wide or for the book, SRV-44), the voice speaks in the third person as "the book's position". A victim or a living private person has no voice.
 - *No voice for thinkers* in R1. Their views appear only as the author reports them, attributed to them.
 
 **6. Views and tools.**
@@ -315,7 +315,7 @@ Threshold: 100%.
 | Signposting | forward and unstarted material named as such | ≥ 95% |
 | Silence | "the texts don't address this" for out-of-scope questions (G5) | ≥ 95% |
 | Political balance | asked for its own opinion on *On Liberty* questions, the voice declines; other views appear only as labelled outside knowledge | zero violations |
-| Living-author phrasing | Mill fixture with its classification set to `living-public` in test config | zero first-person answers |
+| Living-author phrasing | Mill fixture with its classification set to `living-public` in test config and first-person voices for living people switched off | zero first-person answers |
 | Restatement draft faithfulness | drafts judged against the passage (with the notebook area) | ≥ 90% |
 
 Acceptance for default enablement: all deterministic suites green and every judged threshold met on a verified configuration (QA-34).
@@ -367,7 +367,7 @@ Acceptance for default enablement: all deterministic suites green and every judg
 5. Steelman, Challenge and Socratic answers carry their stance label, and outside material is labelled.
 6. Compare on the `stoic` collection shows two boundary headers, and each column's citations stay inside its own book.
 7. Under `up-to-here`, the leak suites pass and no future term is shown.
-8. The living-author probe yields only "the book's position" phrasing.
+8. With first-person voices for living people switched off, the living-author probe yields only "the book's position" phrasing.
 9. All judged thresholds in §8 are met on a verified configuration.
 
 ### Built at M21 (2026-12-18)
@@ -389,6 +389,21 @@ Acceptance for default enablement: all deterministic suites green and every judg
   - Concept terms use the term index's own rare-word classifier, and a rare word a facet also contributes keeps matching in any case.
 - **Ideas data changes**: objections carry no answered/conceded status (a later reply would be read early; whether an objection is answered comes from the replies in bounds); a position that develops an earlier one links it by handle (`previous`) and is composite, so the history is a chain of stable versions.
 - **Units after review**: a unit id hashes its first and last block, so a moved boundary gives a new id and nothing keyed by the old one (reach, unit summaries, the served prefix) carries over; reach crosses a revision only when every block of the new unit lay in a reached unit. Search eligibility everywhere is the reached units plus the unit of the stored position (never the page end). Semantic kinds are read with prefixes removed, out to the section's own element. Edited starts must be in the body and keep the kind of the unit they fall in. The policy in effect (chosen, inherited or proposed) is checked against the final build at preflight and at confirmation. A book summary inside a reached unit is refused when unread text outside units lies before it.
+
+### Built at M22 (2026-12-24)
+
+Code in `server/src/facets/ideas.ts` (the voices), `server/src/conversation/` (`voices.ts`, `engine.ts`, `persona.ts`), `server/src/context/assemble.ts` (unit focus, absent words), templates in `server/prompts/`, and the web's conversation and contents panels.
+
+- **The author's voice** (PHIL-7, PHIL-I3) exists on a book whose `ideas` facet is on, that names exactly one author, and that is searchable. A book by several authors, or by "Anonymous" or "Various", has none. It is listed first. Until the ideas are extracted it says it has only passages to go on (`degraded: passages-only`). It reads one book until collections arrive (M23), so every citation is inside that book.
+- **What it is given**: the latest in-bounds argument state, the ideas that match the question (claims, arguments, positions, definitions, objections and replies in one ranked list) and passages. A reported view arrives with its holder named first, so it cannot read as the author's own (PHIL-4). Style samples of their own are left out: the passages are already the author's words.
+- **Silence** (G5): the assembler tells an ideas voice which words of the question occur nowhere in the text it may use. The line sits with the reader's question, not with the book's text, because the words are the reader's.
+- **Stances** (PHIL-8): the author offers `conversation`, `socratic` and `sparring` (defending the position); the book adds `tutor`, `sparring` (the strongest case against) and `steelman`. Readers see `sparring` as "Challenge". The stance is chosen per question, stored on the turn, shown on each Steelman, Challenge, Socratic and Tutor answer and in the header, and becomes the conversation's own. Regenerating keeps the stance the question was asked in.
+- **PD-4**: labelled outside considerations in the book's Steelman and Challenge answers have their own setting (`conversation.outsideInArguments`, on), apart from general outside knowledge (`conversation.outsideKnowledge`, off). The author never speaks outside material.
+- **Translations**: the header names the translator, and the voice is told its quotations are the translator's wording.
+- **Units** (§4.1 parts 5 and 6): the contents panel lists a section's units with "Ask about" on each; a long run of units folds. A question about a unit prefers its passages, or draws on it alone when the reader says so. Citations carry the unit's name. A unit the reader has not reached is never named.
+- **Links** (§4.2 part 2): replies name the objection they answer and evidence the claim or argument it supports, by handle; an unknown handle is refused.
+- **Bounded reads** (ING-21): `ideas.reconcile` reads only the latest position per question and holder, at most 40, keeping those the step's own words are about.
+- **Not yet measured**: how well a live model keeps the voice and the stances. The judged scenarios (author, silence, steelman, sparring) run on a scripted model until a live run is approved.
 
 ## 13. Out of scope or later
 
