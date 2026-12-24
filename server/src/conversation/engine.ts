@@ -906,12 +906,23 @@ export class ConversationEngine {
       throw new ConversationError("collapsed", "that exchange is from later in the book than where you are now");
     // 5. Availability and policy for the replying participant (B9).
     const p = c.participants[0]!;
+    // A crisis reply is not the voice's and draws on nothing the reader picked, so no switched-off voice,
+    // stance or missing passage may stand in its way (CONV-37).
+    if (crisis)
+      return {
+        crisis: true as const,
+        b,
+        p,
+        stance: p.stance,
+        selection: null,
+        unitFocus: null,
+        position: input.position,
+      };
     const voices = this.d.bounded.voices(b);
     const { voice, decl, stance } = this.speakerFor(voices, p, input.stance);
     // 6. The selection, re-resolved from canonical text (CONV-17, CONV-18), and the unit asked about.
     const selection = this.selectionOf(b, input.selection);
     const unitFocus = this.focusOf(b, input.unitFocus, opts.regenerate === true);
-    if (crisis) return { crisis: true as const, b, p, stance, selection, unitFocus, position: input.position };
     if (decl.needsSearch && !this.d.searchable(voice.bookId))
       throw new ConversationError("capability-missing", "that voice needs the book to be searchable");
     const userMaxInputTokens = this.budgetCheck();

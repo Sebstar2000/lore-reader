@@ -1197,6 +1197,12 @@ paths:
       parameters:
         - { name: ingestBookId, in: path, required: true, schema: { type: string } }
         - { name: facet, in: path, required: true, schema: { type: string } }
+        - {
+            name: reveal,
+            in: query,
+            schema: { type: boolean },
+            description: "Without `reveal=true` the answer is `policy.spoilers` (SRV-44).",
+          }
       responses:
         "200":
           description: Proposals and decisions.

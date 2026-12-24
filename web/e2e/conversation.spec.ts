@@ -106,7 +106,9 @@ test.describe("conversation (M14)", () => {
       body.scrollTop = body.scrollHeight;
       return { scrolled, middle, end: gap() };
     });
-    expect(gaps).toEqual({ scrolled: 200, middle: 0, end: 0 });
+    expect(gaps).toMatchObject({ scrolled: 200, middle: 0 });
+    // Scrolled to the end, a panel of fractional height can stop within a pixel; nothing follows the box there.
+    expect(gaps.end).toBeLessThanOrEqual(1);
   });
 
   test("a conversation started on the whole book keeps that mode once a message is sent (B8)", async ({

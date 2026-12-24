@@ -11,22 +11,16 @@
 // nothing here can enable a voice for a victim or a living private individual (S2).
 import type { DatabaseSync } from "node:sqlite";
 import type { Clock } from "../determinism.ts";
+import { entityId, normaliseName } from "../ingestion/entities.ts";
 import type { Settings } from "../settings.ts";
+import { stricter, type Classification, type PolicyRole, type RealPerson } from "./classification.ts";
 
-export const realPersonKinds = ["none", "historical", "living-public", "living-private"] as const;
-export type RealPerson = (typeof realPersonKinds)[number];
-export const policyRoles = ["victim", "accused", "convicted", "perpetrator"] as const;
-export type PolicyRole = (typeof policyRoles)[number];
+export { policyRoles, realPersonKinds, type Classification } from "./classification.ts";
 
 /** Voice identities an admin can switch off: every kind but the book itself (CONV-9). */
 export const switchableIdentities = ["author", "character", "narrator", "person"] as const;
 /** Stances an admin can switch off: every one but plain conversation, which every voice falls back to. */
 export const switchableStances = ["socratic", "sparring", "steelman", "tutor"] as const;
-
-export interface Classification {
-  realPerson: RealPerson;
-  policyRole: PolicyRole | null;
-}
 
 /** Where a classification comes from: an admin's decision, or the safe default for someone unclassified. */
 export type ClassificationSource = "admin" | "default";
@@ -215,7 +209,22 @@ export class ContentPolicy {
          WHERE bc.book_id = ? ORDER BY bc.ordinal, c.id`,
       )
       .all(bookId) as { id: string; name: string; role: string }[];
-    return rows.map((r) => ({ contributorId: r.id, name: r.name, role: r.role, ...this.contributor(r.id) }));
+    // A byline edit can swap a protected author for a new record nobody has classified. The book then keeps
+    // the old author's classification until an admin decides about the new one (S2).
+    const held = this.db
+      .prepare(`SELECT real_person, policy_role FROM book_author_holds WHERE book_id = ?`)
+      .get(bookId) as { real_person: RealPerson; policy_role: PolicyRole | null } | undefined;
+    return rows.map((r) => {
+      const c = this.contributor(r.id);
+      const hold = held && r.role === "author" && c.source === "default";
+      return {
+        contributorId: r.id,
+        name: r.name,
+        role: r.role,
+        ...c,
+        ...(hold ? { realPerson: held.real_person, policyRole: held.policy_role } : {}),
+      };
+    });
   }
 
   /**
@@ -239,28 +248,63 @@ export class ContentPolicy {
   }
 
   /**
-   * The admin's classifications of a book's entities, by entity id. An entity the admin merged into another
-   * (ING-31) passes its classification on, unless the other has its own: merging a duplicate never forgets
-   * that someone is a victim.
+   * The admin's classifications of a book's entities, by entity id. Someone the admin merged into another
+   * (ING-31), by id or by name, passes their classification on. Of two, the one that protects the person
+   * more holds, until the admin classifies the merged person: merging never forgets that someone is a victim.
    */
   entities(bookId: string): Map<string, Classification> {
     const rows = this.db
-      .prepare(`SELECT entity_id, real_person, policy_role FROM entity_classifications WHERE book_id = ?`)
-      .all(bookId) as { entity_id: string; real_person: RealPerson; policy_role: PolicyRole | null }[];
+      .prepare(`SELECT entity_id, real_person, policy_role, updated_at FROM entity_classifications WHERE book_id = ?`)
+      .all(bookId) as {
+      entity_id: string;
+      real_person: RealPerson;
+      policy_role: PolicyRole | null;
+      updated_at: string;
+    }[];
+    const own = new Map(
+      rows.map((r) => [r.entity_id, { realPerson: r.real_person, policyRole: r.policy_role, at: r.updated_at }]),
+    );
     const out = new Map<string, Classification>(
-      rows.map((r) => [r.entity_id, { realPerson: r.real_person, policyRole: r.policy_role }]),
+      [...own].map(([id, c]) => [id, { realPerson: c.realPerson, policyRole: c.policyRole }]),
     );
     if (out.size === 0) return out;
-    const merges = this.db
+    const lang = (
+      (
+        this.db.prepare(`SELECT language FROM books WHERE id = ?`).get(bookId) as
+          { language: string | null } | undefined
+      )?.language ?? "en"
+    )
+      .split("-")[0]!
+      .toLowerCase();
+    const into = new Map<string, { id: string; at: string }>();
+    const decisions = this.db
       .prepare(
-        `SELECT subject FROM registry_decisions WHERE book_id = ? AND kind = 'merge' AND reverted_at IS NULL
-         ORDER BY decided_at, id`,
+        `SELECT facet, subject, decided_at FROM registry_decisions
+         WHERE book_id = ? AND kind = 'merge' AND reverted_at IS NULL ORDER BY decided_at, id`,
       )
-      .all(bookId) as { subject: string }[];
-    for (const m of merges) {
-      const s = JSON.parse(m.subject) as { from?: string; into?: string };
-      const c = s.from ? out.get(s.from) : undefined;
-      if (c && s.into && !out.has(s.into)) out.set(s.into, c);
+      .all(bookId) as { facet: string; subject: string; decided_at: string }[];
+    for (const d of decisions) {
+      const s = JSON.parse(d.subject) as { from?: string; into?: string; name?: string; kind?: string };
+      const from =
+        s.from ?? (s.name && s.kind ? entityId(bookId, d.facet, s.kind, normaliseName(s.name, lang)) : undefined);
+      if (from && s.into) into.set(from, { id: s.into, at: d.decided_at });
+    }
+    for (const [id, c] of own) {
+      // Along the whole chain of merges, however it was decided; the bound is the registry's own.
+      let at = id;
+      for (let i = 0; i < 10 && into.has(at); i++) {
+        const step = into.get(at)!;
+        at = step.id;
+        const there = own.get(at);
+        if (there && there.at > step.at) break;
+        out.set(
+          at,
+          stricter(out.get(at) ?? { realPerson: "none", policyRole: null }, {
+            realPerson: c.realPerson,
+            policyRole: c.policyRole,
+          }),
+        );
+      }
     }
     return out;
   }
@@ -280,5 +324,6 @@ export class ContentPolicy {
   bookDeleted(bookId: string): void {
     this.db.prepare(`DELETE FROM content_policies WHERE book_id = ?`).run(bookId);
     this.db.prepare(`DELETE FROM entity_classifications WHERE book_id = ?`).run(bookId);
+    this.db.prepare(`DELETE FROM book_author_holds WHERE book_id = ?`).run(bookId);
   }
 }

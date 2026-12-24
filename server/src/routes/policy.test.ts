@@ -4,6 +4,7 @@
 // classification reaches the bounded layer.
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { App } from "../app.ts";
+import { entityId, normaliseName } from "../ingestion/entities.ts";
 import { ContentPolicy } from "../policy/policy.ts";
 import { chatModel, FakeAdapter } from "../testing/ai.ts";
 import { cookieFor, seedUser, startTestApp, testEnv, type TestEnv } from "../testing/harness.ts";
@@ -167,6 +168,47 @@ describe("a book's people (SRV-44, review A12)", { tags: ["integration"] }, () =
     expect((await put(`books/${book}/people/${id}`, { realPerson: "legend" })).status).toBe(400);
     expect((await put(`books/${book}/people/nobody`, { realPerson: "historical" })).status).toBe(404);
     expect((await put("contributors/nobody/classification", { realPerson: "historical" })).status).toBe(404);
+  });
+
+  it("keeps the stricter word on someone through every way of merging, until an admin decides again (S2)", async () => {
+    const other = (await importBook(admin, essaysEpub("urn:lore-test:merged"), "m.epub")).result!.bookId;
+    const kind = "ideas.thinker";
+    const named = entityId(other, "ideas", kind, normaliseName("Elder Ostrel", "en"));
+    const merge = (subject: Record<string, string>) => app.ingestion.decide(other, "ideas", "merge", subject, adminId);
+    const victim = { realPerson: "historical", policyRole: "victim" } as const;
+    policy.setEntity(other, "a", victim, adminId);
+    policy.setEntity(other, named, victim, adminId);
+    policy.setEntity(other, "c", { realPerson: "historical", policyRole: null }, adminId);
+    // The later link of the chain is decided first, and "c" had a milder word of its own.
+    merge({ from: "b", into: "c" });
+    merge({ from: "a", into: "b" });
+    merge({ name: "Elder Ostrel", kind, into: "d" });
+    const now = policy.entities(other);
+    for (const id of ["a", "b", "c", "d"]) expect(now.get(id), id).toEqual(victim);
+    t.clock.advance(1000);
+    policy.setEntity(other, "c", { realPerson: "historical", policyRole: null }, adminId);
+    expect(policy.entities(other).get("c")).toEqual({ realPerson: "historical", policyRole: null });
+  });
+
+  it("keeps the stricter word when two records of one contributor are merged (S2)", async () => {
+    const id = async (urn: string, name: string): Promise<string> => {
+      const meta = `<dc:creator>${name}</dc:creator>`;
+      const b = (await importBook(admin, essaysEpub(urn, meta), "c.epub")).result!.bookId;
+      return policy.contributors(b)[0]!.contributorId;
+    };
+    const from = await id("urn:lore-test:one", "Iven Marrow");
+    const into = await id("urn:lore-test:two", "I. Marrow");
+    policy.setContributor(from, { realPerson: "living-private", policyRole: null }, adminId);
+    policy.setContributor(into, { realPerson: "historical", policyRole: null }, adminId);
+    const r = await api(admin, "POST", `/api/v1/admin/contributors/${from}/merge`, { intoId: into });
+    expect(r.status, JSON.stringify(r.json)).toBe(200);
+    expect(policy.contributor(into)).toMatchObject({ realPerson: "living-private", source: "admin" });
+  });
+
+  it("asks for the same click before listing a book's merge proposals", async () => {
+    const path = `books/${book}/registry/ideas`;
+    expect(await get(path)).toMatchObject({ status: 409, json: { code: "policy.spoilers" } });
+    expect((await get(`${path}?reveal=true`)).status).toBe(200);
   });
 
   it("forgets a deleted book's policy and people", async () => {

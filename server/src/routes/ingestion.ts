@@ -13,6 +13,7 @@ import { isJobError, type JobState } from "../ingestion/jobs.ts";
 import type { IngestionService } from "../ingestion/service.ts";
 import type { Tier } from "../search/indexer.ts";
 import { bookNotFound, canAccess } from "../access/books.ts";
+import { spoilersRevealed } from "./policy.ts";
 import { me } from "./accounts.ts";
 
 async function object(ctx: RequestContext): Promise<Record<string, unknown>> {
@@ -193,7 +194,10 @@ export function ingestionRoutes(d: { ingestion: IngestionService; db: DatabaseSy
       path: "/api/v1/admin/books/{ingestBookId}/registry/{facet}",
       access: "admin",
       operationId: "getBookRegistry",
-      handler: (ctx) => ({ status: 200, json: ingestion.registry(book(ctx), facet(ctx)) }),
+      handler: (ctx) => {
+        spoilersRevealed(ctx);
+        return { status: 200, json: ingestion.registry(book(ctx), facet(ctx)) };
+      },
     },
     {
       method: "POST",

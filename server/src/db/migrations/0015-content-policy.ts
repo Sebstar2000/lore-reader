@@ -43,6 +43,15 @@ export const m0015: Migration = {
         PRIMARY KEY (book_id, entity_id)
       ) STRICT;
 
+      -- The classification of a protected author whose byline an edit replaced: it holds for the book until
+      -- an admin classifies the new contributor.
+      CREATE TABLE book_author_holds (
+        book_id TEXT PRIMARY KEY REFERENCES books (id) ON DELETE CASCADE,
+        real_person TEXT NOT NULL,
+        policy_role TEXT,
+        held_at TEXT NOT NULL
+      ) STRICT;
+
       -- The stance a reply was made in, and the one a reader turn asked for; null on turns before M22.
       ALTER TABLE turns ADD COLUMN stance TEXT;
       -- The unit the reader asked about ("ask about this essay"): { bookId, unitId, only }, or null.

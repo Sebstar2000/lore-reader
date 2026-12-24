@@ -101,6 +101,31 @@ describe("character voices on the synthetic story", { tags: ["integration"], tim
     expect(letter.context).not.toContain("not forty casks but sixty");
   });
 
+  it("follow what an admin says of a real person, in the list, an open conversation and the book's own voice", async () => {
+    const w = await world(syntheticCast);
+    const { bookId, version } = await extracted(w, synthetic(), "lamplighter.txt");
+    const ask = asker(w);
+    await readTo(w, bookId, version, endOf(w.app.text.view(bookId), "I would keep counting, if I were you").seq);
+    const ilsabet = named(await voicesOf(w, bookId), "Ilsabet")!.id;
+    const open = await ask(ilsabet, "Good evening.");
+    expect(open.status).toBe(200);
+    const classify = (policyRole: string) =>
+      api(w.admin, "PUT", `/api/v1/admin/books/${bookId}/people/${ilsabet.split(":")[2]!}`, {
+        realPerson: "historical",
+        policyRole,
+      });
+    expect((await ask(`book:${bookId}`, "Who is here?")).system).not.toContain("careful historian");
+    expect((await classify("victim")).status).toBe(200);
+    expect(named(await voicesOf(w, bookId), "Ilsabet")).toBeUndefined();
+    expect((await turn(w, open.conversationId, "Still there?")).status).toBe(409);
+    await classify("perpetrator");
+    expect(named(await voicesOf(w, bookId), "Ilsabet")).toBeUndefined();
+    const { system } = await ask(`book:${bookId}`, "Who is here?");
+    expect(system).toContain("careful historian");
+    // The admin knows the whole book and the reader may not yet: the model is not told that there is one (B4).
+    expect(system).not.toContain("is about someone who did serious harm");
+  });
+
   it("refuse a passage the character was not there for (BND-22)", async () => {
     const w = await world(syntheticCast);
     const { bookId, version } = await extracted(w, synthetic(), "lamplighter.txt");

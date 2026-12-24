@@ -119,7 +119,10 @@ export function composePersona(t: Templates, p: PersonaInput): Rules {
   else first(`voice-${p.identity}`);
   if (p.translator) parts.push(t.render("translation", vars));
   // A stance reads differently in another voice's mouth: an identity's own version comes first.
-  first(...(p.phrasing === "third" ? [] : [`stance-${p.stance}-${p.identity}`]), `stance-${p.stance}`);
+  first(
+    p.phrasing === "third" ? `stance-${p.stance}-${p.identity}-third` : `stance-${p.stance}-${p.identity}`,
+    `stance-${p.stance}`,
+  );
   const pol = p.policies ?? {};
   if (pol.outsideKnowledge) parts.push(t.render("outside", vars));
   if (pol.outsideArguments) parts.push(t.render("outside-arguments", vars));

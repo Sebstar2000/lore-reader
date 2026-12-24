@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // One book's content and voice policy (WEB-48, SRV-43, SRV-44). The people in a book can spoil it, and an
 // admin is usually a reader too, so they are asked for only after the warning is clicked through, for this
-// book and this visit (`?people=shown`); until then the page does not even say whether there are any.
-import { error, fail } from "@sveltejs/kit";
+// book and this visit; until then the page does not even say whether there are any.
+import { error, fail, type RequestEvent } from "@sveltejs/kit";
 import { messages } from "#lib/messages.ts";
 import { problemMessage } from "#lib/problem.ts";
 import { api } from "#lib/server/api.ts";
@@ -17,16 +17,22 @@ export const load: PageServerLoad = async (event) => {
   ]);
   if (!library.ok) error(library.status, problemMessage(library.problem));
   if (!book.ok) error(book.status, problemMessage(book.problem));
-  if (event.url.searchParams.get("people") !== "shown")
-    return { library: library.data, book: book.data, people: null, contributors: null };
+  return { library: library.data, book: book.data };
+};
+
+/** The people in a book, asked for only by a form post, so no address, bookmark or reload shows them. */
+async function revealPeople(
+  event: RequestEvent,
+  bookId: string,
+): Promise<{ people: PolicyPerson[]; contributors: PolicyContributor[] }> {
   const r = await api<{ contributors: PolicyContributor[]; people: PolicyPerson[] }>(
     event,
     "GET",
-    `${base}/people?reveal=true`,
+    `/api/v1/admin/books/${encodeURIComponent(bookId)}/people?reveal=true`,
   );
   if (!r.ok) error(r.status, problemMessage(r.problem));
-  return { library: library.data, book: book.data, people: r.data.people, contributors: r.data.contributors };
-};
+  return r.data;
+}
 
 const idOf = (v: FormDataEntryValue | null): string | null =>
   typeof v === "string" && /^[A-Za-z0-9_.:-]{1,200}$/.test(v) ? v : null;
@@ -45,6 +51,7 @@ export const actions: Actions = {
     });
     return r.ok ? { saved: true } : fail(r.status, { message: problemMessage(r.problem) });
   },
+  reveal: (event) => revealPeople(event, event.params.bookId),
   classify: async (event) => {
     const f = await event.request.formData();
     const person = idOf(f.get("person"));
@@ -57,6 +64,8 @@ export const actions: Actions = {
       realPerson: f.get("realPerson"),
       policyRole: f.get("policyRole") || null,
     });
-    return r.ok ? { saved: true } : fail(r.status, { message: problemMessage(r.problem) });
+    // The warning was already clicked through on this page, so the list stays open, refused or saved.
+    const shown = await revealPeople(event, event.params.bookId);
+    return r.ok ? { saved: true, ...shown } : fail(r.status, { message: problemMessage(r.problem), ...shown });
   },
 };

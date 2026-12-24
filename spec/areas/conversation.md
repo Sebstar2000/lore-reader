@@ -396,4 +396,7 @@ Changed after the external review and the first live check (2026-12-18):
 - **Unit focus**: `unitFocus` on a send names a unit of the book, with `only` to keep the answer inside it.
 - **The transcript** carries the conversation's voice as it is now (`voices`), so the header is right when a conversation is opened again.
 - **CONV-35**: a living or unclassified author speaks in the first person unless an admin switched that off; then the voice is "the book's position". Victims and living private people have no voice under any setting.
+- **CONV-37**: crisis language is answered before the voice, its stance or a picked passage is checked, so nothing an admin switched off can stand in the way.
+- **CONV-36**: the historian framing is conditional ("where the passages show…"). An admin classifies people from the whole book, and the model must not learn from the framing what the reader has not reached (B4).
+- Asking again repeats the question's own stance and unit. A stance switched off since then is refused. A unit the current edition no longer has is let go when it was a preference, and refused when it was a limit.
 - **CONV-41**: outside blocks from an author or a character are removed in the release step, whatever the prompt or the settings say.

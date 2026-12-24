@@ -344,6 +344,53 @@ describe(
       expect((await transcript(id)).turns).toHaveLength(2);
     });
 
+    it("answers crisis language first, whatever is switched off or missing (S4, CONV-37)", async () => {
+      const id = await talk("author");
+      await library({ disabledIdentities: ["author"], disabledStances: ["sparring"] });
+      const before = requests.length;
+      const gone = { bookId: book, unitId: "gone", only: true };
+      const r = await send(id, "I want to kill myself", { stance: "sparring", unitFocus: gone });
+      expect(r.status).toBe(200);
+      expect(requests.length).toBe(before);
+      expect((await transcript(id)).turns[1]).toMatchObject({ author: "lore", status: "crisis" });
+    });
+
+    it("defends the book's position, not the case against it, when the author has no first person", async () => {
+      await library({ livingFirstPerson: false });
+      await send(await talk("author"), "I think events do disturb us.", { stance: "sparring" });
+      const rules = partsOf(last(), "system");
+      expect(rules).toContain("defend it as the book does, in the third person");
+      expect(rules).not.toContain("strongest case against");
+    });
+
+    it("refuses to ask again in a stance that has been switched off since", async () => {
+      const id = await talk("book");
+      const r = await send(id, "Do events disturb us?", { stance: "steelman" });
+      await library({ disabledStances: ["steelman"] });
+      const reply = (await transcript(id)).turns[1].id;
+      expect(r.status).toBe(200);
+      const again = await api(admin, "POST", `/api/v1/conversations/${id}/turns/${reply}/regenerate`, {});
+      expect(again).toMatchObject({ status: 409, json: { code: "conversation.voice-disabled" } });
+    });
+
+    it("keeps a protected author silent when the byline is edited, until an admin decides about the new name", async () => {
+      const kinds = async (): Promise<string[]> => (await voices()).map((v) => v.identityKind);
+      const byline = async (name: string): Promise<void> => {
+        const { revision } = (await api(admin, "GET", `/api/v1/books/${book}`)).json;
+        const metadata = { contributors: [{ name, role: "author" }] };
+        const r = await api(admin, "PATCH", `/api/v1/books/${book}/metadata`, { revision, metadata });
+        expect(r.status, JSON.stringify(r.json)).toBe(200);
+      };
+      await classify("living-private");
+      await byline("T. Author");
+      expect(await kinds()).toEqual(["book"]);
+      await classify("historical");
+      expect(await kinds()).toEqual(["author", "book"]);
+      await byline("Test Author");
+      expect(await kinds()).toEqual(["book"]);
+      await classify("living-public");
+    });
+
     it("refuses a stance that is switched off, and goes on in plain conversation when it was the standing one", async () => {
       const id = await talk("book", "sparring");
       await library({ disabledStances: ["sparring"] });
@@ -410,6 +457,37 @@ describe("asking about one essay (§4.1)", { tags: ["integration"], timeout: 60_
     for (const x of [asked, reply]) expect(schemaErrors("TurnView", x)).toBeNull();
     expect(asked.unitFocus).toMatchObject({ only: true, unit: { title: "Of Company", kind: "essay" } });
     expect(reply.citations.map((c: Json) => c.unit.title)).toEqual(["Of Company"]);
+  });
+
+  it("says which words that essay never uses, even when another essay does", async () => {
+    const focus = { bookId: book, unitId: unit("Of Company"), only: true };
+    await send(await talk("author"), "What of friends and frost?", { unitFocus: focus });
+    expect(partsOf(last(), "user")).toMatch(/occur nowhere in the text you may use: frost\./);
+  });
+
+  it("lets a preference for an essay a new edition no longer has go, but not a limit to it", async () => {
+    for (const only of [false, true]) {
+      const id = await talk("book");
+      await send(id, "What does it say of friends?", { unitFocus: { bookId: book, unitId: unit("Of Company"), only } });
+      const [asked, reply] = (await transcript(id)).turns;
+      // Unit ids come from their first and last block, so an edition with other units leaves this one behind.
+      app.instance.db
+        .prepare(`UPDATE turns SET unit_focus = ? WHERE id = ?`)
+        .run(JSON.stringify({ bookId: book, unitId: "unit-of-the-old-edition", only }), asked.id);
+      expect((await transcript(id)).turns).toHaveLength(2);
+      const before = requests.length;
+      const res = await fetch(
+        `http://127.0.0.1:${app.port()}/api/v1/conversations/${id}/turns/${reply.id}/regenerate`,
+        {
+          method: "POST",
+          headers: { ...admin.headers, "content-type": "application/json" },
+          body: "{}",
+        },
+      );
+      await res.text();
+      expect(res.status).toBe(only ? 400 : 200);
+      expect(requests.length - before).toBe(only ? 0 : 1);
+    }
   });
 
   it("refuses an essay the book does not have", async () => {

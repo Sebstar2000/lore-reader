@@ -1,25 +1,24 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- One book's content and voice policy (WEB-48), with its people behind a spoiler warning (SRV-44). -->
 <script lang="ts">
-  import { page } from "$app/state";
   import Alert from "#lib/components/Alert.svelte";
   import Button from "#lib/components/Button.svelte";
   import { messages } from "#lib/messages.ts";
-  import type { PolicyClassification } from "#lib/types.ts";
+  import type { PolicyClassification, PolicyContributor, PolicyPerson } from "#lib/types.ts";
 
   let { data, form: result } = $props();
-  const form = $derived(result as { message?: string; saved?: boolean } | null);
+  const form = $derived(
+    result as { message?: string; saved?: boolean; people?: PolicyPerson[]; contributors?: PolicyContributor[] } | null,
+  );
   const own = $derived(data.book.policy);
   // Someone who appears in the book may be invented; whoever made the book is not.
   const kinds = Object.keys(messages.policyRealPerson);
-  // Saving keeps the list open: the warning was already clicked through on this page.
-  const shown = $derived(page.url.searchParams.get("people") === "shown" ? "&people=shown" : "");
 </script>
 
 <svelte:head><title>{messages.policyBookTitle(data.book.title)}</title></svelte:head>
 
 {#snippet classify(field: string, id: string, name: string, c: PolicyClassification, options: string[], note: string)}
-  <form method="POST" action="?/classify{shown}" class="person">
+  <form method="POST" action="?/classify" class="person">
     <input type="hidden" name={field} value={id} />
     <p>
       <strong translate="no">{name}</strong>
@@ -50,7 +49,7 @@
   {#if form?.message}<Alert>{form.message}</Alert>{/if}
   {#if form?.saved}<Alert tone="info">{messages.policySaved}</Alert>{/if}
 
-  <form method="POST" action="?/save{shown}">
+  <form method="POST" action="?/save">
     <h2>{messages.policyVoices}</h2>
     <label class="check">
       <input type="checkbox" name="profileDisabled" defaultChecked={own.profileDisabled} />
@@ -108,16 +107,15 @@
   </form>
 
   <h2 id="people">{messages.policyPeople}</h2>
-  {#if data.people === null}
+  {#if !form?.people}
     <p>{messages.policySpoilerWarning}</p>
-    <form method="GET">
-      <input type="hidden" name="people" value="shown" />
+    <form method="POST" action="?/reveal">
       <Button variant="quiet">{messages.policySpoilerShow}</Button>
     </form>
   {:else}
     <h3>{messages.policyContributors}</h3>
     <p class="hint">{messages.policyContributorHint}</p>
-    {#each data.contributors as c (`${c.contributorId}-${c.role}`)}
+    {#each form.contributors ?? [] as c (`${c.contributorId}-${c.role}`)}
       {@render classify(
         "contributor",
         c.contributorId,
@@ -128,7 +126,7 @@
       )}
     {/each}
     <h3>{messages.policyPeople}</h3>
-    {#each data.people as x (x.id)}
+    {#each form.people as x (x.id)}
       {@render classify("person", x.id, x.name, x, kinds, "")}
     {:else}
       <p>{messages.policyNoPeople}</p>

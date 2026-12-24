@@ -87,6 +87,17 @@ function classification(b: Record<string, unknown>): Classification {
   };
 }
 
+/** A list of a book's people waits until the admin has clicked through its warning (SRV-44, WEB-48). */
+export function spoilersRevealed(ctx: RequestContext): void {
+  if (ctx.url.searchParams.get("reveal") !== "true")
+    throw new ProblemError(
+      409,
+      "policy.spoilers",
+      "This list can spoil the book",
+      "It names the people in the whole book and what becomes of them. Ask for it with reveal=true.",
+    );
+}
+
 export function policyRoutes(d: {
   db: DatabaseSync;
   policy: ContentPolicy;
@@ -119,16 +130,6 @@ export function policyRoutes(d: {
     void [_c, _b];
     return { bookId, title: b.title ?? "", profileId: b.profile_id, policy: policy.book(bookId), effective };
   };
-  const revealed = (ctx: RequestContext): void => {
-    if (ctx.url.searchParams.get("reveal") !== "true")
-      throw new ProblemError(
-        409,
-        "policy.spoilers",
-        "This list can spoil the book",
-        "It names the people in the whole book and what becomes of them. Ask for it with reveal=true.",
-      );
-  };
-
   return [
     {
       method: "GET",
@@ -201,7 +202,7 @@ export function policyRoutes(d: {
       access: "admin",
       operationId: "listBookPeople",
       handler: (ctx) => {
-        revealed(ctx);
+        spoilersRevealed(ctx);
         const bookId = ctx.params["bookId"]!;
         return { status: 200, json: { contributors: policy.contributors(bookId), people: d.people(bookId) } };
       },

@@ -890,7 +890,9 @@ export class Assembler {
     // "This essay" means nothing to the model without its name; an unreached one is never named (B3).
     if (focus && input.unitName && unitText.length) userText = `${headers.focus} ${input.unitName}.\n\n${userText}`;
     // These are the reader's own words, so they stay in the reader's part: the book's part holds book text only.
-    const missing = voice.persona.absentWords ? this.absentWords(b, input.question) : [];
+    const missing = voice.persona.absentWords
+      ? this.absentWords(b, input.question, focus?.only ? unitText.map((t) => t.text) : null)
+      : [];
     if (missing.length) userText += `\n\n${headers.absent}: ${missing.join(", ")}.`;
     parts.push({ kind: "user", text: userText });
     t5.push({
@@ -975,10 +977,14 @@ export class Assembler {
     return { parts, citationMap, trace, excerpts };
   }
 
-  /** The question's content words that no in-bounds text of any book uses, in any form (CONV-39). */
-  private absentWords(b: Boundary, question: string): string[] {
-    const words = [...new Set(lexicalTerms(question))];
-    return words.filter((w) => !wordForms(w).some((f) => this.d.bounded.searchLexical(b, f, 1).length > 0)).slice(0, 8);
+  /**
+   * The question's content words that the text the answer may use never has, in any form (CONV-39): all
+   * in-bounds text of the books, or only `within` when the reader kept the answer to one unit.
+   */
+  private absentWords(b: Boundary, question: string, within: readonly string[] | null): string[] {
+    const here = within && new Set(within.flatMap((t) => lexicalTerms(t)));
+    const used = (w: string): boolean => (here ? here.has(w) : this.d.bounded.searchLexical(b, w, 1).length > 0);
+    return [...new Set(lexicalTerms(question))].filter((w) => !wordForms(w).some(used)).slice(0, 8);
   }
 
   /** Entities whose in-bounds names or aliases the question contains, by whole word. */

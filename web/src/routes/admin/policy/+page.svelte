@@ -82,7 +82,7 @@
         rows="4"
         maxlength="2000"
         aria-describedby="crisis-hint"
-        defaultValue={p.crisisResources}></textarea>
+        value={p.crisisResources}></textarea>
     </label>
     <p class="hint" id="crisis-hint">{messages.policyCrisisHint}</p>
     <Button>{messages.policySave}</Button>
