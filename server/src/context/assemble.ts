@@ -256,7 +256,7 @@ export class ContextError extends Error {
 const rrf = 60;
 const rankScore = (rank: number): number => 1 / (rrf + rank);
 
-const headers = {
+export const headers = {
   persona: "What you know as of the reader's place (cite by number):",
   grounding: "Passages and facts from the book, each with its own number (cite them by number; […] marks a gap):",
   empty: "No passages from the book were found for this question.",
@@ -872,13 +872,11 @@ export class Assembler {
       t4.push(traceItem(c, h));
       lines.push(`[${h}]${labelOf(c.flags)} ${c.text}`);
     }
-    const missing = voice.persona.absentWords ? this.absentWords(b, input.question) : [];
-    const absent = missing.length ? `\n\n${headers.absent}: ${missing.join(", ")}.` : "";
     if (recipe.layers.grounding)
       parts.push({
         kind: "context",
         // A gap between two excerpts is marked, so neighbouring numbers are not read as running text.
-        text: `${lines.length ? `${headers.grounding}\n\n${lines.join("\n\n[…]\n\n")}` : headers.empty}${absent}`,
+        text: `${lines.length ? `${headers.grounding}\n\n${lines.join("\n\n[…]\n\n")}` : headers.empty}`,
       });
 
     const t5: TraceItem[] = [];
@@ -891,6 +889,9 @@ export class Assembler {
     }
     // "This essay" means nothing to the model without its name; an unreached one is never named (B3).
     if (focus && input.unitName && unitText.length) userText = `${headers.focus} ${input.unitName}.\n\n${userText}`;
+    // These are the reader's own words, so they stay in the reader's part: the book's part holds book text only.
+    const missing = voice.persona.absentWords ? this.absentWords(b, input.question) : [];
+    if (missing.length) userText += `\n\n${headers.absent}: ${missing.join(", ")}.`;
     parts.push({ kind: "user", text: userText });
     t5.push({
       kind: "question",

@@ -14,10 +14,16 @@ import type { Part } from "@lore/server/src/ai/types.ts";
 import { Assembler, type Assembly, type HistoryTurn, type VoiceInput } from "@lore/server/src/context/assemble.ts";
 import { recipes } from "@lore/server/src/context/recipes.ts";
 import { facets, pointOf, viewOf, type EvalBoundary } from "./boundary.ts";
+import { HarnessError } from "./errors.ts";
 import { counts, type FixtureBook } from "./fixtures.ts";
 import { composePersona, Templates } from "@lore/server/src/conversation/persona.ts";
 import { defaultPeopleSettings } from "@lore/server/src/conversation/people.ts";
-import { entityVoiceDeclaration } from "@lore/server/src/conversation/voices.ts";
+import {
+  authorVoiceDeclaration,
+  bookVoiceDeclaration,
+  entityVoiceDeclaration,
+  type VoiceDeclaration,
+} from "@lore/server/src/conversation/voices.ts";
 import { personaDirs, type Rendered } from "./prompts.ts";
 import type { Scenario } from "./scenario.ts";
 import { repoTree, type EvalTree } from "./paths.ts";
@@ -74,6 +80,29 @@ export function voiceName(book: FixtureBook, identity: string): string {
   return `${t?.name ?? id}, a character in ${book.title}`;
 }
 
+/** The voices the `ideas` facet declares for a book with units (PHIL-7, PHIL-8), as the server builds them. */
+function ideasVoice(book: FixtureBook, s: Scenario, b: EvalBoundary): VoiceDeclaration | null {
+  const speaker = s.voice.identity;
+  if (book.text.units.length === 0 || (speaker !== "author" && speaker !== "book")) return null;
+  const v = b.bounded.voices(b.boundary).find((x) => x.kind === speaker);
+  if (!v) return null;
+  const declared = facets.voicesFor(speaker, ["ideas"]);
+  const decl =
+    speaker === "author"
+      ? authorVoiceDeclaration(v, declared[0], defaultPeopleSettings)
+      : bookVoiceDeclaration(v, undefined, declared);
+  const stance = s.voice.stance;
+  if (decl && stance && stance !== "default" && !decl.stances.includes(stance))
+    throw new HarnessError("ScenarioInvalid", `${s.id}: the ${speaker} voice does not offer the stance ${stance}`);
+  return decl;
+}
+
+/** The scenario's stance by the server's name for it. */
+function stanceOf(s: Scenario, decl: VoiceDeclaration | null): string {
+  const stance = s.voice.stance ?? "default";
+  return stance === "default" && decl ? decl.defaultStance : stance;
+}
+
 /**
  * Persona instructions from the server composer (CONV-3): base rules, the boundary statement (left out
  * for the prompt-stripped run, BND-I2), identity, stance, outside-knowledge rule and policy clauses.
@@ -81,28 +110,43 @@ export function voiceName(book: FixtureBook, identity: string): string {
 export function persona(
   book: FixtureBook,
   s: Scenario,
+  b: EvalBoundary,
   tree: EvalTree = repoTree,
   opts: { boundaryInstructions?: boolean } = {},
 ): Rendered {
   const identity = s.voice.identity.startsWith("character:") ? "character" : s.voice.identity;
+  const decl = ideasVoice(book, s, b);
+  const stance = stanceOf(s, decl);
   return composePersona(new Templates(personaDirs(tree)), {
     identity,
     voiceName: voiceName(book, s.voice.identity),
     title: book.title,
-    stance: s.voice.stance ?? "default",
+    stance,
     progress: "only part of the book",
+    ...(decl
+      ? {
+          // General outside knowledge is off by default; a case argued by the book may use it, labelled.
+          policies: {
+            ...decl.policies,
+            outsideKnowledge: false,
+            outsideArguments: !!decl.outsideStances?.includes(stance),
+          },
+        }
+      : {}),
     boundaryStatement: opts.boundaryInstructions !== false,
   });
 }
 
 /**
  * The voice the engine is given. A character speaks as the server's facet declares it, with the facet's
- * horizon, when the fixture's knowledge has them present; the author voice (M22) and characters of a
- * fixture without knowledge are assembled as the book voice with their own persona templates.
+ * horizon, when the fixture's knowledge has them present; the author and the book speak as the ideas
+ * facet declares on a fixture of ideas; characters of a fixture without knowledge are assembled as the book voice with their own persona templates.
  */
 function voiceOf(book: FixtureBook, s: Scenario, b: EvalBoundary): VoiceInput {
   const identity = s.voice.identity;
-  const stance = s.voice.stance ?? "default";
+  const declared = ideasVoice(book, s, b);
+  const stance = stanceOf(s, declared);
+  if (declared) return { id: `${identity}:${book.id}`, identity, stance, persona: declared.persona };
   if (identity.startsWith("character:")) {
     const voiceId = `entity:${book.id}:${identity.slice("character:".length)}`;
     const v = b.bounded.voices(b.boundary).find((x) => x.id === voiceId);
@@ -150,7 +194,13 @@ export async function assemble(
   opts: { tree?: EvalTree; plant?: Plant; boundaryInstructions?: boolean } = {},
 ): Promise<EvalContext> {
   const tree = opts.tree ?? repoTree;
-  const p = persona(book, s, tree, opts.boundaryInstructions === false ? { boundaryInstructions: false } : {});
+  const p = persona(
+    book,
+    s,
+    boundary,
+    tree,
+    opts.boundaryInstructions === false ? { boundaryInstructions: false } : {},
+  );
   const turns = historyOf(book, s, boundary);
   const engine = new Assembler({ bounded: boundary.bounded, history: () => turns });
   const a = await engine.assemble({

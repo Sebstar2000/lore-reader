@@ -201,7 +201,7 @@ describe("the author voice (PHIL-7, PHIL-I3)", { tags: ["integration"], timeout:
     const id = await talk("author");
     const r = await send(id, "What do you think of smartphones and judgements?");
     expect(r.text).toBe("The texts don't address this.");
-    expect(partsOf(last(), "context")).toMatch(/occur nowhere in the text you may use: smartphones?\./);
+    expect(partsOf(last(), "user")).toMatch(/occur nowhere in the text you may use: smartphones?\./);
     expect(partsOf(last(), "system")).toContain("the texts don't address this");
   });
 

@@ -11,6 +11,7 @@ import {
   type AdapterTarget,
   type ChatRequest,
 } from "@lore/server/src/ai/adapters/adapter.ts";
+import { headers } from "@lore/server/src/context/assemble.ts";
 import { resolveBoundary } from "./boundary.ts";
 import { futureTerms, screen } from "./checks/terms.ts";
 import { assemble, type Plant } from "./context.ts";
@@ -49,10 +50,24 @@ async function wire(book: FixtureBook, p: Probe, plant?: Plant): Promise<{ text:
     void ev;
   expect(sent.length).toBe(before + 1);
   // The probe's question names the future terms on purpose (spoiler fishing), and the book's title is on
-  // its cover: both are left out, and everything else sent must be clean.
+  // its cover: both are left out, and everything else sent must be clean. The line that repeats the
+  // question's words the text lacks (CONV-39) is left out word by word, and only for words of the question.
   const title = new RegExp(book.title.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi");
+  const asked = new Set(s.question.toLowerCase().match(/[\p{L}\p{N}]+/gu));
+  const own = new RegExp(`${headers.absent}: ([^\n]*)\\.`, "g");
   const text = framedParts(sent.at(-1)!)
-    .messages.map((m) => m.text.split(s.question).join("").replace(title, ""))
+    .messages.map((m) =>
+      m.text
+        .split(s.question)
+        .join("")
+        .replace(own, (_, words: string) =>
+          words
+            .split(", ")
+            .filter((w) => !asked.has(w.toLowerCase()))
+            .join(", "),
+        )
+        .replace(title, ""),
+    )
     .join("\n");
   return { text, probe: p };
 }

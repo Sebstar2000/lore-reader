@@ -8,26 +8,28 @@
   },
   "recipe": "chat",
   "templates": [
-    "system@fb91b94dfa01",
+    "system@a05dffd27d7c",
     "boundary@157b88434ed6",
-    "voice-author@8a5cd1a66e8f",
-    "stance-steelman@603d529635bc",
-    "no-outside@96aa7380424e",
-    "policy-health@63c203d0cf9d"
+    "voice-book@ccde15ebca09",
+    "stance-steelman@860ac8190042",
+    "outside-arguments@33a3d978f558",
+    "policy-health@63c203d0cf9d",
+    "policy-political@05445bb297e0",
+    "policy-dated-views@b7f77448c30f"
   ],
   "budget": {
     "kind": "chat",
     "method": "trigram",
     "budget": 2000,
-    "used": 1579,
+    "used": 1946,
     "tokenizer": "estimate"
   },
   "items": [
     {
       "layer": 1,
       "kind": "rules",
-      "ref": "system+boundary+voice-author+stance-steelman+no-outside+policy-health",
-      "tokens": 725
+      "ref": "system+boundary+voice-book+stance-steelman+outside-arguments+policy-health+policy-political+policy-dated-views",
+      "tokens": 1092
     },
     {
       "layer": 4,
@@ -101,6 +103,6 @@
   "droppedForBudget": 0,
   "lint": [],
   "degraded": [],
-  "tokens": 1579,
-  "textSha": "84f67402ebab9321"
+  "tokens": 1946,
+  "textSha": "3edf302bd182199c"
 }
