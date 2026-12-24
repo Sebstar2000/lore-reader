@@ -83,6 +83,7 @@ export function conversationProblem(e: unknown): ProblemError | null {
       return p(409, "boundary-unavailable", "Can't work out where you are", "Reopen the book and try again.");
     }
     case "selection-outside-boundary":
+    case "selection-outside-horizon":
     case "capability-missing":
     case "budget-refused":
       return contextProblems[e.code]();

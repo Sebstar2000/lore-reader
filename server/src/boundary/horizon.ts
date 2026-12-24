@@ -1,0 +1,75 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// The horizon hook (BND-22, BND-23, B10): what one voice may know of what the reader may know. A facet
+// declares a rule by id; the bounded layer hands it a book's facts that are already inside the Boundary,
+// each with only the in-bounds part of who knows it, and the rule names the ones the voice keeps and the
+// stretches of text it was there for. The rule is pure and has no data access of its own, and the layer
+// keeps only what it had given (BND-I4), so a horizon can narrow a context and never widen it.
+import type { Point } from "@lore/api";
+import type { Citation } from "./knowledge.ts";
+
+/** An in-bounds fact as a horizon rule sees it: server-side only, never served in this shape. */
+export interface HorizonFact {
+  id: string;
+  type: string;
+  entities: readonly string[];
+  stamp: Point;
+  citations: readonly Citation[];
+  payload: Readonly<Record<string, unknown>>;
+  /** Who knows it by the boundary: later entries are left out, so a rule cannot tell that any exist. */
+  knownBy: readonly { entityId: string; mode?: string }[];
+  /** Common knowledge in the story's world by the boundary. */
+  common: boolean;
+  hindsight: boolean;
+  outside: boolean;
+}
+
+export interface HorizonInput {
+  /** The voice's entity. */
+  entityId: string;
+  facts: readonly HorizonFact[];
+  /**
+   * The section the reader is in, up to the boundary: a stretch of the story still going on there has no
+   * end in bounds yet. Null when the whole book is in bounds.
+   */
+  reading: Citation | null;
+}
+
+export interface HorizonOutput {
+  /** Ids of the facts the voice knows. */
+  facts: ReadonlySet<string>;
+  /** Stretches of text the voice was there for, whole blocks, in any order. */
+  present: readonly Citation[];
+  /** The voice's entity and any others the text has shown, in bounds, to be the same one. */
+  self: ReadonlySet<string>;
+  /** Snapshot kinds the voice may see, about itself only. */
+  snapshots: ReadonlySet<string>;
+  /** Facts that show how the voice speaks (its own quoted words), most useful first. */
+  samples?: readonly string[];
+}
+
+export type HorizonRule = (input: HorizonInput) => HorizonOutput;
+
+/** What context assembly asks a resolved horizon. */
+export interface HorizonItem {
+  id: string;
+  kind: "snapshot" | "fact" | "sample" | "block" | "turn" | "selection";
+  bookId: string | null;
+  entityIds: readonly string[];
+  /** The snapshot kind, for a snapshot. */
+  type?: string;
+  /** The blocks a passage covers. */
+  seqs?: readonly number[];
+}
+
+/** One voice's horizon at one Boundary: a filter over what the layer serves. */
+export interface Horizon {
+  id: string;
+  keep(c: HorizonItem): boolean;
+  /** In-bounds blocks the voice was there for, latest first (for "the page on screen" as the voice knows it). */
+  recent?(bookId: string, count: number): number[];
+  /** Fact ids that show how the voice speaks, most useful first. */
+  samples?: readonly string[];
+}
+
+/** The horizon of a voice whose rule cannot be found: nothing is kept (fail closed, B12). */
+export const closedHorizon = (id: string): Horizon => ({ id, keep: () => false });

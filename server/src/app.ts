@@ -61,7 +61,9 @@ import { KindClassifier } from "./context/kinds.ts";
 import { TraceStore } from "./context/traces.ts";
 import { contextRoutes } from "./routes/context.ts";
 import { ingestionRoutes } from "./routes/ingestion.ts";
-import { bookVoiceDeclaration, bookVoicePersona, ConversationEngine } from "./conversation/engine.ts";
+import { ConversationEngine } from "./conversation/engine.ts";
+import { defaultPeopleSettings, type PeopleSettings } from "./conversation/people.ts";
+import { bookVoiceDeclaration, entityVoiceDeclaration } from "./conversation/voices.ts";
 import { Templates } from "./conversation/persona.ts";
 import { ConversationStore } from "./conversation/store.ts";
 import { remapConversations } from "./conversation/remap.ts";
@@ -368,6 +370,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     ...(voiceKinds.size
       ? { voiceKinds: new Set(["narrative.character", "lives.person", "case.person", ...voiceKinds]) }
       : {}),
+    horizons: (id) => ingestion.facets.horizon(id),
     terms: (bookId, version) => terms.terms(text.view(bookId, version)),
     exemptions: (bookId) => terms.exemptions(bookId),
     // Recorded pairs (admin and evals) and the pairs facets derive from served knowledge (FIC-6).
@@ -432,6 +435,8 @@ export async function startApp(opts: AppOptions): Promise<App> {
     userTracing: (userId) => sync.byScope(userId, "preferences", "user")?.body?.["contextTracing"] === true,
   });
   events.on("book.deleted", ({ bookId }) => traces.bookDeleted(bookId));
+  // The content policy (SRV-44) decides these per book once it is stored; until then, S2 and S3's defaults.
+  const peoplePolicy = (_bookId: string): PeopleSettings => defaultPeopleSettings;
   const conversations = new ConversationEngine({
     store: conversationStore,
     boundary,
@@ -441,8 +446,13 @@ export async function startApp(opts: AppOptions): Promise<App> {
     records: ai.records,
     traces,
     templates: new Templates(),
-    // The book voice speaks from the facets' recap and dossier snapshots (FIC-3); later voices join here.
-    voiceDeclarations: (v) => bookVoiceDeclaration(v, ingestion.facets.bookVoiceSnapshots()),
+    // The book voice speaks from the facets' recap and dossier snapshots (FIC-3); an entity speaks as its
+    // facet declares, when the real-person rules allow it (CONV-35).
+    voiceDeclarations: (v) =>
+      v.kind === "book"
+        ? bookVoiceDeclaration(v, ingestion.facets.bookVoiceSnapshots())
+        : entityVoiceDeclaration(v, ingestion.facets.voiceFor(v.entityKind ?? ""), peoplePolicy(v.bookId)),
+    peoplePolicy,
     clock,
     log,
     limits: config.conversation,
@@ -556,8 +566,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
       engine,
       boundary,
       canAccess: (userId, bookId) => canAccess(instance.db, userId, bookId),
-      persona: (voiceId) =>
-        voiceId.startsWith("book:") ? bookVoicePersona(ingestion.facets.bookVoiceSnapshots()) : null,
+      voice: (b, voiceId, stance) => conversations.voiceAt(b, voiceId, stance),
     }),
     ...conversationRoutes({ engine: conversations }),
     ...devRoutes({ config, db: instance.db, sessions }),

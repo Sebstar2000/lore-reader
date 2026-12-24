@@ -5,9 +5,9 @@
 // trace. The dry run reads the book only through the engine and the bounded data layer.
 import type { Point } from "@lore/api";
 import { bookNotFound } from "../access/books.ts";
-import type { BoundaryMode, BoundaryService } from "../boundary/service.ts";
+import type { Boundary, BoundaryMode, BoundaryService } from "../boundary/service.ts";
 import { boundaryModes, boundaryProblem } from "../boundary/service.ts";
-import { ContextError, type Assembler, type PersonaPlan, type Rules } from "../context/assemble.ts";
+import { ContextError, type Assembler, type Rules, type VoiceInput } from "../context/assemble.ts";
 import { breakdown, dumpInput, traceSnapshot } from "../context/dryrun.ts";
 import { recipes, type RecipeId } from "../context/recipes.ts";
 import type { TraceStore } from "../context/traces.ts";
@@ -22,6 +22,13 @@ export const contextProblems: Record<ContextError["code"], () => ProblemError> =
       "context.selection-outside-boundary",
       "That passage is past where you've read",
       "The selection ends past how far you have read. Mark the book as read up to there first, or choose an earlier passage.",
+    ),
+  "selection-outside-horizon": () =>
+    new ProblemError(
+      409,
+      "context.selection-outside-horizon",
+      "They weren't there for that passage",
+      "This voice doesn't know that part of the book. Choose the book as the voice to ask about it.",
     ),
   "voice-unavailable": () =>
     new ProblemError(409, "context.voice-unavailable", "That voice isn't available here", "Choose another voice."),
@@ -72,8 +79,8 @@ export function contextRoutes(d: {
   boundary: BoundaryService;
   canAccess: (userId: string, bookId: string) => boolean;
   composeRules?: (bookId: string, voiceId: string, stance: string) => Rules;
-  /** The voice's persona plan, as conversation serves it (the book voice's snapshots, FIC-3). */
-  persona?: (voiceId: string) => PersonaPlan | null;
+  /** The voice as conversation hands it to assembly (persona plan, horizon); null when it may not speak. */
+  voice: (b: Boundary, voiceId: string, stance: string) => VoiceInput | null;
 }): RouteDef[] {
   return [
     {
@@ -127,13 +134,10 @@ export function contextRoutes(d: {
             typeof body["rules"] === "string"
               ? { text: body["rules"], templates: [{ name: "dry-run-supplied", sha: "none" }] }
               : (d.composeRules?.(bookId as string, voiceId, stance) ?? placeholderRules);
+          const voice = d.voice(b, voiceId, stance);
+          if (!voice) throw new ContextError("voice-unavailable", "the voice is not available at this boundary");
           const a = await d.engine.assemble({
-            voice: {
-              id: voiceId,
-              identity: voiceId.split(":")[0]!,
-              stance,
-              persona: d.persona?.(voiceId) ?? { snapshots: [], facts: [] },
-            },
+            voice,
             rules,
             boundary: b,
             question: question as string,
