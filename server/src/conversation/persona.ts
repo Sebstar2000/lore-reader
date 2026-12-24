@@ -74,23 +74,55 @@ export interface PersonaInput {
    * every book: then there is no boundary statement.
    */
   progress: string | null;
-  /** Policy flags from the voice's facet declaration (S2 to S5) and the reader's settings (G3). */
-  policies?: { political?: boolean; realPerson?: boolean; outsideKnowledge?: boolean };
+  /**
+   * How the voice may speak: `third` picks `voice-<identity>-third`, for an author whose first person an
+   * admin has switched off (PHIL-7, SRV-44).
+   */
+  phrasing?: "first" | "third";
+  /** Who translated the book, when someone did: quotations are verbatim from their wording. */
+  translator?: string;
+  /**
+   * Policy flags from the voice's facet declaration (S2 to S5) and the instance's settings (G3).
+   * `outsideArguments` allows labelled outside considerations in a stance that argues a case.
+   */
+  policies?: {
+    political?: boolean;
+    realPerson?: boolean;
+    datedViews?: boolean;
+    outsideKnowledge?: boolean;
+    outsideArguments?: boolean;
+  };
   /** The prompt-stripped eval run leaves the boundary statement out (BND-I2). Default true. */
   boundaryStatement?: boolean;
 }
 
 /** Compose persona instructions for one voice (CONV-3 a to e). */
 export function composePersona(t: Templates, p: PersonaInput): Rules {
-  const vars = { voice: p.voiceName, title: p.title, stance: p.stance, progress: p.progress ?? "the whole book" };
+  const vars = {
+    voice: p.voiceName,
+    title: p.title,
+    stance: p.stance,
+    progress: p.progress ?? "the whole book",
+    translator: p.translator ?? "",
+  };
   const parts: Rules[] = [t.render("system", vars)];
   if (p.progress !== null && p.boundaryStatement !== false) parts.push(t.render("boundary", vars));
-  if (t.has(`voice-${p.identity}`)) parts.push(t.render(`voice-${p.identity}`, vars));
-  if (t.has(`stance-${p.stance}`)) parts.push(t.render(`stance-${p.stance}`, vars));
+  const first = (...names: string[]): void => {
+    const name = names.find((n) => t.has(n));
+    if (name) parts.push(t.render(name, vars));
+  };
+  if (p.phrasing === "third") first(`voice-${p.identity}-third`, "voice-book");
+  else first(`voice-${p.identity}`);
+  if (p.translator) parts.push(t.render("translation", vars));
+  // A stance reads differently in another voice's mouth: an identity's own version comes first.
+  first(...(p.phrasing === "third" ? [] : [`stance-${p.stance}-${p.identity}`]), `stance-${p.stance}`);
   const pol = p.policies ?? {};
-  parts.push(t.render(pol.outsideKnowledge ? "outside" : "no-outside", vars));
+  if (pol.outsideKnowledge) parts.push(t.render("outside", vars));
+  if (pol.outsideArguments) parts.push(t.render("outside-arguments", vars));
+  if (!pol.outsideKnowledge && !pol.outsideArguments) parts.push(t.render("no-outside", vars));
   parts.push(t.render("policy-health", vars));
   if (pol.political) parts.push(t.render("policy-political", vars));
+  if (pol.datedViews) parts.push(t.render("policy-dated-views", vars));
   if (pol.realPerson) parts.push(t.render("policy-real-person", vars));
   return joinRules(parts);
 }
