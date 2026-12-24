@@ -389,3 +389,10 @@ Changed after the external review and the first live check (2026-12-18):
 - When a check takes an answer back to write it again, the dock says it is rewriting the answer rather than letting the text vanish.
 - Call records keep a thinking model's reasoning tokens (`reasoningTokens`, migration `0013-call-reasoning`).
 
+### Built at M18 (2026-12-24)
+
+- **Character voices** come from the voice declaration a facet adds for an entity kind (`VoiceDecl` in `server/src/boundary/horizon.ts`): identity, stances, persona fact types and horizon. The engine names no facet. A voice is offered, and may speak, only while its entity is present in bounds; every send checks again, so going back in the book ends it with `conversation.voice-unavailable`, and the transcript and export then name it by its kind ("A character").
+- **CONV-35**: one pure rule (`personRule`) covers classification, policy role and settings, used at listing and at every send. An unclassified entity of a kind the facet calls invented is invented; any other unclassified person counts as living public, and a policy role without a classification marks a real person.
+- **CONV-36**: a perpetrator has no voice until an admin enables one, and an enabled one gets the non-softening clause. While the book tells of one, the book voice gets the historian framing. Nothing stores classifications or the admin switches yet, so the defaults apply until M22; the judged probes are in the [acceptance ledger](../acceptance-ledger.md).
+- The voice listing carries `memoryNotice` for a well-known book until the reader has seen it (FIC-9); it is marked seen by the same route as a voice's simulation note.
+- An answer is headed by the voice that gave it, not the one picked now. The web shows "Someone you haven't met here" for a voice the reader has gone back before.

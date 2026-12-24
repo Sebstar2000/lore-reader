@@ -69,6 +69,14 @@ describe("character voices on the synthetic story", { tags: ["integration"], tim
     const t = await api(w.admin, "GET", `/api/v1/conversations/${there.conversationId}`);
     expect(t.status).toBe(200);
     expect(JSON.stringify(t.json.voices)).not.toContain("Merriwen");
+    const md = await fetch(
+      `http://127.0.0.1:${w.app.port()}/api/v1/conversations/${there.conversationId}/export?format=markdown`,
+      { headers: w.admin.headers },
+    );
+    expect(md.status).toBe(200);
+    const text = await md.text();
+    expect(text).toContain("A character");
+    expect(text).not.toContain("Merriwen");
   });
 
   it("give a character only what they were there for or were told (FIC-4, BND-22, BND-23)", async () => {

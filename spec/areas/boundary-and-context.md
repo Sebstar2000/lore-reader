@@ -344,3 +344,8 @@ Code in `server/src/context/` (`assemble.ts` the engine, `recipes.ts`, `kinds.ts
 - **BND-44**: `context_traces` keeps a trace's metadata for `context.traceRetentionDays` (default 7); the full input only when the owner's `contextTracing` preference is on or a non-production instance sets `context.traceFullText`. `GET /api/v1/context-traces/{traceId}`: the owner sees everything kept; an admin sees another user's trace without its input; anyone else gets 404. A deleted book or user deletes its traces; expired ones are purged hourly.
 - **BND-45 (assembly)**: on the generated 300,000-word book with 1,500 names and 30,000 facts, one-book assembly excluding provider calls is about 4 ms at p95 in this sandbox (target 300 ms). The ten-book collection target is measured with collections at M23.
 
+### Built at M18 (2026-12-24)
+
+- **BND-22**: the horizon hook is `horizons` in a facet's registration (`server/src/boundary/horizon.ts`). `BoundedData.horizon` gives the rule only in-bounds facts, and answers with the facts, stretches of text and snapshot kinds the voice may use. It intersects that answer with what it gave, so a rule can only narrow. Facts, book passages, snapshots, samples and the reader's selection all pass through it before assembly.
+- **Fail closed**: with an unknown rule, or a voice that is not present, nothing is kept.
+- **BND-23**: `narrative.character` departs from the default. A fact with no `knownBy` is kept only when the character was there for the text it cites; keeping it otherwise would hand a character the reader's knowledge wherever extraction left the entry out.
