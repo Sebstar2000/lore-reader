@@ -18,7 +18,7 @@ import { resolveMentions, type KnownEntity, type Mention } from "./entities.ts";
 import type { DetectedQuote } from "./quotes.ts";
 import { checkSpeakers } from "./quotes.ts";
 import type { KnownByEntry } from "./registry.ts";
-import { isEdtf, payloadStrings, resolveCitation, type StepBlock } from "./text.ts";
+import { isEdtf, payloadStrings, resolveCitation, type ResolvedRange, type StepBlock } from "./text.ts";
 
 export type StepKind = "registry" | "local" | "progressive" | "quotes" | "speakers" | "verify";
 
@@ -168,6 +168,76 @@ const citationSchema: PortableSchema = {
   additionalProperties: false,
 };
 const citations: PortableSchema = { type: "array", items: citationSchema, minItems: 1 };
+
+/** The lists of an answer that are judged item by item: `facts.<type>`, `updates` and `snapshots`. */
+function itemLists(
+  schema: PortableSchema,
+  edit: (list: PortableSchema & { type: "array" }, path: string[]) => PortableSchema,
+): PortableSchema {
+  const walk = (s: PortableSchema, path: string[]): PortableSchema =>
+    s.type === "array"
+      ? edit(s, path)
+      : s.type === "object"
+        ? {
+            ...s,
+            properties: Object.fromEntries(Object.entries(s.properties).map(([k, v]) => [k, walk(v, [...path, k])])),
+          }
+        : s;
+  return walk(schema, []);
+}
+
+/** The answer's shape with its items left open, for a reply judged item by item (StructuredInput.accept). */
+export function itemEnvelope(schema: PortableSchema): PortableSchema {
+  return itemLists(schema, () => ({ type: "array", items: { type: "object", properties: {} } }));
+}
+
+/**
+ * The normaliser ING-20 allows, for slips that lose nothing: an entity given as `{ "h": "e2" }`, the way
+ * citations are, is the handle "e2"; a missing citation list is an empty one; and the handle of another item
+ * put before the words that describe it ("c31: people do wrong ...") is not part of those words.
+ */
+function tidyItem(raw: unknown): unknown {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return raw;
+  const item = { citations: [], ...(raw as Record<string, unknown>) } as Record<string, unknown>;
+  const plain = (e: unknown): unknown => {
+    const h = e && typeof e === "object" ? (e as Record<string, unknown>)["h"] : undefined;
+    return typeof h === "string" && Object.keys(e as object).length === 1 ? h : e;
+  };
+  if (Array.isArray(item["entities"])) item["entities"] = item["entities"].map(plain);
+  const words = (v: unknown): unknown =>
+    typeof v === "string"
+      ? v.replace(/^[cf]\d+:\s+(?=\S)/, "")
+      : Array.isArray(v)
+        ? v.map(words)
+        : v && typeof v === "object"
+          ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, words(x)]))
+          : v;
+  if ("payload" in item) item["payload"] = words(item["payload"]);
+  return item;
+}
+
+/** Replaces each item that does not fit its schema by `{ invalid: why }`, which validation rejects. */
+export function markInvalidItems(schema: PortableSchema, value: unknown): unknown {
+  let out = value;
+  itemLists(schema, (list, path) => {
+    // Updates carry no citation list, so only an item whose schema has one is given an empty one.
+    const cites = list.items.type === "object" && "citations" in list.items.properties;
+    const set = (v: unknown, p: string[]): unknown => {
+      if (p.length) {
+        const o = v as Record<string, unknown>;
+        return p[0]! in o ? { ...o, [p[0]!]: set(o[p[0]!], p.slice(1)) } : o;
+      }
+      return (v as unknown[]).map((raw) => {
+        const x = cites ? tidyItem(raw) : raw;
+        const errs = validate(list.items, x);
+        return errs.length ? { invalid: errs.slice(0, 3).join("; ") } : x;
+      });
+    };
+    out = set(out, path);
+    return list;
+  });
+  return out;
+}
 
 export function outputSchema(b: Bundle): PortableSchema {
   switch (b.kind) {
@@ -604,6 +674,32 @@ function str(v: unknown): string {
   return typeof v === "string" ? v : "";
 }
 
+/** The quotes at a payload path such as `quote` or `premises[].quote`. */
+function quotesAt(payload: unknown, path: string): string[] {
+  let at: unknown[] = [payload];
+  for (const part of path.split(".")) {
+    const key = part.replace(/\[\]$/, "");
+    at = at.map((v) => (v && typeof v === "object" ? (v as Record<string, unknown>)[key] : undefined));
+    if (part.endsWith("[]")) at = at.flatMap((v) => (Array.isArray(v) ? (v as unknown[]) : []));
+  }
+  return at.map(str).filter((q) => q.trim() !== "");
+}
+
+/**
+ * Widens a citation to cover a quote that starts inside it and runs past its end: models cite the opening
+ * words of a sentence and quote all of it. The citation's end only ever moves later, so the fact is served
+ * later, never earlier. A quote that does not overlap a citation changes nothing.
+ */
+function widenToQuote(blocks: readonly StepBlock[], cited: ResolvedRange[], quote: string): void {
+  cited.forEach((c, i) => {
+    const r = resolveCitation(blocks, { h: blocks.find((x) => x.blockId === c.end.blockId)!.h, quote });
+    if ("error" in r || comparePoints(r.startPoint, c.endPoint) >= 0 || comparePoints(r.endPoint, c.endPoint) <= 0)
+      return;
+    const from = comparePoints(r.startPoint, c.startPoint) < 0 ? r : c;
+    cited[i] = { start: from.start, startPoint: from.startPoint, end: r.end, endPoint: r.endPoint };
+  });
+}
+
 /** Too many rejections fail the step (ING-20). */
 function tooMany(total: number, rejected: number, share: number): boolean {
   return total > 0 && rejected / total > share;
@@ -625,6 +721,8 @@ export function validatePass(
     rejectShare: number;
     /** Per fact type, payload fields that hold fact handles (FactTypeDecl.factRefs). */
     factRefs?: ReadonlyMap<string, readonly string[]>;
+    /** Per fact type, payload fields that quote the text (FactTypeDecl.quoteFields). */
+    quoteFields?: ReadonlyMap<string, readonly string[]>;
     /** The facet's own rules (FacetModule.check). */
     check?: (fact: { type: string; payload: unknown; entityKinds: string[]; text: string }) => string | null;
   },
@@ -647,6 +745,7 @@ export function validatePass(
       total++;
       const item = `${t.type}[${i}]`;
       const o = (it && typeof it === "object" ? it : {}) as Record<string, unknown>;
+      if (typeof o["invalid"] === "string") return rejected.push({ item, rule: "schema", detail: o["invalid"] });
       const errs = validate(t.schema, o["payload"]);
       if (errs.length) return rejected.push({ item, rule: "schema", detail: errs.slice(0, 3).join("; ") });
       let payload: unknown = o["payload"];
@@ -665,7 +764,7 @@ export function validatePass(
       }
       const cs = Array.isArray(o["citations"]) ? (o["citations"] as unknown[]) : [];
       if (cs.length === 0) return rejected.push({ item, rule: "citations", detail: "no citation" });
-      const resolved = [];
+      const resolved: ResolvedRange[] = [];
       for (const c of cs) {
         const r = resolveCitation(b.blocks, {
           h: str((c as Record<string, unknown>)?.["h"]),
@@ -674,6 +773,8 @@ export function validatePass(
         if ("error" in r) return rejected.push({ item, rule: "citations", detail: r.error });
         resolved.push(r);
       }
+      for (const q of (d.quoteFields?.get(t.type) ?? []).flatMap((p) => quotesAt(payload, p)))
+        widenToQuote(b.blocks, resolved, q);
       const ends = resolved.map((r) => r.endPoint).sort(comparePoints);
       const composite = d.composite.has(t.type);
       // A fact served when any one citation is in bounds must not draw on two units: a reader who reached

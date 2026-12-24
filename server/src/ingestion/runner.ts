@@ -229,7 +229,9 @@ export class Runner {
       // Shutting down aborts calls in flight: that is not the step's failure, and the job is released.
       if (this.closed) return true;
       const code = isAiError(e) ? e.code : isJobError(e) ? e.code : "error";
-      const retryable = isAiError(e) ? e.transient || e.code === "SchemaInvalid" : isJobError(e, "validation_failed");
+      const retryable = isAiError(e)
+        ? e.transient || e.code === "SchemaInvalid" || e.code === "Truncated"
+        : isJobError(e, "validation_failed");
       this.o.log.warn("step failed", { jobId: lease.jobId, step: key, code, error: (e as Error).message });
       try {
         // The costs of a failed attempt still count against the job (ING-15), including a failed

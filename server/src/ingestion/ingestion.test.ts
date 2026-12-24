@@ -406,6 +406,48 @@ describe("validation and the hindsight lint (ING-20, ING-34)", { tags: ["integra
     }
   });
 
+  it("rejects only the malformed item of an answer, reads {h} entities, and retries a cut-off answer", async () => {
+    const w = await world();
+    const { bookId } = await importDemo(w);
+    const respond = w.fake.respond!;
+    let passes = 0;
+    w.fake.respond = (req) => {
+      const r = respond(req) as { text: string };
+      if (w.calls.at(-1) !== "pass") return r;
+      const facts = (JSON.parse(r.text) as { facts: Record<string, Record<string, unknown>[]> }).facts;
+      const events = facts["narrative.event"];
+      if (!events?.length) return r;
+      // The first answer is cut off by the length limit; the next ones carry one malformed item.
+      if (++passes === 1) return { text: r.text.slice(0, 40), finish: "length" };
+      const wrapped = events.map((e) => ({ ...e, entities: (e["entities"] as string[]).map((h) => ({ h })) }));
+      const first = wrapped[0] as unknown as { payload: { summary: string } };
+      first.payload.summary = `c3: ${first.payload.summary}`;
+      return { text: JSON.stringify({ facts: { "narrative.event": [...wrapped, { payload: { summary: 7 } }] } }) };
+    };
+    await extract(w, bookId);
+    const job = w.app.ingestion.jobs.latest(bookId, "extract", "narrative")!;
+    expect(job.state, JSON.stringify(job.error)).toBe("succeeded");
+    const rejected = w.app.instance.db
+      .prepare(`SELECT DISTINCT rule FROM ingestion_events WHERE job_id = ? AND kind = 'rejected'`)
+      .all(job.id) as { rule: string }[];
+    expect(rejected.map((r) => r.rule)).toEqual(["schema"]);
+    const stored = w.app.instance.db
+      .prepare(`SELECT entities, payload FROM facts WHERE type = 'narrative.event'`)
+      .all() as { entities: string; payload: string }[];
+    expect(stored.length).toBeGreaterThan(0);
+    for (const f of stored) {
+      expect(JSON.parse(f.entities)).not.toEqual([]);
+      // The handle of another item is never part of the words served.
+      expect(f.payload).not.toContain("c3:");
+    }
+    // No malformed item cost a repair, and the cut-off attempt's cost is counted.
+    const repairs = w.app.instance.db
+      .prepare(`SELECT COUNT(*) AS n FROM call_records WHERE purpose_ref = ? AND retry_of IS NOT NULL`)
+      .get(job.id) as { n: number };
+    expect(repairs.n).toBe(0);
+    expect(job.actual.micros).toBe(recordedMicros(w, job.id));
+  });
+
   it("drops facts a verification call does not support (ING-25)", async () => {
     const w = await world({ reject: true });
     const { bookId } = await importDemo(w);
@@ -498,7 +540,7 @@ describe("approval, budget, cancel and no provider (ING-11 to ING-15)", { tags: 
     const capped = await maxCall(small, padded);
     expect(capped).toBeLessThan(long);
     expect(capped).toBeLessThanOrEqual(
-      small.app.ai.layer.estimate([{ role: "extract", calls: 1, inputTokens: 9_000, outputTokens: 4_000 }]).high,
+      small.app.ai.layer.estimate([{ role: "extract", calls: 1, inputTokens: 9_000, outputTokens: 12_000 }]).high,
     );
   });
 

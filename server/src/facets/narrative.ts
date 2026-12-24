@@ -470,7 +470,7 @@ export const narrative: FacetModule = {
       ],
       cost: factsCost,
       verifyCost,
-      maxOutputTokens: 8_000,
+      maxOutputTokens: 20_000,
     },
     {
       // Later learning (fiction §4.2 "Who knows what"): who learns an earlier fact, and when it becomes
@@ -483,7 +483,7 @@ export const narrative: FacetModule = {
       updates: { types: ["narrative.event", "narrative.relationship-state", "narrative.description"], verify: true },
       cost: knowledgeCost,
       verifyCost: knowledgeVerifyCost,
-      maxOutputTokens: 3_000,
+      maxOutputTokens: 8_000,
     },
     {
       // N6 (FIC-3, FIC-8): previous snapshots plus the new text and its checked facts only (D14). Section
@@ -503,7 +503,7 @@ export const narrative: FacetModule = {
       facts: [],
       snapshots: ["narrative.recap", "narrative.dossier", "narrative.character-state"],
       cost: snapshotsCost,
-      maxOutputTokens: 4_000,
+      maxOutputTokens: 10_000,
     },
   ],
   quotations: { speakerKinds: ["narrative.character"], promptVersion: "spk-1", cost: speakersCost },

@@ -14,7 +14,7 @@
 // (low frequency against a per-language reference list, ING-35) arrives with that reference list.
 // Apparatus never counts (B6, BND-26); a structure facet may declare reference apparatus later.
 import { createHash } from "node:crypto";
-import { comparePoints, type Point } from "@lore/api";
+import { comparePoints, type Block, type Point } from "@lore/api";
 import type { WordReference } from "./reference.ts";
 import type { TextView } from "./view.ts";
 
@@ -47,7 +47,7 @@ export interface TermEntry {
 }
 
 /** Bumped when the builder or matcher changes, so stored indexes are rebuilt. */
-export const termIndexVersion = 3;
+export const termIndexVersion = 4;
 
 /** Accent- and case-folded form of one word, without a possessive. */
 export function foldWord(w: string): string {
@@ -298,13 +298,25 @@ const conventional = new Set(
   ).split(" "),
 );
 
+/**
+ * A block's text with its note markers blanked, offsets kept. The marker is glued to the word before it
+ * ("Apollonius7"), which would otherwise hide the word from the index: a name whose first mention carries
+ * a note would count as not yet introduced.
+ */
+function indexText(b: Block): string {
+  let text = b.text;
+  for (const m of b.marks)
+    if (m.kind === "noteref") text = text.slice(0, m.start) + " ".repeat(m.end - m.start) + text.slice(m.end);
+  return text;
+}
+
 /** Proper names found deterministically in counting text (ING-35, readable tier). */
 export function deterministicNames(view: TextView): TermContribution[] {
   const capital = new Map<string, string>();
   const seen = new Map<string, number>();
   for (const b of view.blocks) {
     if (!view.counts(b.seq) || b.type === "heading") continue;
-    const tokens = tokenize(b.text);
+    const tokens = tokenize(indexText(b));
     for (let i = 0; i < tokens.length; i++) {
       const t = tokens[i]!;
       if (!t.upper) continue;
@@ -335,7 +347,7 @@ export function rareWords(view: TextView, reference: WordReference): TermContrib
   const lowerSeen = new Map<string, string>();
   for (const b of view.blocks) {
     if (!view.counts(b.seq) || b.type === "heading") continue;
-    for (const t of tokenize(b.text)) {
+    for (const t of tokenize(indexText(b))) {
       count.set(t.norm, (count.get(t.norm) ?? 0) + 1);
       if (!t.upper && !lowerSeen.has(t.norm)) lowerSeen.set(t.norm, b.text.slice(t.start, t.end));
     }
@@ -371,7 +383,7 @@ export function buildTermIndex(
   const lower = new Set<string>();
   for (const b of view.blocks) {
     if (!view.counts(b.seq)) continue;
-    for (const t of tokenize(b.text)) if (!t.upper) lower.add(t.norm);
+    for (const t of tokenize(indexText(b))) if (!t.upper) lower.add(t.norm);
   }
   const entries = new Map<string, TermEntry>();
   const rare = reference ? rareWords(view, reference) : [];
@@ -403,7 +415,7 @@ export function buildTermIndex(
   const matcher = new Matcher(list.map(matchTerm));
   for (const b of view.blocks) {
     if (!view.counts(b.seq)) continue;
-    for (const m of matcher.scanAll(b.text)) {
+    for (const m of matcher.scanAll(indexText(b))) {
       const e = byId.get(m.term.id)!;
       const at = { seq: b.seq, offset: m.end };
       e.frequency++;

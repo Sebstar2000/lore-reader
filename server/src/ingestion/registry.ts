@@ -42,6 +42,11 @@ export interface FactTypeDecl {
    * rewrites each handle to that fact's id, and rejects the item when a handle is not one it was given.
    */
   factRefs?: string[];
+  /**
+   * Payload fields that quote the text ("quote", "premises[].quote"). A quote that starts inside a
+   * citation and runs past its end widens that citation to cover it, so the stamp moves later, never earlier.
+   */
+  quoteFields?: string[];
 }
 
 /** A `knownBy` entry as stored: who in the story knows a fact, from which reading point (data model §5). */

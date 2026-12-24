@@ -391,6 +391,22 @@ describe("structured output (AI-5, acceptance 6)", { tags: ["unit"] }, () => {
     expect(fake.chatCalls).toHaveLength(4);
   });
 
+  it("returns a reply that fits the caller's looser schema without a repair call", async () => {
+    const { ai, fake } = fakeAi(instance, t);
+    const accept = { type: "object" as const, properties: {} };
+    fake.script = [{ text: '{"name": "x", "count": -1}' }];
+    const req = { parts, schema, accept, maxOutputTokens: 100 };
+    const r = await ai.layer.structured({ role: "extract", purpose: "test" }, req);
+    expect(r.value).toEqual({ name: "x", count: -1 });
+    expect(fake.chatCalls).toHaveLength(1);
+    // A reply that fits neither is still repaired.
+    fake.script = [{ text: "not json" }, { text: '{"name": "x", "count": 2}' }];
+    expect((await ai.layer.structured({ role: "extract", purpose: "test" }, req)).value).toEqual({
+      name: "x",
+      count: 2,
+    });
+  });
+
   it("refuses schemas outside the portable subset", async () => {
     const { ai } = fakeAi(instance, t);
     const bad = { type: "object", properties: { a: { $ref: "#" } } } as unknown as typeof schema;
