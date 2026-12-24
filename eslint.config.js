@@ -43,7 +43,7 @@ export default tseslint.config(
   {
     // One read path (B3): reader-facing areas reach book knowledge only through the bounded data layer.
     // The static check (server/src/boundary/static-check.ts) also runs as a test; this catches it in editors.
-    files: ["server/src/{routes,notebook,context,conversation}/**/*.ts"],
+    files: ["server/src/{routes,notebook,context,conversation,explorer,recaps}/**/*.ts"],
     ignores: ["**/*.test.ts"],
     rules: {
       "no-restricted-imports": [

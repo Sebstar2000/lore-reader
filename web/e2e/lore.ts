@@ -46,7 +46,7 @@ export interface Lore {
   invite(role?: "member" | "admin"): Promise<string>;
   /** Import the bundled sample book into the library as the admin; returns its book id. */
   sampleBook(): Promise<string>;
-  /** Import an invented book of essays by one author, ready to search by meaning; returns its book id. */
+  /** Import an invented book of essays by one author, with the `searchable` option ready for its author to answer; returns its book id. */
   essays(): Promise<string>;
   /** Set up a stand-in chat provider that answers with `respond`; no request leaves the process. */
   bindChat(respond: (req: ChatRequest) => Scripted): void;
@@ -70,6 +70,8 @@ interface Options {
   webBuild: string;
   /** Register the stand-in narrative facet module, so a book can be planned for extraction (M28a pages). */
   facets: boolean;
+  /** Prepare passages for search by meaning on import, as a real instance does (see `essays`). */
+  searchable: boolean;
 }
 
 export const test = base.extend<Options & { lore: Lore; axe: (page: Page) => Promise<void> }>({
@@ -77,7 +79,8 @@ export const test = base.extend<Options & { lore: Lore; axe: (page: Page) => Pro
   publicHost: ["localhost", { option: true }],
   webBuild: ["build", { option: true }],
   facets: [false, { option: true }],
-  lore: async ({ setupDone, publicHost, webBuild, facets }, use) => {
+  searchable: [false, { option: true }],
+  lore: async ({ setupDone, publicHost, webBuild, facets, searchable }, use) => {
     const fake = new FakeAdapter();
     // A free port is found, released and then listened on, so a parallel worker can take it in between:
     // on EADDRINUSE the instance is thrown away and started again on another port.
@@ -86,7 +89,13 @@ export const test = base.extend<Options & { lore: Lore; axe: (page: Page) => Pro
       const origin = `http://${publicHost}:${port}`;
       const t = testEnv(
         // Public-domain importers reach a fake source in process, never the network.
-        { LORE_PUBLIC_URL: origin, LORE_SERVER__PORT: String(port), LORE_SETUP_TOKEN: setupToken, ...importerEnv },
+        {
+          LORE_PUBLIC_URL: origin,
+          LORE_SERVER__PORT: String(port),
+          LORE_SETUP_TOKEN: setupToken,
+          ...importerEnv,
+          ...(searchable ? { LORE_INGESTION__AUTO_TIER: "searchable" } : {}),
+        },
         new Date().toISOString(),
       );
       const app = await startTestApp(t, {
@@ -140,7 +149,6 @@ export const test = base.extend<Options & { lore: Lore; axe: (page: Page) => Pro
         app.ai.providers.bind({ role: "embed", providerId: p.id, modelId: "fake:embed" }, null);
         const headers = { ...cookieFor(app, adminId()), origin };
         const r = await importBook({ app, headers }, essaysEpub(), "garden.epub");
-        app.ingestion.passages.approve([r.result!.bookId], adminId());
         await app.ingestion.runner.idle();
         return r.result!.bookId;
       },

@@ -7,6 +7,8 @@ import type { ChatRequest } from "../../server/src/ai/adapters/adapter.ts";
 import type { Scripted } from "../../server/src/testing/ai.ts";
 import { expect, type Lore, test, testPassword } from "./lore.ts";
 
+test.use({ searchable: true });
+
 const requests: ChatRequest[] = [];
 const said = (r: ChatRequest | undefined, kind: string): string =>
   (r?.parts ?? [])

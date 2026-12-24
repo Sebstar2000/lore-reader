@@ -42,6 +42,8 @@ export interface BookView extends Omit<BookMetadata, "contributors"> {
   contributors: { id: string; name: string; sortName: string; role: string }[];
   provenance: Provenance;
   rights: RightsChoice;
+  /** A model may remember this book whatever it is given, so readers are told once (FIC-9, D19). */
+  wellKnown: boolean;
   /** Where an importer fetched the book from and what it removed (LIB-55); null for uploads. */
   importedFrom: {
     source: string;
@@ -205,6 +207,7 @@ export class LibraryService {
       contributors: contributors.map((c) => ({ id: c.id, name: c.name, sortName: c.sort_name, role: c.role })),
       provenance,
       rights,
+      wellKnown: b["well_known"] === 1,
       importedFrom,
       cover: {
         kind: b["cover_kind"] as BookView["cover"]["kind"],
@@ -414,18 +417,22 @@ export class LibraryService {
       throw notAllowed("Only the book's owner or an admin can change it.");
   }
 
-  /** updateMetadata: metadata fields and the rights label, with compare-and-swap on the book's revision. */
+  /** updateMetadata: metadata fields, the rights label and the well-known mark, with compare-and-swap on the book's revision. */
   updateMetadata(bookId: string, p: Principal, body: unknown): BookView {
     this.checkEdit(bookId, p);
     const o = body as Record<string, unknown> | undefined;
     if (!o || typeof o !== "object") throw problems.validation([{ path: "", code: "invalid" }]);
     for (const k of Object.keys(o))
-      if (!["revision", "metadata", "rights"].includes(k)) throw problems.validation([{ path: k, code: "unknown" }]);
+      if (!["revision", "metadata", "rights", "wellKnown"].includes(k))
+        throw problems.validation([{ path: k, code: "unknown" }]);
     const revision = o["revision"];
     if (typeof revision !== "number" || !Number.isInteger(revision))
       throw problems.validation([{ path: "revision", code: "required" }]);
     const edit = o["metadata"] === undefined ? {} : parseMetadataEdit(o["metadata"]);
     const rights = o["rights"] === undefined ? undefined : parseRights(o["rights"], p.role, "rights");
+    const wellKnown = o["wellKnown"];
+    if (wellKnown !== undefined && typeof wellKnown !== "boolean")
+      throw problems.validation([{ path: "wellKnown", code: "invalid" }]);
     const { db } = this.d;
     const now = this.d.clock.now().toISOString();
     transaction(db, () => {
@@ -441,6 +448,8 @@ export class LibraryService {
           `UPDATE books SET rights_label = ?, rights_source = ?, rights_source_id = ?, rights_note = ? WHERE id = ?`,
         ).run(rights.label, rights.source ?? null, rights.sourceId ?? null, rights.note ?? null, bookId);
       }
+      if (wellKnown !== undefined)
+        db.prepare(`UPDATE books SET well_known = ? WHERE id = ?`).run(wellKnown ? 1 : 0, bookId);
     });
     return this.view(bookId, p);
   }
