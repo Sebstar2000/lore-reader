@@ -7,7 +7,7 @@
      outside knowledge and safety replies (WEB-32); the list resumes, renames, deletes and exports
      (WEB-35). The client sends ids, words, ranges and the page on screen, never history or a boundary. -->
 <script lang="ts">
-  import { untrack } from "svelte";
+  import { tick, untrack } from "svelte";
   import type { Locator } from "@lore/api";
   import { messages } from "#lib/messages.ts";
   import { problemMessage } from "#lib/problem.ts";
@@ -98,6 +98,7 @@
   let renaming = $state<string | null>(null);
   let renameText = $state("");
   let dismissedBanner = $state(false);
+  let turnList = $state<HTMLOListElement | undefined>();
   let confirmDialog = $state<HTMLDialogElement | undefined>();
   let peekDialog = $state<HTMLDialogElement | undefined>();
 
@@ -365,6 +366,21 @@
     await refreshList();
   }
 
+  /**
+   * Brings the latest question to the top of the panel, so its answer shows under it and not behind the
+   * message box. Once the answer is there it does so again, unless the reader has scrolled since (`from`).
+   */
+  async function showLatest(from: number | null): Promise<number | null> {
+    await tick();
+    const row = [...(turnList?.querySelectorAll<HTMLElement>(".turn.reader") ?? [])].at(-1);
+    let panel = row?.parentElement ?? null;
+    while (panel && getComputedStyle(panel).overflowY !== "auto") panel = panel.parentElement;
+    if (!row || !panel) return null;
+    if (from === null || Math.abs(panel.scrollTop - from) < 2)
+      panel.scrollTop += row.getBoundingClientRect().top - panel.getBoundingClientRect().top;
+    return panel.scrollTop;
+  }
+
   function optimistic(author: Turn["author"], text: string, extra: Partial<Turn> = {}): Turn {
     return {
       id: newId("local"),
@@ -425,6 +441,7 @@
     streamingId = reply.id;
     draft = "";
     if (sel) onselectionused();
+    const placed = await showLatest(null);
     const v = visible();
     await run(
       turnPath(transcript.conversation.id),
@@ -438,6 +455,7 @@
       },
       { reader, reply },
     );
+    await showLatest(placed);
   }
 
   async function regenerate(t: Turn): Promise<void> {
@@ -766,7 +784,7 @@
           {/if}
         {/each}
       {/if}
-      <ol class="turns">
+      <ol class="turns" bind:this={turnList}>
         {#each rows as row, i (row.kind === "turn" ? row.turn.id : `later-${i}`)}
           {#if row.kind === "later"}
             <li class="later">

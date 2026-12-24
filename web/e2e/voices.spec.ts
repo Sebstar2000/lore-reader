@@ -86,6 +86,16 @@ test.describe("author voice and ways of talking (M22)", () => {
         .first(),
     ).toBeVisible();
     await ask(page, "What do you think of smartphones?");
+    // The new question comes to the top, so its answer is not left behind the message box.
+    await expect(turns.last()).toContainText("The texts don't address this.");
+    const [answerEnd, box] = await Promise.all([
+      turns
+        .last()
+        .locator(".who")
+        .evaluate((e) => e.getBoundingClientRect().bottom),
+      page.locator("form.composer").evaluate((e) => e.getBoundingClientRect().top),
+    ]);
+    expect(answerEnd).toBeLessThanOrEqual(box);
     await expect(turns.last()).toContainText("The texts don't address this.");
     // A way of talking is chosen per question; it labels the answer and the header, and earlier answers keep theirs.
     await page.getByRole("combobox", { name: "Way of talking" }).selectOption("sparring");
