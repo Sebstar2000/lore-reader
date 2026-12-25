@@ -369,6 +369,13 @@ export class Assembler {
     if (focus?.only && !unitText.length)
       throw new ContextError("selection-outside-boundary", "the piece asked about is past the boundary");
 
+    // A question about the moment ranks the page on screen with the best search hits. For any other, the page has
+    // its floor and what the search found shares the rest, unless the recipe gives the page no floor.
+    const kind = await this.classifier.classify(input.question, turn);
+    const pageWeight = kind.kind === "moment" || recipe.floors.page === 0 ? 1 : 0.5;
+    /** How far back from the reader each block of the page on screen is, 0 the nearest. */
+    const pageRank = new Map<string, number>();
+
     // 2. Gather.
     const candidates: Candidate[] = [];
     const degraded: string[] = [];
@@ -554,18 +561,22 @@ export class Assembler {
         .slice(0, recipe.retrieve.lexical * b.books.length)
         .forEach((h, i) => add(h.bookId, h.seq, i, "lexical"));
       // The text just before the reader point: the page on screen (CONV, "about the page").
+      const onPage = (bookId: string, seq: number, rank: number): void => {
+        pageRank.set(`${bookId}:${seq}`, rank);
+        add(bookId, seq, rank, "recent", pageWeight);
+      };
       for (const e of b.books) {
         if (e.kind === "none" || recipe.retrieve.recent === 0) continue;
         // A voice with a horizon has its own "just now": the last of the text it was there for.
         if (horizon?.recent) {
-          horizon.recent(e.bookId, recipe.retrieve.recent).forEach((seq, i) => add(e.bookId, seq, i, "recent"));
+          horizon.recent(e.bookId, recipe.retrieve.recent).forEach((seq, i) => onPage(e.bookId, seq, i));
           continue;
         }
         const at = e.readerPoint.seq;
         const near = L.text(b, e.bookId, { fromSeq: Math.max(0, at - recipe.retrieve.recent * 3), toSeq: at })
           .filter((t) => t.text.trim())
           .slice(-recipe.retrieve.recent);
-        near.reverse().forEach((t, i) => add(e.bookId, t.seq, i, "recent"));
+        near.reverse().forEach((t, i) => onPage(e.bookId, t.seq, i));
       }
       if (selection && recipe.retrieve.neighbours > 0) {
         const s = input.selection!;
@@ -717,7 +728,6 @@ export class Assembler {
     const questionTokens = tok(input.question);
     const fixed = rulesTokens + questionTokens + (selection?.tokens ?? 0);
 
-    const kind = await this.classifier.classify(input.question, turn);
     const model = this.d.window?.() ?? null;
     const reservedOutput = Math.min(recipe.budget.maxOutputTokens, model?.maxOutput ?? Infinity);
     const window = (model?.contextWindow ?? recipe.budget.fallbackWindow) - reservedOutput;
@@ -732,7 +742,7 @@ export class Assembler {
       f.persona +
       f.samples +
       f.history +
-      Math.max(f.passages, Math.ceil(inBoundsTokens * recipe.budget.dataShare));
+      Math.max(f.page + f.passages, Math.ceil(inBoundsTokens * recipe.budget.dataShare));
     const userLimit = input.userMaxInputTokens ?? null;
     const budget = Math.min(window, recipe.budget.cap, kindBudget, dataBudget, userLimit ?? Infinity);
     if (fixed > budget)
@@ -760,6 +770,18 @@ export class Assembler {
     fill(byScore(pool.filter((c) => c.kind === "sample")), f.samples);
     const turns = pool.filter((c) => c.kind === "turn");
     fill(turns.slice(-recipe.historyFloorTurns).reverse(), f.history);
+    // The page on screen keeps a place whatever the kind, since a question about it is not always classified as
+    // one: each book's block nearest the reader however long it is, then the blocks before it up to the floor.
+    if (f.page > 0) {
+      const back = (c: Candidate): number => pageRank.get(`${c.bookId}:${c.seq}`) ?? Infinity;
+      const page = pool.filter((c) => c.sources.includes("recent")).sort((x, y) => back(x) - back(y));
+      let spent = 0;
+      for (const c of page) {
+        if (chosen.has(c) || !fits(c) || (back(c) > 0 && spent + c.tokens > f.page)) continue;
+        take(c);
+        spent += c.tokens;
+      }
+    }
     fill(byScore(pool.filter((c) => c.layer === 4)), f.passages);
     if (b.books.length > 1)
       for (const e of b.books) fill(byScore(pool.filter((c) => c.layer === 4 && c.bookId === e.bookId)), f.perBook);
