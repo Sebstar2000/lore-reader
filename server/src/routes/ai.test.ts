@@ -55,11 +55,12 @@ describe("provider admin routes", { tags: ["integration"] }, () => {
       "openrouter:anthropic/claude-haiku-5.5",
       "openrouter:anthropic/claude-sonnet-5.5",
       "openrouter:deepseek/deepseek-v4.1-flash",
+      "openrouter:deepseek/deepseek-v4.1-flash-1214",
       "openrouter:google/gemini-4-hydrogen",
       "openrouter:openai/gpt-6-luna",
     ]);
-    // Only Hydrogen declares structured output; the rest use prompt-only JSON. Hydrogen and DeepSeek
-    // Flash, which thinks unless told not to, declare reasoning.
+    // Only Hydrogen declares enforced schemas, and the December DeepSeek Flash declares JSON mode; the
+    // rest use prompt-only JSON. Hydrogen and DeepSeek Flash, which thinks unless told not to, declare reasoning.
     const caps = Object.fromEntries(
       (openRouter as unknown as { id: string; structuredOutput: string; reasoning: string[] | null }[]).map((m) => [
         m.id,
@@ -68,8 +69,9 @@ describe("provider admin routes", { tags: ["integration"] }, () => {
     );
     expect(caps["openrouter:google/gemini-4-hydrogen"]).toEqual(["json-schema", true]);
     expect(caps["openrouter:deepseek/deepseek-v4.1-flash"]).toEqual(["prompt", true]);
+    expect(caps["openrouter:deepseek/deepseek-v4.1-flash-1214"]).toEqual(["json-mode", true]);
     for (const [id, c] of Object.entries(caps))
-      if (id !== "openrouter:google/gemini-4-hydrogen" && id !== "openrouter:deepseek/deepseek-v4.1-flash")
+      if (id !== "openrouter:google/gemini-4-hydrogen" && !id.startsWith("openrouter:deepseek/"))
         expect(c).toEqual(["prompt", false]);
     for (const m of openRouter) {
       expect(m.roles).toContain("chat");
@@ -94,11 +96,49 @@ describe("provider admin routes", { tags: ["integration"] }, () => {
     const edit = await api(admin, "PUT", `/api/v1/admin/ai/models/${encodeURIComponent(modelId)}`, {
       ...openRouter.find((m) => m.id === modelId),
       prices: { input: 1, output: 5 },
+      defaultEffort: "low",
     });
     expect(edit.status).toBe(200);
+    expect(edit.json.defaultEffort).toBe("low");
+    for (const defaultEffort of ["", "x".repeat(21), 1]) {
+      const bad = { ...edit.json, defaultEffort };
+      const r = await api(admin, "PUT", `/api/v1/admin/ai/models/${encodeURIComponent(modelId)}`, bad);
+      expect(r.status).toBe(400);
+    }
     // Seeding again (every start does) keeps the admin's edit.
     app.ai.catalogue.seed();
     expect(app.ai.catalogue.get(modelId)).toMatchObject({ source: "admin", prices: { input: 1, output: 5 } });
+  });
+
+  it("suggests DeepSeek Flash for conversations and preparing books, and binds nothing by itself", async () => {
+    t = testEnv();
+    app = await startTestApp(t);
+    const adminId = (app.instance.db.prepare(`SELECT id FROM users WHERE username = 'admin'`).get() as { id: string })
+      .id;
+    const admin: Client = { app, headers: cookieFor(app, adminId) };
+    const settings = async () => (await api(admin, "GET", "/api/v1/admin/ai")).json;
+    const modelId = "openrouter:deepseek/deepseek-v4.1-flash-1214";
+
+    // Another provider cannot serve OpenRouter's model names, so none is offered with the model.
+    await api(admin, "POST", "/api/v1/admin/ai/providers", { name: "Other", baseUrl: "https://ai.example.org/v1" });
+    const none = { providerId: null, modelId };
+    expect((await settings()).suggested).toEqual({ chat: none, extract: none });
+
+    const p = await api(admin, "POST", "/api/v1/admin/ai/providers", {
+      name: "OpenRouter",
+      baseUrl: "https://openrouter.ai/v1",
+    });
+    const viaOpenRouter = { providerId: p.json.id, modelId };
+    const after = await settings();
+    expect(after.suggested).toEqual({ chat: viaOpenRouter, extract: viaOpenRouter });
+    expect(after.bindings).toEqual([]);
+
+    // An admin who added the model under their own id before the seed had it gets that entry suggested.
+    const entry = app.ai.catalogue.get(modelId)!;
+    app.instance.db.prepare(`DELETE FROM ai_models WHERE id = ?`).run(modelId);
+    app.ai.catalogue.put({ ...entry, id: "own-flash" });
+    app.ai.catalogue.seed();
+    expect((await settings()).suggested.chat).toEqual({ ...viaOpenRouter, modelId: "own-flash" });
   });
 
   it("requires an acknowledgement to bind a provider whose data notes need one, refuses embed fallbacks, and is admin-only", async () => {

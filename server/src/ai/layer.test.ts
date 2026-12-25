@@ -622,7 +622,7 @@ describe("provider layer edge cases (self-review)", { tags: ["unit"] }, () => {
     expect(outputCap({ ...plain, maxOutput: 1000 }, { reasoningEffort: "low" }, 800)).toBe(1000);
   });
 
-  it("gives the seeded DeepSeek Flash room to think, also on an instance seeded before it was marked as reasoning", async () => {
+  it("keeps the seeded DeepSeek Flash from spending its answer on thinking, also on an instance seeded before it was marked as reasoning", async () => {
     const { ai, fake, providerId } = fakeAi(instance, t);
     const id = "openrouter:deepseek/deepseek-v4.1-flash";
     // An instance seeded before the fix holds the entry without reasoning; the next start refreshes it.
@@ -630,19 +630,26 @@ describe("provider layer edge cases (self-review)", { tags: ["unit"] }, () => {
     const stale = { ...(JSON.parse(row.entry) as Record<string, unknown>), reasoning: null };
     instance.db.prepare(`UPDATE ai_models SET entry = ? WHERE id = ?`).run(JSON.stringify(stale), id);
     ai.catalogue.seed();
-    expect(ai.catalogue.get(id)).toMatchObject({ source: "seed", reasoning: ["none", "low", "medium", "high"] });
+    expect(ai.catalogue.get(id)).toMatchObject({ source: "seed", reasoning: ["none", "low", "high"] });
     // An admin's edit of a seeded entry survives the refresh.
     const seeded = ai.catalogue.get(id)!;
     ai.catalogue.put({ ...seeded, reasoning: null });
     ai.catalogue.seed();
     expect(ai.catalogue.get(id)).toMatchObject({ source: "admin", reasoning: null });
     ai.catalogue.put(seeded);
-    // An extraction call's 4000-token answer cap reaches the provider with the thinking allowance on top.
+    // An extraction call's 4000-token answer cap reaches the provider and thinking is
+    // off by the entry's default effort, not at the provider's own (high); the binding can still turn it on.
     ai.providers.acknowledgeData(providerId, await seedUser(instance.db, t, "admin", "admin"));
     ai.providers.bind({ role: "extract", providerId, modelId: id }, null);
     fake.script = [{ text: '{"name": "x", "count": 2}' }];
     await ai.layer.structured({ role: "extract", purpose: "test" }, { parts, schema, maxOutputTokens: 4000 });
-    expect(fake.chatCalls.at(-1)!.maxOutputTokens).toBe(4000 + thinkingAllowance["medium"]!);
+    expect(fake.chatCalls.at(-1)!.maxOutputTokens).toBe(4000);
+    expect(fake.chatCalls.at(-1)!.settings.reasoningEffort).toBe("none");
+    ai.providers.bind({ role: "extract", providerId, modelId: id, settings: { reasoningEffort: "high" } }, null);
+    fake.script = [{ text: '{"name": "x", "count": 2}' }];
+    await ai.layer.structured({ role: "extract", purpose: "test" }, { parts, schema, maxOutputTokens: 4000 });
+    expect(fake.chatCalls.at(-1)!.maxOutputTokens).toBe(4000 + thinkingAllowance["high"]!);
+    expect(fake.chatCalls.at(-1)!.settings.reasoningEffort).toBe("high");
   });
 
   it("skips a seed entry whose model an admin added under another id, and seeds the rest", () => {

@@ -505,7 +505,11 @@ export class ProviderLayer {
     state: { recordId: string | null },
   ): AsyncIterable<StreamEvent> {
     const { model, settings: bound } = a.target;
-    const settings: ChatSettings = { ...bound, ...input.settings };
+    const settings: ChatSettings = {
+      ...(model.defaultEffort !== undefined ? { reasoningEffort: model.defaultEffort } : {}),
+      ...bound,
+      ...input.settings,
+    };
     const maxOut = outputCap(model, settings, input.maxOutputTokens);
     const req: ChatRequest = {
       model: model.model,
