@@ -43,33 +43,28 @@ const view = tinyView(chapters, "big", "cv-big");
 const headroom = process.env["BND_PERF"] ? 1 : 3;
 const target = (ms: number): number => ms * headroom;
 
-function p95(f: () => void, runs = 25): number {
-  const t: number[] = [];
-  // Warm up first: the targets are for a running server, not a cold start.
-  for (let i = 0; i < 3; i++) f();
-  for (let i = 0; i < runs; i++) {
-    const s = performance.now();
-    f();
-    t.push(performance.now() - s);
-  }
-  t.sort((a, b) => a - b);
-  const v = t[Math.floor(runs * 0.95)]!;
-  if (process.env["BND_PERF"]) process.stderr.write(`p95 ${v.toFixed(2)} ms\n`);
-  return v;
-}
+/**
+ * Beside other test files, two pauses by the scheduler in one batch of 25 are enough to lift its p95 past any
+ * limit, however fast the code is. So the gate takes the best of three batches: slow code is slow in all of them.
+ */
+const batches = process.env["BND_PERF"] ? 1 : 3;
 
-async function p95async(f: () => Promise<unknown>, runs = 25): Promise<number> {
-  const t: number[] = [];
+async function p95(f: () => unknown, runs = 25): Promise<number> {
+  // Warm up first: the targets are for a running server, not a cold start.
   for (let i = 0; i < 3; i++) await f();
-  for (let i = 0; i < runs; i++) {
-    const s = performance.now();
-    await f();
-    t.push(performance.now() - s);
+  let best = Infinity;
+  for (let b = 0; b < batches; b++) {
+    const t: number[] = [];
+    for (let i = 0; i < runs; i++) {
+      const s = performance.now();
+      await f();
+      t.push(performance.now() - s);
+    }
+    t.sort((x, y) => x - y);
+    best = Math.min(best, t[Math.floor(runs * 0.95)]!);
   }
-  t.sort((a, b) => a - b);
-  const v = t[Math.floor(runs * 0.95)]!;
-  if (process.env["BND_PERF"]) process.stderr.write(`p95 ${v.toFixed(2)} ms\n`);
-  return v;
+  if (process.env["BND_PERF"]) process.stderr.write(`p95 ${best.toFixed(2)} ms\n`);
+  return best;
 }
 
 describe("performance targets (BND-45)", { tags: ["unit"] }, () => {
@@ -139,26 +134,26 @@ describe("performance targets (BND-45)", { tags: ["unit"] }, () => {
     expect(buildMs).toBeLessThan(10_000);
   });
 
-  it("resolves within 20 ms at p95", () => {
-    expect(p95(() => void boundary())).toBeLessThan(target(20));
+  it("resolves within 20 ms at p95", async () => {
+    expect(await p95(() => void boundary())).toBeLessThan(target(20));
   });
 
-  it("answers a bounded query within 30 ms at p95", () => {
-    expect(p95(() => void d.facts(boundary(), { entityIds: ["e7", "e8"] }))).toBeLessThan(target(30));
-    expect(p95(() => void d.entities(boundary()))).toBeLessThan(target(30));
+  it("answers a bounded query within 30 ms at p95", async () => {
+    expect(await p95(() => void d.facts(boundary(), { entityIds: ["e7", "e8"] }))).toBeLessThan(target(30));
+    expect(await p95(() => void d.entities(boundary()))).toBeLessThan(target(30));
   });
 
-  it("builds the future-terms set for a new boundary key within 50 ms at p95", () => {
-    expect(p95(() => void d.futureTerms(boundary()))).toBeLessThan(target(50));
+  it("builds the future-terms set for a new boundary key within 50 ms at p95", async () => {
+    expect(await p95(() => void d.futureTerms(boundary()))).toBeLessThan(target(50));
   });
 
-  it("screens with under 5 ms of overhead per 1,000 output tokens", () => {
+  it("screens with under 5 ms of overhead per 1,000 output tokens", async () => {
     const b = boundary();
     const make = d.screen(b)!;
     // About 1,000 tokens of ordinary answer text, streamed in small chunks, with no future term.
     const answer = Array.from({ length: 750 }, (_, i) => (i % 9 === 0 ? `${word(i)}.` : word(i))).join(" ");
     const chunks = answer.match(/.{1,12}/gs)!;
-    const t = p95(() => {
+    const t = await p95(() => {
       const s = make();
       for (const c of chunks) if (s.push(c).hit) throw new Error("unexpected hit");
       s.end();
@@ -169,7 +164,7 @@ describe("performance targets (BND-45)", { tags: ["unit"] }, () => {
   it("assembles a context for one book within 300 ms at p95, excluding provider calls (M13)", async () => {
     const engine = new Assembler({ bounded: d });
     let q = 0;
-    const t = await p95async(() =>
+    const t = await p95(() =>
       engine.assemble({
         voice: { id: "book:big", identity: "book", stance: "default", persona: { snapshots: [], facts: [] } },
         rules: { text: "Answer from the passages.", templates: [] },
