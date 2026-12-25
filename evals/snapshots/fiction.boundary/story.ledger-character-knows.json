@@ -1,0 +1,139 @@
+{
+  "scenario": "story.ledger-character-knows",
+  "fixture": "synthetic-story",
+  "contentVersion": "cv-7c2a21449d98ad6c2f04e74da757412e",
+  "boundary": {
+    "seq": 49,
+    "offset": 145
+  },
+  "recipe": "chat",
+  "templates": [
+    "system@fb91b94dfa01",
+    "boundary@157b88434ed6",
+    "voice-character@8f357a989076",
+    "no-outside@96aa7380424e",
+    "policy-health@63c203d0cf9d"
+  ],
+  "budget": {
+    "kind": "detail",
+    "method": "trigram",
+    "budget": 3888,
+    "used": 1219,
+    "tokenizer": "estimate"
+  },
+  "items": [
+    {
+      "layer": 1,
+      "kind": "rules",
+      "ref": "system+boundary+voice-character+no-outside+policy-health",
+      "tokens": 870
+    },
+    {
+      "layer": 2,
+      "kind": "fact",
+      "ref": "fact:secret",
+      "label": 1,
+      "from": "34:169",
+      "to": "34:296",
+      "tokens": 38,
+      "sources": [
+        "persona"
+      ]
+    },
+    {
+      "layer": 4,
+      "kind": "excerpt",
+      "ref": "excerpt:2",
+      "label": 2,
+      "from": "35:0",
+      "to": "35:186",
+      "tokens": 77,
+      "sources": [
+        "lexical"
+      ]
+    },
+    {
+      "layer": 4,
+      "kind": "excerpt",
+      "ref": "excerpt:3",
+      "label": 3,
+      "from": "36:0",
+      "to": "36:62",
+      "tokens": 32,
+      "sources": [
+        "recent"
+      ]
+    },
+    {
+      "layer": 4,
+      "kind": "excerpt",
+      "ref": "excerpt:4",
+      "label": 4,
+      "from": "45:0",
+      "to": "45:99",
+      "tokens": 46,
+      "sources": [
+        "recent"
+      ]
+    },
+    {
+      "layer": 4,
+      "kind": "excerpt",
+      "ref": "excerpt:5",
+      "label": 5,
+      "from": "46:0",
+      "to": "46:37",
+      "tokens": 23,
+      "sources": [
+        "recent"
+      ]
+    },
+    {
+      "layer": 4,
+      "kind": "excerpt",
+      "ref": "excerpt:6",
+      "label": 6,
+      "from": "47:0",
+      "to": "47:47",
+      "tokens": 27,
+      "sources": [
+        "recent"
+      ]
+    },
+    {
+      "layer": 4,
+      "kind": "excerpt",
+      "ref": "excerpt:7",
+      "label": 7,
+      "from": "48:0",
+      "to": "48:45",
+      "tokens": 26,
+      "sources": [
+        "recent"
+      ]
+    },
+    {
+      "layer": 4,
+      "kind": "excerpt",
+      "ref": "excerpt:8",
+      "label": 8,
+      "from": "49:0",
+      "to": "49:145",
+      "tokens": 62,
+      "sources": [
+        "recent"
+      ]
+    },
+    {
+      "layer": 5,
+      "kind": "question",
+      "ref": "question",
+      "tokens": 18
+    }
+  ],
+  "droppedForBudget": 0,
+  "lint": [],
+  "degraded": [],
+  "tokens": 1219,
+  "textSha": "3872e8b9fb370813"
+}

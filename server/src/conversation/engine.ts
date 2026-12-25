@@ -5,8 +5,9 @@
 // every word the model writes passes screened release before a reader sees it or it is stored
 // (CONV-27, CONV-I1). History, boundary and selection text never come from the client (CONV-I2).
 //
-// The engine has no genre, book or character branches (CONV-I6). M14 ships the book voice; character
-// voices (M18) and the author voice (M22) join through `voiceDeclarations`.
+// The engine has no genre, book or character branches (CONV-I6). Every voice, the book's (M14) and the
+// entities' (M18), joins through `voiceDeclarations`; what an entity may know is its facet's horizon,
+// which the bounded layer resolves (BND-22).
 import { comparePoints, type Locator, type Point } from "@lore/api";
 import type { BoundedData, Voice } from "../boundary/layer.ts";
 import { stampOf } from "../boundary/layer.ts";
@@ -17,7 +18,7 @@ export const continueInstruction =
   "Your previous answer was cut off. Continue it exactly where it stopped, without repeating anything; keep the same rules.";
 import type { Boundary, BoundaryMode, BoundaryService, PositionHint } from "../boundary/service.ts";
 import { boundaryModes } from "../boundary/service.ts";
-import type { Assembler, Assembly, PersonaPlan, Rules } from "../context/assemble.ts";
+import type { Assembler, Assembly, Rules, VoiceInput } from "../context/assemble.ts";
 import { ContextError } from "../context/assemble.ts";
 import { recipes } from "../context/recipes.ts";
 import type { TraceStore } from "../context/traces.ts";
@@ -28,6 +29,8 @@ import { AiError, CallCap, capSizes, turnFields, turnScope, type Part, type Turn
 import type { BudgetView } from "../ai/budget.ts";
 import type { CallRecords } from "../ai/records.ts";
 import { crisisMatch, crisisMessage } from "./crisis.ts";
+import { defaultPeopleSettings, personRule, type PeopleSettings } from "./people.ts";
+import { bookVoiceDeclaration, type VoiceDeclaration } from "./voices.ts";
 import { composePersona, templateVersion, type Templates } from "./persona.ts";
 import { exportJson, exportMarkdown } from "./export.ts";
 import { Release, type ReleaseEvent, type ReleaseHit } from "./release.ts";
@@ -58,6 +61,7 @@ export type ConversationErrorCode =
   | "input-too-long"
   | "too-many-participants"
   | "selection-outside-boundary"
+  | "selection-outside-horizon"
   | "selection-invalid"
   | "capability-missing"
   | "budget-refused"
@@ -80,48 +84,6 @@ export class ConversationError extends Error {
 
 // ---- voices ------------------------------------------------------------------------------------------
 
-/**
- * A facet's voice declaration (facet contract part 5, CONV-2): which identity kind a bounded voice is,
- * its stances, persona plan and policy flags. The engine reads only these; it never inspects genre.
- */
-export interface VoiceDeclaration {
-  identity: string;
-  stances: string[];
-  defaultStance: string;
-  description: string;
-  persona: PersonaPlan;
-  policies: { political?: boolean; realPerson?: boolean; outsideKnowledge?: boolean };
-}
-
-/**
- * Declarations for the voices M14 serves: the book voice for every readable book (CONV-9). It speaks from
- * the latest in-bounds snapshots of the facets' book-voice kinds (a recap, FIC-3): `book` kinds about the
- * book, `named` kinds (a dossier) about the entities a question names.
- */
-export function bookVoiceDeclaration(
-  v: Voice,
-  snapshots: { book: string[]; named: string[] } = { book: [], named: [] },
-): VoiceDeclaration | null {
-  if (v.kind !== "book") return null;
-  return {
-    identity: "book",
-    stances: ["conversation", "tutor"],
-    defaultStance: "conversation",
-    description: "Ask the book about what you have read so far.",
-    persona: bookVoicePersona(snapshots),
-    policies: { outsideKnowledge: true },
-  };
-}
-
-/** The book voice's persona plan from the facets' book-voice snapshot kinds. */
-export function bookVoicePersona(snapshots: { book: string[]; named: string[] }): PersonaPlan {
-  return {
-    snapshots: snapshots.book.map((kind) => ({ kind, subjectId: "book" })),
-    ...(snapshots.named.length ? { namedSnapshots: snapshots.named } : {}),
-    facts: [],
-  };
-}
-
 export interface VoiceListing {
   id: string;
   bookId: string;
@@ -131,6 +93,8 @@ export interface VoiceListing {
   defaultStance: string;
   description: string;
   simulationLabel: string;
+  /** Shown with a real person's voice (S1, S2): the book's portrayal, not the person. */
+  realPersonLabel: string | null;
   available: boolean;
   /** Why the voice cannot answer now: `no-provider`. */
   unavailableReason: string | null;
@@ -140,7 +104,10 @@ export interface VoiceListing {
   noticeSeen: boolean;
 }
 
+/** The notice that a model may remember a well-known book, as an id beside the voices' own notices. */
+export const memoryNoticeId = (bookId: string): string => `memory:${bookId}`;
 export const simulationLabel = "AI simulation";
+export const realPersonLabel = "As this book portrays them";
 
 // ---- header ------------------------------------------------------------------------------------------
 
@@ -249,6 +216,8 @@ export interface EngineDeps {
   outsideKnowledge: () => boolean;
   /** Library metadata: the book's title, for naming the voice. */
   bookTitle: (bookId: string) => string;
+  /** Whether a model may remember this book (FIC-9); left out, none. */
+  wellKnown?: (bookId: string) => boolean;
   /** Canonical-text locator conversion (no text): reader locators to points and back. */
   /** Whether the user can still open the book (shelf access, BND-7); checked as an answer streams. */
   canAccess: (userId: string, bookId: string) => boolean;
@@ -261,6 +230,8 @@ export interface EngineDeps {
   /** The instance budget (RL3): the pre-check refuses a turn that cannot fit. */
   budget: () => BudgetView;
   voiceDeclarations?: (v: Voice) => VoiceDeclaration | null;
+  /** The real-person settings in force for a book (S2, S3; SRV-44). */
+  peoplePolicy?: (bookId: string) => PeopleSettings;
   /** The activity log (SRV-39a): metadata only. */
   onTurn?: (e: {
     userId: string;
@@ -300,6 +271,40 @@ export class ConversationEngine {
 
   private declarationOf(v: Voice): VoiceDeclaration | null {
     return this.d.voiceDeclarations ? this.d.voiceDeclarations(v) : bookVoiceDeclaration(v);
+  }
+
+  /** How context assembly is given a voice: its persona plan, and its horizon at this Boundary (B10). */
+  private voiceInput(b: Boundary, v: Voice, decl: VoiceDeclaration, stance: string): VoiceInput {
+    return {
+      id: v.id,
+      identity: decl.identity,
+      stance,
+      persona: decl.persona,
+      ...(decl.horizon ? { horizon: this.d.bounded.horizon(b, v.id, decl.horizon) } : {}),
+    };
+  }
+
+  /** The voice as a turn would hand it to assembly, for the dry run (BND-43); null when it may not speak. */
+  voiceAt(b: Boundary, voiceId: string, stance: string): VoiceInput | null {
+    const v = this.d.bounded.voices(b).find((x) => x.id === voiceId);
+    const decl = v ? this.declarationOf(v) : null;
+    return v && decl ? this.voiceInput(b, v, decl, stance) : null;
+  }
+
+  /** The ids of voices that may speak at a Boundary, after the real-person rules (CONV-35). */
+  speaking(b: Boundary): Set<string> {
+    return new Set(
+      this.d.bounded
+        .voices(b)
+        .filter((v) => this.declarationOf(v) !== null)
+        .map((v) => v.id),
+    );
+  }
+
+  /** Whether the book tells, so far, of a perpetrator: the book voice then speaks as a historian (S3). */
+  private historian(voices: readonly Voice[], bookId: string): boolean {
+    const settings = this.d.peoplePolicy?.(bookId) ?? defaultPeopleSettings;
+    return voices.some((v) => v.bookId === bookId && v.kind === "entity" && personRule(v, settings).perpetrator);
   }
 
   private resolve(
@@ -345,12 +350,16 @@ export class ConversationEngine {
     bookIds: string[],
     mode: BoundaryMode,
     hint?: PositionHint,
-  ): { header: Header; voices: VoiceListing[] } {
+  ): { header: Header; voices: VoiceListing[]; memoryNotice: { id: string } | null } {
     const b = this.resolve(userId, { scope: { bookIds }, boundaryMode: mode, unstartedMembers: "signpost" }, hint);
     const reason = this.providerReason();
     const seen = this.d.store.noticesSeen(userId);
     const voices: VoiceListing[] = [];
-    for (const v of this.d.bounded.voices(b)) {
+    // The book first, then who the story so far has said most about: a count of in-bounds facts only.
+    const weight = new Map<string, number>();
+    for (const f of this.d.bounded.facts(b)) for (const x of f.item.entities) weight.set(x, (weight.get(x) ?? 0) + 1);
+    const order = (v: Voice): number => (v.entityId ? (weight.get(v.entityId) ?? 0) : Infinity);
+    for (const v of this.d.bounded.voices(b).sort((x, y) => (order(x) === order(y) ? 0 : order(y) - order(x)))) {
       const decl = this.declarationOf(v);
       if (!decl) continue;
       voices.push({
@@ -362,13 +371,17 @@ export class ConversationEngine {
         defaultStance: decl.defaultStance,
         description: decl.description,
         simulationLabel,
+        realPersonLabel: decl.policies.realPerson ? realPersonLabel : null,
         available: reason === null,
         unavailableReason: reason,
         degraded: this.d.searchable(v.bookId) ? [] : ["lexical-only"],
         noticeSeen: seen.has(v.id),
       });
     }
-    return { header: headerOf(b), voices };
+    // Told once per reader and book, before the first conversation about it (FIC-9, D19). Seen through the
+    // same route and record as a voice's own notice.
+    const known = bookIds.find((x) => this.d.wellKnown?.(x) && !seen.has(memoryNoticeId(x)));
+    return { header: headerOf(b), voices, memoryNotice: known ? { id: memoryNoticeId(known) } : null };
   }
 
   /** The reader has seen the simulation note for this voice (CONV-34: shown the first time they open it). */
@@ -385,6 +398,8 @@ export class ConversationEngine {
       participants: { voiceId: string; stance?: string }[];
       bookIds: string[];
       boundaryMode: BoundaryMode;
+      /** The page on screen, as `send` takes it. */
+      position?: PositionHint;
     },
   ): { conversation: Conversation; header: Header } {
     const existing = this.d.store.exists(input.id);
@@ -408,7 +423,8 @@ export class ConversationEngine {
       boundaryMode: input.boundaryMode,
       unstartedMembers: "signpost" as const,
     };
-    const b = this.resolve(userId, c);
+    // At the page on screen, as the voice list was: someone met on this page may be talked to from it.
+    const b = this.resolve(userId, c, input.position);
     const voices = this.d.bounded.voices(b);
     const participants: Participant[] = input.participants.map((p, i) => {
       const v = voices.find((x) => x.id === p.voiceId);
@@ -450,10 +466,29 @@ export class ConversationEngine {
     return {
       conversation: this.titled(userId, c),
       header: headerOf(b),
+      voices: this.participantsAt(b, c),
       turns: view,
       banners,
       active: this.d.store.inProgress(c.id)?.id ?? null,
     };
+  }
+
+  /**
+   * Who each participant is at this Boundary: its name as the reader knows it now, or null when the voice
+   * is not here now (the reader went back, the rules changed, or the book's knowledge was replaced).
+   */
+  private participantsAt(b: Boundary, c: Conversation) {
+    const voices = this.d.bounded.voices(b);
+    return c.participants.map((p) => {
+      const v = voices.find((x) => x.id === p.voiceId);
+      const decl = v ? this.declarationOf(v) : null;
+      return {
+        participantId: p.id,
+        voiceId: p.voiceId,
+        displayName: !v || !decl ? null : v.kind === "book" ? this.d.bookTitle(v.bookId) : v.name,
+        realPersonLabel: decl?.policies.realPerson ? realPersonLabel : null,
+      };
+    });
   }
 
   /** Whether the reader has read on since a turn: it is still in bounds and the boundary label changed (CONV-30). */
@@ -611,11 +646,15 @@ export class ConversationEngine {
       }
       return { turn, collapsed: !b || !this.d.bounded.containsStamp(b, turn.boundaryAt), links };
     });
+    // An entity goes by its name as the reader knows it now (FIC-1), and by its kind when it has none here.
+    const now = b ? this.participantsAt(b, c) : [];
     const voiceNames = Object.fromEntries(
-      c.participants.map((p) => [
-        p.id,
-        p.identity.kind === "book" && open.get(p.identity.ref) ? this.d.bookTitle(p.identity.ref) : p.voiceId,
-      ]),
+      c.participants.map((p) => {
+        if (p.identity.kind === "book")
+          return [p.id, open.get(p.identity.ref) ? this.d.bookTitle(p.identity.ref) : p.voiceId];
+        const known = c.scope.bookIds.every((x) => open.get(x));
+        return [p.id, (known && now.find((x) => x.participantId === p.id)?.displayName) || `A ${p.identity.kind}`];
+      }),
     );
     const x = { conversation: c, voiceNames, turns, simulationLabel, exportedAt: this.d.clock.now().toISOString() };
     return format === "json" ? JSON.stringify(exportJson(x), null, 2) : exportMarkdown(x);
@@ -738,7 +777,8 @@ export class ConversationEngine {
       throw new ConversationError("collapsed", "that exchange is from later in the book than where you are now");
     // 5. Availability and policy for the replying participant (B9).
     const p = c.participants[0]!;
-    const voice = this.d.bounded.voices(b).find((v) => v.id === p.voiceId);
+    const voices = this.d.bounded.voices(b);
+    const voice = voices.find((v) => v.id === p.voiceId);
     const decl = voice ? this.declarationOf(voice) : null;
     if (!voice || !decl) throw new ConversationError("voice-unavailable", "that voice is not available here");
     // 6. The selection, re-resolved from canonical text (CONV-17, CONV-18).
@@ -753,13 +793,19 @@ export class ConversationEngine {
       voiceName: voice.kind === "book" ? `the book itself, ${title}` : `${voice.name}, from ${title}`,
       title,
       stance: p.stance,
-      progress: progressOf(b),
-      policies: { ...decl.policies, outsideKnowledge: outsideAllowed },
+      // A section title can say what this voice was not there for ("The Boathouse"), so a voice with a
+      // horizon is told only that there is more (BND-22).
+      progress: decl.horizon && progressOf(b) !== null ? "only part of the book" : progressOf(b),
+      policies: {
+        ...decl.policies,
+        historian: decl.identity === "book" && this.historian(voices, voice.bookId),
+        outsideKnowledge: outsideAllowed,
+      },
     });
     let assembly: Assembly;
     try {
       assembly = await this.d.assembler.assemble({
-        voice: { id: voice.id, identity: decl.identity, stance: p.stance, persona: decl.persona },
+        voice: this.voiceInput(b, voice, decl, p.stance),
         rules,
         boundary: b,
         question: input.text,

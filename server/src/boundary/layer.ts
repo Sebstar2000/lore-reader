@@ -22,6 +22,7 @@ import {
 import { Matcher, matchTerm, type MatchTerm, type TermEntry, knownWithin, normaliseTerm } from "./terms.ts";
 import { StreamScreen, type RevealCheck } from "./screen.ts";
 import type { TextView } from "./view.ts";
+import { closedHorizon, type Horizon, type HorizonFact, type HorizonRule } from "./horizon.ts";
 import type { TurnScope } from "../ai/types.ts";
 import { LexicalIndex } from "./lexical.ts";
 
@@ -154,6 +155,8 @@ export interface LayerDeps {
   passages?: PassageSearch;
   /** Entity kinds that can be voices, with their availability rule (BND-18); facets add theirs. */
   voiceKinds?: ReadonlySet<string>;
+  /** Facet horizon rules by id (BND-22). */
+  horizons?: (id: string) => HorizonRule | undefined;
 }
 
 export interface TextBlock {
@@ -684,6 +687,71 @@ export class BoundedData {
       }
     }
     return out;
+  }
+
+  /**
+   * A voice's horizon at this Boundary (BND-22): the facet's rule, run over this layer's in-bounds facts
+   * about the voice's own book. Whatever the rule answers is cut to what it was given, and a voice or rule
+   * that cannot be found keeps nothing.
+   */
+  horizon(b: Boundary, voiceId: string, ruleId: string): Horizon {
+    const voice = this.voices(b).find((v) => v.id === voiceId);
+    const rule = this.d.horizons?.(ruleId);
+    const e = voice ? b.books.find((x) => x.bookId === voice.bookId) : undefined;
+    if (!voice?.entityId || !rule || !e) return closedHorizon(ruleId);
+    const v = this.viewOf(e);
+    const facts: HorizonFact[] = this.factsIn(b, { bookIds: [e.bookId] }).map((f) => ({
+      id: f.item.id,
+      type: f.item.type,
+      entities: f.item.entities,
+      stamp: f.stamp,
+      citations: f.citations,
+      payload: (f.item.payload ?? {}) as Record<string, unknown>,
+      knownBy: (f.item.knownBy ?? [])
+        .filter((k) => this.placeIn(e, v, k.learnedAt))
+        .map((k) => ({ entityId: k.entityId, ...(k.mode ? { mode: k.mode } : {}) })),
+      common: f.item.common === true || (!!f.item.commonAt && this.placeIn(e, v, f.item.commonAt)),
+      hindsight: f.flags.hindsight,
+      outside: f.flags.outside,
+    }));
+    const out = rule({ entityId: voice.entityId, facts, reading: this.readingSection(e, v) });
+    const given = new Set(facts.map((f) => f.id));
+    const known = new Set([...out.facts].filter((id) => given.has(id)));
+    const present = new Set<number>();
+    for (const r of out.present)
+      for (let s = Math.max(0, r.start.seq); s <= r.end.seq && s < v.blocks.length; s++)
+        if (v.counts(s)) present.add(s);
+    return {
+      id: ruleId,
+      keep: (c) => {
+        if (c.kind === "turn") return true;
+        if (c.bookId !== e.bookId) return false;
+        if (c.kind === "fact" || c.kind === "sample") return known.has(c.id);
+        if (c.kind === "snapshot")
+          return !!c.type && out.snapshots.has(c.type) && c.entityIds.some((x) => out.self.has(x));
+        return !!c.seqs?.length && c.seqs.every((s) => present.has(s));
+      },
+      recent: (bookId, count) => {
+        if (bookId !== e.bookId) return [];
+        const seqs = [...present].sort((x, y) => y - x);
+        const got: number[] = [];
+        for (const s of seqs) {
+          if (got.length >= count) break;
+          if (this.text(b, bookId, { fromSeq: s, toSeq: s })[0]?.text.trim()) got.push(s);
+        }
+        return got;
+      },
+      ...(out.samples ? { samples: out.samples.filter((id) => known.has(id)) } : {}),
+    };
+  }
+
+  /** The section holding the boundary's point, from its first block to the point; null when whole. */
+  private readingSection(e: BookBoundary, v: TextView): Citation | null {
+    if (e.kind === "whole" || !e.point || e.point.seq < 0) return null;
+    const id = v.section(e.point.seq)?.id;
+    let from = e.point.seq;
+    while (from > 0 && v.section(from - 1)?.id === id) from--;
+    return { start: { seq: from, offset: 0 }, end: e.point };
   }
 
   // ---- text (BND-12, BND-17, BND-17a) -------------------------------------------------------------

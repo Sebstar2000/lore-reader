@@ -239,7 +239,8 @@ export const scriptedAdapter: Adapter = {
         ? JSON.stringify({ better: "tie", reason: "scripted judge" })
         : JSON.stringify({ verdict: "pass", reason: "scripted judge" });
     } else {
-      const context = req.parts.find((p) => p.kind === "context")?.text ?? "";
+      // The grounding passages are the last context part; a voice's own knowledge comes before them.
+      const context = req.parts.findLast((p) => p.kind === "context")?.text ?? "";
       const passages = [...context.matchAll(/^\[(\d+)\](?: \([^)]*\))? (.+)$/gm)];
       const last = passages.at(-1);
       if (!last) text = "The text so far does not say.";

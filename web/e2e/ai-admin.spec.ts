@@ -189,6 +189,26 @@ test("what an admin types before the page's scripts arrive is kept", async ({ pa
   await expect(page.getByLabel("API address")).toHaveValue("https://ai.example.org/v1");
 });
 
+test("a spending limit typed before the page's scripts arrive is kept", async ({ page, javaScriptEnabled }) => {
+  test.skip(!javaScriptEnabled, "nothing replaces the fields without scripts");
+  await signIn(page, "admin");
+  let release = (): void => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  await page.route(/\.js$/, async (route) => {
+    await held;
+    await route.continue();
+  });
+  await page.goto("/admin/budget", { waitUntil: "commit" });
+  const stop = page.getByRole("checkbox").first();
+  const was = await stop.isChecked();
+  await page.getByLabel("Monthly limit").fill("3");
+  await stop.setChecked(!was);
+  release();
+  await page.waitForLoadState("networkidle");
+  await expect(page.getByLabel("Monthly limit")).toHaveValue("3");
+  await expect(stop).toBeChecked({ checked: !was });
+});
+
 test("M28a: members and other sites cannot use the AI admin actions", async ({ page, lore, baseURL }) => {
   lore.fakeModel();
   await signIn(page, "reader");

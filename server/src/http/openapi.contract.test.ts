@@ -417,6 +417,13 @@ describe("OpenAPI contract (SRV-59)", { tags: ["integration"] }, () => {
     await call("member", "PATCH", `/api/v1/books/${id}/metadata`, "/api/v1/books/{bookId}/metadata", {
       revision: b.revision,
     });
+    // A sample is a famous book: readers are told once that a model may remember it (FIC-9).
+    expect(b.wellKnown).toBe(true);
+    const voices = await call("member", "GET", `/api/v1/books/${id}/voices`, "/api/v1/books/{bookId}/voices");
+    expect(voices.memoryNotice).not.toBeNull();
+    await call("member", "POST", `/api/v1/books/${id}/who-is`, "/api/v1/books/{bookId}/who-is", { text: "Nobody" });
+    await call("member", "POST", `/api/v1/books/${id}/who-is`, "/api/v1/books/{bookId}/who-is", {});
+    await call("member", "GET", `/api/v1/books/${id}/recap`, "/api/v1/books/{bookId}/recap");
     await call("admin", "PUT", `/api/v1/books/${id}/profile`, "/api/v1/books/{bookId}/profile", {
       profileId: "fiction",
     });

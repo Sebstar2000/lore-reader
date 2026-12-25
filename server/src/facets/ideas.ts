@@ -73,6 +73,7 @@ export const ideas: FacetModule = {
   factTypes: [
     {
       type: "ideas.definition",
+      about: true,
       quoteFields: ["quote"],
       description: "what a concept means in this book",
       verify: true,
@@ -86,6 +87,7 @@ export const ideas: FacetModule = {
     },
     {
       type: "ideas.claim",
+      about: true,
       quoteFields: ["quote"],
       description: "a thesis, precept, principle or distinction stated in the text",
       verify: true,

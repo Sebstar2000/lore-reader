@@ -32,12 +32,12 @@ import { collectBookFiles } from "./library/gc.ts";
 import { LibraryService } from "./library/library.ts";
 import { SampleBooks } from "./library/samples.ts";
 import { CanonicalText } from "./library/text.ts";
-import { comparePoints, type Locator, type Point } from "@lore/api";
+import { comparePoints, type Locator, type Point, type TextRange } from "@lore/api";
 import { devLoginConfigProblem, devRoutes } from "./routes/dev.ts";
 import { systemRoutes } from "./routes/system.ts";
 import { notebookRoutes } from "./routes/notebook.ts";
 import { syncRoutes } from "./routes/sync.ts";
-import { Annotations, annotationType, tagType } from "./notebook/annotations.ts";
+import { Annotations, annotationType, tagType, parseAnchor } from "./notebook/annotations.ts";
 import { ActivityLog } from "./sync/activity.ts";
 import { ReadingService } from "./sync/reading.ts";
 import { defaultRegistry, type RecordType } from "./sync/registry.ts";
@@ -50,7 +50,7 @@ import { createAi, type Ai, type AiOptions } from "./ai/service.ts";
 import { defaultModelsDir } from "./ai/embed/bundled.ts";
 import { queryKey, turnFields } from "./ai/types.ts";
 import { PassageIndex } from "./search/indexer.ts";
-import { BoundaryService } from "./boundary/service.ts";
+import { type Boundary, BoundaryService } from "./boundary/service.ts";
 import { BoundedData } from "./boundary/layer.ts";
 import { TermStore } from "./boundary/unbounded.ts";
 import { IngestionService } from "./ingestion/service.ts";
@@ -61,11 +61,17 @@ import { KindClassifier } from "./context/kinds.ts";
 import { TraceStore } from "./context/traces.ts";
 import { contextRoutes } from "./routes/context.ts";
 import { ingestionRoutes } from "./routes/ingestion.ts";
-import { bookVoiceDeclaration, bookVoicePersona, ConversationEngine } from "./conversation/engine.ts";
+import { ConversationEngine } from "./conversation/engine.ts";
+import { defaultPeopleSettings, type PeopleSettings } from "./conversation/people.ts";
+import { bookVoiceDeclaration, entityVoiceDeclaration } from "./conversation/voices.ts";
 import { Templates } from "./conversation/persona.ts";
 import { ConversationStore } from "./conversation/store.ts";
 import { remapConversations } from "./conversation/remap.ts";
 import { conversationRoutes } from "./routes/conversations.ts";
+import { explorerRoutes } from "./routes/explorer.ts";
+import type { ElementDeps } from "./explorer/elements.ts";
+import { whoIs } from "./explorer/who.ts";
+import { type OwnNote, recapOf } from "./recaps/recap.ts";
 import { builtinFacets } from "./facets/index.ts";
 
 export interface AppOptions {
@@ -368,6 +374,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     ...(voiceKinds.size
       ? { voiceKinds: new Set(["narrative.character", "lives.person", "case.person", ...voiceKinds]) }
       : {}),
+    horizons: (id) => ingestion.facets.horizon(id),
     terms: (bookId, version) => terms.terms(text.view(bookId, version)),
     exemptions: (bookId) => terms.exemptions(bookId),
     // Recorded pairs (admin and evals) and the pairs facets derive from served knowledge (FIC-6).
@@ -432,6 +439,15 @@ export async function startApp(opts: AppOptions): Promise<App> {
     userTracing: (userId) => sync.byScope(userId, "preferences", "user")?.body?.["contextTracing"] === true,
   });
   events.on("book.deleted", ({ bookId }) => traces.bookDeleted(bookId));
+  // The content policy (SRV-44) decides these per book once it is stored; until then, S2 and S3's defaults.
+  const peoplePolicy = (): PeopleSettings => defaultPeopleSettings;
+  const toLocator = (bookId: string, p: Point, version: string): Locator | null => {
+    try {
+      return text.locatorOf(bookId, p, version);
+    } catch {
+      return null;
+    }
+  };
   const conversations = new ConversationEngine({
     store: conversationStore,
     boundary,
@@ -441,8 +457,13 @@ export async function startApp(opts: AppOptions): Promise<App> {
     records: ai.records,
     traces,
     templates: new Templates(),
-    // The book voice speaks from the facets' recap and dossier snapshots (FIC-3); later voices join here.
-    voiceDeclarations: (v) => bookVoiceDeclaration(v, ingestion.facets.bookVoiceSnapshots()),
+    // The book voice speaks from the facets' recap and dossier snapshots (FIC-3); an entity speaks as its
+    // facet declares, when the real-person rules allow it (CONV-35).
+    voiceDeclarations: (v) =>
+      v.kind === "book"
+        ? bookVoiceDeclaration(v, ingestion.facets.bookVoiceSnapshots())
+        : entityVoiceDeclaration(v, ingestion.facets.voiceFor(v.entityKind ?? ""), peoplePolicy()),
+    peoplePolicy,
     clock,
     log,
     limits: config.conversation,
@@ -451,6 +472,8 @@ export async function startApp(opts: AppOptions): Promise<App> {
     bookTitle: (bookId) =>
       (instance.db.prepare(`SELECT title FROM books WHERE id = ?`).get(bookId) as { title: string | null } | undefined)
         ?.title ?? "this book",
+    wellKnown: (bookId) =>
+      instance.db.prepare(`SELECT 1 FROM books WHERE id = ? AND well_known = 1`).get(bookId) !== undefined,
     canAccess: (userId, bookId) => canAccess(instance.db, userId, bookId),
     // A selection's place is the block's own position: apparatus is not rounded to a counting point
     // (B6), so a selected note is read as that note.
@@ -476,13 +499,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
         return null;
       }
     },
-    toLocator: (bookId, p, version) => {
-      try {
-        return text.locatorOf(bookId, p, version);
-      } catch {
-        return null;
-      }
-    },
+    toLocator,
     searchable: (bookId) => passages.capability(bookId).tier === "searchable",
     budget: () => ai.budgets.instance(),
   });
@@ -520,6 +537,42 @@ export async function startApp(opts: AppOptions): Promise<App> {
     });
   });
 
+  // Views of what the book has said so far (EXP-18, WEB-58): stored knowledge through the bounded layer.
+  const elements: ElementDeps = {
+    bounded,
+    toLocator,
+    aboutTypes: () => ingestion.facets.aboutTypes(),
+    snapshotKinds: () => ingestion.facets.bookVoiceSnapshots(),
+    log,
+  };
+  const ownNotes = (userId: string, bookId: string): OwnNote[] =>
+    annotations.list(userId, bookId).items.flatMap((x) => {
+      const anchor = parseAnchor(x.body["anchor"]);
+      // No point: the place is lost, or not yet found in the current text.
+      if (!anchor || !x.point) return [];
+      const note = x.body["noteText"];
+      return [
+        {
+          id: x.id,
+          createdAt: x.createdAt,
+          kind: String(x.body["kind"]),
+          quote: anchor.quote.exact,
+          note: typeof note === "string" && note.trim() ? note : null,
+          range: anchor.range,
+        },
+      ];
+    });
+  const inBounds = (b: Boundary, bookId: string, range: TextRange): boolean => {
+    try {
+      return bounded.containsRange(b, bookId, {
+        start: text.toPoint(bookId, range.start),
+        end: text.toPoint(bookId, range.end),
+      });
+    } catch {
+      return false;
+    }
+  };
+
   const shutdown = new AbortController();
   const idempotency = new IdempotencyStore(instance.db, clock);
   const routes = [
@@ -556,10 +609,14 @@ export async function startApp(opts: AppOptions): Promise<App> {
       engine,
       boundary,
       canAccess: (userId, bookId) => canAccess(instance.db, userId, bookId),
-      persona: (voiceId) =>
-        voiceId.startsWith("book:") ? bookVoicePersona(ingestion.facets.bookVoiceSnapshots()) : null,
+      voice: (b, voiceId, stance) => conversations.voiceAt(b, voiceId, stance),
     }),
     ...conversationRoutes({ engine: conversations }),
+    ...explorerRoutes({
+      boundary,
+      who: (b, selected) => whoIs({ ...elements, speaking: (x) => conversations.speaking(x) }, b, selected),
+      recap: (b) => recapOf({ ...elements, notes: ownNotes, inBounds }, b),
+    }),
     ...devRoutes({ config, db: instance.db, sessions }),
     ...(opts.extraRoutes?.({ instance }) ?? []),
   ];

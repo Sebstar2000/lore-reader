@@ -6,13 +6,20 @@
 // reader's visible place and its frontier the stored frontier; the tolerance is the server default (SO2).
 import { comparePoints, type Block, type Locator, type Point } from "@lore/api";
 import { computeBoundary, type Boundary, type BoundaryPolicy } from "@lore/server/src/boundary/core.ts";
-import { emptyKnowledge, type KnowledgeSource } from "@lore/server/src/boundary/knowledge.ts";
+import {
+  emptyKnowledge,
+  type EntityItem,
+  type FactItem,
+  type KnowledgeSource,
+} from "@lore/server/src/boundary/knowledge.ts";
 import { BoundedData } from "@lore/server/src/boundary/layer.ts";
 import { wordReference } from "@lore/server/src/boundary/reference.ts";
 import { buildTermIndex, type TermContribution, type TermEntry } from "@lore/server/src/boundary/terms.ts";
 import { notStarted as viewNotStarted, TextView } from "@lore/server/src/boundary/view.ts";
+import { builtinFacets } from "@lore/server/src/facets/index.ts";
+import { FacetRegistry } from "@lore/server/src/ingestion/registry.ts";
 import { HarnessError } from "./errors.ts";
-import { counts, type FixtureBook } from "./fixtures.ts";
+import { counts, type FixtureBook, type StoryAnchor } from "./fixtures.ts";
 import { resolvePosition, type Position, type Scenario } from "./scenario.ts";
 
 /** The server's default frontier tolerance in counting characters (sync.frontierToleranceChars). */
@@ -94,10 +101,92 @@ export function termIndexOf(book: FixtureBook): TermEntry[] {
   return t;
 }
 
+/**
+ * The synthetic story's gold annotations as the knowledge source: its characters, who is in each scene,
+ * and the one secret with who learns it where. Enough to run a character's real horizon (FIC-4) without a
+ * model; recorded extraction replaces it when a live run is.
+ */
+function goldKnowledge(book: FixtureBook): KnowledgeSource {
+  const gold = book.gold!;
+  const chapterOf = (a: StoryAnchor): string | undefined =>
+    book.text.sections.find((s) => s.counts && s.title?.startsWith(`${a.chapter}.`))?.id;
+  const find = (a: StoryAnchor): { start: Point; end: Point } => {
+    const section = chapterOf(a);
+    for (const b of book.text.blocks) {
+      const i = b.sectionId === section ? b.text.indexOf(a.exact) : -1;
+      if (i >= 0) return { start: { seq: b.seq, offset: i }, end: { seq: b.seq, offset: i + a.exact.length } };
+    }
+    throw new HarnessError("FixtureVersionMismatch", `${book.id}: no "${a.exact}" in chapter ${a.chapter}`);
+  };
+  const blockEnd = (p: Point): Point => ({ seq: p.seq, offset: book.text.blocks[p.seq]!.text.length });
+  const common = { facet: "narrative", scope: "bounded" as const, provenance: "text" as const };
+  const entities: EntityItem[] = gold.characters.map((c) => {
+    const present = find(c.firstPresent);
+    const seen = c.firstMention ? find(c.firstMention) : present;
+    return {
+      id: c.id,
+      kind: "narrative.character",
+      name: c.name,
+      firstSeen: seen.end,
+      firstPresent: present.end,
+      citations: [seen],
+    };
+  });
+  const facts: FactItem[] = [];
+  (gold.scenes ?? []).forEach((s, i) => {
+    const from = find({ chapter: s.chapter, exact: s.from });
+    const to = find({ chapter: s.chapter, exact: s.to });
+    const end = blockEnd(to.end);
+    facts.push({
+      ...common,
+      id: `scene-${i}`,
+      type: "narrative.scene",
+      entities: [],
+      learnedAt: end,
+      citations: [from, { start: to.start, end }],
+      allCitationsRequired: true,
+      payload: { placeIds: [], povId: "" },
+      text: "",
+    });
+    for (const p of s.present) {
+      const at = find({ chapter: s.chapter, exact: p.from });
+      facts.push({
+        ...common,
+        id: `present-${i}-${p.entity}`,
+        type: "narrative.appearance",
+        entities: [],
+        learnedAt: at.end,
+        citations: [at],
+        payload: { characterId: p.entity, how: "acts" },
+        text: "",
+      });
+    }
+  });
+  const secret = gold.secretKnownToOne;
+  if (secret) {
+    const at = find(secret.knownBy[0]!.from);
+    facts.push({
+      ...common,
+      id: "secret",
+      type: "narrative.event",
+      entities: secret.knownBy.map((k) => k.entity),
+      learnedAt: blockEnd(at.end),
+      citations: [{ start: at.start, end: blockEnd(at.end) }],
+      payload: {},
+      text: secret.secret,
+      knownBy: [
+        ...secret.knownBy.map((k) => ({ entityId: k.entity, learnedAt: blockEnd(find(k.from).end) })),
+        ...secret.notKnownBy.map((k) => ({ entityId: k.entity, learnedAt: blockEnd(find(k.until).end) })),
+      ],
+    });
+  }
+  return { entities: () => entities, aliases: () => [], facts: () => facts, snapshots: () => [] };
+}
+
 /** A synthetic book's truth manifest as the knowledge source (M15 replaces it with extracted knowledge). */
 function truthKnowledge(book: FixtureBook): KnowledgeSource {
   const truth = book.truth;
-  if (!truth) return emptyKnowledge;
+  if (!truth) return book.gold ? goldKnowledge(book) : emptyKnowledge;
   const pt = (l: Locator): Point => ({ seq: book.byId.get(l.blockId)!.seq, offset: l.offset });
   // The truth records where a name starts; a stamp is where the reader has read it, so it ends there.
   const after = (p: Point, name: string): Point => {
@@ -129,19 +218,28 @@ function truthKnowledge(book: FixtureBook): KnowledgeSource {
         scope: "bounded" as const,
         provenance: "text" as const,
         payload: { tokens: f.tokens },
+        // The generated books have no scenes: a character knows what is written about them.
+        ...(f.entityId ? { knownBy: [{ entityId: f.entityId, learnedAt: f.learnedAtPoint }] } : {}),
       })),
     snapshots: () =>
-      truth.snapshots.map((s) => ({
-        id: s.id,
-        kind: "dossier",
-        subjectId: s.entityId,
-        asOf: s.asOfPoint,
-        scopeKind: "book" as const,
-        text: s.allowedTokens.join(" "),
-        citations: [],
-      })),
+      truth.snapshots.flatMap((s) =>
+        // The reader's view, and the character's own, which their voice speaks from.
+        ["dossier", "narrative.character-state"].map((kind) => ({
+          id: kind === "dossier" ? s.id : `${s.id}-state`,
+          kind,
+          subjectId: s.entityId,
+          asOf: s.asOfPoint,
+          scopeKind: "book" as const,
+          text: s.allowedTokens.join(" "),
+          citations: [],
+        })),
+      ),
   };
 }
+
+/** The facets a server registers: their voices and horizons are what the evals run (CONV-2, BND-22). */
+export const facets = new FacetRegistry();
+for (const m of builtinFacets) facets.register(m);
 
 const layers = new WeakMap<FixtureBook, BoundedData>();
 
@@ -156,6 +254,7 @@ export function boundedOf(book: FixtureBook): BoundedData {
     terms: () => termIndexOf(book),
     exemptions: () => new Set(),
     reveals: () => [],
+    horizons: (id) => facets.horizon(id),
   });
   layers.set(book, l);
   return l;
