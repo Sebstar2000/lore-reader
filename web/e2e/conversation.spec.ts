@@ -99,19 +99,16 @@ test.describe("conversation (M14)", () => {
     const gaps = await page.locator("form.composer").evaluate((form) => {
       let body = form.parentElement!;
       while (getComputedStyle(body).overflowY !== "auto") body = body.parentElement!;
-      // Whole pixels: a content height with a fraction can leave less than one at the end of the scroll. Adding 0
-      // turns the -0 that a fraction below zero truncates to into 0, which the match below tells apart.
-      const gap = (): number =>
-        Math.trunc(body.getBoundingClientRect().bottom - form.getBoundingClientRect().bottom) + 0;
+      // Whole pixels: a content height with a fraction can leave the box less than one above or below the edge.
+      const bottom = (e: Element): number => e.getBoundingClientRect().bottom;
+      const gap = (): number => Math.trunc(Math.abs(bottom(body) - bottom(form)));
       body.scrollTop = 200;
       const middle = gap();
       const scrolled = body.scrollTop;
       body.scrollTop = body.scrollHeight;
       return { scrolled, middle, end: gap() };
     });
-    expect(gaps).toMatchObject({ scrolled: 200, middle: 0 });
-    // Scrolled to the end, a panel of fractional height can stop within a pixel; nothing follows the box there.
-    expect(gaps.end).toBeLessThanOrEqual(1);
+    expect(gaps).toEqual({ scrolled: 200, middle: 0, end: 0 });
   });
 
   test("a conversation started on the whole book keeps that mode once a message is sent (B8)", async ({

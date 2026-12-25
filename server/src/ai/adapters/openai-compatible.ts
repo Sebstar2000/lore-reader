@@ -147,7 +147,7 @@ function usageOf(u: WireUsage | undefined): Usage | undefined {
   };
 }
 
-function isOpenRouter(baseUrl: string): boolean {
+export function isOpenRouter(baseUrl: string): boolean {
   try {
     const host = new URL(baseUrl).hostname;
     return host === "openrouter.ai" || host.endsWith(".openrouter.ai");

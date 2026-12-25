@@ -27,6 +27,7 @@ export const load: PageServerLoad = async (event) => {
       Record<AiRole, AiSettings["bindings"][number]>
     >,
     available: s.roles,
+    suggested: s.suggested,
     warnings: s.warnings,
     currency: s.budget.currency,
     roles: pageRoles,
