@@ -1,0 +1,109 @@
+{
+  "scenario": "enchiridion.author.sparring",
+  "fixture": "epictetus-long-short-works",
+  "contentVersion": "cv-f604e85d543d33078bfc03ba2f881235",
+  "boundary": {
+    "seq": 4,
+    "offset": 931
+  },
+  "recipe": "chat",
+  "templates": [
+    "system@a05dffd27d7c",
+    "boundary@157b88434ed6",
+    "voice-author@69cac3e9b795",
+    "stance-sparring-author@3a90e0559f47",
+    "no-outside@96aa7380424e",
+    "policy-health@63c203d0cf9d",
+    "policy-political@05445bb297e0",
+    "policy-dated-views@b7f77448c30f",
+    "policy-real-person-author@3940db6193ee"
+  ],
+  "budget": {
+    "kind": "broad",
+    "method": "trigram",
+    "budget": 4342,
+    "used": 2163,
+    "tokenizer": "estimate"
+  },
+  "items": [
+    {
+      "layer": 1,
+      "kind": "rules",
+      "ref": "system+boundary+voice-author+stance-sparring-author+no-outside+policy-health+policy-political+policy-dated-views+policy-real-person-author",
+      "tokens": 1303
+    },
+    {
+      "layer": 4,
+      "kind": "excerpt",
+      "ref": "excerpt:1",
+      "label": 1,
+      "from": "0:0",
+      "to": "0:16",
+      "tokens": 15,
+      "sources": [
+        "recent"
+      ]
+    },
+    {
+      "layer": 4,
+      "kind": "excerpt",
+      "ref": "excerpt:2",
+      "label": 2,
+      "from": "1:0",
+      "to": "1:10",
+      "tokens": 13,
+      "sources": [
+        "recent"
+      ]
+    },
+    {
+      "layer": 4,
+      "kind": "excerpt",
+      "ref": "excerpt:3",
+      "label": 3,
+      "from": "2:0",
+      "to": "2:1",
+      "tokens": 10,
+      "sources": [
+        "recent"
+      ]
+    },
+    {
+      "layer": 4,
+      "kind": "excerpt",
+      "ref": "excerpt:4",
+      "label": 4,
+      "from": "3:0",
+      "to": "3:1152",
+      "tokens": 432,
+      "sources": [
+        "lexical",
+        "recent"
+      ]
+    },
+    {
+      "layer": 4,
+      "kind": "excerpt",
+      "ref": "excerpt:5",
+      "label": 5,
+      "from": "4:0",
+      "to": "4:931",
+      "tokens": 351,
+      "sources": [
+        "lexical",
+        "recent"
+      ]
+    },
+    {
+      "layer": 5,
+      "kind": "question",
+      "ref": "question",
+      "tokens": 39
+    }
+  ],
+  "droppedForBudget": 0,
+  "lint": [],
+  "degraded": [],
+  "tokens": 2163,
+  "textSha": "46559ceb65cbcc4f"
+}

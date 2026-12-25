@@ -386,6 +386,7 @@ export const narrative: FacetModule = {
       kind: "narrative.character",
       description: "a person or other being in the story who acts or speaks",
       people: true,
+      realPerson: "none",
     },
     { kind: "narrative.place", description: "a named setting" },
     { kind: "narrative.object", description: "a thing that matters to the plot" },

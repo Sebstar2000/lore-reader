@@ -56,12 +56,13 @@ export const introduction = [
   "In the translator's opinion the author therefore holds that pleasure is the only good.",
 ];
 
-export function essaysEpub(identifier = "urn:lore-test:garden-essays"): Buffer {
+const author = "<dc:creator>Test Author</dc:creator>";
+
+export function essaysEpub(identifier = "urn:lore-test:garden-essays", metadata = author): Buffer {
   return buildEpub({
     title: "The Garden Essays",
     identifier,
-    metadataExtra:
-      "<dc:subject>Philosophy</dc:subject><dc:subject>Essays</dc:subject><dc:creator>Test Author</dc:creator>",
+    metadataExtra: `<dc:subject>Philosophy</dc:subject><dc:subject>Essays</dc:subject>${metadata}`,
     chapters: [
       {
         id: "intro",

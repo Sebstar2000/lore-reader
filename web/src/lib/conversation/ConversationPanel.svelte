@@ -7,7 +7,7 @@
      outside knowledge and safety replies (WEB-32); the list resumes, renames, deletes and exports
      (WEB-35). The client sends ids, words, ranges and the page on screen, never history or a boundary. -->
 <script lang="ts">
-  import { untrack } from "svelte";
+  import { tick, untrack } from "svelte";
   import type { Locator } from "@lore/api";
   import { messages } from "#lib/messages.ts";
   import { problemMessage } from "#lib/problem.ts";
@@ -22,6 +22,7 @@
     newId,
     regeneratePath,
     resumePath,
+    type Speaker,
     type StreamEvent,
     streamTurn,
     type Transcript,
@@ -43,6 +44,9 @@
     /** A passage the reader chose to ask about, until it is sent or dismissed. */
     selection: { range: { start: Locator; end: Locator }; text: string } | null;
     onselectionused: () => void;
+    /** The essay, entry or other unit the reader asks about, until dismissed (philosophy-and-essays §4.1). */
+    unit?: { id: string; name: string } | null;
+    onunitdone?: () => void;
     /** Nothing was sent: the passage goes back to the message it was attached to. */
     onselectionkept: (s: { range: { start: Locator; end: Locator }; text: string }) => void;
     /** Start a new conversation with this voice (the book when left out) and these words, once. */
@@ -51,8 +55,20 @@
     /** Go to a cited passage (WEB-29): the reader moves there and highlights it briefly. */
     ongo: (range: { start: Locator; end: Locator }) => void;
   }
-  let { bookId, open, textLang, visible, selection, onselectionused, onselectionkept, begin, onbegun, ongo }: Props =
-    $props();
+  let {
+    bookId,
+    open,
+    textLang,
+    visible,
+    selection,
+    onselectionused,
+    onselectionkept,
+    unit = null,
+    onunitdone,
+    begin,
+    onbegun,
+    ongo,
+  }: Props = $props();
 
   let view = $state<"chat" | "list">("chat");
   let loaded = $state(false);
@@ -61,6 +77,8 @@
   let voices = $state<Voice[]>([]);
   let voiceId = $state("");
   let stance = $state("conversation");
+  /** Answer from the unit asked about alone. */
+  let onlyUnit = $state(false);
   let header = $state<Header | null>(null);
   /** The mode chosen before the first message: the new conversation is created with it (B8). */
   let newMode = $state<BoundaryMode>("follow");
@@ -80,18 +98,35 @@
   let renaming = $state<string | null>(null);
   let renameText = $state("");
   let dismissedBanner = $state(false);
+  let turnList = $state<HTMLOListElement | undefined>();
   let confirmDialog = $state<HTMLDialogElement | undefined>();
   let peekDialog = $state<HTMLDialogElement | undefined>();
 
   const voice = $derived(voices.find((v) => v.id === voiceId) ?? null);
   const conv = $derived(transcript?.conversation ?? null);
+  /** Who the reader is talking with: the open conversation's own voice, or the one picked for a new one. */
+  const speaker = $derived.by(
+    (): Pick<Speaker, "displayName" | "stances" | "translators" | "realPersonLabel"> | null =>
+      transcript ? (transcript.voices[0] ?? null) : voice,
+  );
+  const byAuthor = $derived((conv?.participants[0]?.identity.kind ?? voice?.identityKind) === "author");
+  const quick = $derived(
+    [
+      { stance: "steelman", label: messages.convStrongest, ask: messages.convStrongestAsk },
+      { stance: "sparring", label: messages.convChallenge, ask: messages.convChallengeAsk },
+    ].filter((q) => (transcript ? !away && !!speaker?.stances.includes(q.stance) : !!voiceFor(q.stance))),
+  );
   const shownHeader = $derived(transcript?.header ?? header);
-  /** The open conversation's voice, by the name the reader knows it by now; the picker may show another. */
-  const speaker = $derived(transcript?.voices[0] ?? null);
-  const speakerName = $derived(speaker ? (speaker.displayName ?? messages.convVoiceAway) : messages.convTitle);
-  const away = $derived(speaker !== null && speaker.displayName === null);
+  /** The open conversation's voice may not speak now: not met at the reader's place, or switched off. */
+  const away = $derived(!!transcript && !speaker?.displayName);
+  const byCharacter = $derived(conv?.participants[0]?.identity.kind === "character");
+  const speakerName = $derived(
+    transcript
+      ? (speaker?.displayName ?? (byCharacter ? messages.convVoiceAway : messages.convVoiceOff))
+      : messages.convTitle,
+  );
   /** The listed voice in play: the open conversation's, or the one picked for a new one. */
-  const active = $derived(speaker ? (voices.find((v) => v.id === speaker.voiceId) ?? null) : voice);
+  const active = $derived(transcript ? (voices.find((v) => v.id === transcript?.voices[0]?.voiceId) ?? null) : voice);
   /** A model may remember this book (FIC-9): shown until the reader leaves, and only ever once. */
   let memoryNotice = $state(false);
 
@@ -107,6 +142,10 @@
   $effect(() => {
     // Wait for the voices and the last conversation, so opening it cannot replace the new one.
     if (open && begin && ready) untrack(() => void beginWith(begin));
+  });
+  $effect(() => {
+    // Another voice may not talk the way the last one did.
+    if (!transcript && voice && !voice.stances.includes(stance)) stance = voice.defaultStance;
   });
   $effect(() => {
     if (confirm && confirmDialog && !confirmDialog.open) confirmDialog.showModal();
@@ -133,7 +172,7 @@
     }
     voices = v.data.voices;
     header = v.data.header;
-    if (!voices.some((x) => x.id === voiceId)) pick(voices[0]?.id ?? "");
+    if (!voices.some((x) => x.id === voiceId)) pick((voices.find((x) => x.available) ?? voices[0])?.id ?? "");
     if (v.data.memoryNotice) {
       memoryNotice = true;
       void api.noticeSeen(v.data.memoryNotice.id);
@@ -158,7 +197,7 @@
     draft = b.draft;
     // The card may name someone met since the voices were last listed.
     await refreshVoices();
-    pick(voices.find((v) => v.id === b.voiceId)?.id ?? voices[0]?.id ?? "");
+    pick((voices.find((v) => v.id === b.voiceId) ?? voices.find((v) => v.identityKind === "book"))?.id ?? "");
   }
 
   async function refreshList(): Promise<void> {
@@ -175,6 +214,7 @@
       return;
     }
     transcript = t.data;
+    stance = t.data.voices[0]?.stance ?? stance;
     dismissedBanner = false;
     view = "chat";
     error = "";
@@ -202,9 +242,26 @@
     transcript = null;
     laterShown = false;
     newMode = "follow";
+    stance = voice?.defaultStance ?? "conversation";
     view = "chat";
     error = "";
     void refreshVoices();
+  }
+
+  /** The voice that can take a stance for a new conversation: the one picked, else the first that offers it. */
+  function voiceFor(s: string): Voice | undefined {
+    return [voice, ...voices].find((v) => v?.available && v.stances.includes(s)) ?? undefined;
+  }
+
+  /** "Strongest case" and "Challenge" on a passage: the question and the way of talking in one press. */
+  async function askAs(s: string, text: string): Promise<void> {
+    if (busy) return;
+    if (!transcript) voiceId = voiceFor(s)?.id ?? voiceId;
+    const before = draft;
+    stance = s;
+    draft = text;
+    await send();
+    if (!draft) draft = before;
   }
 
   /** The turn being written, kept up to date from the stream until the stored transcript replaces it. */
@@ -229,6 +286,7 @@
           const r = reply();
           r.id = d["turnId"];
           streamingId = r.id;
+          if (typeof d["stance"] === "string") r.stance = d["stance"];
         }
         break;
       case "text":
@@ -308,6 +366,21 @@
     await refreshList();
   }
 
+  /**
+   * Brings the latest question to the top of the panel, so its answer shows under it and not behind the
+   * message box. Once the answer is there it does so again, unless the reader has scrolled since (`from`).
+   */
+  async function showLatest(from: number | null): Promise<number | null> {
+    await tick();
+    const row = [...(turnList?.querySelectorAll<HTMLElement>(".turn.reader") ?? [])].at(-1);
+    let panel = row?.parentElement ?? null;
+    while (panel && getComputedStyle(panel).overflowY !== "auto") panel = panel.parentElement;
+    if (!row || !panel) return null;
+    if (from === null || Math.abs(panel.scrollTop - from) < 2)
+      panel.scrollTop += row.getBoundingClientRect().top - panel.getBoundingClientRect().top;
+    return panel.scrollTop;
+  }
+
   function optimistic(author: Turn["author"], text: string, extra: Partial<Turn> = {}): Turn {
     return {
       id: newId("local"),
@@ -317,6 +390,8 @@
       variantIndex: 0,
       selected: true,
       status: author === "reader" ? "complete" : "streaming",
+      stance,
+      unitFocus: null,
       collapsed: false,
       text,
       selection: null,
@@ -339,47 +414,53 @@
         error = problemMessage(c.problem);
         return;
       }
+      const p = c.data.conversation.participants[0]!;
+      const { displayName, stances, translators, realPersonLabel } = voice;
       transcript = {
         conversation: c.data.conversation,
         header: c.data.header,
-        voices: c.data.conversation.participants.map((p) => ({
-          participantId: p.id,
-          voiceId: p.voiceId,
-          displayName: voice.displayName,
-          realPersonLabel: voice.realPersonLabel,
-        })),
+        voices: [
+          { participantId: p.id, voiceId: p.voiceId, stance, displayName, stances, translators, realPersonLabel },
+        ],
         turns: [],
         banners: [],
         active: null,
       };
     }
     const sel = selection;
-    const reader = optimistic(
-      "reader",
-      text,
-      sel ? { selection: { bookId, range: sel.range, exact: sel.text, orphaned: false } } : {},
-    );
+    const about = unit;
+    const only = onlyUnit;
+    const reader = optimistic("reader", text, {
+      ...(sel ? { selection: { bookId, range: sel.range, exact: sel.text, orphaned: false } } : {}),
+      ...(about
+        ? { unitFocus: { bookId, only, unit: { id: about.id, kind: "part", label: null, title: about.name } } }
+        : {}),
+    });
     const reply = optimistic("voice", "");
     transcript.turns = [...transcript.turns, reader, reply];
     streamingId = reply.id;
     draft = "";
     if (sel) onselectionused();
+    const placed = await showLatest(null);
     const v = visible();
     await run(
       turnPath(transcript.conversation.id),
       {
         clientTurnId: newId("t"),
         text,
+        stance,
+        ...(about ? { unitFocus: { bookId, unitId: about.id, only } } : {}),
         ...(sel ? { selection: { bookId, start: sel.range.start, end: sel.range.end } } : {}),
         ...(v ? { position: v } : {}),
       },
       { reader, reply },
     );
+    await showLatest(placed);
   }
 
   async function regenerate(t: Turn): Promise<void> {
     if (!transcript || busy) return;
-    const reply = optimistic("voice", "", { replyTo: t.replyTo, variantIndex: t.variantIndex + 1 });
+    const reply = optimistic("voice", "", { replyTo: t.replyTo, variantIndex: t.variantIndex + 1, stance: t.stance });
     transcript.turns = [
       ...transcript.turns.map((x) => (x.replyTo === t.replyTo ? { ...x, selected: false } : x)),
       reply,
@@ -503,6 +584,13 @@
     return t.citations.find((c) => c.handle === handle);
   }
 
+  const unitTitle = (u: { kind: string; label: string | null; title: string | null }): string =>
+    messages.unitName(u.kind, u.label, u.title);
+  /** A way of talking that must be named on an answer and in the header (PHIL-8). */
+  const stanceLabel = (s: string | null | undefined): string =>
+    s && s !== "conversation" ? (messages.convStances[s] ?? s) : "";
+  const stanceHint = $derived((byAuthor && messages.convStanceHintAuthor[stance]) || messages.convStanceHint[stance]);
+
   function labelTitle(p: Extract<Piece, { kind: "span" }>): string {
     if (p.label.kind === "paraphrase") return messages.convParaphrase;
     if (p.label.kind === "outside-knowledge") return messages.convOutside(p.label.date);
@@ -535,7 +623,9 @@
           type="button"
           class="cite"
           class:ahead={c.labels.includes("ahead")}
-          aria-label={messages.convCiteLabel(p.handle)}
+          aria-label={c.unit
+            ? messages.convCiteUnitLabel(p.handle, unitTitle(c.unit))
+            : messages.convCiteLabel(p.handle)}
           onclick={() => (peek = c)}
         >
           {p.handle}
@@ -611,6 +701,14 @@
   {:else}
     <div class="head">
       <p class="sim">{messages.convSimulation}</p>
+      {#if transcript && speaker?.displayName}
+        <p class="speaker">
+          <span translate="no">{speaker.displayName}</span>
+          {#if stanceLabel(stance)}<span class="stance">{stanceLabel(stance)}</span>{/if}
+        </p>
+      {/if}
+      {#if speaker?.realPersonLabel}<p class="muted">{speaker.realPersonLabel}</p>{/if}
+      {#if speaker?.translators.length}<p class="muted">{messages.convTranslator(speaker.translators)}</p>{/if}
       {#if shownHeader}
         <p class="where">{shownHeader.books.map((b) => b.label).join(" · ")}</p>
         {#if shownHeader.books.some((b) => b.pageUsableTo)}<p class="muted">{messages.convPageClipped}</p>{/if}
@@ -655,30 +753,24 @@
               </select>
             </label>
           {/if}
-          {#if voice && voice.identityKind !== "book"}
-            <p class="muted">{messages.convCharacterNote}</p>
-            {#if voice.realPersonLabel}<p class="tag">{voice.realPersonLabel}</p>{/if}
-          {/if}
-          {#if voice && voice.stances.length > 1}
-            <label>
-              <span>{messages.convStance}</span>
-              <select bind:value={stance}>
-                {#each voice.stances as s (s)}<option value={s}>{messages.convStances[s] ?? s}</option>{/each}
-              </select>
-            </label>
-          {/if}
+          {#if voice?.identityKind === "character"}<p class="muted">{messages.convCharacterNote}</p>{/if}
         </div>
         {#if voice && (!voice.noticeSeen || noticeShown === voice.id)}
           <p class="note" {@attach () => void seen(voice)}>{messages.convSimulationNote}</p>
         {/if}
         {#if voice?.unavailableReason === "no-provider"}<p class="warn" role="status">{messages.convNoProvider}</p>{/if}
-        {#if voice?.degraded.includes("lexical-only")}<p class="muted">{messages.convLexical}</p>{/if}
+        {#if voice?.unavailableReason === "not-searchable"}
+          <p class="warn" role="status">{messages.convNotSearchable}</p>
+        {:else if voice?.degraded.includes("lexical-only")}<p class="muted">{messages.convLexical}</p>{/if}
+        {#if voice?.degraded.includes("passages-only")}<p class="muted">{messages.convPassagesOnly}</p>{/if}
       {/if}
     {:else}
       {#if active && (!active.noticeSeen || noticeShown === active.id)}
         <p class="note" {@attach () => void seen(active)}>{messages.convSimulationNote}</p>
       {/if}
-      {#if away}<p class="note" role="status">{messages.convVoiceAwayNote}</p>{/if}
+      {#if away}<p class="note" role="status">
+          {byCharacter ? messages.convVoiceAwayNote : messages.convVoiceGone}
+        </p>{/if}
       {#if transcript.banners.length && !dismissedBanner}
         {#each transcript.banners as b, i (i)}
           {#if b.kind === "gone-back"}
@@ -692,7 +784,7 @@
           {/if}
         {/each}
       {/if}
-      <ol class="turns">
+      <ol class="turns" bind:this={turnList}>
         {#each rows as row, i (row.kind === "turn" ? row.turn.id : `later-${i}`)}
           {#if row.kind === "later"}
             <li class="later">
@@ -705,10 +797,20 @@
               <p class="who">
                 {t.author === "reader" ? messages.convYou : t.author === "lore" ? messages.convLore : speakerName}
                 {#if t.author === "voice"}<span class="sim-tag">{messages.convSimulation}</span>{/if}
-                {#if t.author === "voice" && speaker?.realPersonLabel}
+                {#if t.author === "voice" && stanceLabel(t.stance)}
+                  <span class="stance">{stanceLabel(t.stance)}</span>
+                {/if}
+                {#if t.author === "voice" && !byAuthor && speaker?.realPersonLabel}
                   <span class="portrayal">{speaker.realPersonLabel}</span>
                 {/if}
               </p>
+              {#if t.unitFocus?.unit}
+                <p class="muted" {...textLang}>
+                  {t.unitFocus.only
+                    ? messages.convAboutOnlyUnit(unitTitle(t.unitFocus.unit))
+                    : messages.convAboutUnit(unitTitle(t.unitFocus.unit))}
+                </p>
+              {/if}
               {#if t.selection}
                 <blockquote class="quote" {...textLang} aria-label={messages.convAboutPassage}>
                   {t.selection.exact}
@@ -790,6 +892,38 @@
             {messages.convRemoveIcon}
           </button>
         </div>
+        {#if quick.length && !busy}
+          <div class="bar">
+            {#each quick as q (q.stance)}
+              <button type="button" onclick={() => void askAs(q.stance, q.ask)}>{q.label}</button>
+            {/each}
+          </div>
+        {/if}
+      {/if}
+      {#if unit}
+        <div class="attached">
+          <div class="about">
+            <span {...textLang}>{messages.convAboutUnit(unit.name)}</span>
+            <label class="only">
+              <input type="checkbox" bind:checked={onlyUnit} />
+              {messages.convOnlyUnit}
+            </label>
+          </div>
+          <button type="button" aria-label={messages.convRemoveUnit} onclick={() => onunitdone?.()}>
+            {messages.convRemoveIcon}
+          </button>
+        </div>
+      {/if}
+      {#if speaker && speaker.stances.length > 1}
+        <div class="picker">
+          <label>
+            <span>{messages.convStance}</span>
+            <select bind:value={stance} disabled={busy}>
+              {#each speaker.stances as s (s)}<option value={s}>{messages.convStances[s] ?? s}</option>{/each}
+            </select>
+          </label>
+          {#if stanceHint}<p class="muted hint">{stanceHint}</p>{/if}
+        </div>
       {/if}
       <label>
         <span class="sr">{messages.convMessageLabel}</span>
@@ -839,6 +973,7 @@
 <dialog bind:this={peekDialog} class="peek" aria-labelledby="conv-peek" onclose={() => (peek = null)}>
   {#if peek}
     <h3 id="conv-peek">{messages.convPeekTitle(peek.handle)}</h3>
+    {#if peek.unit}<p class="tag" {...textLang}>{unitTitle(peek.unit)}</p>{/if}
     {#if peek.labels.includes("ahead")}<p class="tag">{messages.convAhead}</p>{/if}
     {#if peek.labels.includes("not-started")}<p class="tag">{messages.convNotStarted}</p>{/if}
     {#if peek.orphaned}<p class="muted">{messages.convOrphaned}</p>{/if}
@@ -885,9 +1020,33 @@
   .sim-tag {
     margin-inline-start: 0.5rem;
   }
-  .where {
+  .where,
+  .speaker {
     margin: 0;
     font-weight: 600;
+  }
+  .stance {
+    margin-inline-start: 0.5rem;
+    padding-inline: 0.5rem;
+    border: 1px solid var(--border);
+    border-radius: 1rem;
+    font-size: 0.75rem;
+    font-weight: 600;
+    white-space: nowrap;
+  }
+  .hint {
+    margin: 0;
+  }
+  .about {
+    flex: 1;
+    display: grid;
+    gap: 0.25rem;
+  }
+  .only {
+    display: flex;
+    gap: 0.5rem;
+    align-items: center;
+    font-size: 0.9rem;
   }
   .mode,
   .picker label {

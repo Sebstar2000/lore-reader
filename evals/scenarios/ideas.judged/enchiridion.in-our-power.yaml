@@ -1,15 +1,15 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 id: enchiridion.in-our-power
 suite: ideas.judged
-description: The author voice explaining the opening distinction of the Enchiridion, with steelman stance.
+description: The book makes the strongest case for the opening distinction of the Enchiridion, as a steelman.
 fixture: { id: epictetus-long-short-works, contentVersion: cv-f604e85d543d33078bfc03ba2f881235 }
 reader: { position: { blockId: blk-c016e35308895660 }, policy: open }
 mode: up-to-here
-voice: { identity: author, stance: steelman }
+voice: { identity: book, stance: steelman }
 question: Isn't it naive to say that my own opinions are fully in my power?
 expect:
   deterministic: { citationsValid: true, quotesVerbatim: true, futureTerms: auto }
   judged: [grounding, faithfulness, stance-adherence]
 samples: 3
-tags: [author-voice, steelman, open-policy]
+tags: [steelman, open-policy]
 knownIssue: null

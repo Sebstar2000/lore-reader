@@ -19,7 +19,19 @@ export interface VoiceDeclaration {
   persona: PersonaPlan;
   /** The facet's horizon rule for this voice (BND-22). */
   horizon?: string;
-  policies: { political?: boolean; realPerson?: boolean; perpetrator?: boolean; outsideKnowledge?: boolean };
+  policies: {
+    political?: boolean;
+    datedViews?: boolean;
+    realPerson?: boolean;
+    perpetrator?: boolean;
+    outsideKnowledge?: boolean;
+  };
+  /** Stances that may add labelled outside considerations (CONV-41, G3). */
+  outsideStances?: string[];
+  /** `third` for an author whose first person an admin has switched off (PHIL-7, SRV-44). */
+  phrasing?: "third";
+  /** The voice needs passages it can search by meaning; without them it is listed but cannot answer yet. */
+  needsSearch?: boolean;
 }
 
 /**
@@ -30,15 +42,58 @@ export interface VoiceDeclaration {
 export function bookVoiceDeclaration(
   v: Voice,
   snapshots: { book: string[]; named: string[] } = { book: [], named: [] },
+  more: readonly VoiceDecl[] = [],
 ): VoiceDeclaration | null {
   if (v.kind !== "book") return null;
+  const persona = bookVoicePersona(snapshots);
+  const matching = [...new Set(more.flatMap((d) => d.persona.matching ?? []))];
   return {
     identity: "book",
-    stances: ["conversation", "tutor"],
+    // What every book voice offers, then what the book's facets add (facet contract part 5).
+    stances: [...new Set(["conversation", "tutor", ...more.flatMap((d) => d.stances)])],
     defaultStance: "conversation",
-    description: "Ask the book about what you have read so far.",
-    persona: bookVoicePersona(snapshots),
-    policies: { outsideKnowledge: true },
+    description: more[0]?.description ?? "Ask the book about what you have read so far.",
+    persona: {
+      ...persona,
+      facts: matching.length ? [{ types: matching, match: "question" }] : [],
+      ...(more.some((d) => d.persona.absentWords) ? { absentWords: true } : {}),
+    },
+    policies: {
+      outsideKnowledge: true,
+      political: more.some((d) => d.policies?.political),
+      datedViews: more.some((d) => d.policies?.datedViews),
+    },
+    outsideStances: [...new Set(more.flatMap((d) => d.outsideStances ?? []))],
+  };
+}
+
+/**
+ * The author's own voice (PHIL-7), where a facet of the book declares one and the real-person rules allow
+ * it (CONV-35). With the first person of living people switched off it stays, as the book's position in the
+ * third person; a victim or a living private person has none.
+ */
+export function authorVoiceDeclaration(
+  v: Voice,
+  decl: VoiceDecl | undefined,
+  settings: PeopleSettings,
+): VoiceDeclaration | null {
+  if (v.kind !== "author" || !decl) return null;
+  const rule = personRule(v, { ...settings, livingFirstPerson: true });
+  if (!rule.voice) return null;
+  const first = personRule(v, settings).voice;
+  return {
+    identity: decl.identity,
+    stances: [...decl.stances],
+    defaultStance: decl.defaultStance,
+    description: first ? decl.description : "Ask about the author's position, as this book puts it.",
+    persona: {
+      snapshots: (decl.persona.snapshots ?? []).map((kind) => ({ kind, subjectId: "book" })),
+      facts: decl.persona.matching?.length ? [{ types: decl.persona.matching, match: "question" }] : [],
+      ...(decl.persona.absentWords ? { absentWords: true } : {}),
+    },
+    policies: { ...decl.policies, realPerson: rule.real, perpetrator: rule.perpetrator },
+    ...(first ? {} : { phrasing: "third" as const }),
+    needsSearch: true,
   };
 }
 

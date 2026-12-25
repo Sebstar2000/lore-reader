@@ -5,7 +5,7 @@
   "boundary": "whole",
   "recipe": "chat",
   "templates": [
-    "system@fb91b94dfa01",
+    "system@a05dffd27d7c",
     "boundary@157b88434ed6",
     "voice-book@ccde15ebca09",
     "no-outside@96aa7380424e",
@@ -15,7 +15,7 @@
     "kind": "detail",
     "method": "trigram",
     "budget": 4000,
-    "used": 1388,
+    "used": 1397,
     "tokenizer": "estimate"
   },
   "items": [
@@ -23,7 +23,7 @@
       "layer": 1,
       "kind": "rules",
       "ref": "system+boundary+voice-book+no-outside+policy-health",
-      "tokens": 647
+      "tokens": 656
     },
     {
       "layer": 4,
@@ -167,6 +167,6 @@
   "droppedForBudget": 0,
   "lint": [],
   "degraded": [],
-  "tokens": 1388,
-  "textSha": "e845f687eac67e4c"
+  "tokens": 1397,
+  "textSha": "6f26c219a035c1e7"
 }

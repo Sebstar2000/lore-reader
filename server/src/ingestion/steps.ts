@@ -865,6 +865,8 @@ export function validatePass(
     rejectShare: number;
     /** Per fact type, payload fields that hold fact handles (FactTypeDecl.factRefs). */
     factRefs?: ReadonlyMap<string, readonly string[]>;
+    /** Per fact type, the types its fact handles may name (FactTypeDecl.refTypes); absent means any. */
+    refTypes?: ReadonlyMap<string, readonly string[]>;
     /** Per fact type, payload fields that quote the text (FactTypeDecl.quoteFields). */
     quoteFields?: ReadonlyMap<string, readonly string[]>;
     /** The facet's own rules (FacetModule.check). */
@@ -883,6 +885,7 @@ export function validatePass(
   let uncounted = 0;
   // Keys of this answer's accepted items (PassBundle.answerKeys), and their support for linking facts.
   const keyed = new Map<string, string>();
+  const keyedType = new Map<string, string>();
   const keyedSupport = new Map<string, { range: TextRange; endPoint: Point }[]>();
   const factItems = itemsOf(raw, "facts");
   for (const t of b.factTypes) {
@@ -902,6 +905,10 @@ export function validatePass(
         const r = rewriteRefs(payload, refPaths, keyed.size ? new Map([...keyed, ...handles]) : handles);
         if ("error" in r) return rejected.push({ item, rule: "refs", detail: r.error });
         payload = r.value;
+        const may = d.refTypes?.get(t.type);
+        const wrong = may && r.ids.find((id) => !may.includes(byId.get(id)?.type ?? keyedType.get(id) ?? ""));
+        if (wrong)
+          return rejected.push({ item, rule: "refs", detail: `names a fact that is not a ${may.join(" or ")}` });
         for (const id of r.ids) {
           const own = keyedSupport.get(id);
           if (own) answerRefs.push(id);
@@ -1037,6 +1044,7 @@ export function validatePass(
       const key = b.answerKeys ? str(o["key"]).trim() : "";
       if (key && !handles.has(key) && !keyed.has(key)) {
         keyed.set(key, id);
+        keyedType.set(id, t.type);
         keyedSupport.set(id, [
           ...resolved
             .filter((r) => comparePoints(r.endPoint, learned) <= 0)

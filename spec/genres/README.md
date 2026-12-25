@@ -66,7 +66,8 @@ The ingestion area runs passes; facets do not schedule themselves.
 - **Identities** the facet makes available, the entity kinds they attach to, and the **availability rule** (for example a character is available once `firstPresent` is in bounds).
 - **Stances** valid for each identity.
 - **Persona data** each voice needs (dossier snapshot, extracted dialogue samples for voice style, the author's claims) and how the context assembler should prioritise it.
-- **Policy flags** that apply (real-person role, perpetrator, health, political).
+- **Policy flags** that apply (real-person role, perpetrator, health, political, dated views).
+- Since M22 a declaration also says whose voice it is (the author, the book or an entity), which fact types are matched to the question, whether the voice is told which words of the question its text never uses (G5), and which stances may add labelled outside material (G3). The book voice takes the sum of what the book's facets add.
 
 ### 6. Views and tools
 

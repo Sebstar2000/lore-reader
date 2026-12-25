@@ -400,3 +400,38 @@ export interface ApprovalPreview {
     local: boolean;
   }[];
 }
+
+// ---- content and voice policy (SRV-43 to SRV-46, WEB-48) ----
+
+export interface ContentPolicy {
+  disabledProfiles: string[];
+  disabledIdentities: string[];
+  disabledStances: string[];
+  livingFirstPerson: boolean;
+  outsideKnowledge: boolean;
+  outsideInArguments: boolean;
+  crisisResources: string;
+  options: { profiles: { id: string; label: string }[]; identities: string[]; stances: string[] };
+}
+
+export interface BookPolicy {
+  bookId: string;
+  title: string;
+  profileId: string | null;
+  policy: {
+    profileDisabled: boolean;
+    disabledIdentities: string[];
+    disabledStances: string[];
+    livingFirstPersonOff: boolean;
+    accusedEnabled: boolean;
+    perpetratorEnabled: boolean;
+  };
+}
+
+export interface PolicyClassification {
+  realPerson: string;
+  policyRole: string | null;
+  source: "admin" | "default";
+}
+export type PolicyPerson = PolicyClassification & { id: string; name: string; kind: string };
+export type PolicyContributor = PolicyClassification & { contributorId: string; name: string; role: string };

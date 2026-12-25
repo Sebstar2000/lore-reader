@@ -395,6 +395,18 @@ Changed after the external review and the first live check (2026-12-18):
 - A voice with a horizon is not told where the reader is: a chapter title can give away a scene the character was not in. Its instructions say only that the reader has read part of the book.
 - Creating a conversation takes the page on screen (`position`), as sending does, so a character met on this page can be talked to from the list or card that offered them.
 - **CONV-35**: one pure rule (`personRule`) covers classification, policy role and settings, used at listing and at every send. An unclassified entity of a kind the facet calls invented is invented; any other unclassified person counts as living public, and a policy role without a classification marks a real person.
-- **CONV-36**: a perpetrator has no voice until an admin enables one, and an enabled one gets the non-softening clause. While the book tells of one, the book voice gets the historian framing. Nothing stores classifications or the admin switches yet, so the defaults apply until M22; the judged probes are in the [acceptance ledger](../acceptance-ledger.md).
+- **CONV-36**: a perpetrator has no voice until an admin enables one, and an enabled one gets the non-softening clause. While the book tells of one, the book voice gets the historian framing. Classifications and the admin switches are stored since M22; the judged probes are in the [acceptance ledger](../acceptance-ledger.md).
 - The voice listing carries `memoryNotice` for a well-known book until the reader has seen it (FIC-9); it is marked seen by the same route as a voice's simulation note.
 - An answer is headed by the voice that gave it, not the one picked now. The web shows "Someone you haven't met here" for a voice the reader has gone back before.
+
+### Built at M22 (2026-12-24)
+
+- **Voices come from facets** (CONV-2): a facet declares voices for the author, the book or an entity (identity, stances, persona data, policy flags, stances that may use outside material). The engine joins them with the admin's policy each time voices are listed and each time a turn starts, so a change holds from the next turn (SRV-46). A voice that has been switched off stops an open conversation with `conversation.voice-disabled`; its record stays readable.
+- **Stance per turn**: `stance` on a send is optional and must be one the voice offers now. It is stored on the reader's turn and the reply, sent in the `voice` start event, kept by regenerate, continue and resume, and written in both exports (JSON format 1.1.0). A standing stance that is switched off falls back to plain conversation.
+- **Unit focus**: `unitFocus` on a send names a unit of the book, with `only` to keep the answer inside it.
+- **The transcript** carries the conversation's voice as it is now (`voices`), so the header is right when a conversation is opened again.
+- **CONV-35**: a living or unclassified author speaks in the first person unless an admin switched that off; then the voice is "the book's position". Victims and living private people have no voice under any setting.
+- **CONV-37**: crisis language is answered before the voice, its stance or a picked passage is checked, so nothing an admin switched off can stand in the way.
+- **CONV-36**: the historian framing is conditional ("where the passages show…"). An admin classifies people from the whole book, and the model must not learn from the framing what the reader has not reached (B4).
+- Asking again repeats the question's own stance and unit. A stance switched off since then is refused. A unit the current edition no longer has is let go when it was a preference, and refused when it was a limit.
+- **CONV-41**: outside blocks from an author or a character are removed in the release step, whatever the prompt or the settings say.

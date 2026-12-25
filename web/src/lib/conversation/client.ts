@@ -32,7 +32,9 @@ export interface Voice {
   defaultStance: string;
   description: string;
   simulationLabel: string;
-  /** Shown with a real person's voice (S1, S2). */
+  /** For an author, who translated the book: the quotations are their wording (PHIL-7). */
+  translators: string[];
+  /** The note beside a real person's voice (S1, S2). */
   realPersonLabel: string | null;
   available: boolean;
   unavailableReason: string | null;
@@ -54,10 +56,30 @@ export interface Conversation {
   preview?: { text: string | null; later: boolean };
 }
 
+/** An essay, entry or other unit of a book, as readers know it. */
+export interface UnitName {
+  id: string;
+  kind: string;
+  label: string | null;
+  title: string | null;
+}
+
+/** Who a conversation's voice is at the reader's place now; no name when it cannot speak here. */
+export interface Speaker {
+  participantId: string;
+  voiceId: string;
+  displayName: string | null;
+  stance: string;
+  stances: string[];
+  translators: string[];
+  realPersonLabel: string | null;
+}
+
 export interface Citation {
   handle: number;
   bookId: string;
   range: { start: Locator; end: Locator } | null;
+  unit?: UnitName | null;
   labels: ("ahead" | "not-started")[];
   text: string;
   orphaned: boolean;
@@ -82,6 +104,9 @@ export interface Turn {
   variantIndex: number;
   selected: boolean;
   status: TurnStatus;
+  /** The way of talking the reply was made in, or the question asked for (PHIL-8). */
+  stance: string | null;
+  unitFocus: { bookId: string; only: boolean; unit: UnitName | null } | null;
   collapsed: boolean;
   text: string | null;
   selection: {
@@ -106,8 +131,7 @@ export interface Turn {
 export interface Transcript {
   conversation: Conversation;
   header: Header;
-  /** Who each participant is, by the name the reader knows them by now; null when they are not here. */
-  voices: { participantId: string; voiceId: string; displayName: string | null; realPersonLabel: string | null }[];
+  voices: Speaker[];
   turns: Turn[];
   banners: { kind: "gone-back" | "read-on"; label: string; hidden?: number }[];
   active: string | null;

@@ -155,6 +155,12 @@ export interface LayerDeps {
   passages?: PassageSearch;
   /** Entity kinds that can be voices, with their availability rule (BND-18); facets add theirs. */
   voiceKinds?: ReadonlySet<string>;
+  /** The one named author of a book, who may have a voice of their own (CONV-1, PHIL-7). */
+  authors?: (bookId: string) => {
+    name: string;
+    realPerson: EntityItem["realPerson"] | null;
+    policyRole: EntityItem["policyRole"] | null;
+  } | null;
   /** Facet horizon rules by id (BND-22). */
   horizons?: (id: string) => HorizonRule | undefined;
 }
@@ -172,7 +178,7 @@ export interface TextBlock {
 
 export interface Voice {
   id: string;
-  kind: "book" | "entity";
+  kind: "book" | "author" | "entity";
   bookId: string;
   entityId: string | null;
   name: string;
@@ -641,7 +647,11 @@ export class BoundedData {
     return out;
   }
 
-  /** Voices available within the boundary (B9, BND-18): the book voice, and entities present in bounds. */
+  /**
+   * Voices available within the boundary (B9, BND-18): the book voice, its author's, and entities present in
+   * bounds. The author's name is on the cover, so it is known wherever the reader is; what the voice draws
+   * on is bounded like every other voice's.
+   */
   voices(b: Boundary): Voice[] {
     const out: Voice[] = [];
     const kinds = this.d.voiceKinds ?? defaultVoiceKinds;
@@ -660,6 +670,19 @@ export class BoundedData {
         policyRole: null,
         flags: noFlags,
       });
+      const author = this.d.authors?.(e.bookId);
+      if (author)
+        out.push({
+          id: `author:${e.bookId}`,
+          kind: "author",
+          bookId: e.bookId,
+          entityId: null,
+          name: author.name,
+          entityKind: null,
+          realPerson: author.realPerson ?? null,
+          policyRole: author.policyRole ?? null,
+          flags: noFlags,
+        });
       for (const x of this.d.knowledge.entities(e.bookId, e.contentVersion)) {
         if (!kinds.has(x.kind)) continue;
         // Available once present in bounds; for open policy (whole), once it exists (B9). A narrative

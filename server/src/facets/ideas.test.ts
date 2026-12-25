@@ -8,10 +8,11 @@ import { comparePoints, type Locator } from "@lore/api";
 import type { ChatRequest } from "../ai/adapters/adapter.ts";
 import type { App } from "../app.ts";
 import { computeBoundary } from "../boundary/core.ts";
-import { chatModel, FakeAdapter } from "../testing/ai.ts";
+import { chatModel, FakeAdapter, type Scripted } from "../testing/ai.ts";
 import { cookieFor, startTestApp, testEnv, type TestEnv } from "../testing/harness.ts";
 import { essays, essaysEpub, ideasResponder, introduction, type IdeasOptions } from "../testing/ideas.ts";
 import { api, fixtureEpub, importBook, type Client, readingBasis, upload } from "../testing/library.ts";
+import { buildEpub } from "../testing/zip.ts";
 import { checkIdeasFact } from "./ideas.ts";
 
 const env = {
@@ -40,14 +41,17 @@ afterEach(async () => {
   worlds = [];
 });
 
-async function world(o: IdeasOptions = {}): Promise<World> {
+async function world(
+  o: IdeasOptions = {},
+  change: (req: ChatRequest, answer: Scripted) => Scripted = (_, answer) => answer,
+): Promise<World> {
   const t = testEnv(env);
   const fake = new FakeAdapter();
   const r = ideasResponder(o);
   const requests: ChatRequest[] = [];
   fake.respond = (req) => {
     requests.push(req);
-    return r.respond(req);
+    return change(req, r.respond(req));
   };
   // No `facets` option: the release facets register by default.
   const app = await startTestApp(t, { ai: { adapters: { "openai-compatible": fake }, sleep: async () => {} } });
@@ -476,6 +480,47 @@ describe("rejected output on a real run", { tags: ["integration"], timeout: 60_0
     const job = w.app.ingestion.jobs.latest(bookId, "extract", "ideas")!;
     expect(job.state).toBe("failed");
     expect(w.app.ingestion.capability(bookId).tier).not.toBe("full");
+  });
+});
+
+describe("what a run reads of its own earlier work (ING-21)", { tags: ["integration"], timeout: 60_000 }, () => {
+  it("keeps the reconcile step's input flat across a long book, however many positions it has taken", async () => {
+    const isReconcile = (req: ChatRequest): boolean => JSON.stringify(req.schema ?? {}).includes('"ideas.position"');
+    let taken = 0;
+    // Every step takes eight new positions, the most one may: far more over the book than a step may read.
+    const w = await world({}, (req, answer) => {
+      if (!isReconcile(req) || !("text" in answer)) return answer;
+      const v = JSON.parse(answer.text) as { facts: Record<string, { payload: object }[]> };
+      const [one] = v.facts["ideas.position"]!;
+      v.facts["ideas.position"] = Array.from({ length: 8 }, (_, i) => {
+        const question = `Is habit${++taken} good?`;
+        return { ...one!, key: `p${i + 1}`, payload: { ...one!.payload, question, develops: "new", previous: "" } };
+      });
+      return { ...answer, text: JSON.stringify(v) };
+    });
+    const chapters = Array.from({ length: 16 }, (_, i) => ({
+      id: `c${i}`,
+      title: `Of Habit ${i + 1}`,
+      body: `<p>Habit number ${i + 1} is kept by daily work, and what is kept grows.</p><p>So choose habit ${i + 1} with care.</p>`,
+    }));
+    const metadataExtra = `<dc:subject>Philosophy</dc:subject><dc:subject>Essays</dc:subject><dc:creator>Test Author</dc:creator>`;
+    const epub = buildEpub({ title: "Long Garden", identifier: "urn:lore-test:long", metadataExtra, chapters });
+    const { bookId } = (await importBook(w.admin, epub, "long.epub")).result!;
+    await w.app.ingestion.runner.idle();
+    await extract(w, bookId);
+    const job = w.app.ingestion.jobs.latest(bookId, "extract", "ideas")!;
+    expect(job.state, JSON.stringify(job.error)).toBe("succeeded");
+    expect(taken).toBeGreaterThan(100);
+    const read = w.requests.filter(isReconcile).map((req) => {
+      const text = req.parts.map((p) => p.text).join("\n");
+      return { positions: text.match(/^f\d+: ideas\.position: /gm)?.length ?? 0, chars: text.length };
+    });
+    // It grows to its limit, then stays there to the end of the book.
+    const full = read.filter((x) => x.positions === 40);
+    expect(Math.max(...read.map((x) => x.positions))).toBe(40);
+    expect(full.length).toBeGreaterThan(5);
+    const sizes = full.map((x) => x.chars);
+    expect(Math.max(...sizes) / Math.min(...sizes)).toBeLessThan(1.1);
   });
 });
 

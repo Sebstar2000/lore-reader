@@ -54,9 +54,20 @@ const cost = {
 const common =
   "Paraphrase in your own plain words; put the author's exact words only in `quote` fields. Return nothing for a passage that does not argue: never impose structure on narrative, description or exhortation that makes no claim. Attribute every view: `author` only where the author asserts it in their own voice; a view the text reports, rebuts or puts in another's mouth belongs to that thinker. Notes, introductions and translators' comments are not the author.";
 
+/** What a voice draws on where it bears on the question: positions, arguments with their objections, terms. */
+const argued = [
+  "ideas.position",
+  "ideas.claim",
+  "ideas.argument",
+  "ideas.objection",
+  "ideas.reply",
+  "ideas.evidence",
+  "ideas.definition",
+];
+
 export const ideas: FacetModule = {
   id: "ideas",
-  version: "1.2.1",
+  version: "1.3.0",
   extractionVersion: 1,
   entityKinds: [
     {
@@ -68,6 +79,7 @@ export const ideas: FacetModule = {
       kind: "ideas.thinker",
       description: "a person or school whose view the text reports, or a speaker in a dialogue",
       terms: "name",
+      realPerson: "historical",
     },
   ],
   factTypes: [
@@ -152,15 +164,31 @@ export const ideas: FacetModule = {
       quoteFields: ["quote"],
       description: "the text's answer to an objection, cited where the answer is",
       verify: true,
-      schema: obj({ objection: str("The objection answered, paraphrased."), statement: str("The reply."), quote }),
+      // It names its objection by handle, so an answered objection is known by link, not by wording. It
+      // rests on that objection too: served only with both in bounds, while the objection keeps its own stamp.
+      composite: true,
+      factRefs: ["objectionId"],
+      refTypes: ["ideas.objection"],
+      schema: obj({
+        objection: str("The objection answered, paraphrased."),
+        objectionId: str("The key of that objection in this answer (c4), or empty when it is not in this answer."),
+        statement: str("The reply."),
+        quote,
+      }),
     },
     {
       type: "ideas.evidence",
       quoteFields: ["quote"],
       description: "an example, analogy, anecdote or authority offered in support",
       verify: true,
+      composite: true,
+      factRefs: ["supportsId"],
+      refTypes: ["ideas.claim", "ideas.argument"],
       schema: obj({
         supports: str("The claim or argument it supports, paraphrased in words, never by its key."),
+        supportsId: str(
+          "The key of that claim or argument in this answer (c2), or empty when it is not in this answer.",
+        ),
         kind: oneOf(
           ["example", "anecdote", "analogy", "authority", "observation", "thought-experiment", "study"],
           "What sort of support.",
@@ -194,6 +222,30 @@ export const ideas: FacetModule = {
       kind: "ideas.argument-state",
       description:
         "where the argument stands: theses advanced so far, the author's current position on each question, concepts defined, open objections, how positions have developed, and a two-sentence recap",
+      bookVoice: true,
+    },
+  ],
+  // The author in the first person and the book in more stances (§4.2 part 5). Thinkers have no voice: the
+  // text gives only what its author says of them.
+  voices: [
+    {
+      identity: "author",
+      speaker: "author",
+      stances: ["conversation", "socratic", "sparring"],
+      defaultStance: "conversation",
+      description: "Talk with the author about what this book says.",
+      persona: { snapshots: ["ideas.argument-state"], matching: argued, absentWords: true },
+      policies: { political: true, datedViews: true },
+    },
+    {
+      identity: "book",
+      speaker: "book",
+      stances: ["conversation", "tutor", "socratic", "sparring", "steelman"],
+      defaultStance: "conversation",
+      description: "Ask the book about its ideas.",
+      persona: { matching: argued, absentWords: true },
+      policies: { political: true, datedViews: true },
+      outsideStances: ["sparring", "steelman"],
     },
   ],
   registry: {
@@ -206,11 +258,11 @@ export const ideas: FacetModule = {
     {
       id: "ideas.local",
       kind: "local",
-      promptVersion: "3",
+      promptVersion: "4",
       windowWords: 3000,
-      instructions: `Extract definitions, claims, objections, replies and evidence, and reconstruct the arguments in this passage: a conclusion and the premises the text gives for it, citing the passage for each stated premise; where a premise restates one of your claims, name that claim by its key. Mark a premise you add to make the argument valid as implicit, give it no quote, and add at most two. Return no arguments when the passage gives no reasons. ${common}`,
-      // Claims come before arguments, so an argument's premise can name a claim of the same answer.
-      facts: ["ideas.definition", "ideas.claim", "ideas.objection", "ideas.reply", "ideas.evidence", "ideas.argument"],
+      instructions: `Extract definitions, claims, objections, replies and evidence, and reconstruct the arguments in this passage: a conclusion and the premises the text gives for it, citing the passage for each stated premise; where a premise restates one of your claims, name that claim by its key. A reply names the objection it answers by its key, and evidence the claim or argument it supports. Mark a premise you add to make the argument valid as implicit, give it no quote, and add at most two. Return no arguments when the passage gives no reasons. ${common}`,
+      // Each type comes after the types it names, so an item can name one of the same answer by key.
+      facts: ["ideas.definition", "ideas.claim", "ideas.objection", "ideas.reply", "ideas.argument", "ideas.evidence"],
       cost: cost.local,
       verifyCost: cost.localVerify,
       maxOutputTokens: 20_000,
@@ -228,7 +280,8 @@ export const ideas: FacetModule = {
         { type: "ideas.objection", scope: "new" },
         { type: "ideas.reply", scope: "new" },
         { type: "ideas.definition", scope: "new" },
-        { type: "ideas.position", scope: "all" },
+        // Only where each holder now stands on each question: what a step reads does not grow with the book.
+        { type: "ideas.position", scope: "latest", by: ["question", "holder"], max: 40 },
       ],
       instructions: `State the positions this passage takes on the questions the book takes up, each with its holder, and say how each develops that holder's earlier position on the same question from the known facts (new, refines, extends, reverses). Give only the positions that matter most to the book, at most eight, never one for each claim. Cite the passage. Then update where the argument stands, as one ideas.argument-state snapshot about the book: start from the previous snapshot, add what this passage, its facts and the positions contribute, and keep what still stands. A reader sees only this snapshot, never an earlier one: write out what still stands instead of saying that it stands, do not describe what this passage added, and keep to at most 600 words by merging related points and dropping the least important. Mention nothing the passage, the known facts and the previous snapshot do not contain. ${common}`,
       facts: ["ideas.position"],
@@ -239,7 +292,56 @@ export const ideas: FacetModule = {
     },
   ],
   check: checkIdeasFact,
+  served: servedIdea,
 };
+
+const text = (v: unknown): string => (typeof v === "string" ? v.trim() : "");
+const clause = (v: unknown): string => text(v).replace(/[.;]$/, "");
+const quoted = (p: Record<string, unknown>): string => (text(p["quote"]) ? ` In the text: "${text(p["quote"])}"` : "");
+
+/**
+ * An idea as a voice is given it: who holds it comes first, so a view the author only reports never reads
+ * as the author's own (PHIL-4), and a premise the reconstruction added says so (PHIL-5). Names are filled
+ * in at the reader's boundary.
+ */
+export function servedIdea(f: {
+  type: string;
+  payload: Record<string, unknown>;
+  entities: readonly string[];
+}): string | null {
+  const p = f.payload;
+  const names = f.entities.map((id) => `{{${id}}}`).join(" and ") || "someone else";
+  const other = (p["holder"] ?? p["definedBy"] ?? p["raisedBy"]) === "thinker";
+  const reported = `${names} (reported by the author, not the author's own view)`;
+  const who = other ? reported : "the author";
+  const say = text(p["statement"]);
+  switch (f.type) {
+    case "ideas.claim":
+      return p["mode"] === "supposes"
+        ? `Supposed for argument's sake, held by no one: ${say}${quoted(p)}`
+        : `View of ${who}: ${say}${quoted(p)}`;
+    case "ideas.definition":
+      return `What "${text(p["concept"])}" means to ${who}: ${say}${quoted(p)}`;
+    case "ideas.position":
+      return `Position of ${who} on the question "${text(p["question"])}": ${say}`;
+    case "ideas.argument": {
+      const premises = (Array.isArray(p["premises"]) ? (p["premises"] as Record<string, unknown>[]) : []).map((x) =>
+        x["implicit"] === true
+          ? `implicit premise (reconstructed, not in the text): ${clause(x["statement"])}`
+          : clause(x["statement"]),
+      );
+      return `Argument of ${who}: ${premises.join("; ")}. Conclusion: ${text(p["conclusion"])}`;
+    }
+    case "ideas.objection":
+      return `Objection raised by ${other ? names : "the author, against the author's own view"} to "${text(p["target"])}": ${say}${quoted(p)}`;
+    case "ideas.reply":
+      return `The text's reply to the objection "${text(p["objection"])}": ${say}${quoted(p)}`;
+    case "ideas.evidence":
+      return `Offered in support of "${text(p["supports"])}" (${text(p["kind"])}): ${say}${quoted(p)}`;
+    default:
+      return null;
+  }
+}
 
 const fold = (s: string): string =>
   s.normalize("NFC").replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/\s+/g, " ").trim().toLowerCase();
@@ -259,8 +361,8 @@ export function checkIdeasFact(f: {
   // A reader would see the key itself, which means nothing outside the answer it came from.
   if (typeof p["supports"] === "string" && /^[cf]\d+$/.test(p["supports"].trim()))
     return "evidence says in words what it supports, not by a key";
-  const text = fold(f.text);
-  const verbatim = (q: unknown): boolean => typeof q !== "string" || q === "" || text.includes(fold(q));
+  const source = fold(f.text);
+  const verbatim = (q: unknown): boolean => typeof q !== "string" || q === "" || source.includes(fold(q));
   if (!verbatim(p["quote"])) return "the quote is not verbatim from the text";
   const thinkers = f.entityKinds.filter((k) => k === "ideas.thinker").length;
   const held = (p["holder"] ?? p["definedBy"] ?? p["raisedBy"]) as string | undefined;

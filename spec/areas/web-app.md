@@ -359,3 +359,9 @@ Code in `web/src/lib/reader/` (`Reader.svelte`, `Panel.svelte`), `web/src/lib/me
 - **"Who is this?"** joins the selection actions when the selection is short enough to be a name; the card opens in the side panel.
 - The conversation panel's voice picker lists the characters met so far and is refreshed at the page on screen each time the panel opens.
 - Asking about a selection now clears it in the engine too: choosing the same words again used to show no actions.
+
+### Built at M22 (2026-12-24)
+
+- **WEB-48**: `/admin/policy` sets the library's voices, ways of talking, living people's first person, outside material and crisis text, and links to each book. `/admin/policy/{bookId}` does the same for one book, marks what the library already switches off, and holds the per-book enables. The book's people are behind a warning and a button on every visit; nothing about them is in the page before that. Both pages work without scripts.
+- **Conversation**: the voice picker names the author first. "Way of talking" sits above the message box and can change with each question; Steelman, Challenge, Socratic and Tutor answers carry the label, and so does the header. Selecting a passage offers "Strongest case" and "Challenge".
+- **Contents**: a book with units lists them under their section, with "Ask about" on each.

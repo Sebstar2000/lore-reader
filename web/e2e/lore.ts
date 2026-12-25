@@ -10,6 +10,7 @@ import { test as base, expect, type Page } from "@playwright/test";
 import type { App } from "../../server/src/app.ts";
 import {
   completeTestSetup,
+  cookieFor,
   seedUser,
   startTestApp,
   testEnv,
@@ -18,6 +19,7 @@ import {
 } from "../../server/src/testing/harness.ts";
 import type { ChatRequest } from "../../server/src/ai/adapters/adapter.ts";
 import { chatModel, FakeAdapter, type Scripted } from "../../server/src/testing/ai.ts";
+import { essaysEpub } from "../../server/src/testing/ideas.ts";
 import { fakeSource, importerEnv } from "../../server/src/testing/importers.ts";
 import { demoNarrative, demoResponder } from "../../server/src/testing/ingestion.ts";
 import { api, importBook, readingBasis } from "../../server/src/testing/library.ts";
@@ -53,6 +55,8 @@ export interface Lore {
   storyBook(respond: (req: ChatRequest) => Scripted): Promise<string>;
   /** Put a user at the end of the first block that holds `quote`, their last visit `daysAgo` days ago; returns the `at` there. */
   readTo(username: string, bookId: string, quote: string, daysAgo?: number): Promise<string>;
+  /** Import an invented book of essays by one author, with the `searchable` option ready for its author to answer; returns its book id. */
+  essays(): Promise<string>;
   /** Set up a stand-in chat provider that answers with `respond`; no request leaves the process. */
   bindChat(respond: (req: ChatRequest) => Scripted): void;
   /**
@@ -75,6 +79,8 @@ interface Options {
   webBuild: string;
   /** Register the stand-in narrative facet module, so a book can be planned for extraction (M28a pages). */
   facets: boolean;
+  /** Prepare passages for search by meaning on import, as a real instance does (see `essays`). */
+  searchable: boolean;
 }
 
 export const test = base.extend<Options & { lore: Lore; axe: (page: Page) => Promise<void> }>({
@@ -82,7 +88,8 @@ export const test = base.extend<Options & { lore: Lore; axe: (page: Page) => Pro
   publicHost: ["localhost", { option: true }],
   webBuild: ["build", { option: true }],
   facets: [false, { option: true }],
-  lore: async ({ setupDone, publicHost, webBuild, facets }, use) => {
+  searchable: [false, { option: true }],
+  lore: async ({ setupDone, publicHost, webBuild, facets, searchable }, use) => {
     const fake = new FakeAdapter();
     // A free port is found, released and then listened on, so a parallel worker can take it in between:
     // on EADDRINUSE the instance is thrown away and started again on another port.
@@ -91,7 +98,13 @@ export const test = base.extend<Options & { lore: Lore; axe: (page: Page) => Pro
       const origin = `http://${publicHost}:${port}`;
       const t = testEnv(
         // Public-domain importers reach a fake source in process, never the network.
-        { LORE_PUBLIC_URL: origin, LORE_SERVER__PORT: String(port), LORE_SETUP_TOKEN: setupToken, ...importerEnv },
+        {
+          LORE_PUBLIC_URL: origin,
+          LORE_SERVER__PORT: String(port),
+          LORE_SETUP_TOKEN: setupToken,
+          ...importerEnv,
+          ...(searchable ? { LORE_INGESTION__AUTO_TIER: "searchable" } : {}),
+        },
         new Date().toISOString(),
       );
       const app = await startTestApp(t, {
@@ -131,6 +144,23 @@ export const test = base.extend<Options & { lore: Lore; axe: (page: Page) => Pro
       app,
       origin,
       sampleBook: async () => (await app.samples.import("stevenson-jekyll-hyde", adminId())).bookId,
+      essays: async () => {
+        // Passages are embedded by the stand-in, so the test needs no model on disk.
+        const p = app.ai.providers.create({ name: "fake-embed", baseUrl: "http://127.0.0.1:9/v1" });
+        app.ai.providers.setSecret(p.id, "test-key");
+        app.ai.catalogue.put(
+          chatModel("fake:embed", {
+            roles: ["embed"],
+            prices: { input: 0, output: 0 },
+            embedding: { dimensions: 8, normalisation: "l2", revision: "r1", maxInputTokens: 512 },
+          }),
+        );
+        app.ai.providers.bind({ role: "embed", providerId: p.id, modelId: "fake:embed" }, null);
+        const headers = { ...cookieFor(app, adminId()), origin };
+        const r = await importBook({ app, headers }, essaysEpub(), "garden.epub");
+        await app.ingestion.runner.idle();
+        return r.result!.bookId;
+      },
       storyBook: async (respond) => {
         const story = narrativeResponder(syntheticCast).respond;
         fake.respond = (req) => (req.schema ? story(req) : respond(req));

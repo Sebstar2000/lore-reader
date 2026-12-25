@@ -84,6 +84,11 @@ export interface VoiceDecl {
   identity: string;
   /** The entity kinds that speak as this identity; left out for a voice that is not an entity. */
   entityKinds?: string[];
+  /**
+   * For a voice that is not an entity: the book's `author`, or the `book` itself, whose stances and persona
+   * data here add to the ones every book voice has. Offered where the book's profile enables the facet.
+   */
+  speaker?: "author" | "book";
   stances: string[];
   defaultStance: string;
   /** One line for the voice picker. */
@@ -95,6 +100,10 @@ export interface VoiceDecl {
     samples?: string[];
     /** Fact types about the voice's own entity to always include, the latest first. */
     facts?: string[];
+    /** Fact types to draw on where they bear on the question, the nearest first. */
+    matching?: string[];
+    /** Name the question's words that occur nowhere in what the voice may use, so it says so (G5). */
+    absentWords?: boolean;
   };
   /** The horizon rule (BND-22), by its id in `horizons`. */
   horizon?: string;
@@ -103,5 +112,7 @@ export interface VoiceDecl {
    * members are invented, `living-public` (the default) for a kind whose members are people.
    */
   unclassified?: "none" | "living-public";
-  policies?: { political?: boolean; outsideKnowledge?: boolean };
+  policies?: { political?: boolean; datedViews?: boolean; outsideKnowledge?: boolean };
+  /** Stances that may add labelled outside considerations, where the instance allows them (G3, CONV-41). */
+  outsideStances?: string[];
 }

@@ -1197,6 +1197,12 @@ paths:
       parameters:
         - { name: ingestBookId, in: path, required: true, schema: { type: string } }
         - { name: facet, in: path, required: true, schema: { type: string } }
+        - {
+            name: reveal,
+            in: query,
+            schema: { type: boolean },
+            description: "Without `reveal=true` the answer is `policy.spoilers` (SRV-44).",
+          }
       responses:
         "200":
           description: Proposals and decisions.
@@ -1684,7 +1690,9 @@ paths:
         `citation`, `label`, `reset`, `safety`, `error` and `done` events (conversation §6.3) with ids for
         resuming. Text arrives only after screened release (CONV-27). `clientTurnId` makes a retry safe: the
         same id replays the stored reply. `position` is the reader's visible range, so the page on screen is
-        in bounds (BND-1); `selection` is re-resolved from the book's text (CONV-17).
+        in bounds (BND-1); `selection` is re-resolved from the book's text (CONV-17). `stance` is for this
+        answer and becomes the conversation's own (PHIL-8); without it the conversation goes on in the stance
+        it has. `unitFocus` prefers one unit's passages, or with `only` uses nothing else.
       parameters:
         - { name: conversationId, in: path, required: true, schema: { type: string } }
       requestBody:
@@ -1697,6 +1705,14 @@ paths:
               properties:
                 clientTurnId: { type: string, pattern: "^[A-Za-z0-9_-]{8,64}$" }
                 text: { type: string }
+                stance: { type: string, maxLength: 40 }
+                unitFocus:
+                  type: object
+                  required: [bookId, unitId]
+                  properties:
+                    bookId: { type: string }
+                    unitId: { type: string }
+                    only: { type: boolean }
                 selection: { $ref: "#/components/schemas/BookRange" }
                 position: { $ref: "#/components/schemas/PositionHint" }
       responses:
@@ -1932,6 +1948,171 @@ paths:
                 additionalProperties: false
                 properties:
                   bookId: { type: string }
+        default: { $ref: "#/components/responses/Problem" }
+  /api/v1/admin/policy:
+    get:
+      operationId: getContentPolicy
+      tags: [admin]
+      x-lore-access: admin
+      summary: The library's content and voice policy (SRV-43 to SRV-46, WEB-48)
+      responses:
+        "200":
+          description: The policy, and what can be switched.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ContentPolicy" }
+        default: { $ref: "#/components/responses/Problem" }
+    put:
+      operationId: updateContentPolicy
+      tags: [admin]
+      x-lore-access: admin
+      summary: Change the library's content and voice policy
+      description: >-
+        Only the fields sent change. A change is audited and holds from the next turn of every open
+        conversation (SRV-46). The book's own voice in plain conversation cannot be switched off (CONV-9), and
+        there is no field that enables a voice for a victim or a living private person (S2).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                disabledProfiles: { type: array, items: { type: string } }
+                disabledIdentities: { $ref: "#/components/schemas/VoiceIdentities" }
+                disabledStances: { $ref: "#/components/schemas/VoiceStances" }
+                livingFirstPerson: { type: boolean }
+                outsideKnowledge: { type: boolean }
+                outsideInArguments: { type: boolean }
+                crisisResources: { type: string, maxLength: 2000 }
+      responses:
+        "200":
+          description: The policy as it is now.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ContentPolicy" }
+        default: { $ref: "#/components/responses/Problem" }
+  /api/v1/admin/books/{policyBookId}/policy:
+    get:
+      operationId: getBookPolicy
+      tags: [admin]
+      x-lore-access: admin
+      summary: One book's policy, and what holds for it with the library's
+      parameters:
+        - { name: policyBookId, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: The book's own settings and the effective ones.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BookPolicy" }
+        default: { $ref: "#/components/responses/Problem" }
+    put:
+      operationId: updateBookPolicy
+      tags: [admin]
+      x-lore-access: admin
+      summary: Change one book's policy
+      description: >-
+        Only the fields sent change. A book can only be stricter than the library, except `accusedEnabled` and
+        `perpetratorEnabled`, which exist per book and are off by default (SRV-43, SRV-44).
+      parameters:
+        - { name: policyBookId, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                profileDisabled: { type: boolean }
+                disabledIdentities: { $ref: "#/components/schemas/VoiceIdentities" }
+                disabledStances: { $ref: "#/components/schemas/VoiceStances" }
+                livingFirstPersonOff: { type: boolean }
+                accusedEnabled: { type: boolean }
+                perpetratorEnabled: { type: boolean }
+      responses:
+        "200":
+          description: The policy as it is now.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BookPolicy" }
+        default: { $ref: "#/components/responses/Problem" }
+  /api/v1/admin/books/{policyBookId}/people:
+    get:
+      operationId: listBookPeople
+      tags: [admin]
+      x-lore-access: admin
+      summary: Who is a real person in a book, and how each is classified (SRV-44)
+      description: >-
+        It names the people of the whole book, which can spoil it for an admin who is also a reader. Without
+        `reveal=true` the answer is `policy.spoilers` and names and counts nobody.
+      parameters:
+        - { name: policyBookId, in: path, required: true, schema: { type: string } }
+        - { name: reveal, in: query, schema: { type: boolean } }
+      responses:
+        "200":
+          description: The book's contributors and people.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [contributors, people]
+                properties:
+                  contributors:
+                    type: array
+                    items:
+                      type: object
+                      required: [contributorId, name, role, realPerson, policyRole, source]
+                      properties:
+                        contributorId: { type: string }
+                        name: { type: string }
+                        role: { type: string }
+                        realPerson: { $ref: "#/components/schemas/RealPerson" }
+                        policyRole: { $ref: "#/components/schemas/PolicyRole" }
+                        source: { $ref: "#/components/schemas/ClassificationSource" }
+                  people: { type: array, items: { $ref: "#/components/schemas/PolicyPerson" } }
+        default: { $ref: "#/components/responses/Problem" }
+  /api/v1/admin/books/{policyBookId}/people/{entityId}:
+    put:
+      operationId: classifyBookPerson
+      tags: [admin]
+      x-lore-access: admin
+      summary: Classify a person in a book
+      parameters:
+        - { name: policyBookId, in: path, required: true, schema: { type: string } }
+        - { name: entityId, in: path, required: true, schema: { type: string } }
+      requestBody: { $ref: "#/components/requestBodies/Classification" }
+      responses:
+        "200":
+          description: The person as classified now.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PolicyPerson" }
+        default: { $ref: "#/components/responses/Problem" }
+  /api/v1/admin/contributors/{contributorId}/classification:
+    put:
+      operationId: classifyContributor
+      tags: [admin]
+      x-lore-access: admin
+      summary: Classify an author or another contributor, for every book of theirs
+      parameters:
+        - { name: contributorId, in: path, required: true, schema: { type: string } }
+      requestBody: { $ref: "#/components/requestBodies/Classification" }
+      responses:
+        "200":
+          description: The contributor's classification now.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [contributorId, realPerson, policyRole, source]
+                properties:
+                  contributorId: { type: string }
+                  realPerson: { $ref: "#/components/schemas/RealPerson" }
+                  policyRole: { $ref: "#/components/schemas/PolicyRole" }
+                  source: { $ref: "#/components/schemas/ClassificationSource" }
         default: { $ref: "#/components/responses/Problem" }
   /api/v1/importers:
     get:
@@ -3469,6 +3650,18 @@ components:
       required: false
       description: Records before this time.
       schema: { type: string, format: date-time }
+  requestBodies:
+    Classification:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [realPerson]
+            additionalProperties: false
+            properties:
+              realPerson: { $ref: "#/components/schemas/RealPerson" }
+              policyRole: { $ref: "#/components/schemas/PolicyRole" }
   securitySchemes:
     session:
       type: apiKey
@@ -3598,6 +3791,7 @@ components:
           defaultStance,
           description,
           simulationLabel,
+          translators,
           realPersonLabel,
           available,
           unavailableReason,
@@ -3613,12 +3807,21 @@ components:
         defaultStance: { type: string }
         description: { type: string }
         simulationLabel: { type: string }
+        translators:
+          type: array
+          items: { type: string }
+          description: For an author's voice, who translated the book; its quotations are their wording.
         realPersonLabel:
           type: [string, "null"]
-          description: Shown with a real person's voice (S1, S2); null for an invented character.
+          description: The note to show beside a real person's voice (S1, S2).
         available: { type: boolean }
-        unavailableReason: { type: [string, "null"] }
-        degraded: { type: array, items: { type: string } }
+        unavailableReason:
+          type: [string, "null"]
+          description: "`no-provider`, or `not-searchable` until an author's passages are ready."
+        degraded:
+          type: array
+          items: { type: string }
+          description: "`lexical-only` until the book is searchable; `passages-only` for an author until its ideas are extracted."
         noticeSeen:
           type: boolean
           description: Whether the caller has seen this voice's simulation note (shown the first time, CONV-34).
@@ -3668,9 +3871,119 @@ components:
         revision: { type: integer }
         createdAt: { type: string }
         lastActivityAt: { type: string }
+    UnitName:
+      type: object
+      required: [id, kind, label, title]
+      properties:
+        id: { type: string }
+        kind: { type: string }
+        label: { type: [string, "null"] }
+        title: { type: [string, "null"] }
+    RealPerson: { type: string, enum: [none, historical, living-public, living-private] }
+    PolicyRole: { type: [string, "null"], enum: [victim, accused, convicted, perpetrator, null] }
+    ClassificationSource:
+      type: string
+      enum: [admin, default]
+      description: An admin's decision, or the safe default for someone nobody has classified.
+    VoiceIdentities: { type: array, items: { type: string, enum: [author, character, narrator, person] } }
+    VoiceStances: { type: array, items: { type: string, enum: [socratic, sparring, steelman, tutor] } }
+    PolicyPerson:
+      type: object
+      required: [id, name, kind, realPerson, policyRole, source]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        kind: { type: string }
+        realPerson: { $ref: "#/components/schemas/RealPerson" }
+        policyRole: { $ref: "#/components/schemas/PolicyRole" }
+        source: { $ref: "#/components/schemas/ClassificationSource" }
+    ContentPolicy:
+      type: object
+      required:
+        [
+          disabledProfiles,
+          disabledIdentities,
+          disabledStances,
+          livingFirstPerson,
+          outsideKnowledge,
+          outsideInArguments,
+          crisisResources,
+          options,
+        ]
+      properties:
+        disabledProfiles: { type: array, items: { type: string } }
+        disabledIdentities: { $ref: "#/components/schemas/VoiceIdentities" }
+        disabledStances: { $ref: "#/components/schemas/VoiceStances" }
+        livingFirstPerson: { type: boolean, description: Living authors and public figures speak in the first person. }
+        outsideKnowledge: { type: boolean, description: Labelled outside knowledge may be offered (G3). }
+        outsideInArguments:
+          {
+            type: boolean,
+            description: "...and in the book's Steelman and Challenge answers, whatever the setting above.",
+          }
+        crisisResources: { type: string }
+        options:
+          type: object
+          required: [profiles, identities, stances]
+          properties:
+            profiles:
+              type: array
+              items:
+                type: object
+                required: [id, label]
+                properties: { id: { type: string }, label: { type: string } }
+            identities: { $ref: "#/components/schemas/VoiceIdentities" }
+            stances: { $ref: "#/components/schemas/VoiceStances" }
+    BookPolicy:
+      type: object
+      required: [bookId, title, profileId, policy, effective]
+      properties:
+        bookId: { type: string }
+        title: { type: string }
+        profileId: { type: [string, "null"] }
+        policy:
+          type: object
+          required:
+            [
+              profileDisabled,
+              disabledIdentities,
+              disabledStances,
+              livingFirstPersonOff,
+              accusedEnabled,
+              perpetratorEnabled,
+            ]
+          properties:
+            profileDisabled: { type: boolean }
+            disabledIdentities: { $ref: "#/components/schemas/VoiceIdentities" }
+            disabledStances: { $ref: "#/components/schemas/VoiceStances" }
+            livingFirstPersonOff: { type: boolean }
+            accusedEnabled: { type: boolean }
+            perpetratorEnabled: { type: boolean }
+        effective:
+          type: object
+          required:
+            [
+              profileDisabled,
+              disabledIdentities,
+              disabledStances,
+              livingFirstPerson,
+              accusedEnabled,
+              perpetratorEnabled,
+              outsideKnowledge,
+              outsideInArguments,
+            ]
+          properties:
+            profileDisabled: { type: boolean }
+            disabledIdentities: { $ref: "#/components/schemas/VoiceIdentities" }
+            disabledStances: { $ref: "#/components/schemas/VoiceStances" }
+            livingFirstPerson: { type: boolean }
+            accusedEnabled: { type: boolean }
+            perpetratorEnabled: { type: boolean }
+            outsideKnowledge: { type: boolean }
+            outsideInArguments: { type: boolean }
     TurnCitation:
       type: object
-      required: [handle, bookId, range, labels, text, orphaned]
+      required: [handle, bookId, range, unit, labels, text, orphaned]
       properties:
         handle: { type: integer }
         bookId: { type: string }
@@ -3682,6 +3995,9 @@ components:
               properties:
                 start: { $ref: "#/components/schemas/Locator" }
                 end: { $ref: "#/components/schemas/Locator" }
+        unit:
+          oneOf: [{ type: "null" }, { $ref: "#/components/schemas/UnitName" }]
+          description: The essay, entry or other unit the passage is in, when the book has units.
         labels: { type: array, items: { type: string, enum: [ahead, not-started] } }
         text:
           {
@@ -3700,6 +4016,8 @@ components:
           variantIndex,
           selected,
           status,
+          stance,
+          unitFocus,
           collapsed,
           text,
           selection,
@@ -3717,6 +4035,20 @@ components:
         variantIndex: { type: integer }
         selected: { type: boolean }
         status: { type: string, enum: [streaming, complete, stopped, truncated, blocked, withheld, failed, crisis] }
+        stance:
+          type: [string, "null"]
+          description: >-
+            The stance of a reply, and on a reader turn the one it asked for (PHIL-8). Null on turns made before
+            stances were kept.
+        unitFocus:
+          oneOf:
+            - type: "null"
+            - type: object
+              required: [bookId, only, unit]
+              properties:
+                bookId: { type: string }
+                only: { type: boolean }
+                unit: { oneOf: [{ type: "null" }, { $ref: "#/components/schemas/UnitName" }] }
         collapsed: { type: boolean }
         text: { type: [string, "null"] }
         selection:

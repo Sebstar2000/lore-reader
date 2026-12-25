@@ -99,8 +99,9 @@ test.describe("conversation (M14)", () => {
     const gaps = await page.locator("form.composer").evaluate((form) => {
       let body = form.parentElement!;
       while (getComputedStyle(body).overflowY !== "auto") body = body.parentElement!;
-      // Whole pixels: a content height with a fraction can leave less than one at the end of the scroll.
-      const gap = (): number => Math.trunc(body.getBoundingClientRect().bottom - form.getBoundingClientRect().bottom);
+      // Whole pixels: a content height with a fraction can leave the box less than one above or below the edge.
+      const bottom = (e: Element): number => e.getBoundingClientRect().bottom;
+      const gap = (): number => Math.trunc(Math.abs(bottom(body) - bottom(form)));
       body.scrollTop = 200;
       const middle = gap();
       const scrolled = body.scrollTop;

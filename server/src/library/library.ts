@@ -34,6 +34,7 @@ import {
 import { type BoundaryPolicy, getProfile, resolveProfile } from "./profiles.ts";
 import { bookStorage, diskSpace, PRIVATE_SQL } from "./storage.ts";
 import type { CoverSize, RightsChoice } from "./types.ts";
+import { stricter, type Classification } from "../policy/classification.ts";
 
 export type Role = "admin" | "member" | "supervised";
 
@@ -768,6 +769,20 @@ export class LibraryService {
       ]);
       alts.delete(into.name_key);
       db.prepare(`UPDATE contributors SET alt_names = ? WHERE id = ?`).run(JSON.stringify([...alts]), intoId);
+      // Of the two records' real-person classifications, the kept one gets the one that protects more (S2).
+      const classified = db.prepare(
+        `SELECT contributor_id AS id, real_person AS realPerson, policy_role AS policyRole
+         FROM contributor_classifications WHERE contributor_id = ?`,
+      );
+      const theirs = classified.get(id) as ({ id: string } & Classification) | undefined;
+      const own = classified.get(intoId) as ({ id: string } & Classification) | undefined;
+      if (theirs && (!own || stricter(own, theirs) === theirs)) {
+        db.prepare(`DELETE FROM contributor_classifications WHERE contributor_id = ?`).run(intoId);
+        db.prepare(`UPDATE contributor_classifications SET contributor_id = ? WHERE contributor_id = ?`).run(
+          intoId,
+          id,
+        );
+      }
       db.prepare(`DELETE FROM contributors WHERE id = ?`).run(id);
       for (const b of books) refreshSearchText(db, b);
     });

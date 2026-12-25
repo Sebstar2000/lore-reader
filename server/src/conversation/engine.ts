@@ -18,7 +18,7 @@ export const continueInstruction =
   "Your previous answer was cut off. Continue it exactly where it stopped, without repeating anything; keep the same rules.";
 import type { Boundary, BoundaryMode, BoundaryService, PositionHint } from "../boundary/service.ts";
 import { boundaryModes } from "../boundary/service.ts";
-import type { Assembler, Assembly, Rules, VoiceInput } from "../context/assemble.ts";
+import type { Assembler, Assembly, Rules, UnitFocus, VoiceInput } from "../context/assemble.ts";
 import { ContextError } from "../context/assemble.ts";
 import { recipes } from "../context/recipes.ts";
 import type { TraceStore } from "../context/traces.ts";
@@ -54,6 +54,7 @@ type TurnRun = TurnScope & { turnId: string; abort: AbortController };
 export type ConversationErrorCode =
   | "not-found"
   | "voice-unavailable"
+  | "voice-disabled"
   | "no-provider"
   | "budget-exhausted"
   | "rate-limited"
@@ -93,12 +94,17 @@ export interface VoiceListing {
   defaultStance: string;
   description: string;
   simulationLabel: string;
+  /** Who translated the book, when someone did: an author's words here are the translation's (PHIL-7). */
+  translators: string[];
   /** Shown with a real person's voice (S1, S2): the book's portrayal, not the person. */
   realPersonLabel: string | null;
   available: boolean;
-  /** Why the voice cannot answer now: `no-provider`. */
+  /** Why the voice cannot answer now: `no-provider`, or `not-searchable` until its passages are ready. */
   unavailableReason: string | null;
-  /** Grounding is lexical only until the book is searchable (BND-39). */
+  /**
+   * What the voice still lacks: `lexical-only` until the book is searchable (BND-39), `passages-only` for an
+   * author until the book's ideas are extracted.
+   */
   degraded: string[];
   /** Whether this reader has seen the voice's simulation note (CONV-34). */
   noticeSeen: boolean;
@@ -108,6 +114,16 @@ export interface VoiceListing {
 export const memoryNoticeId = (bookId: string): string => `memory:${bookId}`;
 export const simulationLabel = "AI simulation";
 export const realPersonLabel = "As this book portrays them";
+/** The same note for an author, whose own text the voice speaks from, in the first person and the third. */
+export const authorLabel = "Speaks only from this book";
+export const positionLabel = "The book's position, not the author speaking";
+
+/** The note beside a real person's voice (S1, S2), or null. */
+function personLabelOf(decl: VoiceDeclaration, v: Voice): string | null {
+  if (!decl.policies.realPerson) return null;
+  if (v.kind !== "author") return realPersonLabel;
+  return decl.phrasing === "third" ? positionLabel : authorLabel;
+}
 
 // ---- header ------------------------------------------------------------------------------------------
 
@@ -196,6 +212,18 @@ export interface SendInput {
   selection?: { bookId: string; start: Locator; end: Locator };
   /** The reader's visible range now, so "the page on screen" is in bounds (BND-1). */
   position?: PositionHint;
+  /** The stance for this answer (PHIL-8); without one, the conversation's own stance goes on. */
+  stance?: string;
+  /** The unit asked about (§4.1). */
+  unitFocus?: UnitFocus;
+}
+
+/** A unit as it is named to readers. */
+export interface UnitName {
+  id: string;
+  kind: string;
+  label: string | null;
+  title: string | null;
 }
 
 export interface EngineDeps {
@@ -232,6 +260,17 @@ export interface EngineDeps {
   voiceDeclarations?: (v: Voice) => VoiceDeclaration | null;
   /** The real-person settings in force for a book (S2, S3; SRV-44). */
   peoplePolicy?: (bookId: string) => PeopleSettings;
+  /** Whether the content policy allows an identity, in a stance when named, for a book (S6, SRV-43). */
+  voiceAllowed?: (bookId: string, identity: string, stance?: string) => boolean;
+  /** Whether outside considerations may be offered in a stance that argues a case (G3, PD-4). */
+  outsideInArguments?: () => boolean;
+  /** Library metadata: who translated the book. */
+  translators?: (bookId: string) => string[];
+  /** Whether every knowledge facet of the book is ready, so an author has more than passages to go on. */
+  knowledgeReady?: (bookId: string) => boolean;
+  /** The unit a place is in, and a unit by id in the current version; null when there is none. */
+  unitAt?: (bookId: string, version: string, p: Point) => UnitName | null;
+  unit?: (bookId: string, unitId: string) => UnitName | null;
   /** The activity log (SRV-39a): metadata only. */
   onTurn?: (e: {
     userId: string;
@@ -269,8 +308,59 @@ export class ConversationEngine {
     this.d = d;
   }
 
-  private declarationOf(v: Voice): VoiceDeclaration | null {
+  /** What a voice offers here, before the admin's switches. */
+  private declared(v: Voice): VoiceDeclaration | null {
     return this.d.voiceDeclarations ? this.d.voiceDeclarations(v) : bookVoiceDeclaration(v);
+  }
+
+  /**
+   * What a voice offers now: read on every listing and every turn, so a change to the content policy holds
+   * from the next turn of an open conversation (SRV-46). Null when the voice may not speak here.
+   */
+  private declarationOf(v: Voice): VoiceDeclaration | null {
+    const decl = this.declared(v);
+    const allowed = this.d.voiceAllowed;
+    if (!decl || !allowed) return decl;
+    if (!allowed(v.bookId, decl.identity)) return null;
+    const stances = decl.stances.filter((s) => allowed(v.bookId, decl.identity, s));
+    if (!stances.length) return null;
+    return {
+      ...decl,
+      stances,
+      defaultStance: stances.includes(decl.defaultStance) ? decl.defaultStance : stances[0]!,
+    };
+  }
+
+  /**
+   * The voice and stance for a turn, or a typed refusal: `voice-disabled` when an admin switched the voice
+   * or the stance off, `voice-unavailable` when it is not here at all. A stance the reader did not ask for
+   * again (the conversation's own, since switched off) falls back to the voice's default.
+   */
+  private speakerFor(
+    voices: readonly Voice[],
+    p: Pick<Participant, "voiceId"> & { stance?: string },
+    asked: string | undefined,
+  ): { voice: Voice; decl: VoiceDeclaration; stance: string } {
+    const voice = voices.find((v) => v.id === p.voiceId);
+    const offered = voice ? this.declared(voice) : null;
+    if (!voice || !offered) throw new ConversationError("voice-unavailable", "that voice is not available here");
+    const decl = this.declarationOf(voice);
+    if (!decl) throw new ConversationError("voice-disabled", "that voice is switched off");
+    if (asked !== undefined && !decl.stances.includes(asked)) {
+      if (offered.stances.includes(asked)) throw new ConversationError("voice-disabled", "that stance is switched off");
+      throw new ConversationError("voice-unavailable", "that stance is not offered for this voice");
+    }
+    const stance = asked ?? (p.stance && decl.stances.includes(p.stance) ? p.stance : decl.defaultStance);
+    return { voice, decl, stance };
+  }
+
+  /** Why a voice cannot answer now, or null. */
+  private blocked(v: Voice, decl: VoiceDeclaration): string | null {
+    return this.providerReason() ?? (decl.needsSearch && !this.d.searchable(v.bookId) ? "not-searchable" : null);
+  }
+
+  private nameOf(v: Voice): string {
+    return v.kind === "book" ? this.d.bookTitle(v.bookId) : v.name;
   }
 
   /** How context assembly is given a voice: its persona plan, and its horizon at this Boundary (B10). */
@@ -352,29 +442,35 @@ export class ConversationEngine {
     hint?: PositionHint,
   ): { header: Header; voices: VoiceListing[]; memoryNotice: { id: string } | null } {
     const b = this.resolve(userId, { scope: { bookIds }, boundaryMode: mode, unstartedMembers: "signpost" }, hint);
-    const reason = this.providerReason();
     const seen = this.d.store.noticesSeen(userId);
     const voices: VoiceListing[] = [];
-    // The book first, then who the story so far has said most about: a count of in-bounds facts only.
+    // The author where there is one, the book, then who the story so far has said most about: a count of
+    // in-bounds facts only.
     const weight = new Map<string, number>();
     for (const f of this.d.bounded.facts(b)) for (const x of f.item.entities) weight.set(x, (weight.get(x) ?? 0) + 1);
-    const order = (v: Voice): number => (v.entityId ? (weight.get(v.entityId) ?? 0) : Infinity);
+    const order = (v: Voice): number =>
+      v.entityId ? (weight.get(v.entityId) ?? 0) : v.kind === "author" ? Infinity : Number.MAX_VALUE;
     for (const v of this.d.bounded.voices(b).sort((x, y) => (order(x) === order(y) ? 0 : order(y) - order(x)))) {
       const decl = this.declarationOf(v);
       if (!decl) continue;
+      const reason = this.blocked(v, decl);
+      const degraded = this.d.searchable(v.bookId) ? [] : ["lexical-only"];
+      if (v.kind === "author" && this.d.knowledgeReady && !this.d.knowledgeReady(v.bookId))
+        degraded.push("passages-only");
       voices.push({
         id: v.id,
         bookId: v.bookId,
-        displayName: v.kind === "book" ? this.d.bookTitle(v.bookId) : v.name,
+        displayName: this.nameOf(v),
         identityKind: decl.identity,
         stances: decl.stances,
         defaultStance: decl.defaultStance,
         description: decl.description,
         simulationLabel,
-        realPersonLabel: decl.policies.realPerson ? realPersonLabel : null,
+        translators: v.kind === "author" ? (this.d.translators?.(v.bookId) ?? []) : [],
+        realPersonLabel: personLabelOf(decl, v),
         available: reason === null,
         unavailableReason: reason,
-        degraded: this.d.searchable(v.bookId) ? [] : ["lexical-only"],
+        degraded,
         noticeSeen: seen.has(v.id),
       });
     }
@@ -427,12 +523,7 @@ export class ConversationEngine {
     const b = this.resolve(userId, c, input.position);
     const voices = this.d.bounded.voices(b);
     const participants: Participant[] = input.participants.map((p, i) => {
-      const v = voices.find((x) => x.id === p.voiceId);
-      const decl = v ? this.declarationOf(v) : null;
-      if (!v || !decl) throw new ConversationError("voice-unavailable", "that voice is not available here");
-      const stance = p.stance ?? decl.defaultStance;
-      if (!decl.stances.includes(stance))
-        throw new ConversationError("voice-unavailable", "that stance is not offered for this voice");
+      const { voice: v, decl, stance } = this.speakerFor(voices, p, p.stance);
       return { id: `p${i + 1}`, voiceId: v.id, identity: { kind: decl.identity, ref: v.entityId ?? v.bookId }, stance };
     });
     const conversation = this.d.store.create(userId, { id: input.id, kind: "single", participants, ...c });
@@ -485,8 +576,11 @@ export class ConversationEngine {
       return {
         participantId: p.id,
         voiceId: p.voiceId,
-        displayName: !v || !decl ? null : v.kind === "book" ? this.d.bookTitle(v.bookId) : v.name,
-        realPersonLabel: decl?.policies.realPerson ? realPersonLabel : null,
+        displayName: v && decl ? this.nameOf(v) : null,
+        stance: decl && !decl.stances.includes(p.stance) ? decl.defaultStance : p.stance,
+        stances: decl?.stances ?? [],
+        translators: v?.kind === "author" && decl ? (this.d.translators?.(v.bookId) ?? []) : [],
+        realPersonLabel: v && decl ? personLabelOf(decl, v) : null,
       };
     });
   }
@@ -519,6 +613,15 @@ export class ConversationEngine {
       variantIndex: t.variantIndex,
       selected: t.selected,
       status: t.status,
+      stance: t.stance,
+      unitFocus:
+        hideText || !t.unitFocus
+          ? null
+          : {
+              bookId: t.unitFocus.bookId,
+              only: t.unitFocus.only === true,
+              unit: this.d.unit?.(t.unitFocus.bookId, t.unitFocus.unitId) ?? null,
+            },
       collapsed,
       text: hideText ? null : t.text,
       selection:
@@ -543,11 +646,17 @@ export class ConversationEngine {
     };
   }
 
+  /** The unit a cited passage is in ("Book 4, 3"), so a citation can say where it is (§4.1). */
+  private unitOf(c: TurnCitation): UnitName | null {
+    return c.orphaned ? null : (this.d.unitAt?.(c.bookId, c.contentVersion, c.start) ?? null);
+  }
+
   citationView(c: TurnCitation) {
     return {
       handle: c.handle,
       bookId: c.bookId,
       range: c.orphaned ? null : this.locatorRange(c.bookId, c.contentVersion, c.start, c.end),
+      unit: this.unitOf(c),
       labels: c.labels,
       text: c.text,
       orphaned: c.orphaned === true,
@@ -644,7 +753,12 @@ export class ConversationEngine {
           links[ct.handle] =
             `/read/${ct.bookId}?range=${rangeParam(r)}&version=${encodeURIComponent(ct.contentVersion)}`;
       }
-      return { turn, collapsed: !b || !this.d.bounded.containsStamp(b, turn.boundaryAt), links };
+      const units: Record<number, UnitName> = {};
+      for (const ct of turn.citations) {
+        const u = this.unitOf(ct);
+        if (u) units[ct.handle] = u;
+      }
+      return { turn, units, collapsed: !b || !this.d.bounded.containsStamp(b, turn.boundaryAt), links };
     });
     // An entity goes by its name as the reader knows it now (FIC-1), and by its kind when it has none here.
     const now = b ? this.participantsAt(b, c) : [];
@@ -752,6 +866,24 @@ export class ConversationEngine {
     return { bookId: s.bookId, contentVersion: r.contentVersion, start, end, exact: r.text.slice(0, 2000) };
   }
 
+  /** A unit in words: its title in quotes, or its kind and label ("entry 4"), or just its kind. */
+  private unitName(f: UnitFocus): string {
+    const u = this.d.unit?.(f.bookId, f.unitId);
+    if (u?.title) return `"${u.title}"`;
+    return [u?.kind ?? "part", u?.label].filter(Boolean).join(" ");
+  }
+
+  /** The unit asked about, when the book still has it; null for none, or for a preference that is gone. */
+  private focusOf(b: Boundary, f: UnitFocus | undefined, regenerate: boolean): UnitFocus | null {
+    if (!f) return null;
+    if (b.books.some((e) => e.bookId === f.bookId) && this.d.unit?.(f.bookId, f.unitId))
+      return { bookId: f.bookId, unitId: f.unitId, ...(f.only ? { only: true } : {}) };
+    // A new edition can have other units. A preference is let go when an old question is asked again; a
+    // scope is not, because the answer would draw on more than the reader allowed.
+    if (regenerate && !f.only) return null;
+    throw new ConversationError("selection-invalid", "that part of the book could not be found");
+  }
+
   /**
    * Steps 1 to 9 of the pipeline: everything that can fail before a model call, as a typed error with no
    * turn stored. History is read before the new turn is stored, so it holds only earlier turns.
@@ -777,39 +909,65 @@ export class ConversationEngine {
       throw new ConversationError("collapsed", "that exchange is from later in the book than where you are now");
     // 5. Availability and policy for the replying participant (B9).
     const p = c.participants[0]!;
+    // A crisis reply is not the voice's and draws on nothing the reader picked, so no switched-off voice,
+    // stance or missing passage may stand in its way (CONV-37).
+    if (crisis)
+      return {
+        crisis: true as const,
+        b,
+        p,
+        stance: p.stance,
+        selection: null,
+        unitFocus: null,
+        position: input.position,
+      };
     const voices = this.d.bounded.voices(b);
-    const voice = voices.find((v) => v.id === p.voiceId);
-    const decl = voice ? this.declarationOf(voice) : null;
-    if (!voice || !decl) throw new ConversationError("voice-unavailable", "that voice is not available here");
-    // 6. The selection, re-resolved from canonical text (CONV-17, CONV-18).
+    const { voice, decl, stance } = this.speakerFor(voices, p, input.stance);
+    // 6. The selection, re-resolved from canonical text (CONV-17, CONV-18), and the unit asked about.
     const selection = this.selectionOf(b, input.selection);
-    if (crisis) return { crisis: true as const, b, p, selection, position: input.position };
+    const unitFocus = this.focusOf(b, input.unitFocus, opts.regenerate === true);
+    if (decl.needsSearch && !this.d.searchable(voice.bookId))
+      throw new ConversationError("capability-missing", "that voice needs the book to be searchable");
     const userMaxInputTokens = this.budgetCheck();
     // 7 to 9. Persona instructions, then history and context through the one assembly engine (B3, B5, B10).
     const title = this.d.bookTitle(voice.bookId);
     const outsideAllowed = !!decl.policies.outsideKnowledge && this.d.outsideKnowledge();
+    // A case for or against may go past the text, labelled (PD-4): only in the book's voice, which can argue
+    // without putting words in anyone's mouth.
+    const outsideInCase =
+      decl.identity === "book" && !!decl.outsideStances?.includes(stance) && (this.d.outsideInArguments?.() ?? false);
+    const translators = voice.kind === "author" ? (this.d.translators?.(voice.bookId) ?? []) : [];
     const rules: Rules = composePersona(this.d.templates, {
       identity: decl.identity,
-      voiceName: voice.kind === "book" ? `the book itself, ${title}` : `${voice.name}, from ${title}`,
+      voiceName:
+        voice.kind === "book" || decl.phrasing === "third"
+          ? `the book itself, ${title}`
+          : voice.kind === "author"
+            ? `${voice.name}, the author of ${title}`
+            : `${voice.name}, from ${title}`,
       title,
-      stance: p.stance,
+      stance,
       // A section title can say what this voice was not there for ("The Boathouse"), so a voice with a
       // horizon is told only that there is more (BND-22).
       progress: decl.horizon && progressOf(b) !== null ? "only part of the book" : progressOf(b),
+      ...(decl.phrasing ? { phrasing: decl.phrasing } : {}),
+      ...(translators.length ? { translator: translators.join(" and ") } : {}),
       policies: {
         ...decl.policies,
         historian: decl.identity === "book" && this.historian(voices, voice.bookId),
         outsideKnowledge: outsideAllowed,
+        outsideArguments: outsideInCase,
       },
     });
     let assembly: Assembly;
     try {
       assembly = await this.d.assembler.assemble({
-        voice: this.voiceInput(b, voice, decl, p.stance),
+        voice: this.voiceInput(b, voice, decl, stance),
         rules,
         boundary: b,
         question: input.text,
         ...(selection ? { selection: { bookId: selection.bookId, start: selection.start, end: selection.end } } : {}),
+        ...(unitFocus ? { unitFocus, unitName: this.unitName(unitFocus) } : {}),
         conversationId: c.id,
         recipe: selection ? recipes.passage : recipes.chat,
         ...(userMaxInputTokens !== undefined ? { userMaxInputTokens } : {}),
@@ -820,14 +978,15 @@ export class ConversationEngine {
       throw e;
     }
     // Outside-knowledge blocks are never spoken by a character, person or author identity (CONV-41).
-    const keepOutside = outsideAllowed && decl.identity === "book";
+    const keepOutside = (outsideAllowed && decl.identity === "book") || outsideInCase;
     return {
       crisis: false as const,
       b,
       p,
       voice,
-      decl,
+      stance,
       selection,
+      unitFocus,
       assembly,
       version: templateVersion(rules),
       keepOutside,
@@ -880,12 +1039,15 @@ export class ConversationEngine {
           clientTurnId: input.clientTurnId,
           text: input.text,
           selection: prep.selection,
+          stance: prep.stance,
+          unitFocus: prep.unitFocus,
           boundaryAt: stampOf(prep.b),
           boundaryMode: c.boundaryMode,
           status: "complete",
           boundaryLabels: labelsOf(prep.b),
         });
         if (prep.crisis) return this.crisisReply(c, reader, prep.b, 0);
+        if (prep.stance !== prep.p.stance) this.d.store.setStance(c.id, prep.p.id, prep.stance);
         return this.startReply(userId, c, reader, prep, { variant: 0 }, turn);
       });
     } catch (e) {
@@ -933,6 +1095,9 @@ export class ConversationEngine {
     const input: SendInput = {
       clientTurnId: "",
       text: ex.reader.text,
+      // The stance and the unit are the question's own, so asking again asks the same thing (CONV-13).
+      ...(ex.reader.stance ? { stance: ex.reader.stance } : {}),
+      ...(ex.reader.unitFocus ? { unitFocus: ex.reader.unitFocus } : {}),
       ...(position ? { position } : {}),
       ...(ex.reader.selection && !ex.reader.selection.orphaned
         ? (() => {
@@ -1022,7 +1187,7 @@ export class ConversationEngine {
       const resources = this.d.crisisResources();
       out.push(["safety", { kind: "crisis", turnId: t.id, message: t.text, resources, from: "lore" }]);
     } else {
-      out.push(["voice", { ...base, phase: "start", simulationLabel }]);
+      out.push(["voice", { ...base, phase: "start", simulationLabel, stance: t.stance }]);
       if (t.status === "withheld") out.push(["safety", { ...base, kind: "withheld", message: withholdMessage }]);
       else {
         for (const ct of t.citations) out.push(["citation", { ...base, ...this.citationView(ct) }]);
@@ -1136,6 +1301,7 @@ export class ConversationEngine {
         boundaryAt: stampOf(prep.b),
         boundaryMode: c.boundaryMode,
         status: "streaming",
+        stance: prep.stance,
         templateVersion: prep.version,
         boundaryLabels: labelsOf(prep.b),
       });
@@ -1211,7 +1377,7 @@ export class ConversationEngine {
     };
     const base = { participantId: prep.p.id, turnId: reply.id };
     emit("boundary", { header: headerOf(prep.b), readerTurnId: reader.id });
-    emit("voice", { ...base, phase: "start", simulationLabel });
+    emit("voice", { ...base, phase: "start", simulationLabel, stance: prep.stance });
 
     const finish = (status: TurnStatus, patch: Parameters<ConversationStore["updateTurn"]>[1] = {}): void => {
       this.d.store.updateTurn(reply.id, { status, completedAt: this.d.clock.now().toISOString(), ...patch });

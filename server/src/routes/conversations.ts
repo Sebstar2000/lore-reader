@@ -6,6 +6,7 @@
 import type { Locator } from "@lore/api";
 import type { BoundaryMode, PositionHint } from "../boundary/service.ts";
 import { boundaryModes, boundaryProblem } from "../boundary/service.ts";
+import type { UnitFocus } from "../context/assemble.ts";
 import { ConversationError, type ConversationEngine, type TurnEvent } from "../conversation/engine.ts";
 import { openSse } from "../http/sse.ts";
 import { ProblemError, problems } from "../http/problem.ts";
@@ -29,6 +30,13 @@ export function conversationProblem(e: unknown): ProblemError | null {
       return p(404, "not-found", "Not found", "There is no such conversation.");
     case "voice-unavailable":
       return p(409, "voice-unavailable", "That voice isn't available here", "Choose another voice.");
+    case "voice-disabled":
+      return p(
+        409,
+        "voice-disabled",
+        "That voice or stance is switched off",
+        "The person who runs this library has switched it off for this book. Choose another one.",
+      );
     case "no-provider":
       return p(
         409,
@@ -109,6 +117,16 @@ function rangeOf(v: unknown, path: string): { bookId: string; start: Locator; en
   if (typeof r.bookId !== "string" || !isLocator(r.start) || !isLocator(r.end))
     throw problems.validation([{ path, code: "invalid" }]);
   return { bookId: r.bookId, start: r.start, end: r.end };
+}
+
+/** The unit asked about: `{ bookId, unitId, only }` (philosophy-and-essays §4.1). */
+function focusOf(v: unknown): UnitFocus | undefined {
+  if (v === undefined || v === null) return undefined;
+  const f = v as { bookId?: unknown; unitId?: unknown; only?: unknown };
+  const id = (x: unknown): x is string => typeof x === "string" && x.length > 0 && x.length <= 200;
+  if (!id(f.bookId) || !id(f.unitId) || (f.only !== undefined && typeof f.only !== "boolean"))
+    throw problems.validation([{ path: "unitFocus", code: "invalid" }]);
+  return { bookId: f.bookId, unitId: f.unitId, ...(f.only ? { only: true } : {}) };
 }
 
 /**
@@ -371,6 +389,10 @@ export function conversationRoutes(d: { engine: ConversationEngine }): RouteDef[
         if (typeof clientTurnId !== "string" || !idPattern.test(clientTurnId))
           throw problems.validation([{ path: "clientTurnId", code: "invalid" }]);
         if (typeof b["text"] !== "string") throw problems.validation([{ path: "text", code: "required" }]);
+        const stance = b["stance"];
+        if (stance !== undefined && (typeof stance !== "string" || !stance || stance.length > 40))
+          throw problems.validation([{ path: "stance", code: "invalid" }]);
+        const unitFocus = focusOf(b["unitFocus"]);
         const selection = rangeOf(b["selection"], "selection");
         const position = positionOf(b["position"]);
         let r;
@@ -378,6 +400,8 @@ export function conversationRoutes(d: { engine: ConversationEngine }): RouteDef[
           r = await e.send(me(ctx).userId, ctx.params["conversationId"]!, {
             clientTurnId,
             text: b["text"],
+            ...(stance !== undefined ? { stance } : {}),
+            ...(unitFocus ? { unitFocus } : {}),
             ...(selection ? { selection } : {}),
             ...(position ? { position } : {}),
           });

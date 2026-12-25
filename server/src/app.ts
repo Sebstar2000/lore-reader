@@ -62,11 +62,12 @@ import { TraceStore } from "./context/traces.ts";
 import { contextRoutes } from "./routes/context.ts";
 import { ingestionRoutes } from "./routes/ingestion.ts";
 import { ConversationEngine } from "./conversation/engine.ts";
-import { defaultPeopleSettings, type PeopleSettings } from "./conversation/people.ts";
-import { bookVoiceDeclaration, entityVoiceDeclaration } from "./conversation/voices.ts";
+import { authorVoiceDeclaration, bookVoiceDeclaration, entityVoiceDeclaration } from "./conversation/voices.ts";
 import { Templates } from "./conversation/persona.ts";
 import { ConversationStore } from "./conversation/store.ts";
 import { remapConversations } from "./conversation/remap.ts";
+import { ContentPolicy, voiceAllowed } from "./policy/policy.ts";
+import { policyRoutes } from "./routes/policy.ts";
 import { conversationRoutes } from "./routes/conversations.ts";
 import { explorerRoutes } from "./routes/explorer.ts";
 import type { ElementDeps } from "./explorer/elements.ts";
@@ -312,6 +313,9 @@ export async function startApp(opts: AppOptions): Promise<App> {
   // The ingestion framework (M15): every heavy background task is a job on one protocol, run by the
   // in-process runner (ING-1, ING-7). The term index (M12) and passages (M10) are job kinds on it.
   const terms = new TermStore({ db: instance.db, clock });
+  // What an admin has switched off or on, and who is a real person (SRV-43 to SRV-46): knowledge carries the
+  // classifications to the bounded layer, and conversation asks for the settings on every turn.
+  const policy = new ContentPolicy({ db: instance.db, clock, settings: instance.settings });
   const ingestion = new IngestionService({
     db: instance.db,
     clock,
@@ -323,6 +327,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     config: config.ingestion,
     // The built-in knowledge modules (D23): fiction's `narrative` (M16) and philosophy's `ideas` (M21). Tests may pass their own.
     facets: opts.facets ?? builtinFacets,
+    classifications: (bookId) => policy.entities(bookId),
     backup: (reason) => instance.backups.backupNow("pre-destructive", reason),
   });
   const passages = new PassageIndex({
@@ -351,6 +356,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     passages.bookDeleted(bookId);
     ingestion.bookDeleted(bookId);
     terms.bookDeleted(bookId);
+    policy.bookDeleted(bookId);
   });
   ai.providers.onBindingChange = (role) => {
     if (role === "embed") passages.embedBindingChanged();
@@ -375,6 +381,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
       ? { voiceKinds: new Set(["narrative.character", "lives.person", "case.person", ...voiceKinds]) }
       : {}),
     horizons: (id) => ingestion.facets.horizon(id),
+    authors: (bookId) => policy.author(bookId),
     terms: (bookId, version) => terms.terms(text.view(bookId, version)),
     exemptions: (bookId) => terms.exemptions(bookId),
     // Recorded pairs (admin and evals) and the pairs facets derive from served knowledge (FIC-6).
@@ -439,8 +446,6 @@ export async function startApp(opts: AppOptions): Promise<App> {
     userTracing: (userId) => sync.byScope(userId, "preferences", "user")?.body?.["contextTracing"] === true,
   });
   events.on("book.deleted", ({ bookId }) => traces.bookDeleted(bookId));
-  // The content policy (SRV-44) decides these per book once it is stored; until then, S2 and S3's defaults.
-  const peoplePolicy = (): PeopleSettings => defaultPeopleSettings;
   const toLocator = (bookId: string, p: Point, version: string): Locator | null => {
     try {
       return text.locatorOf(bookId, p, version);
@@ -457,13 +462,33 @@ export async function startApp(opts: AppOptions): Promise<App> {
     records: ai.records,
     traces,
     templates: new Templates(),
-    // The book voice speaks from the facets' recap and dossier snapshots (FIC-3); an entity speaks as its
-    // facet declares, when the real-person rules allow it (CONV-35).
-    voiceDeclarations: (v) =>
-      v.kind === "book"
-        ? bookVoiceDeclaration(v, ingestion.facets.bookVoiceSnapshots())
-        : entityVoiceDeclaration(v, ingestion.facets.voiceFor(v.entityKind ?? ""), peoplePolicy()),
-    peoplePolicy,
+    // The book voice speaks from the facets' recap and dossier snapshots (FIC-3), in the stances they add;
+    // the author and an entity speak as a facet declares, when the real-person rules allow it (CONV-35).
+    voiceDeclarations: (v) => {
+      if (v.kind === "entity")
+        return entityVoiceDeclaration(v, ingestion.facets.voiceFor(v.entityKind ?? ""), policy.effective(v.bookId));
+      const enabled = ingestion.enabledFacets(v.bookId);
+      return v.kind === "book"
+        ? bookVoiceDeclaration(v, ingestion.facets.bookVoiceSnapshots(), ingestion.facets.voicesFor("book", enabled))
+        : authorVoiceDeclaration(v, ingestion.facets.voicesFor("author", enabled)[0], policy.effective(v.bookId));
+    },
+    peoplePolicy: (bookId) => policy.effective(bookId),
+    voiceAllowed: (bookId, identity, stance) => voiceAllowed(policy.effective(bookId), identity, stance),
+    outsideInArguments: () => instance.settings.get("conversation.outsideInArguments"),
+    translators: (bookId) => policy.translators(bookId),
+    knowledgeReady: (bookId) => ingestion.capability(bookId).tier === "full",
+    unitAt: (bookId, version, p) => {
+      try {
+        return text.view(bookId, version).unitNamed(p);
+      } catch {
+        return null;
+      }
+    },
+    unit: (bookId, unitId) => {
+      const v = text.view(bookId);
+      const u = v.units.find((x) => x.id === unitId);
+      return u ? v.unitNamed({ seq: u.startSeq, offset: 0 }) : null;
+    },
     clock,
     log,
     limits: config.conversation,
@@ -589,6 +614,19 @@ export async function startApp(opts: AppOptions): Promise<App> {
     ...accountRoutes({ accounts, config, warnings, budgets: ai.budgets }),
     ...aiRoutes({ ai, passages, capability: (bookId) => ingestion.capability(bookId) }),
     ...ingestionRoutes({ ingestion, db: instance.db }),
+    ...policyRoutes({
+      db: instance.db,
+      policy,
+      settings: instance.settings,
+      accounts,
+      people: (bookId) => {
+        const decided = policy.entities(bookId);
+        return ingestion
+          .people(bookId)
+          .map((p) => ({ ...p, policyRole: p.policyRole ?? null, source: decided.has(p.id) ? "admin" : "default" }));
+      },
+      onPeopleChanged: (bookId) => ingestion.knowledge.invalidate(bookId),
+    }),
     ...bookRoutes({
       db: instance.db,
       clock,
