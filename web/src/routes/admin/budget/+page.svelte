@@ -51,7 +51,7 @@
         step="0.01"
         inputmode="decimal"
         required
-        value={form?.values?.limit ?? String(b.limit)}
+        defaultValue={form?.values?.limit ?? String(b.limit)}
         aria-describedby="budget-limit-hint"
       />
     </div>
@@ -66,12 +66,12 @@
         pattern={"[A-Za-z]{3}"}
         autocapitalize="characters"
         spellcheck="false"
-        value={form?.values?.currency ?? b.currency}
+        defaultValue={form?.values?.currency ?? b.currency}
         aria-describedby="budget-currency-hint"
       />
     </div>
     <label class="check">
-      <input type="checkbox" name="enabled" checked={form?.values?.enabled ?? b.enabled} />
+      <input type="checkbox" name="enabled" defaultChecked={form?.values?.enabled ?? b.enabled} />
       {messages.budgetEnabled}
     </label>
     <Button>{messages.budgetSave}</Button>

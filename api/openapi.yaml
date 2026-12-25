@@ -2671,7 +2671,7 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [providers, bindings, roles, budget, warnings]
+                required: [providers, bindings, roles, suggested, budget, warnings]
                 additionalProperties: false
                 properties:
                   providers: { type: array, items: { $ref: "#/components/schemas/AiProvider" } }
@@ -2684,6 +2684,18 @@ paths:
                       properties:
                         ok: { type: boolean }
                         reason: { type: string }
+                  suggested:
+                    type: object
+                    description: >-
+                      The model suggested for a role (D-AI-6), and the enabled OpenRouter provider that can
+                      serve it (null when there is none). Nothing is bound until the admin binds it.
+                    additionalProperties:
+                      type: object
+                      required: [providerId, modelId]
+                      additionalProperties: false
+                      properties:
+                        providerId: { type: [string, "null"] }
+                        modelId: { type: string }
                   budget: { $ref: "#/components/schemas/AiBudget" }
                   warnings: { type: array, items: { type: string } }
         default: { $ref: "#/components/responses/Problem" }
@@ -2818,6 +2830,8 @@ paths:
                 promptCaching: { type: string, enum: [automatic, explicit, none] }
                 streaming: { type: boolean }
                 reasoning: { type: [array, "null"], items: { type: string } }
+                defaultEffort:
+                  { type: string, maxLength: 20, description: Thinking effort sent when the binding sets none. }
                 prices: { $ref: "#/components/schemas/AiPrices" }
                 data: { $ref: "#/components/schemas/AiDataNotes" }
                 allowsMinors: { type: [boolean, "null"] }
@@ -5185,6 +5199,7 @@ components:
         promptCaching: { type: string, enum: [automatic, explicit, none] }
         streaming: { type: boolean }
         reasoning: { type: [array, "null"], items: { type: string } }
+        defaultEffort: { type: string, maxLength: 20, description: Thinking effort sent when the binding sets none. }
         tokenizer: { type: string, enum: [wordpiece, estimate] }
         prices: { $ref: "#/components/schemas/AiPrices" }
         data: { $ref: "#/components/schemas/AiDataNotes" }
