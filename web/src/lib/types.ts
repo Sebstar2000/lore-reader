@@ -339,6 +339,8 @@ export interface AiSettings {
   bindings: AiBinding[];
   /** Whether each role can be called now, and why not (the API's availability check). */
   roles: Record<AiRole, { ok: boolean; reason?: string }>;
+  /** The model to offer for a role with none chosen, and the provider that can serve it, if set up. */
+  suggested: Partial<Record<AiRole, { providerId: string | null; modelId: string }>>;
   budget: AiBudget;
   warnings: string[];
 }

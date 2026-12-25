@@ -855,6 +855,8 @@ const en = {
   aiBuiltInOption: "Built into Lore",
   aiModelPrices: (input: string, output: string) => `${input} in, ${output} out per million tokens`,
   aiModelOption: (model: string, prices: string) => `${model} (${prices})`,
+  aiModelSuggested: (option: string) => `${option}, suggested`,
+  aiSuggested: (model: string) => `Suggested: ${model}, a low-cost model available through OpenRouter.`,
   aiPriceUnknown: "price unknown",
   aiBindSave: "Use this model",
   aiBindSaved: (role: string) => `${role}: saved.`,
