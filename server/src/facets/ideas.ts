@@ -40,13 +40,15 @@ const holder = oneOf(
 );
 const quote = str("An exact, short substring of the text that states it, or empty when it is only implied.");
 
-/** Per 100,000 words (§4.2 part 3), to be recalibrated from actuals (ING-15). */
+/** Per 100,000 words (§4.2 part 3), measured on a real run of Meditations (2026-12-24, ING-15). */
 const cost = {
-  registry: { callsPer100k: 30, inputTokensPer100k: 60_000, outputTokensPer100k: 10_000 },
+  registry: { callsPer100k: 33, inputTokensPer100k: 230_000, outputTokensPer100k: 60_000 },
   // Claims and the arguments over them: the text once, both lists back.
-  local: { callsPer100k: 35, inputTokensPer100k: 220_000, outputTokensPer100k: 100_000 },
-  // Positions and the argument state: the text, the previous snapshot and the new facts once.
-  reconcile: { callsPer100k: 30, inputTokensPer100k: 200_000, outputTokensPer100k: 50_000 },
+  local: { callsPer100k: 45, inputTokensPer100k: 315_000, outputTokensPer100k: 300_000 },
+  localVerify: { callsPer100k: 53, inputTokensPer100k: 360_000, outputTokensPer100k: 85_000 },
+  // Positions and the argument state: the text, the previous snapshot, the new facts and every earlier position.
+  reconcile: { callsPer100k: 40, inputTokensPer100k: 620_000, outputTokensPer100k: 90_000 },
+  reconcileVerify: { callsPer100k: 40, inputTokensPer100k: 200_000, outputTokensPer100k: 25_000 },
 };
 
 const common =
@@ -54,7 +56,7 @@ const common =
 
 export const ideas: FacetModule = {
   id: "ideas",
-  version: "1.2.0",
+  version: "1.2.1",
   extractionVersion: 1,
   entityKinds: [
     {
@@ -71,6 +73,7 @@ export const ideas: FacetModule = {
   factTypes: [
     {
       type: "ideas.definition",
+      quoteFields: ["quote"],
       description: "what a concept means in this book",
       verify: true,
       schema: obj({
@@ -83,6 +86,7 @@ export const ideas: FacetModule = {
     },
     {
       type: "ideas.claim",
+      quoteFields: ["quote"],
       description: "a thesis, precept, principle or distinction stated in the text",
       verify: true,
       schema: obj({
@@ -92,12 +96,16 @@ export const ideas: FacetModule = {
           ["asserts", "reports", "supposes", "quotes"],
           "asserts: the holder states it; reports: the text tells of another's view; supposes: for argument's sake; quotes: verbatim from another.",
         ),
-        kind: oneOf(["descriptive", "normative", "precept", "principle", "distinction"], "What sort of claim."),
+        kind: oneOf(
+          ["descriptive", "normative", "precept", "principle", "distinction"],
+          "Exactly one of these words: descriptive (says how things are), normative (says what is good or right), precept (tells the reader what to do), principle (a general rule), distinction (tells two things apart).",
+        ),
         quote,
       }),
     },
     {
       type: "ideas.argument",
+      quoteFields: ["premises[].quote"],
       description: "reasons the text gives for a conclusion",
       verify: true,
       // learnedAt is the end of the last cited explicit premise or conclusion (§4.2 part 2).
@@ -125,6 +133,7 @@ export const ideas: FacetModule = {
     },
     {
       type: "ideas.objection",
+      quoteFields: ["quote"],
       // No answered/conceded status: a reply can come later, so whether an objection is answered is read
       // from the replies in bounds, never stored on the objection.
       description: "an objection the text raises or anticipates",
@@ -138,16 +147,18 @@ export const ideas: FacetModule = {
     },
     {
       type: "ideas.reply",
+      quoteFields: ["quote"],
       description: "the text's answer to an objection, cited where the answer is",
       verify: true,
       schema: obj({ objection: str("The objection answered, paraphrased."), statement: str("The reply."), quote }),
     },
     {
       type: "ideas.evidence",
+      quoteFields: ["quote"],
       description: "an example, analogy, anecdote or authority offered in support",
       verify: true,
       schema: obj({
-        supports: str("The claim or argument it supports, paraphrased."),
+        supports: str("The claim or argument it supports, paraphrased in words, never by its key."),
         kind: oneOf(
           ["example", "anecdote", "analogy", "authority", "observation", "thought-experiment", "study"],
           "What sort of support.",
@@ -184,27 +195,28 @@ export const ideas: FacetModule = {
     },
   ],
   registry: {
-    promptVersion: "1",
+    promptVersion: "2",
     instructions:
-      "Concepts are terms the book gives a meaning of its own (not every abstract noun); a translator's variant term for a known concept is an alias of it. Thinkers are named people or schools whose views the text reports, and speakers in a dialogue. Do not list the author.",
+      "Concepts are the terms the book builds its thought on, in the words the text uses for them: a part or power of the mind, a kind of good, a force or order in the world, a rule of life. List each one this text leans on, even where it does not define it, and leave out words used in their everyday sense. A translator's variant term for a known concept is an alias of it. Thinkers are only the people and schools whose view, saying or teaching this text reports, quotes or answers, and speakers in a dialogue. Leave out anyone merely named: relatives, rulers, gods, places, figures of legend, examples of a kind of life. Do not list the author.",
     cost: cost.registry,
   },
   passes: [
     {
       id: "ideas.local",
       kind: "local",
-      promptVersion: "2",
+      promptVersion: "3",
       windowWords: 3000,
       instructions: `Extract definitions, claims, objections, replies and evidence, and reconstruct the arguments in this passage: a conclusion and the premises the text gives for it, citing the passage for each stated premise; where a premise restates one of your claims, name that claim by its key. Mark a premise you add to make the argument valid as implicit, give it no quote, and add at most two. Return no arguments when the passage gives no reasons. ${common}`,
       // Claims come before arguments, so an argument's premise can name a claim of the same answer.
       facts: ["ideas.definition", "ideas.claim", "ideas.objection", "ideas.reply", "ideas.evidence", "ideas.argument"],
       cost: cost.local,
-      maxOutputTokens: 9000,
+      verifyCost: cost.localVerify,
+      maxOutputTokens: 20_000,
     },
     {
       id: "ideas.reconcile",
       kind: "progressive",
-      promptVersion: "2",
+      promptVersion: "3",
       granularity: { everyWords: 4000, unitEnds: ["essay", "discourse", "dialogue", "letter"] },
       unitSnapshots: ["essay", "discourse", "dialogue", "letter"],
       snapshotRequired: true,
@@ -216,11 +228,12 @@ export const ideas: FacetModule = {
         { type: "ideas.definition", scope: "new" },
         { type: "ideas.position", scope: "all" },
       ],
-      instructions: `State the positions this passage takes on the questions the book takes up, each with its holder, and say how each develops that holder's earlier position on the same question from the known facts (new, refines, extends, reverses). Cite the passage. Then update where the argument stands, as one ideas.argument-state snapshot about the book: start from the previous snapshot, add what this passage, its facts and the positions contribute, and keep what still stands. Mention nothing the passage, the known facts and the previous snapshot do not contain. ${common}`,
+      instructions: `State the positions this passage takes on the questions the book takes up, each with its holder, and say how each develops that holder's earlier position on the same question from the known facts (new, refines, extends, reverses). Give only the positions that matter most to the book, at most eight, never one for each claim. Cite the passage. Then update where the argument stands, as one ideas.argument-state snapshot about the book: start from the previous snapshot, add what this passage, its facts and the positions contribute, and keep what still stands. A reader sees only this snapshot, never an earlier one: write out what still stands instead of saying that it stands, do not describe what this passage added, and keep to at most 600 words by merging related points and dropping the least important. Mention nothing the passage, the known facts and the previous snapshot do not contain. ${common}`,
       facts: ["ideas.position"],
       snapshots: ["ideas.argument-state"],
       cost: cost.reconcile,
-      maxOutputTokens: 5000,
+      verifyCost: cost.reconcileVerify,
+      maxOutputTokens: 10_000,
     },
   ],
   check: checkIdeasFact,
@@ -241,6 +254,9 @@ export function checkIdeasFact(f: {
   text: string;
 }): string | null {
   const p = (f.payload ?? {}) as Record<string, unknown>;
+  // A reader would see the key itself, which means nothing outside the answer it came from.
+  if (typeof p["supports"] === "string" && /^[cf]\d+$/.test(p["supports"].trim()))
+    return "evidence says in words what it supports, not by a key";
   const text = fold(f.text);
   const verbatim = (q: unknown): boolean => typeof q !== "string" || q === "" || text.includes(fold(q));
   if (!verbatim(p["quote"])) return "the quote is not verbatim from the text";

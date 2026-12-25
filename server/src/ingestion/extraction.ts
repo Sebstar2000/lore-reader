@@ -56,7 +56,13 @@ import {
 } from "./registry.ts";
 import type { ExecContext, ExecResult, Executor } from "./runner.ts";
 import {
+  alikeNames,
+  alikeParts,
+  alikeSchema,
+  itemEnvelope,
+  linkAlike,
   Lint,
+  markInvalidItems,
   outputSchema,
   requestParts,
   validatePass,
@@ -82,6 +88,12 @@ export const EXTRACT = "extract";
 
 /** Verification is sent in calls of at most this many candidates, so one call's size is bounded. */
 const verifyChunk = 40;
+/**
+ * Output cap for the registry, checks, speakers and passes that set none. A cap costs nothing unless used,
+ * and a model that writes at length must not lose a whole answer to it: a check of 40 facts quotes evidence
+ * for each, and a registry step names every mention.
+ */
+const defaultMaxOutput = 12_000;
 /** The text before a candidate the verifier sees (characters). */
 const verifyBeforeChars = 4000;
 /** Tokens a call carries beyond its text and context lists: rules, instructions, schema, framing. */
@@ -417,7 +429,8 @@ export class ExtractionKind implements KindHandler {
       // snapshots and facts it carries are not known at plan time, but they come from the text up to
       // the step's horizon, so that text bounds them; a regeneration adds the previous answer. No call
       // can exceed the model's context window (the layer refuses it), so that caps the bound.
-      const out = s.kind === "loc" || s.kind === "prog" ? (s.pass!.maxOutputTokens ?? 4000) : 4000;
+      const out =
+        s.kind === "loc" || s.kind === "prog" ? (s.pass!.maxOutputTokens ?? defaultMaxOutput) : defaultMaxOutput;
       const chars = s.blocks.reduce((n, b) => n + b.text.length + 8, 0);
       const window = s.kind === "ver" ? judgeCtx : ctx;
       const input = Math.min(
@@ -659,6 +672,7 @@ export class ExtractionKind implements KindHandler {
             kind: k.kind,
             description: k.description,
             ...(k.payloadSchema ? { payloadSchema: k.payloadSchema } : {}),
+            ...(k.people ? { people: true } : {}),
           })),
         };
         return b;
@@ -744,7 +758,7 @@ export class ExtractionKind implements KindHandler {
           ...(!s.unitId && (p.facts ?? []).some((t) => m.factTypes.find((x) => x.type === t)?.factRefs?.length)
             ? { answerKeys: true }
             : {}),
-          maxOutputTokens: p.maxOutputTokens ?? 4000,
+          maxOutputTokens: p.maxOutputTokens ?? defaultMaxOutput,
           ...(p.updates
             ? {
                 updatable: this.updatable(job, s, layer, at, m, p.updates),
@@ -985,7 +999,8 @@ export class ExtractionKind implements KindHandler {
       message?: string;
     }): Accepted => {
       if (o.status === "regenerate") {
-        if (b.kind !== "speakers") for (const h of o.hint) this.event(job, key, "", "lint-hit", "terms", h);
+        if (b.kind !== "speakers" && !(b.kind === "registry" && alikeNames(o.hint).length))
+          for (const h of o.hint) this.event(job, key, "", "lint-hit", "terms", h);
         return { status: "regenerate", hint: o.hint };
       }
       for (const r of o.rejected) this.event(job, key, r.item, "rejected", r.rule, r.detail);
@@ -1005,6 +1020,7 @@ export class ExtractionKind implements KindHandler {
             composite: new Set(m.factTypes.filter((t) => t.composite).map((t) => t.type)),
             verify: new Set(m.factTypes.filter((t) => t.verify).map((t) => t.type)),
             factRefs: new Map(m.factTypes.filter((t) => t.factRefs).map((t) => [t.type, t.factRefs!])),
+            quoteFields: new Map(m.factTypes.filter((t) => t.quoteFields).map((t) => [t.type, t.quoteFields!])),
             ...(m.check ? { check: m.check } : {}),
           }),
         );
@@ -1599,15 +1615,32 @@ export const extractionExecutor: Executor = {
       return { ...out, raw: { verdicts } };
     }
     if (b.kind === "speakers" && ctx.hint?.length) b = { ...b, again: ctx.hint };
+    const pairs = b.kind === "registry" ? alikeNames(ctx.hint) : [];
+    if (b.kind === "registry" && pairs.length) {
+      const r = await ctx.layer.structured(
+        { ...ctx.call, role: b.role },
+        { parts: alikeParts(b, pairs), schema: alikeSchema, maxOutputTokens: 1_000 },
+      );
+      return {
+        raw: linkAlike(b, ctx.previous, pairs, r.value),
+        calls: 1,
+        tokensIn: r.usage.inputTokens,
+        tokensOut: r.usage.outputTokens,
+      };
+    }
+    const schema = outputSchema(b);
+    // Facts, updates and snapshots are judged one by one, so a malformed one costs itself, not the answer.
+    const byItem = b.kind === "local" || b.kind === "progressive";
     const r = await ctx.layer.structured(
       { ...ctx.call, role: b.role },
       {
         parts: requestParts(b, b.kind === "speakers" ? undefined : ctx.hint),
-        schema: outputSchema(b),
-        maxOutputTokens: b.kind === "local" || b.kind === "progressive" ? b.maxOutputTokens : 4000,
+        schema,
+        ...(byItem ? { accept: itemEnvelope(schema) } : {}),
+        maxOutputTokens: b.kind === "local" || b.kind === "progressive" ? b.maxOutputTokens : defaultMaxOutput,
       },
     );
-    let raw: unknown = r.value;
+    let raw: unknown = byItem ? markInvalidItems(schema, r.value) : r.value;
     if (b.kind === "speakers" && ctx.hint?.length && ctx.previous) {
       // Merge: the second answer replaces the first only for the quotations asked again.
       const prev = ((ctx.previous as { speakers?: { q: string }[] }).speakers ?? []).filter(

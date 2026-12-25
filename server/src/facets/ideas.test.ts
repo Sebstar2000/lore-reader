@@ -362,6 +362,13 @@ describe("the ideas facet's own rules", { tags: ["unit"] }, () => {
     expect(claim({ holder: "author", mode: "asserts", quote: "we are troubled by events" })).toMatch(/verbatim/);
     expect(claim({ holder: "author", mode: "asserts", quote: "WE ARE  disturbed" })).toBeNull();
   });
+  it("refuses evidence that says what it supports by a key of its answer, which a reader would see", () => {
+    const evidence = (supports: string) =>
+      checkIdeasFact({ type: "ideas.evidence", payload: { supports, quote: "" }, entityKinds: [], text: "" });
+    expect(evidence("c5")).toMatch(/not by a key/);
+    expect(evidence("That a garden needs patience.")).toBeNull();
+  });
+
   it("keeps implicit premises unquoted and at most two (PHIL-5)", () => {
     const arg = (premises: object[]): string | null =>
       checkIdeasFact({ type: "ideas.argument", payload: { holder: "author", premises }, entityKinds: [], text });
@@ -388,6 +395,23 @@ describe("rejected output on a real run", { tags: ["integration"], timeout: 60_0
     expect(claims.length).toBeGreaterThan(0);
     expect(claims.filter((c) => c.statement.includes("Ostrel"))).toEqual([]);
     expect(claims.every((c) => c.holder === "author")).toBe(true);
+  });
+
+  it("learns a claim at the end of its quote when the citation gives only the quote's first words", async () => {
+    const w = await world({ citeOpening: true });
+    const { bookId } = await importEssays(w);
+    await extract(w, bookId);
+    const claims = rows(
+      w,
+      `SELECT payload, learned_block, learned_offset FROM facts WHERE facet = 'ideas' AND type = 'ideas.claim'`,
+    );
+    expect(claims.length).toBeGreaterThan(0);
+    const view = w.app.text.view(bookId);
+    for (const c of claims) {
+      const { quote } = JSON.parse(String(c["payload"])) as { quote: string };
+      const text = view.blocks.find((b) => b.id === c["learned_block"])!.text;
+      expect(Number(c["learned_offset"])).toBeGreaterThanOrEqual(text.indexOf(quote) + quote.length);
+    }
   });
 
   it("drops an argument whose implicit premise is quoted, with the reason recorded (PHIL-5)", async () => {

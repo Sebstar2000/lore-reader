@@ -92,16 +92,28 @@ export interface Mention {
 /**
  * Resolves a step's mentions to registry outcomes. `known` is the registry as of the step's horizon;
  * entities created earlier in the same step join it as they are made. `aliasOf` and `sameAs` name an
- * entity id (from a handle) or a name already resolved.
+ * entity id (from a handle) or a name already resolved. `alike` lists each new entity whose name ends like
+ * that of one already there: possibly one person under two names, for a model to say (ING-29).
  */
 export function resolveMentions(
-  d: { bookId: string; facet: string; lang?: string },
+  d: { bookId: string; facet: string; lang?: string; people?: ReadonlySet<string> },
   known: readonly KnownEntity[],
   mentions: readonly Mention[],
-): { ops: RegistryOp[]; rejected: { name: string; rule: string }[] } {
-  const reg = known.map((e) => ({ ...e, norms: new Set([e.name, ...e.aliases].map((n) => normaliseName(n, d.lang))) }));
+): {
+  ops: RegistryOp[];
+  rejected: { name: string; rule: string }[];
+  alike: { name: string; kind: string; like: string }[];
+} {
+  // A description of a person with no name in it ("the doctor") is an alias where the model says so, but the
+  // next one may be somebody else, so it is never matched by its words alone.
+  const passing = (kind: string, name: string): boolean => !!d.people?.has(kind) && !/\p{Lu}/u.test(name);
+  const reg = known.map((e) => ({
+    ...e,
+    norms: new Set([e.name, ...e.aliases.filter((n) => !passing(e.kind, n))].map((n) => normaliseName(n, d.lang))),
+  }));
   const ops: RegistryOp[] = [];
   const rejected: { name: string; rule: string }[] = [];
+  const alike: { name: string; kind: string; like: string }[] = [];
   const byRef = (ref: string | null): (typeof reg)[number] | undefined => {
     if (!ref) return undefined;
     const n = normaliseName(ref, d.lang);
@@ -116,7 +128,13 @@ export function resolveMentions(
     let e = reg.find((x) => x.kind === m.kind && x.norms.has(norm));
     if (!e && m.aliasOf) {
       const target = byRef(m.aliasOf);
-      if (target && target.kind === m.kind) {
+      // A name that shares a word with someone else and none with the target is a slip ("Ada Vane" given as
+      // another name of Mr. Pell when a Mr. Vane is known): two people made one is worse than one made two.
+      const shares = (x: (typeof reg)[number]): boolean =>
+        norm.split(" ").some((w) => [...x.norms].some((n) => n.split(" ").includes(w)));
+      const slip = target && !shares(target) && reg.some((x) => x.kind === m.kind && x !== target && shares(x));
+      if (slip) rejected.push({ name: m.name, rule: "alias-of-another-name" });
+      else if (target && target.kind === m.kind) {
         ops.push({
           op: "alias",
           entityId: target.id,
@@ -126,7 +144,7 @@ export function resolveMentions(
           unitId: m.unitId,
           by: "model",
         });
-        target.norms.add(norm);
+        if (!passing(m.kind, m.name)) target.norms.add(norm);
         e = target;
       }
     }
@@ -148,6 +166,10 @@ export function resolveMentions(
         });
         continue;
       }
+      const last = words.at(-1);
+      for (const x of reg)
+        if (x.kind === m.kind && [...x.norms].some((n) => n.split(" ").at(-1) === last))
+          alike.push({ name: m.name.trim(), kind: m.kind, like: x.name });
       const id = entityId(d.bookId, d.facet, m.kind, norm);
       e = { id, kind: m.kind, name: m.name.trim(), aliases: [], norms: new Set([norm]) };
       reg.push(e);
@@ -171,7 +193,7 @@ export function resolveMentions(
       }
     }
   }
-  return { ops, rejected };
+  return { ops, rejected, alike };
 }
 
 export interface RegistryDecision {

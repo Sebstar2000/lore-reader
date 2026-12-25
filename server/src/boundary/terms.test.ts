@@ -50,6 +50,17 @@ describe("rare terms (ING-35)", { tags: ["unit"] }, () => {
     expect(m.scanAll("a taste of brinewort").length).toBe(1);
   });
 
+  it("reads through a note marker glued to a word, so a name is introduced where it first stands", () => {
+    const noted = tinyView([
+      { paras: ["We learned patience from Orrick7 of the ferry.", "Later we met Orrick again, and thanked Orrick."] },
+    ]);
+    const text = noted.blocks[0]!.text;
+    const at = text.indexOf("7");
+    noted.blocks[0]!.marks.push({ start: at, end: at + 1, kind: "noteref", value: "n7" });
+    const e = buildTermIndex(noted, []).find((x) => x.normalised === "orrick")!;
+    expect(e.first).toEqual({ seq: 0, offset: at });
+  });
+
   it("has no reference list, and so no rare terms, for other languages", () => {
     expect(wordReference("fr")).toBeNull();
     expect(buildTermIndex(view, [], wordReference("fr")).some((x) => x.kind === "rare")).toBe(false);

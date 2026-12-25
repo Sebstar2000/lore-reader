@@ -76,6 +76,11 @@ export interface StreamInput {
 
 export interface StructuredInput<T> extends StreamInput {
   schema: PortableSchema;
+  /**
+   * A looser schema for a caller that judges a reply item by item: a reply that fails `schema` but fits
+   * this one is returned as it is, so one malformed item does not cost a second call for the whole answer.
+   */
+  accept?: PortableSchema;
   /** Type guard beyond the schema, if the caller has one. */
   check?: (v: unknown) => v is T;
 }
@@ -667,7 +672,8 @@ export class ProviderLayer {
     const check = (text: string): { ok: true; value: T } | { ok: false; errors: string[] } => {
       const parsed = parseJsonOutput(text);
       if (!parsed.ok) return { ok: false, errors: [parsed.error] };
-      const errors = validate(input.schema, parsed.value);
+      let errors = validate(input.schema, parsed.value);
+      if (errors.length && input.accept) errors = validate(input.accept, parsed.value);
       if (errors.length === 0 && input.check && !input.check(parsed.value))
         errors.push("$: rejected by the caller's check");
       return errors.length ? { ok: false, errors } : { ok: true, value: parsed.value as T };

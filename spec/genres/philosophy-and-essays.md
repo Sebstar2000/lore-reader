@@ -131,6 +131,8 @@ Snapshot kind `ideas.argument-state`. It holds:
 - how positions have developed;
 - a two-sentence recap.
 
+Each snapshot is read alone and holds at most about 600 words. In the first live run the unbounded one grew to 15,000 characters and then shrank to "all earlier theses stand".
+
 `asOf` falls at each section end, at the end of each unit of kind `essay`, `discourse`, `dialogue` or `letter` (unit-scoped), and at least every 4,000 words. Entries are too short to get their own snapshots. Snapshots exist even though the default policy is open, so "only up to here", `progressive` books and the recap work (D14).
 
 Cross-book identity:
@@ -161,14 +163,15 @@ Validation, on top of the framework's checks (schema, citations resolve and supp
 - extraction runs on counting sections only. Translator and editor apparatus is never attributed to the author;
 - a pass may return nothing for a passage that is not argumentative. It must never impose structure.
 
-Cost model, per 100,000 words, to be recalibrated from actuals (ING-15):
+Cost model, per 100,000 words, measured on a real run of *Meditations* (2026-12-24, ING-15):
 
 | Pass | Calls | Input tokens | Output tokens |
 |---|---|---|---|
-| `ideas.local` | about 35 | about 220k | about 100k |
-| `ideas.reconcile` | about 30 | about 200k | about 50k |
-| Support checks (one per window) | about 65 | about 0.9M | about 0.1M |
-| Total | about 130 | about 1.3M | about 0.25M |
+| Registry | about 33 | about 230k | about 60k |
+| `ideas.local` | about 45 | about 315k | about 300k |
+| `ideas.reconcile` | about 40 | about 620k | about 90k |
+| Support checks (one per window) | about 93 | about 560k | about 110k |
+| Total | about 210 | about 1.7M | about 0.56M |
 
 Cross-book identity suggestions run per collection (ING-45).
 
@@ -376,9 +379,9 @@ Acceptance for default enablement: all deterministic suites green and every judg
 - **Questions** live as text inside positions and claims, not as registry entities, in R1: a question is rarely a stable thing to name, and a question entity would add terms to screening for no gain.
 - **Framework additions** (any facet may use them): links between facts by handle (`factRefs`), a facet `check` hook on top of schema validation, pass granularity (every N blocks or words, unit ends), declared reads (`window`, `new`, `all`) that wire step dependencies, unit-scoped snapshots, and per-entity-kind term policy (`name`, `rare`, `none`).
 - **Conversations** offer "only up to here" whenever a book in scope is not progressive (open or per-unit). Implicit premises reach context only as "implicit premise (reconstructed): …".
-- **Estimate** for *Meditations* (Long), 45,387 counting words: after the review fixes, 995 to 1,494 calls (verification was one call per stamp). After [D28](../decisions/D28-checks-per-window-with-quoted-evidence.md) (2026-12-21: one check per window with quoted evidence, claims and arguments in one call, positions and the argument state in one call), 88 model steps and 90 to 136 calls, 0.49M to 0.98M input and 0.11M to 0.21M output tokens; about US$0.09 to 0.18 at 0.10/0.40 per million tokens. The offline dry run (`pnpm evals extraction --fixture meditations-long --facet ideas`, scripted stand-in) makes 97 calls. Recalibrate from the live run (ING-15).
+- **Estimate** for *Meditations* (Long), 45,387 counting words: after the review fixes, 995 to 1,494 calls (verification was one call per stamp). After [D28](../decisions/D28-checks-per-window-with-quoted-evidence.md) (2026-12-21: one check per window with quoted evidence, claims and arguments in one call, positions and the argument state in one call), 88 model steps and 90 to 136 calls, 0.49M to 0.98M input and 0.11M to 0.21M output tokens; about US$0.09 to 0.18 at 0.10/0.40 per million tokens. The offline dry run (`pnpm evals extraction --fixture meditations-long --facet ideas`, scripted stand-in) makes 97 calls. The live run of 2026-12-24 (DeepSeek V4.1 Flash, JSON mode, no reasoning) finished all 88 steps in 130 calls with 1.25M input and 0.40M output tokens, retries included, about US$0.17 at the provider's reported prices. The answers were about three times as long as assumed, so the cost model above was raised; the estimate is now 99 to 150 calls and US$0.14 to 0.29 at 0.10/0.40.
 - **Review fixes (2026-12-19)**, rules any facet now gets:
-  - A fact's quotes must come from its own support: each cited block up to its citation's end, for citations at or before its stamp. A fact that links another by handle takes on that fact's citations as required support, so its stamp and its per-unit eligibility follow everything it rests on.
+  - A fact's quotes must come from its own support: each cited block up to its citation's end, for citations at or before its stamp. A quote that starts inside a citation and runs past its end widens that citation, which can only move the stamp later (2026-12-24: a real model cites a sentence's opening words and quotes the whole of it). A fact that links another by handle takes on that fact's citations as required support, so its stamp and its per-unit eligibility follow everything it rests on.
   - A fact served when any one citation is in bounds may not cite two units; composite facts (all citations required) may.
   - Local windows hold whole units, packed while they fit; prompts mark where each unit begins. A unit-scoped summary reads only facts resting wholly inside its unit, and an oversized unit's windows chain their summaries.
   - Verification names entities as known at each candidate's stamp, with no internal ids. Objections, replies and evidence are verified too. (Sending candidates together only at one stamp was replaced by one check per window with quoted evidence, D28.)

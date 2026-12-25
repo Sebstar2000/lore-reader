@@ -42,6 +42,11 @@ export interface FactTypeDecl {
    * rewrites each handle to that fact's id, and rejects the item when a handle is not one it was given.
    */
   factRefs?: string[];
+  /**
+   * Payload fields that quote the text ("quote", "premises[].quote"). A quote that starts inside a
+   * citation and runs past its end widens that citation to cover it, so the stamp moves later, never earlier.
+   */
+  quoteFields?: string[];
 }
 
 /** A `knownBy` entry as stored: who in the story knows a fact, from which reading point (data model §5). */
@@ -98,6 +103,11 @@ export interface EntityKindDecl {
    * common-word list (ING-35), so a concept called "virtue" never hides the word; `none` adds nothing.
    */
   terms?: "name" | "rare" | "none";
+  /**
+   * The kind's names are people's: a new name that ends like a known one ("Tobias Vane" beside "Vane") is
+   * asked about once more before it makes a second entity (ING-29).
+   */
+  people?: boolean;
 }
 
 export interface PassDecl {

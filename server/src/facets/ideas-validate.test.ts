@@ -61,6 +61,7 @@ const opts = {
   verify: new Set(ideas.factTypes.filter((t) => t.verify).map((t) => t.type)),
   rejectShare: 0.99,
   factRefs: new Map(ideas.factTypes.filter((t) => t.factRefs).map((t) => [t.type, t.factRefs!])),
+  quoteFields: new Map(ideas.factTypes.filter((t) => t.quoteFields).map((t) => [t.type, t.quoteFields!])),
   check: checkIdeasFact,
 };
 
@@ -130,6 +131,28 @@ describe("ideas outputs through the validator (ING-25)", { tags: ["unit"] }, () 
       opts,
     ) as unknown as Stored;
     expect(r.rejected.map((x) => x.rule)).toEqual(["facet"]);
+  });
+
+  it("widens a citation to a quote that starts inside it and runs on, and stamps the fact at the quote's end", () => {
+    const text = bundle(["ideas.claim"]).blocks[0]!.text;
+    const claim = (cited: string, quote: string): unknown => ({
+      facts: {
+        "ideas.claim": [
+          {
+            payload: { statement: "Trust is in doubt.", holder: "author", mode: "asserts", kind: "descriptive", quote },
+            entities: [],
+            citations: [{ h: "b1", quote: cited }],
+          },
+        ],
+      },
+    });
+    const r = validatePass(bundle(["ideas.claim"]), claim("Can we", "Can we trust him?"), opts) as unknown as Stored;
+    expect(r.rejected).toEqual([]);
+    const end = text.indexOf("Can we trust him?") + "Can we trust him?".length;
+    expect(r.stored.facts[0]!.learnedPoint).toEqual({ seq: 0, offset: end });
+    expect(r.stored.facts[0]!.citations).toEqual([
+      { start: { blockId: expect.any(String), offset: end - 17 }, end: { blockId: expect.any(String), offset: end } },
+    ]);
   });
 
   it("stamps an argument no earlier than a linked premise, and carries that premise's citations", () => {

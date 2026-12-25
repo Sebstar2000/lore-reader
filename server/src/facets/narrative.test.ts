@@ -696,6 +696,44 @@ describe(
       w.fake.respond = prev;
     });
 
+    it("asks where the text shows two like names are one person, and links them only there (ING-29, B11)", async () => {
+      const w = await world(stevensonCast);
+      const prev = w.fake.respond!;
+      let asked = 0;
+      w.fake.respond = (req) => {
+        const props = (req.schema as { properties?: object } | undefined)?.properties ?? {};
+        if ("pairs" in props) {
+          asked++;
+          const text = req.parts.map((x) => x.text).join("\n");
+          const pairs = [...text.matchAll(/^(p\d+): (.+) \| (.+)$/gm)].map((m) => {
+            const h = /\[(b\d+)\] [^\n]*Edward Hyde/.exec(text)?.[1] ?? "";
+            const same = m[2] === "Edward Hyde";
+            return { pair: m[1], same, h: same ? h : "", quote: same ? "Edward Hyde" : "" };
+          });
+          return { text: JSON.stringify({ pairs }) };
+        }
+        const r = prev(req) as { text: string };
+        // The model gives the longer name as somebody new.
+        if (!("mentions" in props)) return r;
+        const v = JSON.parse(r.text) as { mentions: Record<string, { name: string; aliasOf: string }[]> };
+        for (const m of Object.values(v.mentions).flat()) if (m.name === "Edward Hyde") m.aliasOf = "";
+        return { text: JSON.stringify(v) };
+      };
+      const { bookId } = await extracted(w, fixtureEpub("stevenson-jekyll-hyde"), "jekyll.epub");
+      expect(asked).toBeGreaterThan(0);
+      const db = w.app.instance.db;
+      const named = db
+        .prepare(`SELECT name FROM entities e JOIN extraction_runs r ON r.id = e.run_id WHERE r.book_id = ?`)
+        .all(bookId) as { name: string }[];
+      expect(named.map((e) => e.name)).not.toContain("Edward Hyde");
+      const alias = db.prepare(`SELECT learned_block FROM aliases WHERE text = 'Edward Hyde'`).all() as {
+        learned_block: string;
+      }[];
+      expect(alias).toHaveLength(1);
+      const view = w.app.text.view(bookId);
+      expect(alias[0]!.learned_block).toBe(view.blocks[endOf(view, "Edward Hyde").seq]!.id);
+    });
+
     it("records the flagship reveal as a pair at the right point, and checkpoints long chapters (FIC-8)", async () => {
       const w = await world(stevensonCast);
       const { bookId, version } = await extracted(w, fixtureEpub("stevenson-jekyll-hyde"), "jh.epub");
