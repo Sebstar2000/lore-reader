@@ -10,6 +10,7 @@ import type { ModelEntry } from "../ai/catalogue.ts";
 import { groupings, type Grouping, type RecordFilter } from "../ai/records.ts";
 import { roles, type Role } from "../ai/types.ts";
 import { isLoopback, type Binding, type BindingSettings, type Target } from "../ai/providers.ts";
+import { isOpenRouter } from "../ai/adapters/openai-compatible.ts";
 import { ProblemError, problems, type FieldError } from "../http/problem.ts";
 import type { RequestContext, RouteDef } from "../http/router.ts";
 import type { PassageIndex } from "../search/indexer.ts";
@@ -158,6 +159,8 @@ function modelEntryOf(id: string, b: Record<string, unknown>): Omit<ModelEntry, 
         embedding["dimensions"] < 1))
   )
     bad("embedding");
+  const effort = b["defaultEffort"];
+  if (effort !== undefined && (typeof effort !== "string" || !effort || effort.length > 20)) bad("defaultEffort");
   if (fields.length) throw problems.validation(fields);
   const p = {
     input: price("input", true)!,
@@ -179,6 +182,7 @@ function modelEntryOf(id: string, b: Record<string, unknown>): Omit<ModelEntry, 
     reasoning: Array.isArray(b["reasoning"])
       ? (b["reasoning"] as unknown[]).filter((x): x is string => typeof x === "string")
       : null,
+    ...(effort !== undefined ? { defaultEffort: effort as string } : {}),
     tokenizer: "estimate",
     prices: p,
     data: {
@@ -233,6 +237,20 @@ function warnings(ai: Ai): string[] {
       out.push(`provider ${p.name} sends its key over plain HTTP to another machine; use https`);
   }
   return out;
+}
+
+/**
+ * What the admin page offers for each unbound role: the suggested model, and the OpenRouter provider to
+ * reach it through when one is set up (the suggested models are listed under OpenRouter's names).
+ */
+function suggestions(ai: Ai): Partial<Record<Role, { providerId: string | null; modelId: string }>> {
+  const provider = ai.providers.list().find((p) => p.enabled && isOpenRouter(p.baseUrl));
+  return Object.fromEntries(
+    roles.flatMap((r) => {
+      const m = ai.catalogue.suggested(r);
+      return m ? [[r, { providerId: provider?.id ?? null, modelId: m.id }]] : [];
+    }),
+  );
 }
 
 function plainRemote(baseUrl: string): boolean {
@@ -295,6 +313,7 @@ export function aiRoutes(d: { ai: Ai; passages: PassageIndex; capability: (bookI
           providers: ai.providers.list(),
           bindings: ai.providers.bindings().map(bindingView),
           roles: Object.fromEntries(roles.map((r) => [r, ai.layer.available(r)])),
+          suggested: suggestions(ai),
           budget: ai.budgets.instance(),
           warnings: warnings(ai),
         },

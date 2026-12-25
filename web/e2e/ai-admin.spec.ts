@@ -138,6 +138,57 @@ test("M28a: keys are write-only, a model is bound and tested, the budget is set 
   await expect(page.getByText("No key saved.")).toBeVisible();
 });
 
+test("the suggested model is preselected through OpenRouter, and used only once saved", async ({ page, lore, axe }) => {
+  await signIn(page, "admin");
+  await page.goto("/admin/ai");
+  const model = "openrouter:deepseek/deepseek-v4.1-flash-1214";
+  const add = async (name: string, url: string): Promise<void> => {
+    await page.getByLabel("Name", { exact: true }).fill(name);
+    await page.getByLabel("API address").fill(url);
+    await page.getByRole("button", { name: "Add provider" }).click();
+    await expect(page.getByText(`${name} added.`)).toBeVisible();
+  };
+  await add("Another host", "https://ai.example.org/v1");
+  await add("Router", "https://openrouter.ai/v1");
+
+  for (const role of ["Conversations", "Preparing books"]) {
+    const section = page.getByRole("region", { name: role });
+    await expect(section.getByText(/^Suggested: deepseek\/deepseek-v4\.1-flash-1214/)).toBeVisible();
+    await expect(section.getByLabel("Model", { exact: true })).toHaveValue(model);
+    await expect(section.getByLabel("Provider", { exact: true }).locator("option:checked")).toHaveText("Router");
+  }
+  await axe(page);
+  expect(lore.app.ai.providers.bindings()).toEqual([]);
+
+  // Saving still asks about the data notes first.
+  const chat = page.getByRole("region", { name: "Conversations" });
+  await chat.getByRole("button", { name: "Use this model" }).click();
+  await chat.getByRole("checkbox").check();
+  expect(lore.app.ai.providers.binding("chat")).toBeUndefined();
+  await chat.getByRole("button", { name: "Use this model" }).click();
+  await expect(chat.getByText(/^Uses deepseek\/deepseek-v4\.1-flash-1214 through Router\./)).toBeVisible();
+  await expect(chat.getByText(/^Suggested:/)).toHaveCount(0);
+  expect(lore.app.ai.providers.binding("chat")?.modelId).toBe(model);
+});
+
+test("what an admin types before the page's scripts arrive is kept", async ({ page, javaScriptEnabled }) => {
+  test.skip(!javaScriptEnabled, "nothing replaces the fields without scripts");
+  await signIn(page, "admin");
+  let release = (): void => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  await page.route(/\.js$/, async (route) => {
+    await held;
+    await route.continue();
+  });
+  await page.goto("/admin/ai", { waitUntil: "commit" });
+  await page.getByLabel("Name", { exact: true }).fill("Typed early");
+  await page.getByLabel("API address").fill("https://ai.example.org/v1");
+  release();
+  await page.waitForLoadState("networkidle");
+  await expect(page.getByLabel("Name", { exact: true })).toHaveValue("Typed early");
+  await expect(page.getByLabel("API address")).toHaveValue("https://ai.example.org/v1");
+});
+
 test("M28a: members and other sites cannot use the AI admin actions", async ({ page, lore, baseURL }) => {
   lore.fakeModel();
   await signIn(page, "reader");
