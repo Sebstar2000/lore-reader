@@ -47,7 +47,7 @@ export interface TermEntry {
 }
 
 /** Bumped when the builder or matcher changes, so stored indexes are rebuilt. */
-export const termIndexVersion = 4;
+export const termIndexVersion = 5;
 
 /** Accent- and case-folded form of one word, without a possessive. */
 export function foldWord(w: string): string {
@@ -310,6 +310,16 @@ function indexText(b: Block): string {
   return text;
 }
 
+/**
+ * A shortened form a book capitalises only because "I" is a capital or because of its place ("I'm", "That's",
+ * "Don't"): never a name. A name with 's stays one ("Poole's"), and so does a name with an apostrophe in it
+ * ("O'Brien").
+ */
+function contraction(norm: string): boolean {
+  if (norm === "ma'am" || /'(?:m|ll|ve|re|d|t)$/.test(norm)) return true;
+  return norm.endsWith("'s") && (norm === "let's" || conventional.has(norm.slice(0, -2)));
+}
+
 /** Proper names found deterministically in counting text (ING-35, readable tier). */
 export function deterministicNames(view: TextView): TermContribution[] {
   const capital = new Map<string, string>();
@@ -321,6 +331,7 @@ export function deterministicNames(view: TextView): TermContribution[] {
       const t = tokens[i]!;
       if (!t.upper) continue;
       if (t.initial || t.norm.length < 3 || !/\p{L}/u.test(t.norm) || conventional.has(t.norm)) continue;
+      if (contraction(t.norm)) continue;
       if (!capital.has(t.norm)) capital.set(t.norm, b.text.slice(t.start, t.end).replace(/['’]s?$/u, ""));
       seen.set(t.norm, (seen.get(t.norm) ?? 0) + 1);
     }

@@ -10,7 +10,7 @@ import type { App } from "../app.ts";
 import { computeBoundary } from "../boundary/core.ts";
 import { chatModel, FakeAdapter } from "../testing/ai.ts";
 import { cookieFor, startTestApp, testEnv, type TestEnv } from "../testing/harness.ts";
-import { essays, essaysEpub, ideasResponder, introduction, type IdeasOptions } from "../testing/ideas.ts";
+import { plainPage, essays, essaysEpub, ideasResponder, introduction, type IdeasOptions } from "../testing/ideas.ts";
 import { api, fixtureEpub, importBook, type Client, readingBasis, upload } from "../testing/library.ts";
 import { checkIdeasFact } from "./ideas.ts";
 
@@ -476,6 +476,28 @@ describe("rejected output on a real run", { tags: ["integration"], timeout: 60_0
     const job = w.app.ingestion.jobs.latest(bookId, "extract", "ideas")!;
     expect(job.state).toBe("failed");
     expect(w.app.ingestion.capability(bookId).tier).not.toBe("full");
+  });
+
+  it("goes on past a page that argues nothing, first in the book or between essays (PHIL-3)", async () => {
+    for (const plainAt of [0, 2]) {
+      const w = await world();
+      const rec = await importBook(w.admin, essaysEpub(`urn:lore-test:plain-${plainAt}`, plainAt), "plain.epub");
+      await w.app.ingestion.runner.idle();
+      const { bookId } = rec.result!;
+      await extract(w, bookId);
+      expect(w.calls.filter((c) => c === "nothing").length, "the page was asked about").toBeGreaterThan(0);
+      const job = w.app.ingestion.jobs.latest(bookId, "extract", "ideas")!;
+      expect(job.state, JSON.stringify(job.error)).toBe("succeeded");
+      expect(w.app.ingestion.capability(bookId).tier).toBe("full");
+      // The page has no snapshot of its own; every essay's end still has one.
+      const ends = rows(
+        w,
+        `SELECT DISTINCT s.as_of_block AS b FROM snapshots s JOIN extraction_runs r ON r.id = s.run_id WHERE r.book_id = ?`,
+        bookId,
+      ).map((x) => w.app.text.view(bookId).blocks.find((b) => b.id === x["b"])!.text);
+      expect(ends).not.toContain(plainPage);
+      for (const e of essays) expect(ends).toContain(e.paras.at(-1)!);
+    }
   });
 });
 

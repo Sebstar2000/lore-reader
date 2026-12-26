@@ -429,6 +429,48 @@ describe(
       expect(stepMicros).toBe(rec.micros);
     });
 
+    it("does not withhold a sentence for naming someone whose name the model gave as a reveal word (BND-29a)", async () => {
+      const w = await world(syntheticCast);
+      const { bookId, version } = await extracted(w, synthetic(), "lamplighter.txt");
+      const view = w.app.text.view(bookId);
+      const db = w.app.instance.db;
+      const R = endOf(view, '"Me," said Fenwick Orrow');
+      const id = (name: string): string =>
+        w.app.ingestion.knowledge
+          .source()
+          .entities(bookId, version)
+          .find((e) => e.name.includes(name))!.id;
+      // What the live run returned: the names of the people in the reveal beside the deed, as its words.
+      const event = db.prepare(`SELECT id, payload FROM facts WHERE type = 'narrative.event' LIMIT 1`).get() as {
+        id: string;
+        payload: string;
+      };
+      const payload = {
+        ...(JSON.parse(event.payload) as object),
+        kind: "reveal",
+        revealedId: id("Orrow"),
+        revealWords: ["Orrow", "Fenwick Orrows", "Grey Factor", "smuggler"],
+      };
+      db.prepare(`UPDATE facts SET payload = ?, learned_block = ?, learned_offset = 1 WHERE id = ?`).run(
+        JSON.stringify(payload),
+        view.blocks[R.seq]!.id,
+        event.id,
+      );
+      w.app.ingestion.knowledge.invalidate(bookId);
+      const before = at(view, { seq: R.seq - 1, offset: view.blocks[R.seq - 1]!.text.length });
+      for (const x of [
+        "Fenwick Orrow lit the lamps.",
+        "I spoke to Fenwick Orrow at the door, and he told me nothing.",
+        "Fenwick Orrow lit the lamps while the Grey Factor wrote letters.",
+      ])
+        expect(screens(w, before, x), x).toBe(false);
+      for (const x of ["Fenwick Orrow is the Grey Factor.", "Fenwick Orrow was the smuggler."])
+        expect(screens(w, before, x), x).toBe(true);
+      // The names alone also make the pair, without the same-as link the model may miss.
+      const own = w.app.ingestion.knowledge.reveals(bookId, version).filter((p) => p.id.startsWith(`rvl_${event.id}`));
+      expect(own.map((p) => p.b)).toEqual([{ role: "smuggler" }, { entityId: id("Grey Factor") }]);
+    });
+
     it("drops its knowledge and reveal pairs with the book (book.deleted)", async () => {
       const w = await world(syntheticCast);
       const { bookId, version } = await extracted(w, synthetic(), "lamplighter.txt");

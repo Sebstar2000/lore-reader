@@ -4,6 +4,7 @@
 // declared mode, witnessed entries are derived from scenes and appearances (N5), and reveal pairs come
 // from facts the text reveals late (FIC-6). No database, no model.
 import { describe, expect, it } from "vitest";
+import { sortRevealWords } from "../ingestion/knowledge.ts";
 import { FacetRegistry, type SectionFact } from "../ingestion/registry.ts";
 import { Lint, outputSchema, validatePass, type PassBundle } from "../ingestion/steps.ts";
 import type { StepBlock } from "../ingestion/text.ts";
@@ -235,6 +236,27 @@ describe("the narrative module (M16)", { tags: ["unit"] }, () => {
     expect(
       factReveal({ type: "narrative.event", payload: { revealedId: "", revealWords: ["murderer"] }, entities: [] }),
     ).toBeNull();
+  });
+
+  it("keeps only words that are not names the reader has among a reveal's words (BND-29a)", () => {
+    const p = (seq: number) => ({ seq, offset: 0 });
+    const entity = (id: string, name: string, seq: number) => ({
+      id,
+      name,
+      kind: "k",
+      firstSeen: p(seq),
+      citations: [],
+    });
+    const all = {
+      entities: [entity("a", "Mr. Wren", 1), entity("b", "Dr. Osk", 2), entity("c", "Lord Vane", 3)],
+      aliases: [{ entityId: "a", text: "Tobin Wren", learnedAt: p(4), citations: [] }],
+    };
+    const sort = (words: string[], at = 9) => sortRevealWords(words, ["a"], all, p(at));
+    expect(sort(["Wren", "the Wrens", "Wrens", "Tobin"])).toEqual({ words: ["the Wrens"], others: [] });
+    expect(sort(["Osk", "thief"])).toEqual({ words: ["thief"], others: ["b"] });
+    // A title is a role; a phrase that says more than a name stays; so does a name first given here.
+    expect(sort(["Lord", "murderer of Osk"])).toEqual({ words: ["Lord", "murderer of Osk"], others: [] });
+    expect(sort(["Tobin Wren"], 4)).toEqual({ words: ["Tobin Wren"], others: [] });
   });
 
   it("states facts with typed roles, never losing who is which side (FIC-D3)", () => {

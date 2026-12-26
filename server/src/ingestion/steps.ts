@@ -103,7 +103,7 @@ export interface PassBundle extends Base {
    * factRefs to types the pass itself returns).
    */
   answerKeys?: boolean;
-  /** A valid book-subject snapshot must come back (PassDecl.snapshotRequired). */
+  /** A valid book-subject snapshot must come back, unless the window adds nothing (PassDecl.snapshotRequired). */
   snapshotRequired?: boolean;
   maxOutputTokens: number;
   /** Earlier facts this step may record knowledge updates for (`PassDecl.updates`), by handle k1, k2, ... */
@@ -1205,7 +1205,11 @@ export function validatePass(
   }
   const stored = { facts, snapshots, rejected, lintHits: [...lintHits].sort() };
   if (lintHits.size && !d.final) return { status: "regenerate", stored, rejected, hint: [...lintHits].sort() };
-  if (b.snapshotRequired && !snapshots.some((x) => x.subjectId === "book"))
+  // A window that adds nothing (a title page, a publisher's note) needs no snapshot: the answer is empty and
+  // the facet's earlier passes found nothing there either, so the snapshot before it, if any, still stands.
+  const from: Point = { seq: b.blocks[0]?.seq ?? 0, offset: 0 };
+  const nothing = Array.isArray(snaps) && total === 0 && !b.facts.some((f) => comparePoints(f.learnedAt, from) >= 0);
+  if (b.snapshotRequired && !nothing && !snapshots.some((x) => x.subjectId === "book"))
     return { status: "invalid", stored, rejected, hint: [], message: "the step returned no valid book snapshot" };
   if (tooMany(total, rejected.length - uncounted, d.rejectShare))
     return {
