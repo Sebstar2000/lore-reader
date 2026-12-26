@@ -478,10 +478,28 @@ describe("rejected output on a real run", { tags: ["integration"], timeout: 60_0
     expect(w.app.ingestion.capability(bookId).tier).not.toBe("full");
   });
 
+  it("fails when the model finds nothing in the whole book, or nothing in a long passage (PHIL-3)", async () => {
+    const long = `${plainPage} ${"It says no more than that. ".repeat(100)}`.trim();
+    for (const [o, bytes] of [
+      [{ silent: true }, essaysEpub("urn:lore-test:silent")],
+      [{}, essaysEpub("urn:lore-test:long", { before: 1, text: long })],
+    ] as const) {
+      const w = await world(o);
+      const rec = await importBook(w.admin, bytes, "quiet.epub");
+      await w.app.ingestion.runner.idle();
+      const { bookId } = rec.result!;
+      await extract(w, bookId);
+      const job = w.app.ingestion.jobs.latest(bookId, "extract", "ideas")!;
+      expect(job.state).toBe("failed");
+      expect(JSON.stringify(job.error)).toContain("no valid book snapshot");
+      expect(w.app.ingestion.capability(bookId).tier).not.toBe("full");
+    }
+  });
+
   it("goes on past a page that argues nothing, first in the book or between essays (PHIL-3)", async () => {
-    for (const plainAt of [0, 2]) {
+    for (const before of [0, 2]) {
       const w = await world();
-      const rec = await importBook(w.admin, essaysEpub(`urn:lore-test:plain-${plainAt}`, plainAt), "plain.epub");
+      const rec = await importBook(w.admin, essaysEpub(`urn:lore-test:plain-${before}`, { before }), "plain.epub");
       await w.app.ingestion.runner.idle();
       const { bookId } = rec.result!;
       await extract(w, bookId);

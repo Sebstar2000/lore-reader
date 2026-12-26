@@ -254,9 +254,16 @@ describe("the narrative module (M16)", { tags: ["unit"] }, () => {
     const sort = (words: string[], at = 9) => sortRevealWords(words, ["a"], all, p(at));
     expect(sort(["Wren", "the Wrens", "Wrens", "Tobin"])).toEqual({ words: ["the Wrens"], others: [] });
     expect(sort(["Osk", "thief"])).toEqual({ words: ["thief"], others: ["b"] });
-    // A title is a role; a phrase that says more than a name stays; so does a name first given here.
+    expect(sort(["Osk's", "Wren’s"])).toEqual({ words: [], others: ["b"] });
+    // A title is a role, a member's own too; a phrase that says more than a name stays; so does a name first given here.
     expect(sort(["Lord", "murderer of Osk"])).toEqual({ words: ["Lord", "murderer of Osk"], others: [] });
-    expect(sort(["Tobin Wren"], 4)).toEqual({ words: ["Tobin Wren"], others: [] });
+    expect(sort(["Mr", "Father"])).toEqual({ words: ["Mr", "Father"], others: [] });
+    // First given in the block that reveals, before the fact's own point: a reader before it lacks the name.
+    const first = { ...entity("d", "Marl", 9), firstSeen: { seq: 9, offset: 20 } };
+    const seen = { ...all, entities: [...all.entities, first, entity("e", "the Murderer", 1)] };
+    expect(sortRevealWords(["Marl"], ["a"], seen, { seq: 9, offset: 80 })).toEqual({ words: ["Marl"], others: [] });
+    // Someone the text calls by the role: it stays a role.
+    expect(sortRevealWords(["Murderer"], ["a"], seen, p(9))).toEqual({ words: ["Murderer"], others: [] });
   });
 
   it("states facts with typed roles, never losing who is which side (FIC-D3)", () => {

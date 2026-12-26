@@ -310,14 +310,21 @@ function indexText(b: Block): string {
   return text;
 }
 
+const shortened = /^(.+)'(?:m|ll|ve|re|d|t)$/;
+const negated = new Set(
+  (
+    "don won can didn doesn isn wasn aren weren hasn haven hadn couldn wouldn shouldn mustn needn mightn mayn " +
+    "oughtn daren shan ain"
+  ).split(" "),
+);
+
 /**
- * A shortened form a book capitalises only because "I" is a capital or because of its place ("I'm", "That's",
- * "Don't"): never a name. A name with 's stays one ("Poole's"), and so does a name with an apostrophe in it
- * ("O'Brien").
+ * A shortened form a book capitalises only because "I" is a capital or because of its place ("I'm", "Don't"):
+ * never a name. Names with an apostrophe stay ("O'Brien", "Sa'd").
  */
 function contraction(norm: string): boolean {
-  if (norm === "ma'am" || /'(?:m|ll|ve|re|d|t)$/.test(norm)) return true;
-  return norm.endsWith("'s") && (norm === "let's" || conventional.has(norm.slice(0, -2)));
+  const stem = shortened.exec(norm)?.[1];
+  return norm === "ma'am" || (stem !== undefined && (conventional.has(stem) || negated.has(stem)));
 }
 
 /** Proper names found deterministically in counting text (ING-35, readable tier). */

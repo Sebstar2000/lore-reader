@@ -41,11 +41,21 @@ const nameWords = (n: string): string[] =>
     .filter((w) => w && w !== "the" && w !== "a" && w !== "an");
 const hashText = (t: string): string => createHash("sha256").update(t).digest("hex").slice(0, 12);
 
+/** Words before a name that are also roles a text may reveal: alone, they are never someone's name. */
+const titles = new Set(
+  (
+    "mr mrs ms miss dr doctor sir madam lord lady king queen prince princess duke duchess count countess baron " +
+    "baroness emperor empress captain colonel major general sergeant lieutenant inspector constable judge " +
+    "professor reverend father mother brother sister uncle aunt son daughter husband wife master mistress saint"
+  ).split(" "),
+);
+const possessive = /['’]s?(?=\s|$)/gu;
+
 /**
  * Sorts the words a model gave for a reveal (BND-29a). A name the reader already has is not a role word: with
  * "Hyde" as one, every sentence that names Hyde would be withheld. A member's own name is dropped, and another
  * entity's name makes that entity the other side of the reveal, so "Hyde is Jekyll" is still caught. A name
- * first given at the reveal stays a word.
+ * first given in the block that reveals (`at`) stays a word, because the pair holds until that block ends.
  */
 export function sortRevealWords(
   given: readonly string[],
@@ -56,7 +66,8 @@ export function sortRevealWords(
   const known = new Map<string, { words: Set<string>; last: Set<string> }>();
   const add = (id: string, name: string, from: Point): void => {
     const own = nameWords(name);
-    if (own.length === 0 || comparePoints(from, at) >= 0) return;
+    // One word after an article ("the Murderer") is a description, which may be the very role revealed.
+    if (own.length === 0 || from.seq >= at.seq || (own.length === 1 && /^(?:the|an?)\s/i.test(name.trim()))) return;
     const k = known.get(id) ?? { words: new Set<string>(), last: new Set<string>() };
     for (const w of own) k.words.add(w);
     k.last.add(own.at(-1)!);
@@ -68,14 +79,13 @@ export function sortRevealWords(
   const others = new Set<string>();
   for (const w of given) {
     // Only a capitalised word is a name: "the murderer" stays a role, whoever has been called that.
-    const parts = /^\p{Lu}/u.test(w.trim()) ? nameWords(w) : [];
+    const parts = /^\p{Lu}/u.test(w.trim()) ? nameWords(w.replace(possessive, "")) : [];
     const inSet = (set: Set<string>, x: string): boolean => set.has(x) || set.has(x.replace(/s$/, ""));
     const names = (id: string): boolean => {
       const k = known.get(id);
-      return !!k && parts.length > 0 && parts.every((x) => inSet(k.words, x));
+      return !!k && parts.some((x) => !titles.has(x)) && parts.every((x) => inSet(k.words, x));
     };
     if (members.some(names)) continue;
-    // Someone else's name ends as theirs does: "Lord" is a role that may be revealed, not a name for Lord Vane.
     const other = [...known.keys()].filter((id) => names(id) && inSet(known.get(id)!.last, parts.at(-1)!));
     if (other.length) for (const id of other) others.add(id);
     else words.push(w);
