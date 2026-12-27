@@ -122,6 +122,23 @@ describe("follow-up questions (BND-35)", { tags: ["unit"] }, () => {
     expect(shown(await s.engine().assemble(input(b, "Why did he do that?")))).not.toContain(12);
   });
 
+  it("follows the exchange before a question that is asked again, not its own rejected answer", async () => {
+    const queries: string[] = [];
+    const s = setup({ queries });
+    const b = s.at(110);
+    const h = [
+      turn("1", "user", "What did the cooper break?", b),
+      turn("2", "assistant", "A lamp of some kind.", b),
+      turn("3", "user", "Why did he do that?", b),
+      turn("4", "assistant", "They drifted on [1].", b, [cite(30)]),
+    ];
+    const got = shown(await s.engine(h).assemble(input(b, "Why did he do that?", { askedIn: "3" })));
+    expect(queries.some((q) => q.includes("What did the cooper break?"))).toBe(true);
+    expect(queries.some((q) => q.includes("drifted"))).toBe(false);
+    expect(got).toContain(12);
+    expect(got).not.toContain(30);
+  });
+
   it("starts from what the last answer cited and the text either side of it", async () => {
     const s = setup();
     const b = s.at(110);

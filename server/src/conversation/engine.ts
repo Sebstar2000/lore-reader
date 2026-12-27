@@ -962,7 +962,7 @@ export class ConversationEngine {
     userId: string,
     c: Conversation,
     input: SendInput,
-    opts: { regenerate?: boolean; turn: TurnScope; contained?: Turn[] },
+    opts: { regenerate?: boolean; turn: TurnScope; contained?: Turn[]; askedIn?: string },
   ) {
     // 2. Input cap and budget pre-check (CONV-44, CONV-45, RL3); one turn at a time and the rate limit
     // were claimed by `admit` before this.
@@ -1045,6 +1045,7 @@ export class ConversationEngine {
         ...(unitFocus ? { unitFocus, unitName: this.unitName(unitFocus) } : {}),
         outside: keepOutside,
         conversationId: c.id,
+        ...(opts.askedIn ? { askedIn: opts.askedIn } : {}),
         recipe: selection ? recipes.passage : recipes.chat,
         ...(userMaxInputTokens !== undefined ? { userMaxInputTokens } : {}),
         turn: opts.turn,
@@ -1190,7 +1191,12 @@ export class ConversationEngine {
     try {
       const turn = this.turnOf(userId, how === "continue" ? target.id : undefined);
       // The reader turn and the reply are re-sent to the model: both must be inside the boundary now (B5).
-      const prep = await this.prepare(userId, c, input, { regenerate: true, turn, contained: [ex.reader, target] });
+      const prep = await this.prepare(userId, c, input, {
+        regenerate: true,
+        turn,
+        contained: [ex.reader, target],
+        askedIn: ex.reader.id,
+      });
       return this.d.store.atomically(() => {
         const variant = Math.max(...ex.replies.map((r) => r.variantIndex)) + 1;
         if (prep.crisis) return this.crisisReply(c, ex.reader, prep.b, variant);

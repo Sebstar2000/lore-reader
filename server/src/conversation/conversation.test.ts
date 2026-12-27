@@ -452,7 +452,7 @@ describe("conversation (M14)", { tags: ["integration"] }, () => {
     expect(fake.chatCalls.at(-1)!.parts.filter((p) => p.kind === "history").length).toBeGreaterThan(0);
   });
 
-  it("searches from what the last answer cited when the next question follows it (BND-35)", async () => {
+  it("keeps what each answer cited in the history the next search starts from (BND-35)", async () => {
     fake.respond = grounded;
     const id = await newConversation();
     const first = await send(id, "What happened at the kestrel stone?");

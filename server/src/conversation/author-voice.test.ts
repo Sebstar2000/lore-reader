@@ -102,6 +102,7 @@ async function classify(realPerson: string, policyRole: string | null = null): P
   expect(r.status, JSON.stringify(r.json)).toBe(200);
 }
 const last = (): ChatRequest => requests.at(-1)!;
+const fake = new FakeAdapter();
 
 beforeAll(async () => {
   t = testEnv({
@@ -111,7 +112,6 @@ beforeAll(async () => {
     LORE_CONVERSATION__TURNS_PER_HOUR: "1000",
     LORE_INGESTION__AUTO_TIER: "searchable",
   });
-  const fake = new FakeAdapter();
   const ideas = ideasResponder();
   fake.respond = (req) => {
     if (req.schema) return ideas.respond(req);
@@ -208,6 +208,25 @@ describe("the author voice (PHIL-7, PHIL-I3)", { tags: ["integration"], timeout:
       expect(v.counts(seq)).toBe(true);
       expect(essays.map((e) => e.title)).toContain(c.unit.title);
     }
+  });
+
+  it("embeds a follow-up's searches in one call, and again from the same exchange when asked again (BND-35, AI-20)", async () => {
+    const id = await talk("author");
+    await send(id, "What are we disturbed by, events or judgements?");
+    const queries = (from: number): string[][] =>
+      fake.embedCalls.slice(from).flatMap((r) => (r.inputType === "query" ? [r.texts] : []));
+    let from = fake.embedCalls.length;
+    await send(id, "Why is that so?");
+    const asked = queries(from);
+    expect(asked).toHaveLength(1);
+    expect(asked[0]![0]).toBe("Why is that so?");
+    expect(asked[0]!.slice(1).every((q) => q.includes("What are we disturbed by"))).toBe(true);
+    expect(asked[0]!.length).toBeGreaterThan(2);
+    from = fake.embedCalls.length;
+    const reply = (await transcript(id)).turns.at(-1).id as string;
+    const again = await send(id, "", {}, `/api/v1/conversations/${id}/turns/${reply}/regenerate`);
+    expect(again.status, JSON.stringify(again.json)).toBe(200);
+    expect(queries(from)).toEqual(asked);
   });
 
   it("is told which words of the question the text never uses, and may answer that it is silent", async () => {

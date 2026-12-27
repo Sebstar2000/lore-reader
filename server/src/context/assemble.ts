@@ -115,6 +115,8 @@ export interface AssembleInput {
   /** This answer may use outside material: earlier outside arguments stay in history, marked. Default no. */
   outside?: boolean;
   conversationId?: string;
+  /** The question's own turn, when it is already stored (answering again): what came before it is searched with. */
+  askedIn?: string;
   recipe: Recipe;
   /** The most input the user's budget allows for this turn (RL3), if the caller computed one. */
   userMaxInputTokens?: number;
@@ -313,10 +315,16 @@ function cutBefore(text: string, end: number, max: number): { from: number; text
 /** This much of the last answer helps say whom and what a follow-up is about; more would drown the question. */
 const answerChars = 400;
 
-/** The exchange just before this question, of the turns that may be used now; null when there is none. */
+/**
+ * The exchange just before this question, of the turns that may be used now; null when there is none. A
+ * question asked again is in the history itself, with the answer being replaced: neither says what it follows.
+ */
 function lastExchange(
-  history: readonly HistoryTurn[],
+  all: readonly HistoryTurn[],
+  askedIn: string | undefined,
 ): { question: string; answer: string; cited: NonNullable<HistoryTurn["cited"]> } | null {
+  const own = all.findIndex((t) => t.id === askedIn);
+  const history = own < 0 ? all : all.slice(0, own);
   const i = history.findLastIndex((t) => t.speaker === "user");
   if (i < 0) return null;
   const reply = history.slice(i + 1).find((t) => t.speaker === "assistant");
@@ -556,7 +564,7 @@ export class Assembler {
     // made again with the exchange before it. That exchange has passed the boundary filter just above (B5), and
     // what is found passes the boundary and the voice's horizon like anything else.
     const asked = selection ? `${input.question}\n${selection.text}` : input.question;
-    const before = lastExchange(history);
+    const before = lastExchange(history, input.askedIn);
     const named = this.namedEntities(b, before ? `${before.question}\n${asked}` : asked);
     // Asked about someone, a voice that is itself in the story answers first from what concerns the two of them:
     // "are you them?" names only the other, and is lost among everything else known about them.
@@ -774,6 +782,8 @@ export class Assembler {
       const trail = voice.persona.snapshots
         .flatMap((p) => L.snapshot(b, p.kind, p.subjectId, true))
         .filter((s) => !candidates.some((c) => c.id === `snapshot:${s.item.id}`))
+        // Kept to one unit, only that unit's own: a recap of the book tells of the others, whatever it cites.
+        .filter((s) => !focus?.only || (s.item.scopeKind !== "book" && s.item.unitId === focus.unitId))
         .filter((s) =>
           known(
             {
