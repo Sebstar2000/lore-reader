@@ -72,6 +72,8 @@ export interface Book extends BookMetadataFields {
   id: string;
   contributors: { id: string; name: string; sortName: string; role: ContributorRole }[];
   rights: Rights;
+  /** A model may remember this book, so readers are told once (FIC-9). */
+  wellKnown: boolean;
   importedFrom: ImportedFrom | null;
   cover: { kind: "source" | "upload" | "generated"; url: string; hasSourceCover: boolean };
   profile: {

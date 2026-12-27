@@ -83,6 +83,7 @@ export function conversationProblem(e: unknown): ProblemError | null {
       return p(409, "boundary-unavailable", "Can't work out where you are", "Reopen the book and try again.");
     }
     case "selection-outside-boundary":
+    case "selection-outside-horizon":
     case "capability-missing":
     case "budget-refused":
       return contextProblems[e.code]();
@@ -115,7 +116,7 @@ function rangeOf(v: unknown, path: string): { bookId: string; start: Locator; en
  * content version is required, so a range from an older edition is carried forward or refused, never read
  * against the wrong text.
  */
-function positionOf(v: unknown): PositionHint | undefined {
+export function positionOf(v: unknown): PositionHint | undefined {
   if (v === undefined || v === null) return undefined;
   const p = v as { bookId?: unknown; contentVersion?: unknown; range?: { start?: unknown; end?: unknown } };
   if (typeof p.contentVersion !== "string" || !p.contentVersion)
@@ -128,10 +129,12 @@ function positionOf(v: unknown): PositionHint | undefined {
  * `?bookId=&version=&range=<blockId>.<offset>,<blockId>.<offset>`: the page on screen, as the reader route
  * writes it, with the content version it is in.
  */
-function visibleOf(q: URLSearchParams): { position?: PositionHint } {
+export function visibleOf(q: URLSearchParams): { position?: PositionHint } {
   const bookId = q.get("bookId");
   const range = q.get("range");
-  if (!bookId || !range) return {};
+  if (range === null) return {};
+  // A page sent is never dropped quietly: the answer would come from a place the client did not mean.
+  if (!bookId) throw problems.validation([{ path: "bookId", code: "required" }]);
   const contentVersion = q.get("version");
   if (!contentVersion) throw problems.validation([{ path: "version", code: "required" }]);
   const at = (v: string | undefined): Locator | null => {
@@ -182,6 +185,14 @@ async function stream(ctx: RequestContext, events: AsyncIterable<TurnEvent>): Pr
   return { streamed: true };
 }
 
+/** The page on screen in the book the path names. */
+/** The same on a route that names its book in the path. */
+export function visible(ctx: RequestContext): PositionHint | undefined {
+  const q = new URLSearchParams(ctx.url.searchParams);
+  q.set("bookId", ctx.params["bookId"]!);
+  return visibleOf(q).position;
+}
+
 export function conversationRoutes(d: { engine: ConversationEngine }): RouteDef[] {
   const e = d.engine;
   return [
@@ -193,7 +204,7 @@ export function conversationRoutes(d: { engine: ConversationEngine }): RouteDef[
       handler: (ctx) => {
         const mode = modeOf(ctx.url.searchParams.get("mode") ?? "follow", "mode");
         try {
-          return { status: 200, json: e.listVoices(me(ctx).userId, [ctx.params["bookId"]!], mode) };
+          return { status: 200, json: e.listVoices(me(ctx).userId, [ctx.params["bookId"]!], mode, visible(ctx)) };
         } catch (err) {
           fail(err);
         }
@@ -240,12 +251,14 @@ export function conversationRoutes(d: { engine: ConversationEngine }): RouteDef[
           )
         )
           throw problems.validation([{ path: "participants", code: "invalid" }]);
+        const position = positionOf(b["position"]);
         try {
           const r = e.create(me(ctx).userId, {
             id,
             bookIds: bookIds as string[],
             participants: participants as { voiceId: string; stance?: string }[],
             boundaryMode: modeOf(b["boundaryMode"] ?? "follow"),
+            ...(position ? { position } : {}),
           });
           return { status: 201, json: r };
         } catch (err) {
@@ -323,13 +336,15 @@ export function conversationRoutes(d: { engine: ConversationEngine }): RouteDef[
         const title = b["title"];
         if (title !== undefined && (typeof title !== "string" || !title.trim() || title.length > 200))
           throw problems.validation([{ path: "title", code: "invalid" }]);
+        const position = positionOf(b["position"]);
+        const patch = {
+          ...(title !== undefined ? { title: (title as string).trim() } : {}),
+          ...(b["boundaryMode"] !== undefined ? { boundaryMode: modeOf(b["boundaryMode"]) } : {}),
+        };
         try {
           return {
             status: 200,
-            json: e.update(me(ctx).userId, ctx.params["conversationId"]!, rev as number, {
-              ...(title !== undefined ? { title: (title as string).trim() } : {}),
-              ...(b["boundaryMode"] !== undefined ? { boundaryMode: modeOf(b["boundaryMode"]) } : {}),
-            }),
+            json: e.update(me(ctx).userId, ctx.params["conversationId"]!, rev as number, patch, position),
           };
         } catch (err) {
           fail(err);

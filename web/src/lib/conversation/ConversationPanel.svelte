@@ -7,6 +7,7 @@
      outside knowledge and safety replies (WEB-32); the list resumes, renames, deletes and exports
      (WEB-35). The client sends ids, words, ranges and the page on screen, never history or a boundary. -->
 <script lang="ts">
+  import { untrack } from "svelte";
   import type { Locator } from "@lore/api";
   import { messages } from "#lib/messages.ts";
   import { problemMessage } from "#lib/problem.ts";
@@ -39,16 +40,37 @@
     textLang: Record<string, string>;
     /** The page on screen now (BND-1). */
     visible: () => Visible | null;
+    /** Counts the times the reader's place went back: what is shown from later than there goes (WEB-31, B5). */
+    turnedBack: number;
     /** A passage the reader chose to ask about, until it is sent or dismissed. */
     selection: { range: { start: Locator; end: Locator }; text: string } | null;
     onselectionused: () => void;
+    /** Nothing was sent: the passage goes back to the message it was attached to. */
+    onselectionkept: (s: { range: { start: Locator; end: Locator }; text: string }) => void;
+    /** Start a new conversation with this voice (the book when left out) and these words, once. */
+    begin: { voiceId: string | null; draft: string } | null;
+    onbegun: () => void;
     /** Go to a cited passage (WEB-29): the reader moves there and highlights it briefly. */
     ongo: (range: { start: Locator; end: Locator }) => void;
   }
-  let { bookId, open, textLang, visible, selection, onselectionused, ongo }: Props = $props();
+  let {
+    bookId,
+    open,
+    textLang,
+    visible,
+    turnedBack,
+    selection,
+    onselectionused,
+    onselectionkept,
+    begin,
+    onbegun,
+    ongo,
+  }: Props = $props();
 
   let view = $state<"chat" | "list">("chat");
   let loaded = $state(false);
+  /** The first load has finished. */
+  let ready = $state(false);
   let voices = $state<Voice[]>([]);
   let voiceId = $state("");
   let stance = $state("conversation");
@@ -77,9 +99,40 @@
   const voice = $derived(voices.find((v) => v.id === voiceId) ?? null);
   const conv = $derived(transcript?.conversation ?? null);
   const shownHeader = $derived(transcript?.header ?? header);
+  /** The open conversation's voice, by the name the reader knows it by now; the picker may show another. */
+  const speaker = $derived(transcript?.voices[0] ?? null);
+  const speakerName = $derived(speaker ? (speaker.displayName ?? messages.convVoiceAway) : messages.convTitle);
+  const away = $derived(speaker !== null && speaker.displayName === null);
+  /** The listed voice in play: the open conversation's, or the one picked for a new one. */
+  const active = $derived(speaker ? (voices.find((v) => v.id === speaker.voiceId) ?? null) : voice);
+  /** A model may remember this book (FIC-9): shown until the reader leaves, and only ever once. */
+  let memoryNotice = $state(false);
 
+  let wasOpen = false;
   $effect(() => {
-    if (open && !loaded) void load();
+    if (open === wasOpen) return;
+    wasOpen = open;
+    if (!open) return;
+    // Opened again: the reader may have met someone, or gone back, since (CONV-7).
+    if (loaded) void untrack(() => refresh());
+    else void untrack(() => load());
+  });
+  let wentBack = 0;
+  $effect(() => {
+    if (turnedBack === wentBack) return;
+    wentBack = turnedBack;
+    // Consent to show later turns was for the place the reader has left (CONV-31).
+    laterShown = false;
+    untrack(() => {
+      // Nothing can be reloaded over an answer being written, so everything folds away until it ends: the
+      // reload then says what belongs here.
+      if (busy) for (const t of transcript?.turns ?? []) t.collapsed = true;
+      if (open && loaded) void refresh();
+    });
+  });
+  $effect(() => {
+    // Wait for the voices and the last conversation, so opening it cannot replace the new one.
+    if (open && begin && ready) untrack(() => void beginWith(begin));
   });
   $effect(() => {
     if (confirm && confirmDialog && !confirmDialog.open) confirmDialog.showModal();
@@ -90,35 +143,85 @@
 
   async function load(): Promise<void> {
     loaded = true;
-    const [v, l] = await Promise.all([api.voices(bookId), api.list(bookId, visible())]);
-    if (v.ok) {
-      voices = v.data.voices;
-      header = v.data.header;
-      voiceId ||= voices[0]?.id ?? "";
-      stance = voices[0]?.defaultStance ?? "conversation";
-    } else error = problemMessage(v.problem);
-    if (l.ok) {
-      conversations = l.data.items;
-      if (conversations[0]) await openConversation(conversations[0].id);
+    await Promise.all([refreshVoices(), refreshList()]);
+    if (conversations[0] && !begin) await openConversation(conversations[0].id);
+    ready = true;
+  }
+
+  /** Only the latest answer counts: one from a page already left must not land over a newer one (B5). */
+  let voicesRun = 0;
+  let listRun = 0;
+  async function refreshVoices(): Promise<void> {
+    const run = ++voicesRun;
+    const v = await api.voices(bookId, newMode, visible());
+    if (run !== voicesRun) return;
+    if (!v.ok) {
+      error = problemMessage(v.problem);
+      return;
+    }
+    voices = v.data.voices;
+    header = v.data.header;
+    if (!voices.some((x) => x.id === voiceId)) pick(voices[0]?.id ?? "");
+    if (v.data.memoryNotice) {
+      memoryNotice = true;
+      void api.noticeSeen(v.data.memoryNotice.id);
     }
   }
 
-  async function refreshList(): Promise<void> {
-    const l = await api.list(bookId, visible());
-    if (l.ok) conversations = l.data.items;
+  /**
+   * Everything here again for where the reader is now: who can be talked to, the open conversation and the
+   * list, each of which can hold something from later in the book (B5). A reply being written ends with the
+   * same reload.
+   */
+  async function refresh(): Promise<void> {
+    await Promise.all([refreshVoices(), refreshList(), ...(busy ? [] : [reload()])]);
   }
 
-  async function openConversation(id: string): Promise<void> {
+  /** Choose the voice for a new conversation, with its own way of talking. */
+  function pick(id: string): void {
+    voiceId = id;
+    stance = voices.find((v) => v.id === id)?.defaultStance ?? "conversation";
+  }
+
+  /** From a card elsewhere in the reader: a new conversation, ready to send. */
+  async function beginWith(b: { voiceId: string | null; draft: string }): Promise<void> {
+    onbegun();
+    if (busy) return;
+    opening++;
+    transcript = null;
+    laterShown = false;
+    newMode = "follow";
+    view = "chat";
+    error = "";
+    draft = b.draft;
+    // The card may name someone met since the voices were last listed.
+    await refreshVoices();
+    pick(voices.find((v) => v.id === b.voiceId)?.id ?? voices[0]?.id ?? "");
+  }
+
+  async function refreshList(): Promise<void> {
+    const run = ++listRun;
+    const l = await api.list(bookId, visible());
+    if (l.ok && run === listRun) conversations = l.data.items;
+  }
+
+  let opening = 0;
+  async function openConversation(id: string, stay = false): Promise<void> {
+    const run = ++opening;
     // Consent to show later turns is for one conversation at one place in the book (CONV-31).
     if (conv?.id !== id) laterShown = false;
     const t = await api.transcript(id, visible(), laterShown);
+    // Another was asked for since, or this conversation closed: this one is for a place already left.
+    if (run !== opening) return;
     if (!t.ok) {
+      // One already open and not to be had again here is not left on screen as it was (B12).
+      if (conv?.id === id) transcript = null;
       error = problemMessage(t.problem);
       return;
     }
     transcript = t.data;
     dismissedBanner = false;
-    view = "chat";
+    if (!stay) view = "chat";
     error = "";
     if (t.data.active && t.data.active !== streamingId) void follow(t.data.active);
   }
@@ -137,15 +240,17 @@
   }
 
   async function reload(): Promise<void> {
-    if (conv) await openConversation(conv.id);
+    if (conv) await openConversation(conv.id, true);
   }
 
   function startNew(): void {
+    opening++;
     transcript = null;
     laterShown = false;
     newMode = "follow";
     view = "chat";
     error = "";
+    void refreshVoices();
   }
 
   /** The turn being written, kept up to date from the stream until the stored transcript replaces it. */
@@ -232,7 +337,11 @@
       error = problemMessage(r.problem);
       // Nothing was stored: take the optimistic turns away and give the words back.
       if (transcript) transcript.turns = transcript.turns.filter((t) => t !== pending.reader && t !== pending.reply);
-      if (pending.reader) draft = pending.reader.text ?? "";
+      if (pending.reader) {
+        draft = pending.reader.text ?? "";
+        const s = pending.reader.selection;
+        if (s?.range) onselectionkept({ range: s.range, text: s.exact });
+      }
       return;
     }
     // Announced once, and only when the reply has really ended (WEB-28); a lost stream says so.
@@ -240,7 +349,7 @@
     announcement =
       !r.data.ended || done.status === "failed" || done.error
         ? messages.convReplyFailed
-        : messages.convReplyDone(voice?.displayName ?? messages.convTitle);
+        : messages.convReplyDone(speakerName);
     await reload();
     await refreshList();
   }
@@ -271,12 +380,24 @@
     if (!text || busy) return;
     if (!transcript) {
       if (!voice) return;
-      const c = await api.create(bookId, voice.id, stance, newMode);
+      const c = await api.create(bookId, voice.id, stance, newMode, visible());
       if (!c.ok) {
         error = problemMessage(c.problem);
         return;
       }
-      transcript = { conversation: c.data.conversation, header: c.data.header, turns: [], banners: [], active: null };
+      transcript = {
+        conversation: c.data.conversation,
+        header: c.data.header,
+        voices: c.data.conversation.participants.map((p) => ({
+          participantId: p.id,
+          voiceId: p.voiceId,
+          displayName: voice.displayName,
+          realPersonLabel: voice.realPersonLabel,
+        })),
+        turns: [],
+        banners: [],
+        active: null,
+      };
     }
     const sel = selection;
     const reader = optimistic(
@@ -350,14 +471,11 @@
     }
     laterShown = false;
     if (!conv) {
-      const v = await api.voices(bookId, mode);
-      if (v.ok) {
-        header = v.data.header;
-        newMode = mode;
-      }
+      newMode = mode;
+      await refreshVoices();
       return;
     }
-    const r = await api.update(conv.id, conv.revision, { boundaryMode: mode });
+    const r = await api.update(conv.id, conv.revision, { boundaryMode: mode }, visible());
     if (!r.ok) error = problemMessage(r.problem);
     await reload();
   }
@@ -374,7 +492,7 @@
   async function rename(c: Conversation): Promise<void> {
     const title = renameText.trim();
     if (!title) return;
-    const r = await api.update(c.id, c.revision, { title });
+    const r = await api.update(c.id, c.revision, { title }, visible());
     if (!r.ok) error = problemMessage(r.problem);
     renaming = null;
     await refreshList();
@@ -562,16 +680,30 @@
       </div>
     </div>
 
+    {#if memoryNotice}<p class="note" role="note">{messages.convMemoryNote}</p>{/if}
+    <details class="help">
+      <summary>{messages.convHelp}</summary>
+      {#each messages.convHelpText as p, i (i)}<p>{p}</p>{/each}
+    </details>
+
     {#if !transcript}
       {#if voices.length > 0}
         <div class="picker">
           {#if voices.length > 1}
             <label>
               <span>{messages.convVoice}</span>
-              <select bind:value={voiceId}>
-                {#each voices as v (v.id)}<option value={v.id}>{v.displayName}</option>{/each}
+              <select value={voiceId} onchange={(e) => pick(e.currentTarget.value)}>
+                {#each voices as v (v.id)}
+                  <option value={v.id}>
+                    {v.identityKind === "book" ? messages.convVoiceBook(v.displayName) : v.displayName}
+                  </option>
+                {/each}
               </select>
             </label>
+          {/if}
+          {#if voice && voice.identityKind !== "book"}
+            <p class="muted">{messages.convCharacterNote}</p>
+            {#if voice.realPersonLabel}<p class="tag">{voice.realPersonLabel}</p>{/if}
           {/if}
           {#if voice && voice.stances.length > 1}
             <label>
@@ -589,9 +721,10 @@
         {#if voice?.degraded.includes("lexical-only")}<p class="muted">{messages.convLexical}</p>{/if}
       {/if}
     {:else}
-      {#if voice && !voice.noticeSeen}
-        <p class="note" {@attach () => void seen(voice)}>{messages.convSimulationNote}</p>
+      {#if active && (!active.noticeSeen || noticeShown === active.id)}
+        <p class="note" {@attach () => void seen(active)}>{messages.convSimulationNote}</p>
       {/if}
+      {#if away}<p class="note" role="status">{messages.convVoiceAwayNote}</p>{/if}
       {#if transcript.banners.length && !dismissedBanner}
         {#each transcript.banners as b, i (i)}
           {#if b.kind === "gone-back"}
@@ -616,12 +749,11 @@
             {@const t = row.turn}
             <li class="turn {t.author}" class:collapsed={t.collapsed}>
               <p class="who">
-                {t.author === "reader"
-                  ? messages.convYou
-                  : t.author === "lore"
-                    ? messages.convLore
-                    : (voice?.displayName ?? messages.convTitle)}
+                {t.author === "reader" ? messages.convYou : t.author === "lore" ? messages.convLore : speakerName}
                 {#if t.author === "voice"}<span class="sim-tag">{messages.convSimulation}</span>{/if}
+                {#if t.author === "voice" && speaker?.realPersonLabel}
+                  <span class="portrayal">{speaker.realPersonLabel}</span>
+                {/if}
               </p>
               {#if t.selection}
                 <blockquote class="quote" {...textLang} aria-label={messages.convAboutPassage}>
@@ -717,7 +849,7 @@
       {#if busy}
         <button type="button" onclick={() => void stop()}>{messages.convStop}</button>
       {:else}
-        <button type="submit" class="primary" disabled={!draft.trim() || (!transcript && !voice?.available)}>
+        <button type="submit" class="primary" disabled={!draft.trim() || (transcript ? away : !voice?.available)}>
           {messages.convSend}
         </button>
       {/if}
@@ -822,6 +954,14 @@
   .picker {
     display: grid;
     gap: 0.5rem;
+  }
+  .help {
+    font-size: 0.9rem;
+    color: var(--muted);
+  }
+  .portrayal {
+    margin-inline-start: 0.5rem;
+    font-weight: 400;
   }
   .note,
   .muted {

@@ -258,6 +258,10 @@ export type TurnPatch = Partial<
     | "usage"
     | "model"
     | "completedAt"
+    // Only a continuation moves a stamp, and only to a wider one or back to the one it had (CONV-46, D19).
+    | "boundaryAt"
+    | "boundaryMode"
+    | "boundaryLabels"
   >
 >;
 
@@ -481,6 +485,9 @@ export class ConversationStore {
     if (p.usage !== undefined) json("usage", p.usage);
     if (p.model !== undefined) plain("model", p.model);
     if (p.completedAt !== undefined) plain("completed_at", p.completedAt);
+    if (p.boundaryAt !== undefined) json("boundary_at", p.boundaryAt);
+    if (p.boundaryMode !== undefined) plain("boundary_mode", p.boundaryMode);
+    if (p.boundaryLabels !== undefined) json("boundary_labels", p.boundaryLabels);
     if (sets.length === 0) return;
     this.db.prepare(`UPDATE turns SET ${sets.join(", ")} WHERE id = ?`).run(...args, id);
   }

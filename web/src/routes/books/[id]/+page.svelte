@@ -174,7 +174,8 @@
 </div>
 
 {#if book.permissions.edit}
-  <details open={!!form?.fields && Object.keys(form.fields).length > 0}>
+  <!-- Set only to open it: `open={false}` would shut a section the reader opened before the scripts loaded. -->
+  <details {...form?.fields && Object.keys(form.fields).length > 0 ? { open: true } : {}}>
     <summary>{messages.bookEdit}</summary>
     <form method="POST" action="?/details" class="stack">
       <input type="hidden" name="revision" value={book.revision} />
@@ -194,6 +195,12 @@
         <TextField name="rightsSource" label={messages.rightsSource} value={book.rights.source ?? ""} />
         <TextField name="rightsNote" label={messages.rightsNote} value={book.rights.note ?? ""} />
       {/if}
+      <input type="hidden" name="wellKnownShown" value="1" />
+      <label class="inline">
+        <input type="checkbox" name="wellKnown" defaultChecked={book.wellKnown} aria-describedby="well-known-hint" />
+        {messages.bookWellKnown}
+      </label>
+      <p id="well-known-hint">{messages.bookWellKnownHint}</p>
       <Button>{messages.preflightSave}</Button>
     </form>
   </details>

@@ -11,6 +11,7 @@
 import type { Locator, Point, TextRange } from "@lore/api";
 import type { PortableSchema } from "../ai/schema.ts";
 import type { CostModel } from "./estimate.ts";
+import type { HorizonRule, VoiceDecl } from "../boundary/horizon.ts";
 
 export interface FactTypeDecl {
   /** Namespaced by facet id: `narrative.event`. */
@@ -37,6 +38,8 @@ export interface FactTypeDecl {
    * them out of served text.
    */
   entityFields?: string[];
+  /** Says something about its entities worth showing where a reader asks who or what one is (EXP-18). */
+  about?: boolean;
   /**
    * Payload fields that hold handles of facts the pass was given ("premises[].claimId"): the framework
    * rewrites each handle to that fact's id, and rejects the item when a handle is not one it was given.
@@ -192,6 +195,10 @@ export interface FacetModule {
   terms?: (fact: { type: string; payload: unknown }) => string[];
   /** Entity kinds that are voices (BND-18). */
   voiceKinds?: string[];
+  /** The voices those entities, or the facet itself, speak as (CONV-2). */
+  voices?: VoiceDecl[];
+  /** Horizon rules by id, namespaced by facet (`narrative.character`): pure (BND-22). */
+  horizons?: Record<string, HorizonRule>;
   /**
    * Facts of this type mark where an entity is first on the page: an entity's `firstPresent` is the
    * earliest of the registry's presence and these facts' stamps (FIC-2: derived from appearances, never
@@ -265,6 +272,22 @@ export class FacetRegistry {
       if (p.unitSnapshots && (p.kind !== "progressive" || !(p.snapshots ?? []).length))
         throw new Error(`pass ${p.id}: unit snapshots need a progressive pass with snapshots`);
     }
+    for (const id of Object.keys(m.horizons ?? {}))
+      if (!id.startsWith(`${m.id}.`)) throw new Error(`horizon ${id} is not in the ${m.id} namespace`);
+    for (const x of m.voices ?? []) {
+      if (!x.stances.includes(x.defaultStance))
+        throw new Error(`voice ${x.identity} does not offer its default stance`);
+      if (x.horizon && !m.horizons?.[x.horizon]) throw new Error(`voice ${x.identity} names undeclared ${x.horizon}`);
+      for (const k of x.entityKinds ?? [])
+        if (!m.voiceKinds?.includes(k))
+          throw new Error(`voice ${x.identity} speaks for ${k}, which is not a voice kind`);
+      for (const k of x.persona.snapshots ?? [])
+        if (!(m.snapshotKinds ?? []).some((s) => s.kind === k))
+          throw new Error(`voice ${x.identity} speaks from undeclared snapshot kind ${k}`);
+      for (const k of [...(x.persona.samples ?? []), ...(x.persona.facts ?? [])])
+        if (!(m.quotations && k === quotationType(m.id)) && !m.factTypes.some((t) => t.type === k))
+          throw new Error(`voice ${x.identity} speaks from undeclared fact type ${k}`);
+    }
     this.modules.set(m.id, m);
   }
 
@@ -290,6 +313,26 @@ export class FacetRegistry {
       book: kinds.filter((k) => (k.subjects ?? "book") === "book").map((k) => k.kind),
       named: kinds.filter((k) => (k.subjects ?? "book") !== "book").map((k) => k.kind),
     };
+  }
+
+  /** The voice an entity of this kind speaks as (CONV-2), if a module declares one. */
+  voiceFor(entityKind: string): VoiceDecl | undefined {
+    for (const m of this.all()) {
+      const x = m.voices?.find((v) => v.entityKinds?.includes(entityKind));
+      if (x) return x;
+    }
+    return undefined;
+  }
+
+  /** A horizon rule by id (BND-22). */
+  horizon(id: string): HorizonRule | undefined {
+    for (const m of this.all()) if (m.horizons && Object.hasOwn(m.horizons, id)) return m.horizons[id];
+    return undefined;
+  }
+
+  /** Fact types that say something about an entity on a card (EXP-18). */
+  aboutTypes(): string[] {
+    return this.all().flatMap((m) => m.factTypes.filter((t) => t.about).map((t) => t.type));
   }
 
   /** Voice entity kinds across modules, for the bounded layer (BND-18). */

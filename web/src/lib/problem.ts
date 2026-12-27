@@ -18,6 +18,10 @@ const byCode: Record<string, string> = {
     "The page you're on couldn't be found in this edition of the book. Reopen the book and ask again.",
   "conversation.collapsed":
     "That answer was written when you had read further. It comes back when you reach that point again.",
+  "context.selection-outside-horizon":
+    "They weren't there for that passage. Remove it and ask again, or start a new conversation with the book.",
+  "conversation.voice-unavailable":
+    "That voice isn't available where you are in the book. Start a new conversation with another.",
   "context.selection-outside-boundary":
     "That passage is past where you've read. Mark the book as read up to there first, or choose an earlier passage.",
 };

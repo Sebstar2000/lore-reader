@@ -1059,8 +1059,8 @@ export class ImportService {
         }
         if (!prev) {
           db.prepare(
-            `INSERT INTO books (id, owner_user_id, created_at, title, language, identifiers, current_content_version, status)
-             VALUES (?, ?, ?, ?, ?, ?, ?, 'ready')`,
+            `INSERT INTO books (id, owner_user_id, created_at, title, language, identifiers, current_content_version, status, well_known)
+             VALUES (?, ?, ?, ?, ?, ?, ?, 'ready', ?)`,
           ).run(
             bookId,
             userId,
@@ -1069,6 +1069,8 @@ export class ImportService {
             raw.metadata.language ?? null,
             JSON.stringify(raw.metadata.identifiers),
             cv,
+            // Public-domain books and samples are ones a model may have read (FIC-9); uploads are not assumed to be.
+            options.preset ? 1 : 0,
           );
           const shelf = options.visibility === "private" ? personalShelfId(db, userId) : libraryShelfId(db);
           db.prepare(`INSERT INTO book_shelves (book_id, shelf_id, added_by, added_at) VALUES (?, ?, ?, ?)`).run(

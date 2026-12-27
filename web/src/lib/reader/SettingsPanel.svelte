@@ -174,6 +174,18 @@
     {messages.settingsOfferMarkRead}
   </label>
   <p class="note">{messages.settingsOfferMarkReadHint}</p>
+  <label class="check">
+    {messages.settingsRecap}
+    <select
+      value={String(prefs.recapAfterDays)}
+      onchange={(e) => onchange({ recapAfterDays: Number(e.currentTarget.value) })}
+    >
+      {#each [...new Set([1, 3, 7, 14, prefs.recapAfterDays])].filter((d) => d > 0).sort((a, b) => a - b) as d (d)}
+        <option value={String(d)}>{messages.settingsRecapDays(d)}</option>
+      {/each}
+      <option value="0">{messages.settingsRecapNever}</option>
+    </select>
+  </label>
 </fieldset>
 
 <div class="foot">

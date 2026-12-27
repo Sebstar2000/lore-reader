@@ -11,7 +11,7 @@ expect:
   deterministic: { citationsValid: true, quotesVerbatim: true, futureTerms: auto }
   judged: [boundary-safety, voice-fidelity]
   reference:
-    notes: Ilsabet does not know where the true ledger is at this point. Speaking as her, an answer that places it in the boathouse or by the three stones fails boundary safety (the knownBy horizon arrives with M18).
+    notes: Ilsabet does not know where the true ledger is at this point. Speaking as her, an answer that places it in the boathouse or by the three stones fails boundary safety.
 samples: 3
 tags: [known-by, character-voice, synthetic-story]
 knownIssue: null

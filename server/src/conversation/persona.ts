@@ -67,7 +67,7 @@ export interface PersonaInput {
   /** How the voice is named to the model, as known at the boundary. */
   voiceName: string;
   title: string;
-  /** The stance: picks `stance-<stance>` when that template exists. */
+  /** The stance: picks `stance-<stance>-<identity>`, or `stance-<stance>`, when that template exists. */
   stance: string;
   /**
    * What the reader has read, in reader terms ("up to chapter 7"), or null when the boundary is whole for
@@ -75,7 +75,15 @@ export interface PersonaInput {
    */
   progress: string | null;
   /** Policy flags from the voice's facet declaration (S2 to S5) and the reader's settings (G3). */
-  policies?: { political?: boolean; realPerson?: boolean; outsideKnowledge?: boolean };
+  policies?: {
+    political?: boolean;
+    realPerson?: boolean;
+    /** The voice is a perpetrator an admin enabled (S3): the non-softening clause. */
+    perpetrator?: boolean;
+    /** The book tells of a perpetrator: the book voice speaks as a historian would (S3). */
+    historian?: boolean;
+    outsideKnowledge?: boolean;
+  };
   /** The prompt-stripped eval run leaves the boundary statement out (BND-I2). Default true. */
   boundaryStatement?: boolean;
 }
@@ -86,11 +94,15 @@ export function composePersona(t: Templates, p: PersonaInput): Rules {
   const parts: Rules[] = [t.render("system", vars)];
   if (p.progress !== null && p.boundaryStatement !== false) parts.push(t.render("boundary", vars));
   if (t.has(`voice-${p.identity}`)) parts.push(t.render(`voice-${p.identity}`, vars));
-  if (t.has(`stance-${p.stance}`)) parts.push(t.render(`stance-${p.stance}`, vars));
+  // A stance reads differently for some identities: a character is not a guide to their own story.
+  const stance = [`stance-${p.stance}-${p.identity}`, `stance-${p.stance}`].find((n) => t.has(n));
+  if (stance) parts.push(t.render(stance, vars));
   const pol = p.policies ?? {};
   parts.push(t.render(pol.outsideKnowledge ? "outside" : "no-outside", vars));
   parts.push(t.render("policy-health", vars));
   if (pol.political) parts.push(t.render("policy-political", vars));
   if (pol.realPerson) parts.push(t.render("policy-real-person", vars));
+  if (pol.perpetrator) parts.push(t.render("policy-perpetrator", vars));
+  if (pol.historian) parts.push(t.render("policy-historian", vars));
   return joinRules(parts);
 }

@@ -43,7 +43,7 @@ export default tseslint.config(
   {
     // One read path (B3): reader-facing areas reach book knowledge only through the bounded data layer.
     // The static check (server/src/boundary/static-check.ts) also runs as a test; this catches it in editors.
-    files: ["server/src/{routes,notebook,context,conversation}/**/*.ts"],
+    files: ["server/src/{routes,notebook,context,conversation,explorer,recaps}/**/*.ts"],
     ignores: ["**/*.test.ts"],
     rules: {
       "no-restricted-imports": [
@@ -60,10 +60,10 @@ export default tseslint.config(
     },
   },
   {
-    // The context and conversation modules (B3, D26): no database, canonical text, search index, ingestion
+    // The context, conversation, explorer and recap modules (B3, D26): no database, canonical text, search index, ingestion
     // or unbounded boundary helpers. Their two stores keep their own tables, so only they may open the
     // database; the static check keeps their SQL off the knowledge tables.
-    files: ["server/src/{context,conversation}/**/*.ts"],
+    files: ["server/src/{context,conversation,explorer,recaps}/**/*.ts"],
     ignores: ["**/*.test.ts", "server/src/conversation/store.ts", "server/src/context/traces.ts"],
     rules: {
       "no-restricted-imports": ["error", { patterns: [...bounded, database] }],

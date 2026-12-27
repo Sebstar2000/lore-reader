@@ -8,7 +8,7 @@
 import { describe, expect, it } from "vitest";
 import type { Point } from "@lore/api";
 import { fixtureIds, loadFixture, type FixtureBook } from "./fixtures.ts";
-import { layerViolations, samplePoints, violations, type Probe } from "./properties.ts";
+import { characterViolations, layerViolations, samplePoints, violations, type Probe } from "./properties.ts";
 import type { Mode, Policy } from "./scenario.ts";
 
 const seed = Number(process.env["TEST_SEED"] ?? 20261213);
@@ -45,6 +45,19 @@ describe("boundary properties (QA-14, BND-I3)", { tags: ["deterministic"], timeo
       expect(failures.slice(0, 5)).toEqual([]);
       // Hundreds of probes, each checking every served object whole: give slow CI runners room.
     }, 30_000);
+  }
+
+  for (const id of fixtureIds().filter((x) => loadFixture(x).gold || loadFixture(x).truth)) {
+    it(`give each character on ${id} only what they were there for or were told (FIC-4, BND-22)`, async () => {
+      const book = loadFixture(id);
+      const failures: string[] = [];
+      for (const position of samplePoints(book, seed, 4))
+        for (const mode of ["follow", "whole"] as const) {
+          const p: Probe = { position, frontier: position, mode, policy: "progressive" };
+          for (const v of await characterViolations(book, p)) failures.push(`${JSON.stringify(p)}: ${v}`);
+        }
+      expect(failures.slice(0, 5)).toEqual([]);
+    });
   }
 
   it("serve knowledge once it is read: every entity at the end of a synthetic book", () => {

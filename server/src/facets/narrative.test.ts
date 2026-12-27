@@ -3,124 +3,16 @@
 // scripted stand-in (testing/narrative.ts): no live calls. It runs the real module through the real
 // framework on the synthetic story and the flagship fixture, then checks what the bounded layer serves at
 // every block boundary: no name, alias, fact, identity or reveal before the text gives it.
-import { readFileSync } from "node:fs";
-import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { comparePoints, type Point } from "@lore/api";
-import type { App } from "../app.ts";
-import { computeBoundary, type Boundary } from "../boundary/core.ts";
+import type { Boundary } from "../boundary/core.ts";
 import type { KnownByEntry } from "../ingestion/registry.ts";
 import { factServedText } from "../boundary/knowledge.ts";
-import type { TextView } from "../boundary/view.ts";
-import { chatModel, FakeAdapter } from "../testing/ai.ts";
-import { cookieFor, startTestApp, testEnv, type TestEnv } from "../testing/harness.ts";
-import { api, fixtureEpub, fixturesDir, importBook, readingBasis, type Client } from "../testing/library.ts";
-import {
-  narrativeResponder,
-  stevensonCast,
-  syntheticCast,
-  type CastMember,
-  type ResponderOptions,
-} from "../testing/narrative.ts";
+import { api, fixtureEpub, readingBasis } from "../testing/library.ts";
+import { stevensonCast, syntheticCast, type CastMember } from "../testing/narrative.ts";
+import { at, endOf, extracted, stopWorlds, synthetic, world, type World } from "../testing/story-world.ts";
 
-const env = {
-  LORE_RATE_LIMIT__PER_ADDRESS_PER_MINUTE: "1000000",
-  LORE_RATE_LIMIT__PER_USER_PER_MINUTE: "1000000",
-  LORE_INGESTION__AUTO_TIER: "readable",
-};
-
-interface World {
-  t: TestEnv;
-  app: App;
-  calls: string[];
-  options: ResponderOptions;
-  providerId: string;
-  adminId: string;
-  admin: Client;
-  fake: FakeAdapter;
-}
-
-let worlds: World[] = [];
-afterEach(async () => {
-  for (const w of worlds) {
-    await w.app.stop("test");
-    w.t.cleanup();
-  }
-  worlds = [];
-});
-
-async function world(cast: readonly CastMember[]): Promise<World> {
-  const t = testEnv(env);
-  const fake = new FakeAdapter();
-  const r = narrativeResponder(cast);
-  fake.respond = r.respond;
-  // No facets option: the built-in modules register, as on a serving instance.
-  const app = await startTestApp(t, { ai: { adapters: { "openai-compatible": fake }, sleep: async () => {} } });
-  const adminId = (app.instance.db.prepare(`SELECT id FROM users WHERE username = 'admin'`).get() as { id: string }).id;
-  const p = app.ai.providers.create({ name: "fake", baseUrl: "http://127.0.0.1:9/v1" });
-  app.ai.providers.setSecret(p.id, "test-key");
-  app.ai.catalogue.put(chatModel("fake:chat-a", { contextWindow: 200_000 }));
-  for (const role of ["extract", "judge"] as const)
-    app.ai.providers.bind({ role, providerId: p.id, modelId: "fake:chat-a" }, null);
-  const w = {
-    t,
-    app,
-    calls: r.calls,
-    options: r.options,
-    providerId: p.id,
-    adminId,
-    admin: { app, headers: cookieFor(app, adminId) },
-    fake,
-  };
-  worlds.push(w);
-  return w;
-}
-
-async function extracted(w: World, bytes: Buffer, name: string): Promise<{ bookId: string; version: string }> {
-  const rec = await importBook(w.admin, bytes, name);
-  await w.app.ingestion.runner.idle();
-  const bookId = rec.result!.bookId;
-  const job = w.app.ingestion.schedule(bookId, "narrative", { by: w.adminId, approve: true });
-  expect(job).not.toBeNull();
-  await w.app.ingestion.runner.idle();
-  const done = w.app.ingestion.jobs.latest(bookId, "extract", "narrative")!;
-  expect(done.state, JSON.stringify(done.error)).toBe("succeeded");
-  return { bookId, version: rec.result!.contentVersion };
-}
-
-const synthetic = (): Buffer =>
-  readFileSync(path.join(fixturesDir, "synthetic", "synthetic-story", "the-lamplighter-of-vessmoor.txt"));
-
-function at(view: TextView, p: Point): Boundary {
-  return computeBoundary({
-    userId: "test",
-    mode: "follow",
-    now: new Date(0),
-    scope: "book",
-    members: [
-      {
-        view,
-        policy: "progressive",
-        frontier: p,
-        position: p,
-        storedRange: null,
-        hint: null,
-        reachedUnits: [],
-        toleranceChars: 0,
-      },
-    ],
-  });
-}
-
-/** The end of the first counting occurrence of `quote`. */
-function endOf(view: TextView, quote: string): Point {
-  for (const b of view.blocks) {
-    if (!view.counts(b.seq)) continue;
-    const i = b.text.indexOf(quote);
-    if (i >= 0) return { seq: b.seq, offset: i + quote.length };
-  }
-  throw new Error(`no ${quote}`);
-}
+afterEach(stopWorlds);
 
 function screens(w: World, b: Boundary, answer: string, chunk = 0): boolean {
   const s = w.app.bounded.screen(b)!();

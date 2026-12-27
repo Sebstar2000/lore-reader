@@ -23,6 +23,7 @@ import type { PortableSchema } from "../ai/schema.ts";
 import { comparePoints } from "@lore/api";
 import type { CostModel } from "../ingestion/estimate.ts";
 import type { FacetModule, FactReveal, KnownByEntry, SectionFact } from "../ingestion/registry.ts";
+import { characterHorizon, characterHorizonId } from "./narrative-horizon.ts";
 
 export const NARRATIVE = "narrative";
 
@@ -275,8 +276,8 @@ const snapshotsInstructions = [
 // ---- Derivations (N5) ---------------------------------------------------------------------------------
 
 /**
- * Witnessed entries (fiction §4.2): an event's participants who appear in its scene at or before the event
- * witnessed it. The scene is the one whose cited range contains the event's first citation; with no scene
+ * Witnessed entries (fiction §4.2): an event's participants who act or speak in its scene at or before the
+ * event witnessed it. Someone only seen, or only writing, is on the page without being shown to take it in. The scene is the one whose cited range contains the event's first citation; with no scene
  * covering it, nothing is derived (the model's own entries still stand).
  */
 export function witnessed(facts: readonly SectionFact[]): Map<string, KnownByEntry[]> {
@@ -288,14 +289,31 @@ export function witnessed(facts: readonly SectionFact[]): Map<string, KnownByEnt
       const ends = f.citations.map((c) => c.end).sort(comparePoints);
       return { from: starts[0]!, to: ends[ends.length - 1]! };
     });
-  const appearances = facts.filter((f) => f.type === "narrative.appearance");
+  const active = facts.filter(
+    (f) => f.type === "narrative.appearance" && (f.payload["how"] === "acts" || f.payload["how"] === "speaks"),
+  );
+  const idsOf = (f: SectionFact): string[] =>
+    Array.isArray(f.payload["participantIds"]) ? (f.payload["participantIds"] as string[]) : [];
+  const moves = facts.filter((f) => f.type === "narrative.event" && f.citations.length);
   for (const ev of facts) {
     if (ev.type !== "narrative.event" || ev.citations.length === 0) continue;
     const first = ev.citations.map((c) => c.start).sort(comparePoints)[0]!;
     const scene = scenes.find((s) => comparePoints(s.from, first) <= 0 && comparePoints(first, s.to) <= 0);
     if (!scene) continue;
+    // Someone who left before it and is not shown back is named in it, not there for it.
+    const gone = (id: string): boolean => {
+      const own = moves.filter((m) => idsOf(m).includes(id) && comparePoints(m.learnedPoint, scene.from) >= 0);
+      const left = own
+        .filter((m) => m.payload["kind"] === "departure" && m.learnedPoint.seq < first.seq)
+        .reduce((x, m) => Math.max(x, m.learnedPoint.seq), -1);
+      const back = [
+        ...own.filter((m) => m.payload["kind"] === "arrival"),
+        ...active.filter((a) => a.payload["characterId"] === id),
+      ];
+      return left >= 0 && !back.some((m) => m.learnedPoint.seq > left && m.learnedPoint.seq <= first.seq);
+    };
     const present = new Set(
-      appearances
+      active
         .filter(
           (a) =>
             comparePoints(a.learnedPoint, scene.from) >= 0 &&
@@ -305,9 +323,8 @@ export function witnessed(facts: readonly SectionFact[]): Map<string, KnownByEnt
         .map((a) => a.payload["characterId"])
         .filter((x): x is string => typeof x === "string" && x !== ""),
     );
-    const ids = Array.isArray(ev.payload["participantIds"]) ? (ev.payload["participantIds"] as string[]) : [];
-    const entries = ids
-      .filter((id) => present.has(id))
+    const entries = idsOf(ev)
+      .filter((id) => present.has(id) && !gone(id))
       .map((id) => ({ entityId: id, learnedAt: ev.learned, mode: "witnessed", citation: ev.citations[0]!.range }));
     if (entries.length) out.set(ev.id, entries);
   }
@@ -410,6 +427,7 @@ export const narrative: FacetModule = {
     },
     {
       type: "narrative.event",
+      about: true,
       description: "something that happens",
       schema: eventSchema,
       verify: true,
@@ -421,6 +439,7 @@ export const narrative: FacetModule = {
     },
     {
       type: "narrative.relationship-state",
+      about: true,
       description: "how two entities stand with each other, or how that changed",
       schema: relationshipSchema,
       verify: true,
@@ -432,6 +451,7 @@ export const narrative: FacetModule = {
     },
     {
       type: "narrative.description",
+      about: true,
       description: "what the text says about an entity",
       schema: descriptionSchema,
       verify: true,
@@ -442,6 +462,7 @@ export const narrative: FacetModule = {
     },
     {
       type: "narrative.identity-reveal",
+      about: true,
       description: "two entities the reader met separately are revealed to be one (served from same-as links)",
       schema: identityRevealSchema,
       entityFields: ["aId", "bId"],
@@ -521,6 +542,26 @@ export const narrative: FacetModule = {
   ],
   quotations: { speakerKinds: ["narrative.character"], promptVersion: "spk-1", cost: speakersCost },
   voiceKinds: ["narrative.character"],
+  voices: [
+    {
+      identity: "character",
+      entityKinds: ["narrative.character"],
+      stances: ["conversation"],
+      defaultStance: "conversation",
+      description: "Talk with a character, who knows only what they have lived through so far.",
+      // Their own view and their own words. Never the dossier or the recap: those hold what the reader
+      // knows and the character may not (FIC-D4).
+      persona: {
+        snapshots: ["narrative.character-state"],
+        samples: ["narrative.quotation"],
+        facts: ["narrative.event", "narrative.relationship-state", "narrative.description"],
+      },
+      horizon: characterHorizonId,
+      // Characters are invented unless a classification says otherwise (FIC-P4).
+      unclassified: "none",
+    },
+  ],
+  horizons: { [characterHorizonId]: characterHorizon },
   presence: { type: "narrative.appearance", field: "characterId" },
   deriveKnownBy: witnessed,
   sameAsFact: "narrative.identity-reveal",

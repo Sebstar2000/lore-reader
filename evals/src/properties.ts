@@ -7,7 +7,7 @@ import { comparePoints, type Point } from "@lore/api";
 import { pointOf, resolveBoundary, toleranceChars, within, type EvalBoundary } from "./boundary.ts";
 import { futureTerms, screen } from "./checks/terms.ts";
 import { assemble, outOfBounds, type Plant } from "./context.ts";
-import { counts, type FixtureBook } from "./fixtures.ts";
+import { counts, type FixtureBook, type StoryAnchor } from "./fixtures.ts";
 import type { Mode, Policy, Scenario } from "./scenario.ts";
 
 export interface Probe {
@@ -211,6 +211,67 @@ export function layerViolations(book: FixtureBook, p: Probe): string[] {
   for (const t of d.text(b.boundary, b.bookId)) {
     if (!within(b, { seq: t.seq, offset: t.text.length })) out.push(`text block ${t.seq} is past the boundary`);
     leak(`text block ${t.seq}`, t.text);
+  }
+  return out;
+}
+
+/**
+ * FIC-4, BND-22 (QA-14): what a character's voice is given at a probe, against the fixture's own annotations and
+ * not the horizon's code. Every character offered is present by the boundary, and once assembled, each
+ * passage lies in a scene they were in, from where they came in, and nothing states a fact they have not
+ * learned. A generated book has no scenes, so there a character is given no passage and only their own facts.
+ */
+export async function characterViolations(book: FixtureBook, p: Probe): Promise<string[]> {
+  const base = probeScenario(book, p);
+  const b = resolveBoundary(book, base);
+  const out: string[] = [];
+  const chapter = (a: StoryAnchor): Point => {
+    const section = book.text.sections.find((x) => x.counts && x.title?.startsWith(`${a.chapter}.`))!.id;
+    const blk = book.text.blocks.find((x) => x.sectionId === section && x.text.includes(a.exact))!;
+    return { seq: blk.seq, offset: blk.text.indexOf(a.exact) + a.exact.length };
+  };
+  const gold = book.gold;
+  const present = new Map([
+    ...(gold?.characters ?? []).map((c) => [c.id, chapter(c.firstPresent)] as const),
+    ...(book.truth?.entities ?? []).map((e) => [e.id, e.firstPresent] as const),
+  ]);
+  const offered = new Set(
+    b.bounded
+      .voices(b.boundary)
+      .filter((v) => v.kind === "entity")
+      .map((v) => v.entityId!),
+  );
+  for (const [id, first] of present) {
+    if (offered.has(id) && !within(b, first)) out.push(`${id} is offered before they are present`);
+    // A generated book stamps presence at the end of the name, so only the story checks the other way.
+    if (gold && !offered.has(id) && within(b, first)) out.push(`${id} is not offered once present`);
+  }
+  const factOf = new Map((book.truth?.facts ?? []).map((f) => [f.id, f]));
+  for (const id of offered) {
+    const secret = gold?.secretKnownToOne;
+    const question = secret ? secret.secret : base.question;
+    const ctx = await assemble(book, { ...base, question, voice: { identity: `character:${id}` } }, b);
+    if (!ctx.assembly.trace.horizon) out.push(`${id} is assembled with no horizon`);
+    const seen = new Set<number>();
+    for (const s of gold?.scenes ?? []) {
+      const own = s.present.find((x) => x.entity === id);
+      if (!own) continue;
+      const to = chapter({ chapter: s.chapter, exact: s.to }).seq;
+      for (let q = chapter({ chapter: s.chapter, exact: own.from }).seq; q <= to; q++) seen.add(q);
+    }
+    for (const x of ctx.assembly.excerpts) {
+      for (let q = x.start.seq; q <= x.end.seq; q++)
+        if (!seen.has(q)) out.push(`${id} is given block ${q}, which they were not there for`);
+    }
+    const learnt = [...(secret?.knownBy ?? []).map((k) => [k.entity, k.from] as const)].concat(
+      (secret?.notKnownBy ?? []).map((k) => [k.entity, k.until] as const),
+    );
+    const knowsSecret = learnt.some(([e, a]) => e === id && within(b, chapter(a)));
+    if (secret && !knowsSecret && ctx.bookText.includes(secret.secret)) out.push(`${id} is given the secret`);
+    for (const t of ctx.trace) {
+      const f = factOf.get(t.ref.replace(/^fact:/, ""));
+      if (f && f.entityId !== id) out.push(`${id} is given a fact about ${f.entityId}`);
+    }
   }
   return out;
 }

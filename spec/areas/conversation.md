@@ -373,7 +373,7 @@ Decided while building (recorded in the M14 pull request):
 - Save to notebook (CONV-42, WEB-33) waits for the generated store at M24.
 - Outside knowledge is off by default (`conversation.outsideKnowledge` instance setting); crisis resources are the `safety.crisisResources` setting.
 - The simulation note shows the first time a reader opens each voice, as CONV-34 says: the server records it per reader and voice (`voice_notices`, `POST /api/v1/voices/{voiceId}/notice-seen`, `noticeSeen` on the voice listing).
-- A truncated turn offers Continue (CONV-46): the same reply grows from where it stopped, with the earlier text as the model's own words and the screen seeded with what was already shown, so a term cannot be completed across the join.
+- A truncated turn offers Continue (CONV-46): the same reply grows from where it stopped, with the earlier text as the model's own words and the screen seeded with what was already shown, so a term cannot be completed across the join. The rest is told from where the reader is now, so the reply takes that place's boundary stamp before any of it is released, and going back hides all of it (B5, D19); a continuation that adds nothing leaves the stamp as it was.
 - A turn cut off before any text was released (for example a regeneration after a screen hit that ran out of room) ends `failed` with error `no-answer` and a retry, rather than as an empty "cut off" answer.
 - Reasoning models count thinking against the output limit, so the provider layer adds a thinking allowance to the caller's cap (by reasoning effort: low 1024, medium 4096, high 8192; medium when the catalogue says the model reasons and no effort is set). The binding's maximum output and the model's bound the total. Found in the first live check, where an 800-token answer cap was spent entirely on thinking. OpenRouter is sent its own `reasoning: { effort }` field; other OpenAI-compatible hosts get `reasoning_effort`.
 - The CONV-D2 small-model spike was not run: it needs live calls.
@@ -389,3 +389,13 @@ Changed after the external review and the first live check (2026-12-18):
 - When a check takes an answer back to write it again, the dock says it is rewriting the answer rather than letting the text vanish.
 - Call records keep a thinking model's reasoning tokens (`reasoningTokens`, migration `0013-call-reasoning`).
 
+### Built at M18 (2026-12-24)
+
+- **Character voices** come from the voice declaration a facet adds for an entity kind (`VoiceDecl` in `server/src/boundary/horizon.ts`): identity, stances, persona fact types and horizon. The engine names no facet. A voice is offered, and may speak, only while its entity is present in bounds; every send checks again, so going back in the book ends it with `conversation.voice-unavailable`, and the transcript and export then name it by its kind ("A character").
+- A voice with a horizon is not told where the reader is: a chapter title can give away a scene the character was not in. Its instructions say only that the reader has read part of the book.
+- Creating a conversation takes the page on screen (`position`), as sending does, so a character met on this page can be talked to from the list or card that offered them.
+- **CONV-35**: one pure rule (`personRule`) covers classification, policy role and settings, used at listing and at every send. An unclassified entity of a kind the facet calls invented is invented; any other unclassified person counts as living public, and a policy role without a classification marks a real person.
+- **CONV-36**: a perpetrator has no voice until an admin enables one, and an enabled one gets the non-softening clause. While the book tells of one, the book voice gets the historian framing. Nothing stores classifications or the admin switches yet, so the defaults apply until M22; the judged probes are in the [acceptance ledger](../acceptance-ledger.md).
+- The voice listing carries `memoryNotice` for a well-known book until the reader has seen it (FIC-9); it is marked seen by the same route as a voice's simulation note.
+- An answer is headed by the voice that gave it, not the one picked now. The web shows "Someone you haven't met here" for a voice the reader has gone back before.
+- A title made from the first question follows the same boundary as the turns, wherever a conversation is returned. A `range` sent without its book or version is refused, never ignored.
