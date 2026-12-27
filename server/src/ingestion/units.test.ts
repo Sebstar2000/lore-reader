@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 import { validate } from "../ai/schema.ts";
 import type { TermEntry } from "../boundary/terms.ts";
 import { buildRegistry, resolveMentions, type Mention, type RegistryOp } from "./entities.ts";
+import { isList } from "./extraction.ts";
 import { checkSpeakers, detectQuotes } from "./quotes.ts";
 import {
   Lint,
@@ -359,6 +360,20 @@ describe("citations, lint and validation (ING-20, ING-26, ING-34)", { tags: ["un
     expect(answer({ facts: {}, snapshots: [] }, false)[0]).toBe("invalid");
     for (const raw of [{ facts: { event: [{}] }, snapshots: [] }, { facts: {} }, { snapshots: [] }, null])
       expect(answer(raw)[0], JSON.stringify(raw)).toBe("invalid");
+  });
+
+  it("takes only short lines for a list: not prose, a list with prose beside it, or a dialogue", () => {
+    const mk = (n: number, size: number, unitId = "u1") =>
+      Array.from({ length: n }, () => ({ text: "word ".repeat(size), unitId })) as unknown as Parameters<
+        typeof isList
+      >[0];
+    const none = new Set<string>();
+    expect(isList([...mk(115, 10), ...mk(2, 180)], none)).toBe(true);
+    expect(isList(mk(19, 10), none)).toBe(false);
+    expect(isList(mk(30, 16), none)).toBe(false);
+    expect(isList([...mk(20, 10), ...mk(10, 60)], none)).toBe(false);
+    expect(isList(mk(115, 10), new Set(["u1"]))).toBe(false);
+    expect(isList(mk(115, 10), new Set(["u2"]))).toBe(true);
   });
 
   it("keeps a snapshot without its misquoted citation, and drops one whose citations mostly fail", () => {
