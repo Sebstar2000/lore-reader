@@ -103,7 +103,7 @@ export interface PassBundle extends Base {
    * factRefs to types the pass itself returns).
    */
   answerKeys?: boolean;
-  /** A valid book-subject snapshot must come back (PassDecl.snapshotRequired). */
+  /** A valid book-subject snapshot must come back, unless the window adds nothing (PassDecl.snapshotRequired). */
   snapshotRequired?: boolean;
   maxOutputTokens: number;
   /** Earlier facts this step may record knowledge updates for (`PassDecl.updates`), by handle k1, k2, ... */
@@ -757,7 +757,8 @@ export interface Rejection {
     | "registry"
     | "refs"
     | "facet"
-    | "units";
+    | "units"
+    | "empty";
   detail: string;
 }
 
@@ -871,6 +872,8 @@ export function validatePass(
     quoteFields?: ReadonlyMap<string, readonly string[]>;
     /** The facet's own rules (FacetModule.check). */
     check?: (fact: { type: string; payload: unknown; entityKinds: string[]; text: string }) => string | null;
+    /** An empty answer is accepted where a snapshot is required (ExtractionKind.mayAddNothing). */
+    mayAddNothing?: boolean;
   },
 ): Outcome<PassResult> {
   const handles = new Map(b.facts.filter((f) => f.h && f.id).map((f) => [f.h!, f.id!]));
@@ -1213,8 +1216,17 @@ export function validatePass(
   }
   const stored = { facts, snapshots, rejected, lintHits: [...lintHits].sort() };
   if (lintHits.size && !d.final) return { status: "regenerate", stored, rejected, hint: [...lintHits].sort() };
-  if (b.snapshotRequired && !snapshots.some((x) => x.subjectId === "book"))
+  if (b.snapshotRequired && !snapshots.some((x) => x.subjectId === "book")) {
+    // Only a truly empty answer says that the window adds nothing: a wrong key or a rejected item does not.
+    const o = (raw ?? {}) as Record<string, unknown>;
+    const lists = o["facts"] && typeof o["facts"] === "object" ? Object.values(o["facts"]) : [o["facts"]];
+    const empty = [...lists, o["snapshots"]].every((x) => Array.isArray(x) && x.length === 0);
+    if (d.mayAddNothing && empty) {
+      rejected.push({ item: "snapshot", rule: "empty", detail: "the passage adds nothing, so it has no snapshot" });
+      return { status: "accepted", stored, rejected, hint: [] };
+    }
     return { status: "invalid", stored, rejected, hint: [], message: "the step returned no valid book snapshot" };
+  }
   if (tooMany(total, rejected.length - uncounted, d.rejectShare))
     return {
       status: "invalid",

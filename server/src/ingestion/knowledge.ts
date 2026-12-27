@@ -41,6 +41,58 @@ const nameWords = (n: string): string[] =>
     .filter((w) => w && w !== "the" && w !== "a" && w !== "an");
 const hashText = (t: string): string => createHash("sha256").update(t).digest("hex").slice(0, 12);
 
+/** Words before a name that are also roles a text may reveal: alone, they are never someone's name. */
+const titles = new Set(
+  (
+    "mr mrs ms miss dr doctor sir madam lord lady king queen prince princess duke duchess count countess baron " +
+    "baroness emperor empress captain colonel major general sergeant lieutenant inspector constable judge " +
+    "professor reverend father mother brother sister uncle aunt son daughter husband wife master mistress saint"
+  ).split(" "),
+);
+const possessive = /['’]s?(?=\s|$)/gu;
+
+/**
+ * Sorts the words a model gave for a reveal (BND-29a). A name the reader already has is not a role word: with
+ * "Hyde" as one, every sentence that names Hyde would be withheld. A member's own name is dropped, and another
+ * entity's name makes that entity the other side of the reveal, so "Hyde is Jekyll" is still caught. A name
+ * first given in the block that reveals (`at`) stays a word, because the pair holds until that block ends.
+ */
+export function sortRevealWords(
+  given: readonly string[],
+  members: readonly string[],
+  all: { entities: readonly EntityItem[]; aliases: readonly AliasItem[] },
+  at: Point,
+): { words: string[]; others: string[] } {
+  const known = new Map<string, { words: Set<string>; last: Set<string> }>();
+  const add = (id: string, name: string, from: Point): void => {
+    const own = nameWords(name);
+    // One word after an article ("the Murderer") is a description, which may be the very role revealed.
+    if (own.length === 0 || from.seq >= at.seq || (own.length === 1 && /^(?:the|an?)\s/i.test(name.trim()))) return;
+    const k = known.get(id) ?? { words: new Set<string>(), last: new Set<string>() };
+    for (const w of own) k.words.add(w);
+    k.last.add(own.at(-1)!);
+    known.set(id, k);
+  };
+  for (const e of all.entities) add(e.id, e.name, e.firstSeen);
+  for (const a of all.aliases) add(a.entityId, a.text, a.learnedAt);
+  const words: string[] = [];
+  const others = new Set<string>();
+  for (const w of given) {
+    // Only a capitalised word is a name: "the murderer" stays a role, whoever has been called that.
+    const parts = /^\p{Lu}/u.test(w.trim()) ? nameWords(w.replace(possessive, "")) : [];
+    const inSet = (set: Set<string>, x: string): boolean => set.has(x) || set.has(x.replace(/s$/, ""));
+    const names = (id: string): boolean => {
+      const k = known.get(id);
+      return !!k && parts.some((x) => !titles.has(x)) && parts.every((x) => inSet(k.words, x));
+    };
+    if (members.some(names)) continue;
+    const other = [...known.keys()].filter((id) => names(id) && inSet(known.get(id)!.last, parts.at(-1)!));
+    if (other.length) for (const id of other) others.add(id);
+    else words.push(w);
+  }
+  return { words, others: [...others] };
+}
+
 export interface RunRow {
   id: string;
   book_id: string;
@@ -490,15 +542,12 @@ export class KnowledgeStore {
           entities: f.entities,
         });
         if (!r || !byId.has(r.a) || (typeof r.b === "string" && !byId.has(r.b))) continue;
-        out.push({
-          id: `rvl_${f.id}`,
-          facet: m.id,
-          a: { entityId: r.a },
-          b: typeof r.b === "string" ? { entityId: r.b } : r.b,
-          links: phrases,
-          roleWords: r.roleWords,
-          established: blockEnd(f.learnedAt),
-        });
+        const base = { facet: m.id, a: { entityId: r.a }, links: phrases, established: blockEnd(f.learnedAt) };
+        const b = typeof r.b === "string" ? r.b : null;
+        const { words, others } = sortRevealWords(r.roleWords, [r.a, ...(b ? [b] : [])], all, f.learnedAt);
+        if (b) out.push({ ...base, id: `rvl_${f.id}`, b: { entityId: b }, roleWords: words });
+        else if (words.length) out.push({ ...base, id: `rvl_${f.id}`, b: { role: words[0]! }, roleWords: words });
+        for (const o of others) out.push({ ...base, id: `rvl_${f.id}_${o}`, b: { entityId: o }, roleWords: [] });
       }
     return out;
   }
