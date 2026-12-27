@@ -15,8 +15,14 @@ export interface HorizonFact {
   stamp: Point;
   citations: readonly Citation[];
   payload: Readonly<Record<string, unknown>>;
-  /** Who knows it by the boundary: later entries are left out, so a rule cannot tell that any exist. */
+  /** Who knows it by the boundary: later entries are left out, and `recorded` says no more than its one bit. */
   knownBy: readonly { entityId: string; mode?: string }[];
+  /**
+   * Whether the text records, at any point, who comes to know this. With no `knownBy` entry yet it means
+   * "nobody the text has shown so far", which is not the same as nothing being recorded: a rule that took
+   * one for the other would hand a character a fact before they learn it. Never who, when or how many.
+   */
+  recorded: boolean;
   /** Common knowledge in the story's world by the boundary. */
   common: boolean;
   hindsight: boolean;
@@ -39,9 +45,14 @@ export interface HorizonOutput {
   facts: ReadonlySet<string>;
   /** Stretches of text the voice was there for, whole blocks, in any order. */
   present: readonly Citation[];
+  /** Text the voice may not be shown even where it was there: what facts it does not know rest on. */
+  withheld?: readonly Citation[];
   /** The voice's entity and any others the text has shown, in bounds, to be the same one. */
   self: ReadonlySet<string>;
-  /** Snapshot kinds the voice may see, about itself only. */
+  /**
+   * Snapshot kinds the voice may see, about itself only, and only while everything they rest on is text the
+   * voice was there for or knows the facts of (the layer checks their citations).
+   */
   snapshots: ReadonlySet<string>;
   /** Facts that show how the voice speaks (its own quoted words), most useful first. */
   samples?: readonly string[];

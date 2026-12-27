@@ -3,13 +3,16 @@
 // it sees only in-bounds facts, and answers which of them this character knows, where in the text the
 // character was there to see, and which of their own words show how they speak.
 //
-// A character knows:
+// When it is unclear whether they know something, it is withheld. A character knows:
 // - a fact with an in-bounds `knownBy` entry for them, and any fact that is common knowledge by then;
-// - a fact nobody is recorded as knowing (BND-23), only when they were there where the text gives it;
+// - a fact with nothing recorded about who knows it (BND-23), only when they were there where the text gives
+//   it. One recorded as known to others, or as learned later, is not known on the strength of being there;
 // - their own words, and words spoken while they were there.
-// Never an outside or hindsight fact. Once the text has shown two characters to be one, both count as the
-// voice, when the character was there for it: a reveal made to the reader alone tells the character nothing.
-// Without that link (an extraction can miss it) each keeps its own knowledge, which is less.
+// Never an outside or hindsight fact. A passage a fact they do not know rests on is withheld whole, even from
+// someone who was in the room: the text says it as plainly as the fact does.
+// Once the text has shown two characters to be one, both count as the voice, when the character took part
+// where it was shown: a reveal made to the reader alone tells the character nothing. Without that link (an
+// extraction can miss it) each keeps its own knowledge, which is less.
 import { comparePoints, type Point } from "@lore/api";
 import type { HorizonFact, HorizonInput, HorizonOutput } from "../boundary/horizon.ts";
 import type { Citation } from "../boundary/knowledge.ts";
@@ -29,59 +32,138 @@ const endOf = (f: HorizonFact): Point =>
     .at(-1)!;
 const str = (v: unknown): string => (typeof v === "string" ? v : "");
 
-/** There for all of it: every cited block lies in a stretch the character was there for. */
-const there = (f: HorizonFact, present: readonly Citation[]): boolean =>
-  f.citations.length > 0 &&
-  f.citations.every((c) => present.some((p) => c.start.seq >= p.start.seq && c.end.seq <= p.end.seq));
+const ids = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
 
-/** The character and every other the text has shown, in bounds and while they were there, to be the same one. */
+/** Whether every cited block lies in one of these stretches. */
+const within = (f: HorizonFact, stretches: readonly Citation[]): boolean =>
+  f.citations.length > 0 &&
+  f.citations.every((c) => {
+    for (let q = c.start.seq; q <= c.end.seq; q++)
+      if (!stretches.some((p) => q >= p.start.seq && q <= p.end.seq)) return false;
+    return true;
+  });
+const touches = (f: HorizonFact, stretches: readonly Citation[]): boolean =>
+  f.citations.some((c) => stretches.some((p) => c.start.seq <= p.end.seq && c.end.seq >= p.start.seq));
+
+/** How an appearance puts a character on the page: acting or speaking there, rather than seen, heard or writing. */
+const active = (f: HorizonFact): boolean => f.payload["how"] === "acts" || f.payload["how"] === "speaks";
+const appearance = (f: HorizonFact, self: ReadonlySet<string>): boolean =>
+  f.type === "narrative.appearance" && self.has(str(f.payload["characterId"]));
+const inside = (p: Point, r: Citation): boolean => p.seq >= r.start.seq && p.seq <= r.end.seq;
+const scenesOf = (input: HorizonInput): (Citation & { pov: string })[] =>
+  input.facts
+    .filter((f) => f.type === "narrative.scene" && f.citations.length)
+    .map((f) => ({ start: startOf(f), end: endOf(f), pov: str(f.payload["povId"]) }));
+/** The scene a place is in; a block two scenes share opens the later one. */
+const sceneAt = <S extends Citation>(p: Point, scenes: readonly S[]): S | undefined =>
+  scenes.filter((s) => inside(p, s)).sort((a, b) => comparePoints(b.start, a.start))[0];
+
+/**
+ * Whether the fact records one of these characters as knowing it by now. A `witnessed` entry for an event is
+ * derived from being on the page (narrative.ts), so it does not count for someone the scene only shows or who
+ * only writes: books read before that was checked still carry such entries.
+ */
+function recordedFor(f: HorizonFact, self: ReadonlySet<string>, input: HorizonInput): boolean {
+  const mine = f.knownBy.filter((k) => self.has(k.entityId));
+  if (mine.some((k) => k.mode !== "witnessed") || mine.length === 0) return mine.length > 0;
+  if (f.type !== "narrative.event" || !f.citations.length) return true;
+  const scene = sceneAt(startOf(f), scenesOf(input));
+  const here = input.facts.filter((a) => appearance(a, self) && scene && inside(startOf(a), scene));
+  return here.length === 0 || here.some(active);
+}
+
+/** Facts that say these two are one, and that somebody is recorded as knowing. */
+const says = (f: HorizonFact, link: HorizonFact): boolean =>
+  f.type === "narrative.event" &&
+  f.payload["kind"] === "reveal" &&
+  link.entities.every((x) => f.entities.includes(x)) &&
+  touches(f, link.citations);
+
+/**
+ * The character and every other the text has shown them, in bounds, to be the same as. The link is theirs only
+ * when they are recorded as knowing it, or when they act or speak where the text shows it and nothing there
+ * records it as known to others alone.
+ */
 function selves(id: string, input: HorizonInput): Set<string> {
   const self = new Set([id]);
   const links = input.facts.filter((f) => f.type === "narrative.identity-reveal");
   for (let grew = true; grew;) {
     grew = false;
     const present = presence(self, input);
-    for (const f of links)
-      if (f.entities.some((x) => self.has(x)) && there(f, present))
-        for (const x of f.entities)
-          if (!self.has(x)) {
-            self.add(x);
-            grew = true;
-          }
+    for (const f of links) {
+      if (!f.entities.some((x) => self.has(x)) || f.entities.every((x) => self.has(x))) continue;
+      const told = input.facts.filter((x) => says(x, f) && x.recorded && !x.common);
+      const knows = told.length ? told.some((x) => recordedFor(x, self, input)) : within(f, present);
+      if (!knows) continue;
+      for (const x of f.entities) self.add(x);
+      grew = true;
+    }
   }
   return self;
 }
 
 /**
- * The stretches of text the character was there for: from the block where they first act in a scene to the
- * scene's end, or the whole scene when it is told from their view. A letter puts its writer's words on the
- * page, not the writer in the room, and someone only seen or heard may be asleep, far off or dead, so each of
- * these counts for its own block alone. A scene still going on has no end in
- * bounds, so an appearance after the last finished scene of the section being read runs to the reader's
- * place; any other appearance with no scene around it counts for its own block.
+ * The stretches of text the character was there for, each resting on the text showing it: within one scene,
+ * from a block where they act or speak to the last block that shows them still there (another such block,
+ * their own words, or an event they took part in). It stops where they leave, starts again only where the
+ * text shows them back, and never runs on to the scene's end or the reader's place on the strength of an
+ * entrance alone. The whole scene counts when it is told from their view.
+ *
+ * Being seen, heard of or writing shows no more than that: someone only seen may be asleep, far off or dead,
+ * and a letter puts its writer's words on the page beside whatever its reader makes of them. Neither counts.
+ * Where no finished scene is recorded (the scene being read, or one extraction missed), only the blocks that
+ * themselves show the character count, with nothing filled in between them.
  */
 function presence(self: ReadonlySet<string>, input: HorizonInput): Citation[] {
-  const scenes = input.facts
-    .filter((f) => f.type === "narrative.scene")
-    .map((f) => ({ start: startOf(f), end: endOf(f), pov: str(f.payload["povId"]) }));
+  const scenes = scenesOf(input);
   const out: Citation[] = scenes.filter((s) => self.has(s.pov)).map((s) => ({ start: s.start, end: s.end }));
-  const reading = input.reading;
-  const inside = (p: Point, r: Citation): boolean => p.seq >= r.start.seq && p.seq <= r.end.seq;
-  for (const f of input.facts) {
-    if (f.type !== "narrative.appearance" || !self.has(str(f.payload["characterId"]))) continue;
-    const at = startOf(f);
-    const own = { start: at, end: endOf(f) };
-    if (f.payload["how"] === "writes" || f.payload["how"] === "perceived") {
-      out.push(own);
-      continue;
+  // Citation by citation: an event resting on two places shows the character at each, not all the way between.
+  const places = (fs: readonly HorizonFact[]): Citation[] =>
+    fs.flatMap((f) => f.citations.map((c) => ({ start: c.start, end: c.end })));
+  const cited = input.facts.filter((f) => f.citations.length > 0 && !f.hindsight && !f.outside);
+  const entrances = places(cited.filter((f) => appearance(f, self) && active(f)));
+  const events = cited.filter(
+    (f) => f.type === "narrative.event" && ids(f.payload["participantIds"]).some((x) => self.has(x)),
+  );
+  const signs = places([
+    ...cited.filter((f) => f.type === "narrative.quotation" && f.entities.some((x) => self.has(x))),
+    ...events.filter((f) => recordedFor(f, self, input)),
+  ]);
+  const moves = (kind: string): HorizonFact[] => events.filter((f) => f.payload["kind"] === kind);
+  const leaves = places(moves("departure"));
+  const returns = places(moves("arrival"));
+  const back = places(moves("arrival").filter((f) => recordedFor(f, self, input)));
+
+  for (const s of scenes) {
+    const here = (x: Citation): boolean => sceneAt(x.start, scenes) === s && x.end.seq <= s.end.seq;
+    // What shows them there, in reading order; an entrance or a return can open a stretch, a sign only extend one.
+    const shown = [
+      ...entrances.filter(here).map((x) => ({ ...x, opens: true })),
+      ...back.filter(here).map((x) => ({ ...x, opens: true })),
+      ...signs.filter(here).map((x) => ({ ...x, opens: false })),
+    ].sort((a, b) => a.start.seq - b.start.seq || Number(b.opens) - Number(a.opens));
+    let open: Citation | null = null;
+    for (const x of shown) {
+      const from: number | undefined = open?.end.seq;
+      const left = from !== undefined && leaves.some((l) => l.end.seq >= from && l.end.seq < x.start.seq);
+      // They were away for some of what lies before a return, and the text may not say from when.
+      const away = from !== undefined && x.start.seq > from && returns.some((r) => r.start.seq === x.start.seq);
+      if (open && !left && !away) {
+        if (x.end.seq > open.end.seq) open.end = x.end;
+      } else if (x.opens) out.push((open = { start: x.start, end: x.end }));
+      else open = null;
     }
-    // A block two scenes share opens the later one.
-    const scene = scenes.filter((s) => inside(at, s)).sort((a, b) => comparePoints(b.start, a.start))[0];
-    if (scene) out.push({ start: at, end: scene.end });
-    else if (reading && inside(at, reading) && !scenes.some((s) => inside(s.end, reading) && s.end.seq >= at.seq))
-      out.push({ start: at, end: reading.end });
-    else out.push(own);
   }
+
+  const loose = (x: Citation): boolean => !sceneAt(x.start, scenes) && !sceneAt(x.end, scenes);
+  const reading = input.reading;
+  const since = (x: Citation, y: Citation): boolean =>
+    !!reading &&
+    inside(x.start, reading) &&
+    x.start.seq <= y.start.seq &&
+    ![...scenes, ...leaves].some((s) => s.end.seq >= x.start.seq && s.end.seq < y.start.seq);
+  for (const x of entrances) if (loose(x)) out.push(x);
+  for (const y of signs) if (loose(y) && entrances.some((x) => loose(x) && since(x, y))) out.push(y);
   return out;
 }
 
@@ -107,15 +189,24 @@ function samples(self: ReadonlySet<string>, facts: readonly HorizonFact[]): stri
 export function characterHorizon(input: HorizonInput): HorizonOutput {
   const self = selves(input.entityId, input);
   const present = presence(self, input);
+  const known = (f: HorizonFact): boolean => f.common || recordedFor(f, self, input);
+  // What a fact rests on tells it: where one is recorded as known to others, or learned only later, its blocks
+  // are kept from this voice. Facts about where people are and what they say carry no such record.
+  const withheld = input.facts
+    .filter((f) => f.recorded && !f.hindsight && !f.outside && !known(f))
+    .flatMap((f) => f.citations);
+  const shown = (f: HorizonFact): boolean => within(f, present) && !touches(f, withheld);
   const knows = (f: HorizonFact): boolean => {
     if (f.hindsight || f.outside) return false;
-    if (f.common || f.knownBy.some((k) => self.has(k.entityId))) return true;
-    if (f.type === "narrative.quotation") return f.entities.some((x) => self.has(x)) || there(f, present);
-    return f.knownBy.length === 0 && there(f, present);
+    if (known(f)) return true;
+    if (f.type === "narrative.quotation") return f.entities.some((x) => self.has(x)) || shown(f);
+    if (f.type === "narrative.identity-reveal") return f.entities.every((x) => self.has(x)) || shown(f);
+    return !f.recorded && shown(f);
   };
   return {
     facts: new Set(input.facts.filter(knows).map((f) => f.id)),
     present,
+    withheld,
     self,
     snapshots: new Set([stateKind]),
     samples: samples(self, input.facts),

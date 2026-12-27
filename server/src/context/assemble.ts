@@ -565,7 +565,13 @@ export class Assembler {
       const named = this.namedEntities(b, query);
       if (named.length) {
         const facts = L.facts(b, { entityIds: named }).filter(knownFact);
-        facts.sort((x, y) => comparePoints(y.stamp, x.stamp));
+        // Asked about someone, a voice that is itself in the story answers first from what concerns the two
+        // of them: a question like "are you them?" is lost among everything else known about the other.
+        const own = new Set(horizon ? voice.persona.facts.flatMap((q) => q.entityIds ?? []) : []);
+        const others = named.filter((id) => !own.has(id));
+        const both = (f: (typeof facts)[number]): number =>
+          Number(f.item.entities.some((x) => own.has(x)) && f.item.entities.some((x) => others.includes(x)));
+        facts.sort((x, y) => both(y) - both(x) || comparePoints(y.stamp, x.stamp));
         facts.slice(0, recipe.retrieve.facts).forEach((f, i) =>
           candidates.push(
             mk({

@@ -276,8 +276,8 @@ const snapshotsInstructions = [
 // ---- Derivations (N5) ---------------------------------------------------------------------------------
 
 /**
- * Witnessed entries (fiction §4.2): an event's participants who appear in its scene at or before the event
- * witnessed it. The scene is the one whose cited range contains the event's first citation; with no scene
+ * Witnessed entries (fiction §4.2): an event's participants who act or speak in its scene at or before the
+ * event witnessed it. Someone only seen, or only writing, is on the page without being shown to take it in. The scene is the one whose cited range contains the event's first citation; with no scene
  * covering it, nothing is derived (the model's own entries still stand).
  */
 export function witnessed(facts: readonly SectionFact[]): Map<string, KnownByEntry[]> {
@@ -299,6 +299,7 @@ export function witnessed(facts: readonly SectionFact[]): Map<string, KnownByEnt
       appearances
         .filter(
           (a) =>
+            (a.payload["how"] === "acts" || a.payload["how"] === "speaks") &&
             comparePoints(a.learnedPoint, scene.from) >= 0 &&
             comparePoints(a.learnedPoint, scene.to) <= 0 &&
             comparePoints(a.learnedPoint, ev.learnedPoint) <= 0,
