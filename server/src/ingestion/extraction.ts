@@ -138,6 +138,8 @@ export interface JobOptions {
 }
 
 const words = (bs: readonly Block[]): number => bs.reduce((n, b) => n + (b.text.match(/\S+/g)?.length ?? 0), 0);
+/** The longest window that may add nothing where a snapshot is owed: a page or so of front or end matter. */
+const maxEmptyWords = 500;
 const blockEnd = (b: Block): Point => ({ seq: b.seq, offset: b.text.length });
 const before = (v: TextView, b: Block): Point => (b.seq === 0 ? notStarted : v.blockEnd(b.seq - 1));
 
@@ -941,6 +943,27 @@ export class ExtractionKind implements KindHandler {
       }));
   }
 
+  /**
+   * Whether a step that owes a snapshot may answer with nothing, as a model rightly does for a title page or a
+   * publisher's note. Only a short window, where no pass of the facet found any fact. Never the last window of
+   * a book that has no snapshot yet, so a run without any still fails; and never one window of several in a
+   * unit, whose summaries each start from the one before.
+   */
+  private mayAddNothing(job: JobView, m: FacetModule, key: string, b: PassBundle): boolean {
+    const layout = this.layoutOf(job);
+    const s = layout.byKey.get(key)!;
+    if (s.words > maxEmptyWords) return false;
+    const siblings = layout.steps.filter((x) => x.kind === "prog" && x.pass === s.pass && x.unitId === s.unitId);
+    if (s.unitId ? siblings.length > 1 : siblings.at(-1) === s && !b.snapshots.some((x) => x.subject === "book"))
+      return false;
+    const v = this.d.view(job.bookId, job.contentVersion);
+    const first = s.blocks[0]!.seq;
+    const last = s.blocks[s.blocks.length - 1]!.seq;
+    return !this.layerFor(this.run(job), m)
+      .factPayloads(this.boundaryAt(v, s.horizon), { facet: m.id })
+      .some((f) => f.citations.some((c) => c.start.seq <= last && c.end.seq >= first));
+  }
+
   private storedOf(job: JobView, key: string): unknown {
     const r = this.d.db
       .prepare(
@@ -1022,6 +1045,7 @@ export class ExtractionKind implements KindHandler {
             factRefs: new Map(m.factTypes.filter((t) => t.factRefs).map((t) => [t.type, t.factRefs!])),
             quoteFields: new Map(m.factTypes.filter((t) => t.quoteFields).map((t) => [t.type, t.quoteFields!])),
             ...(m.check ? { check: m.check } : {}),
+            mayAddNothing: b.snapshotRequired === true && this.mayAddNothing(job, m, key, b),
           }),
         );
       case "speakers": {
