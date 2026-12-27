@@ -21,6 +21,7 @@ describe("pnpm evals extraction", { tags: ["integration"], timeout: 60000 }, () 
       "facts",
       "knowledge",
       "registry",
+      "same-person",
       "snapshots",
       "speakers",
       "verify:facts",

@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import type { Page } from "@playwright/test";
 import { zipEpubDirectory } from "../../server/src/library/zip-write.ts";
+import { buildEpub } from "../../server/src/testing/zip.ts";
 import { expect, setupToken, test, testPassword } from "./lore.ts";
 
 const fixtures = path.resolve(import.meta.dirname, "../../fixtures/books");
@@ -121,6 +122,49 @@ test.describe("adding a book (M05)", () => {
     }
   });
 
+  test("preflight says what the AI check changed, and the reader can change it back (LIB-22)", async ({
+    page,
+    axe,
+    lore,
+  }) => {
+    test.setTimeout(90_000);
+    lore.bindChat((req) => {
+      const asked = req.parts.map((p) => p.text).join("\n");
+      const kind = asked.includes("What kind of book")
+        ? "fiction"
+        : asked.includes("Section title: The Writer at Home")
+          ? "back"
+          : "main";
+      return { text: JSON.stringify({ kind, confidence: 0.95 }) };
+    });
+    lore.bindExtract();
+    const text = "<p>Tamsin Reed walked out along the weir, and the boats lay still on the river that day.</p>".repeat(
+      12,
+    );
+    const titles = ["The First Bridge", "The Second Bridge", "The Writer at Home"];
+    await signIn(page, "admin");
+    const r = await page.request.post("/api/v1/imports?fileName=weir.epub&visibility=library", {
+      headers: { origin: new URL(page.url()).origin, "content-type": "application/epub+zip" },
+      data: buildEpub({
+        title: "The Quiet Weir",
+        chapters: titles.map((title, i) => ({ id: `c${i}`, title, body: text })),
+      }),
+    });
+    expect(r.status()).toBe(202);
+    await page.goto(`/imports/${((await r.json()) as { id: string }).id}`);
+    await expect(page.getByRole("button", { name: "Add to the shelf" })).toBeVisible({ timeout: 60_000 });
+    await expect(page.getByText("AI checked 3 sections and changed the type of 1.")).toBeVisible();
+    await expect(page.getByText("Why: the AI check read it as back matter.")).toBeVisible();
+    await expect(page.getByLabel("Kind of book")).toHaveValue("fiction");
+    await axe(page);
+    const last = page.getByRole("listitem").filter({ hasText: "The Writer at Home" }).getByRole("combobox");
+    await expect(last).toHaveValue("back");
+    await last.selectOption("body");
+    await page.getByRole("button", { name: "Save details" }).click();
+    await expect(page.getByText("Saved.")).toBeVisible();
+    await expect(last).toHaveValue("body");
+  });
+
   test("search finds a book by title, and says when nothing matches", async ({ page, axe }) => {
     test.setTimeout(90_000);
     const { file, cleanup } = epubFile("wilde-earnest");
@@ -193,6 +237,7 @@ test.describe("admin pages (M05)", () => {
 
     await page.goto("/admin/library");
     await expect(page.getByLabel("Members may add books to the library")).toBeChecked();
+    await expect(page.getByLabel("Check new books with AI")).toBeChecked();
     await page.getByLabel("Private shelf quota per reader (MB)").fill("50");
     await page.getByRole("button", { name: "Save settings" }).click();
     await expect(page.getByText("Settings saved.")).toBeVisible();

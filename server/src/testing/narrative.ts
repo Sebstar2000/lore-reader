@@ -18,7 +18,14 @@ export interface CastMember {
   /** On the page only from the block containing this quote; before it, mentioned only. */
   presentFrom?: string;
   /** In the block containing `at`, the text reveals this entity is the same as `other` (a cast member's first name). */
-  sameAs?: { other: string; at: string };
+  sameAs?: {
+    other: string;
+    at: string;
+    /** The registry pass does not report it, as a real model often fails to: only the same-person check does. */
+    missed?: boolean;
+    /** The words the same-person check quotes, when not `at` (an earlier hint that only `at` explains). */
+    quoted?: string;
+  };
   /** Characters the text shows knowing an event in the block containing `at`, and how. */
   knows?: { at: string; mode: string }[];
   /**
@@ -166,7 +173,7 @@ export function narrativeResponder(
           const first = firstName.get(o.member);
           if (!first) firstName.set(o.member, o.name);
           const c = cast[o.member]!;
-          const reveal = c.sameAs && b.text.includes(c.sameAs.at);
+          const reveal = c.sameAs && !c.sameAs.missed && b.text.includes(c.sameAs.at);
           const other = reveal ? cast.findIndex((m) => m.names[0] === c.sameAs!.other) : -1;
           list.push({
             name: o.name,
@@ -179,7 +186,7 @@ export function narrativeResponder(
         }
         // A reveal names the newly connected entity in the revealing block even when it was said earlier.
         cast.forEach((c, i) => {
-          if (!c.sameAs || !b.text.includes(c.sameAs.at)) return;
+          if (!c.sameAs || c.sameAs.missed || !b.text.includes(c.sameAs.at)) return;
           const o = occurrences(
             b.text,
             namesOf(i).map((name) => ({ name, member: i })),
@@ -197,6 +204,23 @@ export function narrativeResponder(
         });
       });
       return reply("registry", { mentions: { "narrative.character": list } });
+    }
+
+    if ("pairs" in props) {
+      // The same-person check: yes only when the revealing words are in the text it was given.
+      const blocks = blocksOf(userText);
+      const pairs = [...userText.matchAll(/^(p\d+): (.+) \| (.+)$/gm)].map((m) => {
+        const members = [m[2]!, m[3]!].map((side) =>
+          cast.findIndex((_, i) => namesOf(i).some((n) => side.split(/ \(also |, |\)$/).includes(n))),
+        );
+        const c = members.map((i) => cast[i]!).find((x) => x.sameAs && x !== undefined);
+        const other = c?.sameAs && cast.findIndex((x) => x.names[0] === c.sameAs!.other);
+        const shown = c?.sameAs && members.includes(other!) && blocks.some((b) => b.text.includes(c.sameAs!.at));
+        const quote = shown ? (c.sameAs!.quoted ?? c.sameAs!.at) : "";
+        const h = shown ? (blocks.find((b) => b.text.includes(quote))?.h ?? "") : "";
+        return { pair: m[1]!, same: !!shown, h, quote };
+      });
+      return reply("same", { pairs });
     }
 
     if ("snapshots" in props) {

@@ -27,6 +27,13 @@
       <input type="checkbox" name="membersMayAdd" defaultChecked={s.membersMayAdd} />
       {messages.settingsMembersMayAdd}
     </label>
+    <div>
+      <label class="check">
+        <input type="checkbox" name="aiCheck" defaultChecked={s.aiCheck} aria-describedby="ai-check-hint" />
+        {messages.settingsAiCheck}
+      </label>
+      <span id="ai-check-hint" class="help">{messages.settingsAiCheckHint}</span>
+    </div>
     <label>
       {messages.settingsUploadLimit}
       <input

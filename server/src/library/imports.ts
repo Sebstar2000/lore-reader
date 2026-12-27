@@ -18,6 +18,7 @@ import { Worker } from "node:worker_threads";
 import { accessibleBookSql, canAccess } from "../access/books.ts";
 import { libraryShelfId, personalShelfId } from "../accounts/users.ts";
 import type { BackupService } from "../backups/service.ts";
+import type { ProviderLayer } from "../ai/layer.ts";
 import type { Config } from "../config/load.ts";
 import { transaction } from "../db/database.ts";
 import { type Clock, type Ids, uuid7 } from "../determinism.ts";
@@ -57,9 +58,18 @@ import {
   type ProfileProposal,
   PROFILE_THRESHOLD,
   proposeProfile,
+  fromMetadata,
   resolveProfile,
   type StructureResult,
 } from "./profiles.ts";
+import {
+  type AiCheck,
+  type AiCheckReport,
+  aiCheckTimeoutMs,
+  applyAiCheck,
+  runAiCheck,
+  withCheckedRoles,
+} from "./ai-check.ts";
 import {
   type BookChoices,
   emptyChoices,
@@ -89,6 +99,8 @@ export interface ImportOptions {
   };
   /** Confirm without a person when the preflight is confident and has no warnings (importer jobs, LIB-26). */
   autoConfirm?: boolean;
+  /** False for a book whose structure is known already (the bundled samples): no AI check at import. */
+  aiCheck?: false;
   /** The importer job this import comes from: it records the import in the same transaction (RL4). */
   importerJobId?: string;
 }
@@ -106,7 +118,8 @@ export interface SourceProvenance {
 
 /**
  * Every confidence an importer job must reach to confirm itself (LIB-26): the same bar as a profile
- * proposal (LIB-21), for the profile and for each section's role.
+ * proposal (LIB-21), for the profile and for each section's role. A book opens in full without a person
+ * only when its metadata names its kind and no other, never on the AI check's word.
  */
 export const AUTO_CONFIRM_THRESHOLD = PROFILE_THRESHOLD;
 
@@ -117,6 +130,10 @@ export function confidentReport(r: PreflightReport): boolean {
     r.source.duplicates.length === 0 &&
     r.profile.profileId !== null &&
     r.profile.confidence >= AUTO_CONFIRM_THRESHOLD &&
+    (r.profile.policy !== "open" ||
+      r.profile.available.every(
+        (p) => fromMetadata(r.profile.signals.filter((s) => s.profileId === p.id)) === (p.id === r.profile.profileId),
+      )) &&
     r.sections.every((s) => s.confidence >= AUTO_CONFIRM_THRESHOLD)
   );
 }
@@ -185,6 +202,8 @@ export interface PreflightReport {
     proposedRole: string;
     confidence: number;
     reason: string;
+    /** What the AI check made of the rules' role, where it was asked. */
+    aiCheck: "agreed" | "changed" | "unsure" | null;
     role: string;
     words: number;
     blocks: number;
@@ -205,6 +224,8 @@ export interface PreflightReport {
     list: { startKey: string; kind: string; label: string | null; startSeq: number; endSeq: number; text: string }[];
     facets: StructureResult[];
   };
+  /** The AI check's calls (LIB-22); null when none was made. */
+  aiCheck: AiCheckReport | null;
   txt: RawBook["txt"] | null;
   warnings: RawBook["warnings"];
   contentVersion: string;
@@ -250,8 +271,17 @@ export interface ImportServiceDeps {
   text: CanonicalText;
   events: LibraryEvents;
   settings: Settings;
+  /** The provider layer for the AI check at import (LIB-22); absent, imports use the rules alone. */
+  layer?: () => ProviderLayer;
   /** Overrides the configured conversion timeout (tests). */
   conversionTimeoutMs?: number;
+}
+
+interface CheckedBook {
+  raw: RawBook;
+  report: AiCheckReport | null;
+  /** What kind of book the AI check read. */
+  kind: ProfileProposal["modelCall"];
 }
 
 const ACTIVE: ImportStatus[] = ["received", "converting", "awaiting-confirmation"];
@@ -268,6 +298,10 @@ export class ImportService {
   private confirmQueue: Promise<unknown> = Promise.resolve();
   private readonly running = new Set<Worker>();
   private closed = false;
+  /** Stops an AI check under way when the server closes. */
+  private readonly closing = new AbortController();
+  /** The import an AI check is running for, so cancelling it stops the questions. */
+  private checking: { id: string; stop: AbortController } | null = null;
 
   constructor(d: ImportServiceDeps) {
     this.d = d;
@@ -293,6 +327,7 @@ export class ImportService {
 
   async close(): Promise<void> {
     this.closed = true;
+    this.closing.abort();
     for (const w of this.running) await w.terminate();
     await this.queue.catch(() => undefined);
     await this.confirmQueue;
@@ -602,6 +637,8 @@ export class ImportService {
       await this.fail(id, result.code, result.message);
       return;
     }
+    await this.aiCheck(now);
+    if (this.closed || this.row(id)?.status !== "converting") return; // cancelled while the model answered
     try {
       const report = await this.report(now, 1);
       this.d.db
@@ -618,6 +655,36 @@ export class ImportService {
     } catch (e) {
       if (e instanceof InvalidChoiceError) await this.fail(id, "invalid-choices", e.message);
       else throw e;
+    }
+  }
+
+  /**
+   * The AI check (LIB-22): asked once per import, its answers kept beside the converted text. An import
+   * resumed after a restart uses the answers it already has. It can only add to the report, so any failure
+   * leaves the rules' proposals as they are.
+   */
+  private async aiCheck(row: ImportRow): Promise<void> {
+    const options = JSON.parse(row.options) as ImportOptions;
+    if (!this.d.layer || options.aiCheck === false || !this.d.settings.get("library.aiCheck")) return;
+    const file = path.join(this.dir(row.id), "ai-check.json");
+    if (existsSync(file)) return;
+    const stop = new AbortController();
+    this.checking = { id: row.id, stop };
+    try {
+      const check = await runAiCheck(this.d.layer(), await this.converted(row.id), {
+        choices: JSON.parse(row.choices) as PreflightChoices,
+        askBook: row.target_book_id === null,
+        payerUserId: row.requested_by,
+        importId: row.id,
+        signal: AbortSignal.any([this.closing.signal, stop.signal, AbortSignal.timeout(aiCheckTimeoutMs)]),
+      });
+      if (!check || this.closed || stop.signal.aborted) return;
+      await writeFile(file + ".partial", JSON.stringify(check));
+      await rename(file + ".partial", file);
+    } catch (e) {
+      this.d.log.warn("the AI check at import failed", { importId: row.id, error: (e as Error).message });
+    } finally {
+      this.checking = null;
     }
   }
 
@@ -678,8 +745,16 @@ export class ImportService {
 
   // ---- Preflight ----
 
-  private async raw(id: string): Promise<RawBook> {
+  /** The book as the converter wrote it. */
+  private async converted(id: string): Promise<RawBook> {
     return JSON.parse(await readFile(path.join(this.dir(id), "raw.json"), "utf8")) as RawBook;
+  }
+
+  /** The converted book with the AI check's answers in its proposals: what every report and confirm reads. */
+  private async checked(id: string): Promise<CheckedBook> {
+    const file = path.join(this.dir(id), "ai-check.json");
+    const check = existsSync(file) ? (JSON.parse(await readFile(file, "utf8")) as AiCheck) : null;
+    return { ...applyAiCheck(await this.converted(id), check), kind: check?.book ?? null };
   }
 
   /** LD1: the strongest identifier (an importer's source id replaces the file's own) and the file hash. */
@@ -727,7 +802,8 @@ export class ImportService {
   }
 
   private async report(row: ImportRow, revision: number): Promise<PreflightReport> {
-    const raw = await this.raw(row.id);
+    const checked = await this.checked(row.id);
+    const { raw, kind } = checked;
     const choices = JSON.parse(row.choices) as PreflightChoices;
     const { built, prev } = this.build(row, raw, choices);
     let reimport: PreflightReport["reimport"] = null;
@@ -748,7 +824,7 @@ export class ImportService {
         anchors: counts,
       };
     }
-    const book = this.bookChoices(row, raw, choices);
+    const book = this.bookChoices(row, raw, choices, kind);
     return {
       revision,
       source: {
@@ -793,6 +869,7 @@ export class ImportService {
             proposedRole: s.proposal.role,
             confidence: s.proposal.confidence,
             reason: s.proposal.reason,
+            aiCheck: s.proposal.ai ?? null,
             role: c.role ?? s.proposal.role,
             words: wordCount(s.blocks),
             blocks: s.blocks.length,
@@ -815,6 +892,7 @@ export class ImportService {
         list: unitList(built),
         facets: book.structure,
       },
+      aiCheck: checked.report,
       txt: raw.txt ?? null,
       warnings: raw.warnings,
       contentVersion: built.contentVersion,
@@ -828,6 +906,7 @@ export class ImportService {
     row: ImportRow,
     raw: RawBook,
     choices: PreflightChoices,
+    kind: CheckedBook["kind"],
   ): {
     meta: BookMetadata;
     provenance: Provenance;
@@ -845,7 +924,7 @@ export class ImportService {
     const structure = detectStructure(raw).map((r) =>
       r.facet === "units" && choices.units?.accept === false ? { ...r, applied: false, units: [] } : r,
     );
-    const proposal = proposeProfile(raw, structure);
+    const proposal = proposeProfile(raw, structure, kind);
     if (row.target_book_id) {
       // A re-import replaces the text only; the book keeps its metadata, cover, rights and profile unless
       // the preflight edits them.
@@ -931,7 +1010,7 @@ export class ImportService {
     if (revision !== row.report_revision)
       throw refused(409, "import.stale-revision", "The report has changed", "Reload the report and try again.");
     const choices = mergeChoices(JSON.parse(row.choices) as PreflightChoices, edits, role);
-    const raw = await this.raw(id);
+    const { raw, kind } = await this.checked(id);
     if (choices.book?.cover === "source" && !raw.cover)
       throw problems.validation([{ path: "edits.cover", code: "invalid-edit" }], "The book has no cover of its own.");
     let built: CanonicalBook;
@@ -945,7 +1024,7 @@ export class ImportService {
     // The policy in effect (chosen, kept from the book on re-import, or proposed) needs the units the text
     // will have, after the reader's unit choices (LIB-23).
     const next = { ...row, choices: JSON.stringify(choices) };
-    if (this.bookChoices(next, raw, choices).profile.policy === "per-unit" && built.units.length === 0)
+    if (this.bookChoices(next, raw, choices, kind).profile.policy === "per-unit" && built.units.length === 0)
       throw problems.validation(
         [{ path: choices.book?.profile ? "edits.profile.policy" : "edits.units", code: "invalid-edit" }],
         "The per-unit policy needs essays, poems or entries detected as units.",
@@ -991,10 +1070,11 @@ export class ImportService {
       const role = (this.d.db.prepare(`SELECT role FROM users WHERE id = ?`).get(userId) as { role: string }).role;
       this.checkShelf(options.visibility, userId, role, row.size);
     }
-    const raw = await this.raw(id);
+    const { raw, kind, report: check } = await this.checked(id);
     const choices = JSON.parse(row.choices) as PreflightChoices;
     const { built, prev } = this.build(row, raw, choices);
-    const book = this.bookChoices(row, raw, choices);
+    const kept = check ? withCheckedRoles(raw, choices) : choices;
+    const book = this.bookChoices(row, raw, choices, kind);
     // Checked again against the final build: a re-import can inherit per-unit for a text with no units.
     if (book.profile.policy === "per-unit" && built.units.length === 0)
       throw refused(
@@ -1127,7 +1207,7 @@ export class ImportService {
             db.prepare(`UPDATE books SET cover_kind = 'generated', cover_id = NULL WHERE id = ?`).run(bookId);
           }
         }
-        if (!versionExists) this.insertVersion(bookId, built, raw, row, choices, sourceRel, prev?.version ?? null, now);
+        if (!versionExists) this.insertVersion(bookId, built, raw, row, kept, sourceRel, prev?.version ?? null, now);
         for (const a of built.assets) {
           db.prepare(
             `INSERT OR IGNORE INTO assets (book_id, id, media_type, size, width, height, role, source_ref, file)
@@ -1332,6 +1412,7 @@ export class ImportService {
     if (!ACTIVE.includes(row.status))
       throw refused(409, "import.not-awaiting-confirmation", "The import cannot be cancelled", `It is ${row.status}.`);
     this.setStatus(id, "cancelled");
+    if (this.checking?.id === id) this.checking.stop.abort();
     await rm(this.dir(id), { recursive: true, force: true });
     return this.view(this.row(id)!);
   }
@@ -1482,6 +1563,11 @@ export function mergeChoices(
   if (e["splits"] !== undefined) {
     if (!Array.isArray(e["splits"]) || e["splits"].some((x) => typeof x !== "string")) throw bad("edits.splits");
     out.splits = [...new Set(e["splits"] as string[])];
+    // A section that a removed split had made is gone, and its choices with it.
+    const gone = base.splits.filter((k) => !out.splits.includes(k));
+    out.sections = Object.fromEntries(
+      Object.entries(out.sections).filter(([key]) => !gone.some((k) => key.endsWith(`@${k}`))),
+    );
   }
   if (e["units"] !== undefined) {
     // Accept or reject the detected units, or replace their starts with raw block keys (LIB-23).
@@ -1507,6 +1593,7 @@ export function mergeChoices(
       const c: PreflightChoices["sections"][string] = { ...(out.sections[key] ?? {}) };
       for (const [f, x] of Object.entries(v as Record<string, unknown>)) {
         if (f === "role" && (x === null || typeof x === "string")) {
+          delete c.settled;
           if (x === null) delete c.role;
           else c.role = x as NonNullable<typeof c.role>;
         } else if ((f === "exclude" || f === "mergeWithPrevious") && typeof x === "boolean") c[f] = x;

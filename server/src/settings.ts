@@ -18,6 +18,8 @@ export const settingDefaults = {
   "backups.keepOtherNewest": 3,
   /** Members may add books to the library; when false only admins can, and members' uploads are private (SRV-41, LIB-37). */
   "library.membersMayAdd": true,
+  /** At import, ask the `extract` model what kind of book and sections these are, where one is bound (LIB-22). */
+  "library.aiCheck": true,
   /** Upload size limit in bytes set by an admin; 0 means the configured `library.maxUploadBytes` (SRV-41). */
   "library.uploadLimitBytes": 0,
   /** Per-user storage quota for private books in bytes; 0 means no quota (SRV-41). */

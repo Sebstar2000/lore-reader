@@ -144,6 +144,10 @@ const en = {
   sectionMerge: "Join with the one before",
   sectionSplit: "Split at",
   sectionsHint: "Front and back matter and notes don't count as reading. Left-out sections stay in the stored file.",
+  aiCheckDone: (sections: number, changed: number) =>
+    `${plural(sections, { one: "AI checked # section", other: "AI checked # sections" })} and ${plural(changed, { other: "changed the type of #" })}.`,
+  aiCheckStopped: (why: string) => `The AI check did not finish: ${why}. Look over the section types yourself.`,
+  sectionAi: (reason: string) => `Why: ${reason}.`,
   sectionWords: (n: number) => plural(n, { one: "# word", other: "# words" }),
   roleNames: {
     front: "Front matter",
@@ -499,6 +503,9 @@ const en = {
   storageDelete: "Delete",
   storageDeleteConfirm: "Delete this private book? Its owner will be told.",
   settingsMembersMayAdd: "Members may add books to the library",
+  settingsAiCheck: "Check new books with AI",
+  settingsAiCheckHint:
+    "When a book is added, short samples of it go to the model that prepares books, to tell chapters from front matter, notes and adverts, and to see what kind of book it is. Without a model, or when this is off, Lore goes by the file alone.",
   settingsUploadLimit: "Upload limit (MB)",
   settingsUploadLimitHint: (max: string) => `0 uses the server's limit of ${max}.`,
   settingsQuota: "Private shelf quota per reader (MB)",

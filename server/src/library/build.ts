@@ -70,6 +70,10 @@ export function applyChoices(raw: RawBook, choices: PreflightChoices): (RawSecti
   const split = splitSections(raw, splits);
   const splitKeys = new Set(split.map((s) => s.key));
   for (const k of Object.keys(choices.sections)) {
+    const c = choices.sections[k]!;
+    // A role written down by the AI check goes with its section; a newer converter may have none of that key.
+    const onlySettled = c.settled && c.exclude === undefined && c.mergeWithPrevious === undefined;
+    if (!keys.has(k) && !splitKeys.has(k) && onlySettled) continue;
     if (!keys.has(k) && !splitKeys.has(k)) throw new InvalidChoiceError(`sections.${k}`, `no section ${k}`);
     const role = choices.sections[k]!.role;
     if (role !== undefined && !ROLES.includes(role)) throw new InvalidChoiceError(`sections.${k}.role`, "unknown role");
