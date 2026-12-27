@@ -336,13 +336,15 @@ export function conversationRoutes(d: { engine: ConversationEngine }): RouteDef[
         const title = b["title"];
         if (title !== undefined && (typeof title !== "string" || !title.trim() || title.length > 200))
           throw problems.validation([{ path: "title", code: "invalid" }]);
+        const position = positionOf(b["position"]);
+        const patch = {
+          ...(title !== undefined ? { title: (title as string).trim() } : {}),
+          ...(b["boundaryMode"] !== undefined ? { boundaryMode: modeOf(b["boundaryMode"]) } : {}),
+        };
         try {
           return {
             status: 200,
-            json: e.update(me(ctx).userId, ctx.params["conversationId"]!, rev as number, {
-              ...(title !== undefined ? { title: (title as string).trim() } : {}),
-              ...(b["boundaryMode"] !== undefined ? { boundaryMode: modeOf(b["boundaryMode"]) } : {}),
-            }),
+            json: e.update(me(ctx).userId, ctx.params["conversationId"]!, rev as number, patch, position),
           };
         } catch (err) {
           fail(err);

@@ -124,12 +124,9 @@
     // Consent to show later turns was for the place the reader has left (CONV-31).
     laterShown = false;
     untrack(() => {
-      // An answer still being written was asked for further on: it folds away with its question now, and the
-      // reload when it ends says whether it belongs here.
-      const turns = transcript?.turns ?? [];
-      const writing = busy ? turns.findIndex((t) => t.id === streamingId) : -1;
-      const asked = turns.slice(0, writing + 1).findLastIndex((t) => t.author === "reader");
-      if (writing >= 0) for (const t of turns.slice(asked < 0 ? writing : asked, writing + 1)) t.collapsed = true;
+      // Nothing can be reloaded over an answer being written, so everything folds away until it ends: the
+      // reload then says what belongs here.
+      if (busy) for (const t of transcript?.turns ?? []) t.collapsed = true;
       if (open && loaded) void refresh();
     });
   });
@@ -146,16 +143,18 @@
 
   async function load(): Promise<void> {
     loaded = true;
-    const [, l] = await Promise.all([refreshVoices(), api.list(bookId, visible())]);
-    if (l.ok) {
-      conversations = l.data.items;
-      if (conversations[0] && !begin) await openConversation(conversations[0].id);
-    }
+    await Promise.all([refreshVoices(), refreshList()]);
+    if (conversations[0] && !begin) await openConversation(conversations[0].id);
     ready = true;
   }
 
+  /** Only the latest answer counts: one from a page already left must not land over a newer one (B5). */
+  let voicesRun = 0;
+  let listRun = 0;
   async function refreshVoices(): Promise<void> {
+    const run = ++voicesRun;
     const v = await api.voices(bookId, newMode, visible());
+    if (run !== voicesRun) return;
     if (!v.ok) {
       error = problemMessage(v.problem);
       return;
@@ -201,8 +200,9 @@
   }
 
   async function refreshList(): Promise<void> {
+    const run = ++listRun;
     const l = await api.list(bookId, visible());
-    if (l.ok) conversations = l.data.items;
+    if (l.ok && run === listRun) conversations = l.data.items;
   }
 
   let opening = 0;
@@ -475,7 +475,7 @@
       await refreshVoices();
       return;
     }
-    const r = await api.update(conv.id, conv.revision, { boundaryMode: mode });
+    const r = await api.update(conv.id, conv.revision, { boundaryMode: mode }, visible());
     if (!r.ok) error = problemMessage(r.problem);
     await reload();
   }
@@ -492,7 +492,7 @@
   async function rename(c: Conversation): Promise<void> {
     const title = renameText.trim();
     if (!title) return;
-    const r = await api.update(c.id, c.revision, { title });
+    const r = await api.update(c.id, c.revision, { title }, visible());
     if (!r.ok) error = problemMessage(r.problem);
     renaming = null;
     await refreshList();

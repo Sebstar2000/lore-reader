@@ -204,6 +204,13 @@ describe("the narrative module (M16)", { tags: ["unit"] }, () => {
     expect(w.get("ev")!.map((k) => [k.entityId, k.mode])).toEqual([["x", "witnessed"]]);
     expect(w.get("ev")![0]!.learnedAt).toEqual(loc(2, 9));
     expect(w.has("out")).toBe(false);
+    // Gone before it: named in it, not there for it, until the text shows them back.
+    const move = (id: string, kind: string, b: number) =>
+      f(id, "narrative.event", { kind, participantIds: ["x"] }, [cite(b, 0, 9)]);
+    const later = f("later", "narrative.event", { participantIds: ["x"] }, [cite(4, 0, 9)]);
+    const left = [...facts, move("go", "departure", 2), later];
+    expect(witnessed(left).has("later")).toBe(false);
+    expect(witnessed([...left, move("back", "arrival", 3)]).has("later")).toBe(true);
   });
 
   it("makes reveal pairs only from facts that name what the text reveals (FIC-6)", () => {

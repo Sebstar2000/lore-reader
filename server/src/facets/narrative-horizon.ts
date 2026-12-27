@@ -61,15 +61,28 @@ const sceneAt = <S extends Citation>(p: Point, scenes: readonly S[]): S | undefi
 /**
  * Whether the fact records one of these characters as knowing it by now. A `witnessed` entry for an event is
  * derived from being on the page (narrative.ts), so it does not count for someone the scene only shows or who
- * only writes: books read before that was checked still carry such entries.
+ * only writes, nor for someone who had left: books read before that was checked still carry such entries.
  */
 function recordedFor(f: HorizonFact, self: ReadonlySet<string>, input: HorizonInput): boolean {
   const mine = f.knownBy.filter((k) => self.has(k.entityId));
   if (mine.some((k) => k.mode !== "witnessed") || mine.length === 0) return mine.length > 0;
   if (f.type !== "narrative.event" || !f.citations.length) return true;
-  const scene = sceneAt(startOf(f), scenesOf(input));
+  const at = startOf(f);
+  const scene = sceneAt(at, scenesOf(input));
   const here = input.facts.filter((a) => appearance(a, self) && scene && inside(startOf(a), scene));
-  return here.length === 0 || here.some(active);
+  if (!scene || here.length === 0) return true;
+  // Acting or speaking by then, and not gone since: the last departure before it is followed by a return.
+  const before = (x: HorizonFact): boolean => x.citations.length > 0 && inside(startOf(x), scene);
+  const moves = input.facts.filter(
+    (x) => x.type === "narrative.event" && before(x) && ids(x.payload["participantIds"]).some((i) => self.has(i)),
+  );
+  const left = Math.max(
+    -1,
+    ...moves.filter((x) => x.payload["kind"] === "departure" && endOf(x).seq < at.seq).map((x) => endOf(x).seq),
+  );
+  return [...here.filter(active), ...(left < 0 ? [] : moves.filter((x) => x.payload["kind"] === "arrival"))].some(
+    (x) => startOf(x).seq <= at.seq && startOf(x).seq > left,
+  );
 }
 
 /** Facts that say these two are one, and that somebody is recorded as knowing. */
@@ -79,10 +92,31 @@ const says = (f: HorizonFact, link: HorizonFact): boolean =>
   link.entities.every((x) => f.entities.includes(x)) &&
   touches(f, link.citations);
 
+/** Citation by citation: an event resting on two places shows a character at each, not all the way between. */
+const places = (fs: readonly HorizonFact[]): Citation[] =>
+  fs.flatMap((f) => f.citations.map((c) => ({ start: c.start, end: c.end })));
+const cited = (input: HorizonInput): HorizonFact[] =>
+  input.facts.filter((f) => f.citations.length > 0 && !f.hindsight && !f.outside);
+const eventsOf = (self: ReadonlySet<string>, input: HorizonInput): HorizonFact[] =>
+  cited(input).filter((f) => f.type === "narrative.event" && ids(f.payload["participantIds"]).some((x) => self.has(x)));
+/** Where they come onto the page acting or speaking. */
+const entering = (self: ReadonlySet<string>, input: HorizonInput): Citation[] =>
+  places(cited(input).filter((f) => appearance(f, self) && active(f)));
+/** Their own words, and what they took part in and know. */
+const signing = (self: ReadonlySet<string>, input: HorizonInput): Citation[] =>
+  places([
+    ...cited(input).filter((f) => f.type === "narrative.quotation" && f.entities.some((x) => self.has(x))),
+    ...eventsOf(self, input).filter((f) => recordedFor(f, self, input)),
+  ]);
+const taking = (self: ReadonlySet<string>, input: HorizonInput): Citation[] => [
+  ...entering(self, input),
+  ...signing(self, input),
+];
+
 /**
  * The character and every other the text has shown them, in bounds, to be the same as. The link is theirs only
- * when they are recorded as knowing it, or when they act or speak where the text shows it and nothing there
- * records it as known to others alone.
+ * when they are recorded as knowing it, or when the block that shows it shows them taking part (or is told from
+ * their view) and nothing it says is recorded as known to others alone.
  */
 function selves(id: string, input: HorizonInput): Set<string> {
   const self = new Set([id]);
@@ -93,8 +127,11 @@ function selves(id: string, input: HorizonInput): Set<string> {
     for (const f of links) {
       if (!f.entities.some((x) => self.has(x)) || f.entities.every((x) => self.has(x))) continue;
       const told = input.facts.filter((x) => says(x, f) && x.recorded && !x.common);
-      const knows = told.length ? told.some((x) => recordedFor(x, self, input)) : within(f, present);
-      if (!knows) continue;
+      const takesPart =
+        within(f, present) &&
+        within(f, [...taking(self, input), ...scenesOf(input).filter((s) => self.has(s.pov))]) &&
+        !input.facts.some((x) => x.recorded && !x.common && touches(x, f.citations) && !recordedFor(x, self, input));
+      if (!(told.length ? told.some((x) => recordedFor(x, self, input)) : takesPart)) continue;
       for (const x of f.entities) self.add(x);
       grew = true;
     }
@@ -117,18 +154,9 @@ function selves(id: string, input: HorizonInput): Set<string> {
 function presence(self: ReadonlySet<string>, input: HorizonInput): Citation[] {
   const scenes = scenesOf(input);
   const out: Citation[] = scenes.filter((s) => self.has(s.pov)).map((s) => ({ start: s.start, end: s.end }));
-  // Citation by citation: an event resting on two places shows the character at each, not all the way between.
-  const places = (fs: readonly HorizonFact[]): Citation[] =>
-    fs.flatMap((f) => f.citations.map((c) => ({ start: c.start, end: c.end })));
-  const cited = input.facts.filter((f) => f.citations.length > 0 && !f.hindsight && !f.outside);
-  const entrances = places(cited.filter((f) => appearance(f, self) && active(f)));
-  const events = cited.filter(
-    (f) => f.type === "narrative.event" && ids(f.payload["participantIds"]).some((x) => self.has(x)),
-  );
-  const signs = places([
-    ...cited.filter((f) => f.type === "narrative.quotation" && f.entities.some((x) => self.has(x))),
-    ...events.filter((f) => recordedFor(f, self, input)),
-  ]);
+  const entrances = entering(self, input);
+  const events = eventsOf(self, input);
+  const signs = signing(self, input);
   const moves = (kind: string): HorizonFact[] => events.filter((f) => f.payload["kind"] === kind);
   const leaves = places(moves("departure"));
   const returns = places(moves("arrival"));

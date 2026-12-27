@@ -172,6 +172,26 @@ describe("what a character knows (FIC-4)", { tags: ["unit"] }, () => {
       expect(run([...others, seen, link, appears("ann", 9, how)]).self, how).toEqual(new Set(["ann"]));
   });
 
+  it("does not witness what happens once they have gone, or before they act, whatever older entries say", () => {
+    const base = [scene(0, 9), appears("ann", 1), event("departure", 3, ["ann"])];
+    const plot = event("conversation", 6, ["bob", "ann"]);
+    expect(run([...base, plot]).facts).not.toContain(plot.id);
+    expect(run([...base, plot, event("arrival", 5, ["ann"])]).facts).toContain(plot.id);
+    const early = event("action", 4, ["ann"]);
+    expect(run([scene(0, 9), appears("ann", 1, "perceived"), early, appears("ann", 8)]).facts).not.toContain(early.id);
+  });
+
+  it("joins the two only where the character takes part in what shows it", () => {
+    const link = fact("identity-reveal", 5, { entities: ["ann", "bob"], payload: { aId: "ann", bId: "bob" } });
+    const around = [scene(0, 9), appears("ann", 1), says("ann", 9), link];
+    // In the scene, but the block that shows it shows nothing of them.
+    expect(run(around).self).toEqual(new Set(["ann"]));
+    expect(run([...around, says("ann", 5)]).self).toEqual(new Set(["ann", "bob"]));
+    // Carol is told it there: what is kept from Ann does not join her to anyone.
+    const aside = event("conversation", 5, ["carol"]);
+    expect(run([...around, says("ann", 5), aside]).self).toEqual(new Set(["ann"]));
+  });
+
   it("joins the two only for a character who knows it, where the text records who does", () => {
     const link = fact("identity-reveal", 9, { entities: ["ann", "bob"], payload: { aId: "ann", bId: "bob" } });
     const shown = (entityId: string, mode = "inferred"): HorizonFact =>

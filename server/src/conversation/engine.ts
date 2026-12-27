@@ -407,7 +407,8 @@ export class ConversationEngine {
       // A retried create returns the same record; another owner's id reads as missing (SYNC-3).
       const mine = existing.owner === userId && !existing.deleted ? this.d.store.get(userId, input.id) : null;
       if (!mine) throw new ConversationError("conflict", "that id is taken");
-      return { conversation: mine, header: headerOf(this.resolve(userId, mine)) };
+      const b = this.resolve(userId, mine, input.position);
+      return { conversation: this.titledAt(b, mine), header: headerOf(b) };
     }
     if (input.participants.length === 0 || input.participants.length > this.d.limits.maxParticipants)
       throw new ConversationError("too-many-participants", "too many voices for one conversation", {
@@ -592,16 +593,24 @@ export class ConversationEngine {
   }
 
   /** Rename, or change the boundary mode (CONV-33), against the expected revision. */
-  update(userId: string, id: string, expectedRevision: number, patch: { title?: string; boundaryMode?: BoundaryMode }) {
+  update(
+    userId: string,
+    id: string,
+    expectedRevision: number,
+    patch: { title?: string; boundaryMode?: BoundaryMode },
+    position?: PositionHint,
+  ) {
     this.get(userId, id);
     if (patch.boundaryMode !== undefined && !boundaryModes.includes(patch.boundaryMode))
       throw new ConversationError("conflict", "unknown boundary mode");
+    // A page that cannot be placed is refused before anything changes.
+    if (position) this.resolve(userId, this.get(userId, id), position);
     const c = this.d.store.update(userId, id, expectedRevision, patch);
     if (!c)
       throw new ConversationError("conflict", "the conversation changed; reload it", {
-        current: this.titled(userId, this.get(userId, id)),
+        current: this.titled(userId, this.get(userId, id), position),
       });
-    const b = this.resolve(userId, c);
+    const b = this.resolve(userId, c, position);
     return { conversation: this.titledAt(b, c), header: headerOf(b) };
   }
 

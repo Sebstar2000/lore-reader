@@ -289,17 +289,33 @@ export function witnessed(facts: readonly SectionFact[]): Map<string, KnownByEnt
       const ends = f.citations.map((c) => c.end).sort(comparePoints);
       return { from: starts[0]!, to: ends[ends.length - 1]! };
     });
-  const appearances = facts.filter((f) => f.type === "narrative.appearance");
+  const active = facts.filter(
+    (f) => f.type === "narrative.appearance" && (f.payload["how"] === "acts" || f.payload["how"] === "speaks"),
+  );
+  const idsOf = (f: SectionFact): string[] =>
+    Array.isArray(f.payload["participantIds"]) ? (f.payload["participantIds"] as string[]) : [];
+  const moves = facts.filter((f) => f.type === "narrative.event" && f.citations.length);
   for (const ev of facts) {
     if (ev.type !== "narrative.event" || ev.citations.length === 0) continue;
     const first = ev.citations.map((c) => c.start).sort(comparePoints)[0]!;
     const scene = scenes.find((s) => comparePoints(s.from, first) <= 0 && comparePoints(first, s.to) <= 0);
     if (!scene) continue;
+    // Someone who left before it and is not shown back is named in it, not there for it.
+    const gone = (id: string): boolean => {
+      const own = moves.filter((m) => idsOf(m).includes(id) && comparePoints(m.learnedPoint, scene.from) >= 0);
+      const left = own
+        .filter((m) => m.payload["kind"] === "departure" && m.learnedPoint.seq < first.seq)
+        .reduce((x, m) => Math.max(x, m.learnedPoint.seq), -1);
+      const back = [
+        ...own.filter((m) => m.payload["kind"] === "arrival"),
+        ...active.filter((a) => a.payload["characterId"] === id),
+      ];
+      return left >= 0 && !back.some((m) => m.learnedPoint.seq > left && m.learnedPoint.seq <= first.seq);
+    };
     const present = new Set(
-      appearances
+      active
         .filter(
           (a) =>
-            (a.payload["how"] === "acts" || a.payload["how"] === "speaks") &&
             comparePoints(a.learnedPoint, scene.from) >= 0 &&
             comparePoints(a.learnedPoint, scene.to) <= 0 &&
             comparePoints(a.learnedPoint, ev.learnedPoint) <= 0,
@@ -307,9 +323,8 @@ export function witnessed(facts: readonly SectionFact[]): Map<string, KnownByEnt
         .map((a) => a.payload["characterId"])
         .filter((x): x is string => typeof x === "string" && x !== ""),
     );
-    const ids = Array.isArray(ev.payload["participantIds"]) ? (ev.payload["participantIds"] as string[]) : [];
-    const entries = ids
-      .filter((id) => present.has(id))
+    const entries = idsOf(ev)
+      .filter((id) => present.has(id) && !gone(id))
       .map((id) => ({ entityId: id, learnedAt: ev.learned, mode: "witnessed", citation: ev.citations[0]!.range }));
     if (entries.length) out.set(ev.id, entries);
   }

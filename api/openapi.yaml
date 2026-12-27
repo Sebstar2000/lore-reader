@@ -1656,6 +1656,7 @@ paths:
                 expectedRevision: { type: integer }
                 title: { type: string, minLength: 1, maxLength: 200 }
                 boundaryMode: { $ref: "#/components/schemas/BoundaryMode" }
+                position: { $ref: "#/components/schemas/PositionHint" }
       parameters:
         - { name: conversationId, in: path, required: true, schema: { type: string } }
       responses:

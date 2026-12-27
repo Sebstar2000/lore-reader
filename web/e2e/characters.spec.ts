@@ -199,7 +199,28 @@ test.describe("characters and coming back (M18)", () => {
     await expect(answer).toBeVisible({ timeout: 30_000 });
     await turnBack();
     await expect(answer).toBeHidden();
-    await expect(page.getByRole("dialog", { name: "Ask" })).not.toContainText("Why Red Callow?");
+    const panel = page.getByRole("dialog", { name: "Ask" });
+    await expect(panel).not.toContainText("Why Red Callow?");
+
+    // While an answer is being written, what was said before it goes as well, and stays away when it ends.
+    await returnThere();
+    await page.getByRole("button", { name: "Ask" }).click();
+    await expect(answer).toBeVisible();
+    let release = (): void => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    await page.route(/\/turns$/, async (route) => {
+      await held;
+      await route.continue();
+    });
+    await page.getByLabel("Your message").fill("And Callow again?");
+    await page.getByRole("button", { name: "Send" }).click();
+    await expect(panel).toContainText("And Callow again?");
+    await turnBack();
+    await expect(panel).not.toContainText("Callow");
+    await expect(answer).toBeHidden();
+    release();
+    await expect(page.getByRole("button", { name: "Send" })).toBeVisible();
+    await expect(panel).not.toContainText("Callow");
   });
 
   test("a well-known book says once that an AI may remember it (FIC-9)", async ({ page, lore }) => {
