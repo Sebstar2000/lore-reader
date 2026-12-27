@@ -335,8 +335,10 @@ describe("conversation (M14)", { tags: ["integration"] }, () => {
       await api(member, "GET", `/api/v1/conversations/${id}?bookId=${book}&version=${version}&range=${range}`)
     ).json;
     expect(seen.turns.map((x: Json) => x.collapsed)).toEqual([false, false]);
+    expect(seen.conversation.title).toBe("What is on this page?");
     const stored = (await api(member, "GET", `/api/v1/conversations/${id}`)).json;
     expect(stored.turns.map((x: Json) => x.collapsed)).toEqual([true, true]);
+    expect(stored.conversation.title).toBe("");
     // The list counts the page on screen the same way: the title and preview show while it is on screen.
     const listed = (
       await api(member, "GET", `/api/v1/conversations?bookId=${book}&version=${version}&range=${range}`)
@@ -659,6 +661,85 @@ describe("conversation review regressions (M14 review)", { tags: ["integration"]
     } finally {
       fake.respond = grounded;
     }
+  });
+
+  it("moves an answer to the place it was continued from, so going back hides all of it (B5, D19, CONV-46)", async () => {
+    await freshReader();
+    fake.respond = () => ({ text: "The first half of the answer, which stops at the", finish: "length" });
+    const id = await newConversation(me2);
+    await sse(me2, "POST", `/api/v1/conversations/${id}/turns`, { clientTurnId: uid("t"), text: "Who came?" });
+    const cut = app.conversationStore.turns(id).find((x) => x.author === "voice")!;
+    const mode = async (boundaryMode: string): Promise<Json> => {
+      const conv = (await api(me2, "GET", `/api/v1/conversations/${id}`)).json.conversation;
+      const r = await api(me2, "PATCH", `/api/v1/conversations/${id}`, {
+        boundaryMode,
+        expectedRevision: conv.revision,
+      });
+      expect(r.status, JSON.stringify(r.json)).toBe(200);
+      return r.json;
+    };
+    const transcript = async (): Promise<Json> => (await api(me2, "GET", `/api/v1/conversations/${id}`)).json;
+
+    // A continuation that says nothing the reader may see leaves the answer, and its place, as they were.
+    await mode("whole");
+    fake.respond = () => ({ text: "", finish: "length" });
+    await sse(me2, "POST", `/api/v1/conversations/${id}/turns/${cut.id}/continue`, {});
+    expect(app.conversationStore.turn(cut.id)).toMatchObject({
+      status: "truncated",
+      text: cut.text,
+      boundaryAt: cut.boundaryAt,
+      boundaryMode: "follow",
+      boundaryLabels: cut.boundaryLabels,
+    });
+
+    // The rest is told from the whole book. While it streams, the stored stamp is already the wider one.
+    let during: unknown;
+    fake.respond = () => {
+      during = app.conversationStore.turn(cut.id)!.boundaryAt;
+      return { text: " place where Halvorine waved." };
+    };
+    await sse(me2, "POST", `/api/v1/conversations/${id}/turns/${cut.id}/continue`, {});
+    const whole = app.conversationStore.turn(cut.id)!;
+    expect(whole.text).toContain("Halvorine");
+    expect(whole.boundaryAt).not.toEqual(cut.boundaryAt);
+    expect(whole.boundaryMode).toBe("whole");
+    expect(during).toEqual(whole.boundaryAt);
+    expect(JSON.stringify(await transcript())).toContain("Halvorine");
+
+    // Back to "up to here": the grown answer is from later in the book now, everywhere it could show.
+    await mode("follow");
+    const back = await transcript();
+    expect(back.turns.map((x: Json) => x.collapsed)).toEqual([false, true]);
+    expect(JSON.stringify(back)).not.toContain("Halvorine");
+    expect(JSON.stringify(back)).not.toContain("first half");
+    const stream = await sse(me2, "GET", `/api/v1/conversations/${id}/turns/${cut.id}/events`);
+    expect(stream.json?.code).toBe("conversation.collapsed");
+    const list = (await api(me2, "GET", `/api/v1/conversations?bookId=${book}`)).json;
+    expect(list.items.find((x: Json) => x.id === id).preview).toEqual({ text: null, later: true });
+    fake.respond = grounded;
+    await sse(me2, "POST", `/api/v1/conversations/${id}/turns`, { clientTurnId: uid("t"), text: "And then?" });
+    expect(JSON.stringify(fake.chatCalls.at(-1)!.parts)).not.toMatch(/Halvorine|first half/);
+  });
+
+  it("hides a title made from a later question everywhere once the reader goes back (B5, CONV-15)", async () => {
+    await freshReader();
+    fake.respond = grounded;
+    const id = await newConversation(me2);
+    await sse(me2, "POST", `/api/v1/conversations/${id}/turns`, { clientTurnId: uid("t"), text: "Stone 203?" });
+    await goBack("Part 1 line 2");
+    const back = (await api(me2, "GET", `/api/v1/conversations/${id}`)).json;
+    expect(back.conversation.title).toBe("");
+    // The page on screen decides for the whole transcript at once: its title goes with its turns.
+    const here = block("Part 1 line 2");
+    const range = encodeURIComponent(`${here.id}.0,${here.id}.10`);
+    const seen = (await api(me2, "GET", `/api/v1/conversations/${id}?bookId=${book}&version=${version}&range=${range}`))
+      .json;
+    expect(seen.conversation.title).toBe("");
+    // Changing how far the answers go, or losing a race to, says no more than the transcript does.
+    const patch = (expectedRevision: number) =>
+      api(me2, "PATCH", `/api/v1/conversations/${id}`, { boundaryMode: "follow", expectedRevision });
+    for (const r of [await patch(back.conversation.revision), await patch(back.conversation.revision)])
+      expect(JSON.stringify(r.json)).not.toContain("Stone 203");
   });
 
   it("ends an answer when the reader goes back while it streams, and releases nothing more (B1, B5, B11)", async () => {

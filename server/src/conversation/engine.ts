@@ -464,7 +464,7 @@ export class ConversationEngine {
     const last = turns.filter((t) => this.d.bounded.containsStamp(b, t.boundaryAt)).at(-1);
     if (last && this.movedOn(b, last)) banners.push({ kind: "read-on", label: b.books[0]?.label ?? "" });
     return {
-      conversation: this.titled(userId, c),
+      conversation: this.titledAt(b, c),
       header: headerOf(b),
       voices: this.participantsAt(b, c),
       turns: view,
@@ -575,15 +575,20 @@ export class ConversationEngine {
    */
   private titled(userId: string, c: Conversation, hint?: PositionHint): Conversation {
     if (c.titleCustom || !c.title) return c;
-    const first = this.d.store.turns(c.id).find((t) => t.author === "reader");
-    if (!first) return c;
     let b: Boundary;
     try {
       b = this.resolve(userId, c, hint);
     } catch {
       return { ...c, title: "" };
     }
-    return this.d.bounded.containsStamp(b, first.boundaryAt) ? c : { ...c, title: "" };
+    return this.titledAt(b, c);
+  }
+
+  /** The same, at the Boundary the rest of the answer was resolved at: one place for all of it. */
+  private titledAt(b: Boundary, c: Conversation): Conversation {
+    if (c.titleCustom || !c.title) return c;
+    const first = this.d.store.turns(c.id).find((t) => t.author === "reader");
+    return !first || this.d.bounded.containsStamp(b, first.boundaryAt) ? c : { ...c, title: "" };
   }
 
   /** Rename, or change the boundary mode (CONV-33), against the expected revision. */
@@ -593,8 +598,11 @@ export class ConversationEngine {
       throw new ConversationError("conflict", "unknown boundary mode");
     const c = this.d.store.update(userId, id, expectedRevision, patch);
     if (!c)
-      throw new ConversationError("conflict", "the conversation changed; reload it", { current: this.get(userId, id) });
-    return { conversation: c, header: headerOf(this.resolve(userId, c)) };
+      throw new ConversationError("conflict", "the conversation changed; reload it", {
+        current: this.titled(userId, this.get(userId, id)),
+      });
+    const b = this.resolve(userId, c);
+    return { conversation: this.titledAt(b, c), header: headerOf(b) };
   }
 
   delete(userId: string, id: string): void {
@@ -1122,10 +1130,18 @@ export class ConversationEngine {
     let reply: Turn;
     let after = 0;
     if ("continueOf" in as) {
-      // The same reply grows: its stamp stays the one it was first made under, which is inside now.
-      reply = as.continueOf;
-      after = this.d.store.lastEventSeq(reply.id);
-      this.d.store.updateTurn(reply.id, { status: "streaming", completedAt: null });
+      // The same reply grows from a context assembled here and now, so it takes this place's stamp before
+      // any more of it is released: kept under its first one, what is added would still show, and be sent
+      // to a model again, once the reader went back (B5, D19). The new stamp contains the old (`contained`).
+      after = this.d.store.lastEventSeq(as.continueOf.id);
+      this.d.store.updateTurn(as.continueOf.id, {
+        status: "streaming",
+        completedAt: null,
+        boundaryAt: stampOf(prep.b),
+        boundaryMode: c.boundaryMode,
+        boundaryLabels: labelsOf(prep.b),
+      });
+      reply = this.d.store.turn(as.continueOf.id)!;
     } else
       reply = this.d.store.addTurn(c.id, {
         id: turn.turnId,
@@ -1368,7 +1384,20 @@ export class ConversationEngine {
     const u = this.d.records.usageOf(reply.id);
     const usage = { inputTokens: u.inputTokens, outputTokens: u.outputTokens };
     const cost = u.costMicros === null ? null : u.costMicros / 1_000_000;
+    // A continuation that added nothing leaves the answer as it was, so it keeps the stamp it had.
+    const unchanged =
+      prior !== null &&
+      released === start.text &&
+      citations.length === start.citations.length &&
+      labels.length === start.labels.length;
     finish(status, {
+      ...(unchanged
+        ? {
+            boundaryAt: prior.boundaryAt,
+            boundaryMode: prior.boundaryMode,
+            boundaryLabels: prior.boundaryLabels,
+          }
+        : {}),
       text: status === "withheld" ? "" : released,
       citations: status === "withheld" ? [] : citations,
       labels: status === "withheld" ? [] : labels,
