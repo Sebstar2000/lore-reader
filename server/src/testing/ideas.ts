@@ -56,7 +56,14 @@ export const introduction = [
   "In the translator's opinion the author therefore holds that pleasure is the only good.",
 ];
 
-export function essaysEpub(identifier = "urn:lore-test:garden-essays"): Buffer {
+/** A page that argues nothing: a title page or a publisher's note the book does not mark as such. */
+export const plainPage = "Printed for the Garden Press by its own hands, and sold at the gate.";
+
+/** `plain`: put a page that starts with `plainPage` before the essay at this index. */
+export function essaysEpub(
+  identifier = "urn:lore-test:garden-essays",
+  plain?: { before: number; text?: string },
+): Buffer {
   return buildEpub({
     title: "The Garden Essays",
     identifier,
@@ -69,7 +76,12 @@ export function essaysEpub(identifier = "urn:lore-test:garden-essays"): Buffer {
         body: introduction.map((p) => `<p>${p}</p>`).join(""),
         bodyType: "frontmatter introduction",
       },
-      ...essays.map((e) => ({ id: e.id, title: e.title, body: e.paras.map((p) => `<p>${p}</p>`).join("") })),
+      ...essays.flatMap((e, i) => [
+        ...(i === plain?.before
+          ? [{ id: "plain", title: "The Press", body: `<p>${plain.text ?? plainPage}</p>` }]
+          : []),
+        { id: e.id, title: e.title, body: e.paras.map((p) => `<p>${p}</p>`).join("") },
+      ]),
     ],
   });
 }
@@ -118,6 +130,8 @@ export interface IdeasOptions {
   plant?: string;
   /** Snapshot steps answer with no snapshot at all (the run must fail, not reach full with gaps). */
   noSnapshots?: boolean;
+  /** Every pass answers with nothing at all, as if the book argued nothing. */
+  silent?: boolean;
   /**
    * The verifier quotes the block after each citation as evidence too (D28): stamps must move there,
    * and a fact whose evidence lies in the next unit must be dropped.
@@ -184,6 +198,9 @@ export function ideasResponder(o: IdeasOptions = {}): { respond: (req: ChatReque
       );
     }
     if ("facts" in props) {
+      // As a real model does with a page that argues nothing.
+      if (o.silent || blocks.some((b) => b.text.startsWith(plainPage)))
+        return reply("nothing", { facts: {}, snapshots: [] });
       const types = Object.keys(((props["facts"] as { properties?: object }).properties ?? {}) as object);
       const reg = registryOf(req);
       const known = knownFacts(req);

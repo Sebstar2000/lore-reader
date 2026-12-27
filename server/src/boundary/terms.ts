@@ -47,7 +47,7 @@ export interface TermEntry {
 }
 
 /** Bumped when the builder or matcher changes, so stored indexes are rebuilt. */
-export const termIndexVersion = 4;
+export const termIndexVersion = 5;
 
 /** Accent- and case-folded form of one word, without a possessive. */
 export function foldWord(w: string): string {
@@ -310,6 +310,23 @@ function indexText(b: Block): string {
   return text;
 }
 
+const shortened = /^(.+)'(?:m|ll|ve|re|d|t)$/;
+const negated = new Set(
+  (
+    "don won can didn doesn isn wasn aren weren hasn haven hadn couldn wouldn shouldn mustn needn mightn mayn " +
+    "oughtn daren shan ain"
+  ).split(" "),
+);
+
+/**
+ * A shortened form a book capitalises only because "I" is a capital or because of its place ("I'm", "Don't"):
+ * never a name. Names with an apostrophe stay ("O'Brien", "Sa'd").
+ */
+function contraction(norm: string): boolean {
+  const stem = shortened.exec(norm)?.[1];
+  return norm === "ma'am" || (stem !== undefined && (conventional.has(stem) || negated.has(stem)));
+}
+
 /** Proper names found deterministically in counting text (ING-35, readable tier). */
 export function deterministicNames(view: TextView): TermContribution[] {
   const capital = new Map<string, string>();
@@ -321,6 +338,7 @@ export function deterministicNames(view: TextView): TermContribution[] {
       const t = tokens[i]!;
       if (!t.upper) continue;
       if (t.initial || t.norm.length < 3 || !/\p{L}/u.test(t.norm) || conventional.has(t.norm)) continue;
+      if (contraction(t.norm)) continue;
       if (!capital.has(t.norm)) capital.set(t.norm, b.text.slice(t.start, t.end).replace(/['’]s?$/u, ""));
       seen.set(t.norm, (seen.get(t.norm) ?? 0) + 1);
     }

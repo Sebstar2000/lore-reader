@@ -55,6 +55,19 @@ describe("term index (BND-25, BND-26, ING-35)", { tags: ["unit", "deterministic"
     expect(names).toContain("Rose");
     expect(names).not.toContain("Later");
   });
+  it("never takes a shortened form for a name, with either apostrophe", () => {
+    const view = tinyView([
+      {
+        title: "One",
+        paras: [
+          "He said that I’m late, and I’m sorry, and I've come, and I've gone.",
+          "She knew That’s so, and That’s all, and we saw Poole’s hat and Poole’s coat, and O’Brien and O’Brien, and Sa’d and Sa’d.",
+        ],
+      },
+    ]);
+    const names = deterministicNames(view).map((t) => t.term);
+    expect(names.sort()).toEqual(["O’Brien", "Poole", "Sa’d"]);
+  });
   it("records the end of the first occurrence in counting text, never in apparatus (B6)", () => {
     expect(byTerm("Kelmora").first).toEqual({ seq: 2, offset: 25 });
     expect(byTerm("Velthane Ardo").first).toMatchObject({ seq: 5 });
@@ -101,6 +114,17 @@ function run(chunks: string[], m: MatchTerm[], reveals: RevealCheck[] = []): { s
 }
 
 describe("stream screening (BND-27, BND-I5)", { tags: ["unit", "deterministic"] }, () => {
+  it("shows an answer that says I'm, though the book first says it later (BND-26)", () => {
+    const view = tinyView([
+      {
+        title: "One",
+        paras: ["A quiet start.", "He said that I’m late, and I’m sorry, and saw Kelmora, and Kelmora again."],
+      },
+    ]);
+    const future = buildTermIndex(view, []).map(matchTerm);
+    expect(run(["I'm glad ", "you asked."], future)).toMatchObject({ shown: "I'm glad you asked." });
+    expect(run(["I'm in ", "Kelmora now."], future).hit).toBeTruthy();
+  });
   const early = futureAt(3); // after chapter one: Kelmora known, Dravik and Velthane Ardo future
   it("passes an answer with only known terms", () => {
     const r = run(["Kelmora walked ", "from the hills."], early);

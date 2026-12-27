@@ -338,6 +338,29 @@ describe("citations, lint and validation (ING-20, ING-26, ING-34)", { tags: ["un
     ]);
   });
 
+  it("accepts an empty answer where a snapshot is owed only when told it may be, and only a truly empty one", () => {
+    const answer = (raw: unknown, mayAddNothing = true) => {
+      const r = validatePass(
+        bundle({ snapshotKinds: [{ kind: "test.recap", description: "x" }], snapshotRequired: true }),
+        raw,
+        {
+          lint: new Lint(terms),
+          final: true,
+          composite: new Set(),
+          verify: new Set(),
+          rejectShare: 0.9,
+          mayAddNothing,
+        },
+      );
+      return [r.status, (r as { rejected: { rule: string }[] }).rejected.map((x) => x.rule)];
+    };
+    expect(answer({ facts: {}, snapshots: [] })).toEqual(["accepted", ["empty"]]);
+    expect(answer({ facts: { "narrative.event": [] }, snapshots: [] })).toEqual(["accepted", ["empty"]]);
+    expect(answer({ facts: {}, snapshots: [] }, false)[0]).toBe("invalid");
+    for (const raw of [{ facts: { event: [{}] }, snapshots: [] }, { facts: {} }, { snapshots: [] }, null])
+      expect(answer(raw)[0], JSON.stringify(raw)).toBe("invalid");
+  });
+
   it("keeps a snapshot without its misquoted citation, and drops one whose citations mostly fail", () => {
     const snapshot = (...quotes: string[]) => {
       const r = validatePass(
