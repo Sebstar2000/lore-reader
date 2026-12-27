@@ -3,7 +3,8 @@
 // the synthetic story through the scripted extraction, real conversations through the routes, and a chat
 // model that records what it was given. What a character is not given it cannot tell, so these check the
 // context, not the wording of an answer.
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { Assembler } from "../context/assemble.ts";
 import { api } from "../testing/library.ts";
 import { syntheticCast } from "../testing/narrative.ts";
 import {
@@ -189,6 +190,60 @@ describe("character voices on the synthetic story", { tags: ["integration"], tim
     expect(res.json.code).toBe("context.selection-outside-horizon");
   });
 
+  it("are not shown an earlier reply that rests on what they no longer know, nor asked to go on with it (B10)", async () => {
+    const w = await world(syntheticCast);
+    const { bookId, version } = await extracted(w, synthetic(), "lamplighter.txt");
+    await readTo(w, bookId, version, endOf(w.app.text.view(bookId), "I was fond of you, Ilsabet").seq);
+    const id = named(await voicesOf(w, bookId), "Ilsabet")!.id;
+    const first = await asker(w)(id, "What did you find out about the casks?");
+    const store = w.app.conversationStore;
+    const reply = store.turns(first.conversationId).find((t) => t.author === "voice")!;
+    expect(reply.evidence!.facts.length).toBeGreaterThan(0);
+    expect(store.history(first.conversationId, 10)[1]!.evidence).toEqual(reply.evidence);
+    const heard = async (): Promise<boolean> => {
+      await turn(w, first.conversationId, "And then?");
+      return w.fake.chatCalls.at(-1)!.parts.some((p) => p.kind === "history" && p.text === reply.text);
+    };
+    expect(await heard()).toBe(true);
+    // As after a better extraction that finds one of those facts was never theirs to know.
+    for (const t of store.turns(first.conversationId))
+      if (t.author === "voice") store.updateTurn(t.id, { evidence: { ...reply.evidence!, facts: ["fct_gone"] } });
+    expect(await heard()).toBe(false);
+    const last = store.turns(first.conversationId).findLast((t) => t.author === "voice")!;
+    store.updateTurn(last.id, { status: "truncated", evidence: { ...reply.evidence!, facts: ["fct_gone"] } });
+    const calls = w.fake.chatCalls.length;
+    const more = await api(
+      w.admin,
+      "POST",
+      `/api/v1/conversations/${first.conversationId}/turns/${last.id}/continue`,
+      {},
+    );
+    expect(more).toMatchObject({ status: 409, json: { code: "context.draft-outdated" } });
+    expect(w.fake.chatCalls.length).toBe(calls);
+  });
+
+  it("are sent nothing when what they may know changed while the context was put together (B10, D26)", async () => {
+    const w = await world(syntheticCast);
+    const { bookId, version } = await extracted(w, synthetic(), "lamplighter.txt");
+    await readTo(w, bookId, version, endOf(w.app.text.view(bookId), "I was fond of you, Ilsabet").seq);
+    const id = named(await voicesOf(w, bookId), "Ilsabet")!.id;
+    const c = await asker(w)(id, "Good evening.");
+    const calls = w.fake.chatCalls.length;
+    const assemble = Assembler.prototype.assemble;
+    const spy = vi.spyOn(Assembler.prototype, "assemble").mockImplementation(async function (this: Assembler, x) {
+      const a = await assemble.call(this, x);
+      return { ...a, evidence: { ...a.evidence!, facts: ["fct_withdrawn"] } };
+    });
+    try {
+      await turn(w, c.conversationId, "What did you find out about the casks?");
+    } finally {
+      spy.mockRestore();
+    }
+    expect(w.fake.chatCalls.length).toBe(calls);
+    const last = w.app.conversationStore.turns(c.conversationId).findLast((t) => t.author === "voice")!;
+    expect(last).toMatchObject({ status: "failed", text: "" });
+  });
+
   it("still have what an ordinary question needs, and what the reveal says of them (FIC-4)", async () => {
     const w = await world(syntheticCast);
     const { bookId, version } = await extracted(w, synthetic(), "lamplighter.txt");
@@ -208,6 +263,6 @@ describe("character voices on the synthetic story", { tags: ["integration"], tim
     // left to deny a link its passages do not settle.
     const fenwick = await ask(named(voices, "Fenwick")!.id, "Are you the Grey Factor?");
     expect(fenwick.context).toMatch(/revealed to be the same/);
-    expect(fenwick.system).toContain("neither deny it nor confirm it");
+    expect(fenwick.system).toContain("do not answer yes, do not guess and do not deny it");
   });
 });

@@ -171,6 +171,11 @@ describe("bounded knowledge (BND-12 to BND-16)", { tags: ["unit", "deterministic
   it("serves the latest snapshot at or before the point, unit snapshots only for reached units", () => {
     expect(d.snapshot(at(P(3, 0)), "dossier", "k").map((x) => x.item.id)).toEqual(["s-early"]);
     expect(d.snapshot(at(P(1, 0)), "dossier", "k")).toEqual([]);
+    // The trail is every one on the way, in reading order, under the same rules: none from further on, none
+    // whose citations all are.
+    expect(d.snapshot(at(P(3, 0)), "dossier", "k", true).map((x) => x.item.id)).toEqual(["s-early"]);
+    expect(d.snapshot(at(view.end()), "dossier", "k", true).map((x) => x.item.id)).toEqual(["s-early", "s-late"]);
+    expect(d.snapshot(at(P(3, 0)), "dossier", "m", true)).toEqual([]);
     const units = computeBoundary({
       userId: "u",
       mode: "follow",

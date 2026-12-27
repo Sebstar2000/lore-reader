@@ -95,6 +95,7 @@ export function conversationProblem(e: unknown): ProblemError | null {
     case "selection-outside-scope":
     case "capability-missing":
     case "budget-refused":
+    case "draft-outdated":
       return contextProblems[e.code]();
   }
 }

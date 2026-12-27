@@ -38,7 +38,8 @@ export function exportJson(x: ExportInput): unknown {
     formatVersion: CONVERSATION_EXPORT_VERSION,
     exportedAt: x.exportedAt,
     conversation: x.conversation,
-    turns: x.turns.map(({ turn, collapsed }) => ({ ...turn, collapsed })),
+    // What a reply rested on is the server's own record, of no use away from it.
+    turns: x.turns.map(({ turn, collapsed }) => ({ ...turn, evidence: undefined, collapsed })),
   };
 }
 

@@ -20,7 +20,7 @@
   "budget": {
     "kind": "chat",
     "method": "trigram",
-    "budget": 2000,
+    "budget": 16000,
     "used": 1946,
     "tokenizer": "estimate"
   },
@@ -40,7 +40,8 @@
       "to": "0:16",
       "tokens": 15,
       "sources": [
-        "recent"
+        "recent",
+        "whole"
       ]
     },
     {
@@ -52,7 +53,8 @@
       "to": "1:10",
       "tokens": 13,
       "sources": [
-        "recent"
+        "recent",
+        "whole"
       ]
     },
     {
@@ -64,7 +66,8 @@
       "to": "2:1",
       "tokens": 10,
       "sources": [
-        "recent"
+        "recent",
+        "whole"
       ]
     },
     {
@@ -76,8 +79,8 @@
       "to": "3:1152",
       "tokens": 432,
       "sources": [
-        "lexical",
-        "recent"
+        "recent",
+        "whole"
       ]
     },
     {
@@ -89,8 +92,8 @@
       "to": "4:931",
       "tokens": 351,
       "sources": [
-        "lexical",
-        "recent"
+        "recent",
+        "whole"
       ]
     },
     {
@@ -104,5 +107,5 @@
   "lint": [],
   "degraded": [],
   "tokens": 1946,
-  "textSha": "77d186488c16865e"
+  "textSha": "4db46a00de0046c3"
 }

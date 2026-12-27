@@ -21,7 +21,7 @@
   "budget": {
     "kind": "broad",
     "method": "trigram",
-    "budget": 4943,
+    "budget": 16000,
     "used": 2264,
     "tokenizer": "estimate"
   },
@@ -41,7 +41,8 @@
       "to": "0:16",
       "tokens": 15,
       "sources": [
-        "recent"
+        "recent",
+        "whole"
       ]
     },
     {
@@ -53,7 +54,8 @@
       "to": "1:10",
       "tokens": 13,
       "sources": [
-        "recent"
+        "recent",
+        "whole"
       ]
     },
     {
@@ -65,7 +67,8 @@
       "to": "2:1",
       "tokens": 10,
       "sources": [
-        "recent"
+        "recent",
+        "whole"
       ]
     },
     {
@@ -77,8 +80,8 @@
       "to": "3:1152",
       "tokens": 432,
       "sources": [
-        "lexical",
-        "recent"
+        "recent",
+        "whole"
       ]
     },
     {
@@ -90,8 +93,8 @@
       "to": "4:931",
       "tokens": 351,
       "sources": [
-        "lexical",
-        "recent"
+        "recent",
+        "whole"
       ]
     },
     {
@@ -105,5 +108,5 @@
   "lint": [],
   "degraded": [],
   "tokens": 2264,
-  "textSha": "e7c0b7f782d33c9c"
+  "textSha": "bef13527c2c16c64"
 }

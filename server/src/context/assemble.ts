@@ -24,7 +24,7 @@ import type { Horizon, HorizonItem } from "../boundary/horizon.ts";
 import { turnScope, type Part, type TurnScope } from "../ai/types.ts";
 import { KindClassifier, type KindResult } from "./kinds.ts";
 import type { Recipe } from "./recipes.ts";
-import { relevance, wordForms } from "./relevance.ts";
+import { BookWords, relevance, wordForms } from "./relevance.ts";
 import { estimateCount, TokenCache, type CountFn, type CountMethod } from "./tokens.ts";
 
 export const traceVersion = 1;
@@ -84,6 +84,19 @@ export interface Rules {
   templates: { name: string; sha: string }[];
 }
 
+/**
+ * What a reply by a voice with a horizon rested on, by id and place, never its text. What a character may know
+ * can shrink without the reader moving (a better extraction, a fact learned to be someone else's), so a reply
+ * goes back to the model only while the voice may still have all of this (B10).
+ */
+export interface Evidence {
+  /** Runs of blocks per book, as first and last. */
+  blocks: { bookId: string; contentVersion: string; runs: [number, number][] }[];
+  facts: string[];
+  /** Id and a hash of the text: a new extraction keeps a snapshot's id and rewrites it. */
+  snapshots: string[];
+}
+
 export interface HistoryTurn {
   id: string;
   speaker: "user" | "assistant";
@@ -94,6 +107,10 @@ export interface HistoryTurn {
   only?: { bookId: string; unitId: string };
   /** Where in `text` a reply went outside the book, with the year of that knowledge (G3). */
   outside?: readonly { from: number; to: number; date?: string }[];
+  /** What a reply cited: where the search for a question that follows it starts. */
+  cited?: readonly { bookId: string; contentVersion: string; start: Point; end: Point }[];
+  /** What a reply by a voice with a horizon was given; null when it was made before this was kept. */
+  evidence?: Evidence | null;
   /** A summary of older turns carries the widest stamp of its inputs (BND-33). */
   summary?: boolean;
 }
@@ -113,6 +130,10 @@ export interface AssembleInput {
   /** This answer may use outside material: earlier outside arguments stay in history, marked. Default no. */
   outside?: boolean;
   conversationId?: string;
+  /** The question's own turn, when it is already stored (answering again): history ends just before it. */
+  askedIn?: string;
+  /** The cut-off answer to go on with, as it will be sent: counted here, and refused if it may not be sent now. */
+  draft?: { text: string; evidence?: Evidence | null };
   recipe: Recipe;
   /** The most input the user's budget allows for this turn (RL3), if the caller computed one. */
   userMaxInputTokens?: number;
@@ -131,6 +152,8 @@ export interface AssemblerDeps {
   count?: { model: () => string; fn: CountFn; method: CountMethod };
   /** The bound chat model's window and output limit, when one is bound. */
   window?: () => { contextWindow: number; maxOutput: number } | null;
+  /** The most the instance sends as all of the text, in tokens, in place of the recipe's; 0 for never (BND-37). */
+  wholeText?: () => number;
   /** Whether a book has vectors (the searchable tier); below it, grounding is lexical only (BND-39). */
   searchable?: (bookId: string) => boolean;
   clock?: () => number;
@@ -200,9 +223,9 @@ export interface ContextTrace {
     windowSource: "model" | "recipe";
     reservedOutput: number;
     recipeCap: number;
-    kindBudget: number;
     inBoundsTokens: number;
-    dataBudget: number;
+    /** Everything in bounds was sent, so nothing was left to a search. */
+    whole: boolean;
     userLimit: number | null;
     budget: number;
     fixed: number;
@@ -236,6 +259,8 @@ export interface Assembly {
   parts: Part[];
   citationMap: CitationEntry[];
   trace: ContextTrace;
+  /** For a voice with a horizon: what its reply will rest on, kept with the reply (B10). */
+  evidence: Evidence | null;
   /** Shown grounding excerpts in handle order (for checks and the eval harness). */
   excerpts: { handle: number; bookId: string; blockIds: string[]; start: Point; end: Point; text: string }[];
 }
@@ -246,7 +271,8 @@ export type ContextErrorCode =
   | "selection-outside-scope"
   | "voice-unavailable"
   | "capability-missing"
-  | "budget-refused";
+  | "budget-refused"
+  | "draft-outdated";
 
 export class ContextError extends Error {
   readonly code: ContextErrorCode;
@@ -266,6 +292,8 @@ const rankScore = (rank: number): number => 1 / (rrf + rank);
 export const headers = {
   persona: "What you know as of the reader's place (cite by number):",
   grounding: "Passages and facts from the book, each with its own number (cite them by number; […] marks a gap):",
+  whole:
+    "All of the text you may draw on, in order, each paragraph with its own number (cite them by number; […] marks a gap):",
   empty: "No passages from the book were found for this question.",
   selection: "The reader selected this passage",
   apparatus: "a note or introduction, not the author's own text",
@@ -306,8 +334,50 @@ function cutBefore(text: string, end: number, max: number): { from: number; text
   return { from, text: text.slice(from, end) };
 }
 
+/** This much of the last answer helps say whom and what a follow-up is about; more would drown the question. */
+const answerChars = 400;
+
+/** An earlier question this long, at most, goes into a follow-up's search. */
+const priorChars = 400;
+
+/**
+ * And this much of the question itself with it. An embedding model reads only the start of a long text (the
+ * bundled one 510 tokens), so what came before must leave room for what is asked now.
+ */
+const askedChars = 900;
+
+/** With this many words that carry meaning, a question says what it is about... */
+const statedWords = 3;
+/** ...and its searches with what came before count for this much of a full one. */
+const statedWeight = 0.1;
+
+/** The exchange just before this question, of the turns that may be used now; null when there is none. */
+function lastExchange(
+  history: readonly HistoryTurn[],
+): { question: string; answer: string; cited: NonNullable<HistoryTurn["cited"]> } | null {
+  const i = history.findLastIndex((t) => t.speaker === "user");
+  if (i < 0) return null;
+  const reply = history.slice(i + 1).find((t) => t.speaker === "assistant");
+  return { question: history[i]!.text, answer: reply?.text ?? "", cited: reply?.cited ?? [] };
+}
+
+/** Every item once, those that divide the list most evenly first: the last, the first, the middle, and so on. */
+function spread<T>(xs: readonly T[]): T[] {
+  const out = new Set<T>();
+  for (let step = Math.max(1, xs.length - 1); ; step = Math.floor(step / 2)) {
+    for (let i = xs.length - 1; i >= 0; i -= step) out.add(xs[i]!);
+    if (step <= 1) return [...out];
+  }
+}
+
 /** Where a block candidate's shown text starts. */
 const startOf = (c: Candidate): Point => c.citations[0]!.start;
+
+/** A model's window up to this size is used whole: there is too little of it to hold any back. */
+const smallWindow = 8_000;
+
+/** What the floors for everything but the text keep, in tokens. */
+const reserved = (r: Recipe): number => r.floors.persona + r.floors.samples + r.floors.history;
 
 /** Under this many characters, what is left of the reader's paragraph says too little to be worth showing. */
 const minPageChars = 80;
@@ -325,14 +395,70 @@ function historyText(t: HistoryTurn, outside: boolean): string {
   return text.trim();
 }
 
+const snapshotKey = (id: string, text: string): string =>
+  `${id}#${createHash("sha256").update(text).digest("hex").slice(0, 16)}`;
+
+/** What this context gives a reply to rest on, and what the earlier replies in it rested on. */
+function evidenceOf(chosen: Iterable<Candidate>, earlier: readonly (Evidence | null | undefined)[]): Evidence {
+  const facts = new Set<string>();
+  const snapshots = new Set<string>();
+  const books = new Map<string, { bookId: string; contentVersion: string; seqs: Set<number> }>();
+  const block = (bookId: string, contentVersion: string, from: number, to: number): void => {
+    let x = books.get(bookId);
+    if (!x) books.set(bookId, (x = { bookId, contentVersion, seqs: new Set() }));
+    for (let s = from; s <= to; s++) x.seqs.add(s);
+  };
+  for (const c of chosen) {
+    if (c.kind === "fact" || c.kind === "sample") facts.add(c.id.slice("fact:".length));
+    // Each kind of snapshot is given with its kind's name before its text.
+    else if (c.kind === "snapshot") snapshots.add(snapshotKey(c.id, c.text.slice(c.text.indexOf(": ") + 2)));
+    // A note or introduction is the reader's to show: no voice's knowledge covers it.
+    else if (c.kind !== "turn" && !c.sources.includes("apparatus"))
+      for (const r of c.citations) block(c.bookId!, c.contentVersion!, r.start.seq, r.end.seq);
+  }
+  for (const e of earlier) {
+    e?.facts.forEach((x) => facts.add(x));
+    e?.snapshots.forEach((x) => snapshots.add(x));
+    e?.blocks.forEach((x) => x.runs.forEach(([from, to]) => block(x.bookId, x.contentVersion, from, to)));
+  }
+  return {
+    blocks: [...books.values()].map(({ seqs, ...x }) => {
+      const runs: [number, number][] = [];
+      for (const s of [...seqs].sort((p, q) => p - q)) {
+        const last = runs.at(-1);
+        if (last && last[1] + 1 === s) last[1] = s;
+        else runs.push([s, s]);
+      }
+      return { ...x, runs };
+    }),
+    facts: [...facts].sort(),
+    snapshots: [...snapshots].sort(),
+  };
+}
+
 export class Assembler {
   private readonly d: AssemblerDeps;
   private readonly tokens = new TokenCache();
+  private readonly words = new BookWords();
   private readonly classifier: KindClassifier;
 
   constructor(d: AssemblerDeps) {
     this.d = d;
     this.classifier = d.classifier ?? new KindClassifier();
+  }
+
+  /** Drops what is kept of a book that was deleted or changed. */
+  forget(bookId: string): void {
+    this.words.forget(bookId);
+  }
+
+  /** How near each of a book's items is to a question; the question's own words are not kept. */
+  private near(question: string, items: readonly { bookId: string; text: string }[]): number[] {
+    return relevance(
+      question,
+      items.map((x) => x.text),
+      (t, i) => this.words.of(items[i]!.bookId, t),
+    );
   }
 
   /** Cuts a page block, in place, to the longest part ending at `readTo` that fits `room` tokens, if any does. */
@@ -349,6 +475,55 @@ export class Assembler {
       Object.assign(c, { text: cut.text, tokens, stamp: end, end, citations: [{ start, end }] });
       return;
     }
+  }
+
+  /**
+   * Whether a voice may still have everything an assembly gave it. New knowledge can arrive while an assembly
+   * waits for a search, or while a first try at an answer runs: ask with the voice as it is now before sending.
+   */
+  stillHolds(b: Boundary, voice: VoiceInput, a: Assembly): boolean {
+    return !a.evidence || this.stillKnown(b, voice)(a.evidence);
+  }
+
+  /** A check of what a voice's earlier replies rested on against what it may know now (B10). */
+  private stillKnown(b: Boundary, voice: VoiceInput): (e: Evidence | null | undefined) => boolean {
+    const h = voice.horizon;
+    if (!h) return () => true;
+    let states: Set<string> | null = null;
+    return (e) => {
+      if (!e) return false;
+      const item = (id: string, kind: "fact" | "snapshot", bookId: string): boolean =>
+        h.keep({ id, kind, bookId, entityIds: [] });
+      const books = b.books.map((x) => x.bookId);
+      states ??= new Set(
+        voice.persona.snapshots
+          .flatMap((p) => this.d.bounded.snapshot(b, p.kind, p.subjectId, true))
+          .filter((s) => item(`snapshot:${s.item.id}`, "snapshot", s.bookId))
+          .map((s) => snapshotKey(`snapshot:${s.item.id}`, s.item.text)),
+      );
+      return (
+        e.facts.every((id) => books.some((x) => item(id, "fact", x))) &&
+        e.snapshots.every((k) => states!.has(k)) &&
+        e.blocks.every(
+          (x) =>
+            b.books.find((y) => y.bookId === x.bookId)?.contentVersion === x.contentVersion &&
+            x.runs.every(([from, to]) => {
+              for (let seq = from; seq <= to; seq++)
+                if (
+                  !h.keep({
+                    id: `block:${x.bookId}:${seq}`,
+                    kind: "block",
+                    bookId: x.bookId,
+                    entityIds: [],
+                    seqs: [seq],
+                  })
+                )
+                  return false;
+              return true;
+            }),
+        )
+      );
+    };
   }
 
   private count(text: string): { tokens: number; exact: boolean } {
@@ -430,11 +605,20 @@ export class Assembler {
       bookId === focus!.bookId && r.start.seq >= unitText[0]!.seq && r.end.seq <= unitText.at(-1)!.seq;
     if (focus?.only && input.selection && !scoped(input.selection.bookId, input.selection))
       throw new ContextError("selection-outside-scope", "the selection is not in the piece the answer is kept to");
+    /** A summary tells of all it was made from, whatever it cites, so only the unit's own can be kept to it. */
+    const ofUnit = (s: { bookId: string; item: { scopeKind: string; unitId?: string | null } }): boolean =>
+      s.item.scopeKind === "unit" && s.bookId === focus!.bookId && s.item.unitId === focus!.unitId;
 
-    // A question about the moment ranks the page on screen with the best search hits. For any other, the page has
-    // its floor and what the search found shares the rest, unless the recipe gives the page no floor.
-    const kind = await this.classifier.classify(input.question, turn);
-    const pageWeight = kind.kind === "moment" || recipe.floors.page === 0 ? 1 : 0.5;
+    // Context lint (BND-29) comes before any search is made: a search is sent to an embedding model, which may
+    // be another company's. The reader's own question is theirs and is not linted.
+    const early: { id: string; termId: string }[] = [];
+    const clean = <T extends { id: string; text: string }>(items: readonly T[]): T[] => {
+      const r = L.lintContext(b, items);
+      early.push(...r.dropped);
+      return r.kept;
+    };
+    if (selection && !clean([selection]).length) selection = null;
+
     /** How far back from the reader each block of the page on screen is, 0 the nearest. */
     const pageRank = new Map<string, number>();
     /** Where the reader is in a block of the page: the end of what is on screen, or the end of the block. */
@@ -443,10 +627,35 @@ export class Assembler {
       return at.seq === seq && at.offset > 0 ? Math.min(at.offset, length) : length;
     };
 
+    // The most this turn may send (BND-37): the model's window less its answer, the user's budget, and the
+    // recipe's own size. A small window is not filled, so a local model stays quick and keeps to the point.
+    let exact = true;
+    const tok = (s: string): number => {
+      const r = this.count(s);
+      if (!r.exact) exact = false;
+      return r.tokens;
+    };
+    const rulesTokens = tok(input.rules.text);
+    const questionTokens = tok(input.question);
+    const draftTokens = input.draft ? tok(input.draft.text) : 0;
+    const fixed = rulesTokens + questionTokens + draftTokens + (selection ? tok(selection.text) : 0);
+    const model = this.d.window?.() ?? null;
+    const reservedOutput = Math.min(recipe.budget.maxOutputTokens, model?.maxOutput ?? Infinity);
+    const window = (model?.contextWindow ?? recipe.budget.fallbackWindow) - reservedOutput;
+    const chars = [...L.inBoundsChars(b).values()].reduce((n, x) => n + x, 0);
+    const inBoundsTokens = Math.ceil(chars / 4);
+    const userLimit = input.userMaxInputTokens ?? null;
+    const f = recipe.floors;
+    const share = Math.max(Math.floor(window * recipe.budget.windowShare), Math.min(window, smallWindow));
+    const limit = Math.min(share, userLimit ?? Infinity);
+    const wholeSize = this.d.wholeText?.() ?? recipe.budget.whole;
+    const wholeLimit = Math.min(limit, wholeSize);
+    /** Everything the voice may use fits, so all of it is sent. */
+    let whole = false;
+
     // 2. Gather.
     const candidates: Candidate[] = [];
     const degraded: string[] = [];
-    const query = selection ? `${input.question}\n${selection.text}` : input.question;
     const mk = (c: Omit<Candidate, "tokens">): Candidate => ({ ...c, tokens: 0 });
     // The horizon (B10, BND-I4) is a filter over what the layer served, so it can only remove. It runs as
     // each list is gathered, before the list is cut to size, so what a voice may not know never crowds out
@@ -468,12 +677,111 @@ export class Assembler {
     /** Look further when a horizon will take some of what is found. */
     const wide = horizon ? 4 : 1;
 
+    /** Whether the voice may still have everything a reply rested on; one that does not say cannot be checked. */
+    const rests = this.stillKnown(b, voice);
+
+    let history: HistoryTurn[] = [];
+    let historyLeftOut = 0;
+    if (recipe.layers.history && input.conversationId && this.d.history) {
+      let all = this.d.history(input.conversationId, recipe.historyTurns);
+      // Asked again: the question is sent as the question, and the answer being replaced or gone on with is not
+      // history either.
+      const own = all.findIndex((t) => t.id === input.askedIn);
+      if (own >= 0) all = all.slice(0, own);
+      // B5, BND-33: only turns whose boundary stamp the current Boundary contains.
+      // Kept to one unit, only exchanges kept to the same one: what others drew on cannot be told apart.
+      history = all
+        .filter((t) => L.containsStamp(b, t.stamp))
+        .filter((t) => !focus?.only || (t.only?.bookId === focus.bookId && t.only.unitId === focus.unitId))
+        .filter((t) => t.speaker === "user" || rests(t.evidence))
+        .map((t) => ({ ...t, text: historyText(t, input.outside === true) }))
+        .filter((t) => t.text);
+      historyLeftOut = all.length - history.length;
+      const sound = new Set(clean(history.map((t) => ({ id: `turn:${t.id}`, text: t.text }))).map((t) => t.id));
+      history = history.filter((t) => sound.has(`turn:${t.id}`));
+      history.forEach((t, i) =>
+        candidates.push(
+          mk({
+            id: `turn:${t.id}`,
+            kind: "turn",
+            layer: 3,
+            bookId: null,
+            contentVersion: null,
+            // The turn's boundary stamp (its first book's point) for the trace; never its words.
+            stamp: t.stamp[0]?.point ?? null,
+            citations: [],
+            entityIds: [],
+            score: rankScore(history.length - 1 - i),
+            sources: ["history"],
+            text: t.text,
+            flags: { forward: false, unstarted: false, outside: false, hindsight: false },
+          }),
+        ),
+      );
+    }
+
+    if (input.draft && (!rests(input.draft.evidence) || !clean([{ id: "draft", text: input.draft.text }]).length))
+      throw new ContextError("draft-outdated", "the answer rests on something this voice may not use now");
+
+    // When all the voice may use of the books is short enough to send, nothing is left for a search to miss, so no
+    // passages are searched for. What it may not use is taken out first: a small part in a long book is short.
+    let all: { bookId: string; seq: number; text: string }[] = [];
+    if (recipe.layers.grounding && wholeLimit > fixed + reserved(recipe)) {
+      const may = (bookId: string, seq: number): boolean =>
+        !horizon || horizon.keep({ id: `block:${bookId}:${seq}`, kind: "block", bookId, entityIds: [], seqs: [seq] });
+      const room = wholeLimit - fixed - reserved(recipe);
+      all = b.books
+        .flatMap((e) => L.text(b, e.bookId).map((t) => ({ bookId: e.bookId, seq: t.seq, text: t.text })))
+        .filter((t) => t.text.trim() && (!focus?.only || (t.bookId === focus.bookId && inUnit.has(t.seq))))
+        .filter((t) => may(t.bookId, t.seq));
+      // Characters only rule a long text out cheaply, before its tokens are counted.
+      if (all.reduce((n, t) => n + t.text.length, 0) > room * 5) all = [];
+      whole = all.length > 0 && all.reduce((n, t) => n + tok(t.text), 0) <= room;
+    }
+
+    // What to search for (BND-35). A follow-up ("why did he do that?") names nothing to look for, so the search is
+    // made again with the exchange before it. That exchange has passed the boundary filter just above (B5), and
+    // what is found passes the boundary and the voice's horizon like anything else.
+    const asked = selection ? `${input.question}\n${selection.text}` : input.question;
+    const before = lastExchange(history);
+    const named = this.namedEntities(b, before ? `${before.question}\n${asked}` : asked);
+    // Asked about someone, a voice that is itself in the story answers first from what concerns the two of them:
+    // "are you them?" names only the other, and is lost among everything else known about them.
+    const own = new Set(horizon ? voice.persona.facts.flatMap((q) => q.entityIds ?? []) : []);
+    const others = named.filter((id) => !own.has(id));
+    const nameOf = (ids: Iterable<string>): string => {
+      const want = new Set(ids);
+      return L.entities(b)
+        .filter((e) => want.has(e.item.id))
+        .map((e) => e.item.name)
+        .join(", ");
+    };
+    // The plain question is always one of the searches, so a change of subject finds its own passages.
+    const now = cutBlock(asked, askedChars);
+    const prior = before ? cutBlock(before.question, priorChars) : "";
+    const searches = whole
+      ? []
+      : [
+          asked,
+          ...(before ? [`${prior}\n${now}`, `${prior}\n${before.answer.slice(0, answerChars)}\n${now}`] : []),
+          ...(own.size && others.length ? [`${nameOf(own)} and ${nameOf(others)}: ${now}`] : []),
+        ];
+
+    // One call embeds them all: a turn may make only a few, and the answer needs the rest (AI-20).
+    turn.queries = searches;
+
+    // A question about the moment ranks the page on screen with the best search hits. For any other, the page has
+    // its floor and what the search found shares the rest, unless the recipe gives the page no floor.
+    const kind = await this.classifier.classify(input.question, turn);
+    const pageWeight = kind.kind === "moment" || recipe.floors.page === 0 ? 1 : 0.5;
+    const recent = kind.kind === "moment" ? recipe.retrieve.moment : recipe.retrieve.recent;
+
     if (recipe.layers.persona) {
       voice.persona.snapshots.forEach((p, i) => {
         // Every unit has its own summary. The book's covers them all, so where it is served the units' are
         // left out but for the one asked about; otherwise a book of a hundred essays would bring a hundred.
         const all = L.snapshot(b, p.kind, p.subjectId);
-        const asked = (s: (typeof all)[number]): boolean => !!focus && s.item.unitId === focus.unitId;
+        const asked = (s: (typeof all)[number]): boolean => !!focus && ofUnit(s);
         const whole = new Set(all.filter((s) => s.item.scopeKind === "book").map((s) => s.bookId));
         const got = all
           .filter((s) =>
@@ -507,9 +815,9 @@ export class Assembler {
       const namedKinds = voice.persona.namedSnapshots ?? [];
       if (namedKinds.length) {
         let i = voice.persona.snapshots.length;
-        for (const id of this.namedEntities(b, query))
+        for (const id of this.namedEntities(b, asked))
           for (const kind of namedKinds)
-            for (const s of L.snapshot(b, kind, id))
+            for (const s of L.snapshot(b, kind, id).filter((x) => !focus?.only || ofUnit(x)))
               candidates.push(
                 mk({
                   id: `snapshot:${s.item.id}`,
@@ -539,9 +847,9 @@ export class Assembler {
         // Latest first: the voice as of now matters more than the voice as it began.
         got.sort((x, y) => comparePoints(y.stamp, x.stamp));
         const near = q.match
-          ? relevance(
-              query,
-              got.map((f) => f.item.text),
+          ? this.near(
+              asked,
+              got.map((f) => ({ bookId: f.bookId, text: f.item.text })),
             )
           : null;
         const picked = near
@@ -572,39 +880,6 @@ export class Assembler {
       }
     }
 
-    let history: HistoryTurn[] = [];
-    let historyLeftOut = 0;
-    if (recipe.layers.history && input.conversationId && this.d.history) {
-      const all = this.d.history(input.conversationId, recipe.historyTurns);
-      // B5, BND-33: only turns whose boundary stamp the current Boundary contains.
-      // Kept to one unit, only exchanges kept to the same one: what others drew on cannot be told apart.
-      history = all
-        .filter((t) => L.containsStamp(b, t.stamp))
-        .filter((t) => !focus?.only || (t.only?.bookId === focus.bookId && t.only.unitId === focus.unitId))
-        .map((t) => ({ ...t, text: historyText(t, input.outside === true) }))
-        .filter((t) => t.text);
-      historyLeftOut = all.length - history.length;
-      history.forEach((t, i) =>
-        candidates.push(
-          mk({
-            id: `turn:${t.id}`,
-            kind: "turn",
-            layer: 3,
-            bookId: null,
-            contentVersion: null,
-            // The turn's boundary stamp (its first book's point) for the trace; never its words.
-            stamp: t.stamp[0]?.point ?? null,
-            citations: [],
-            entityIds: [],
-            score: rankScore(history.length - 1 - i),
-            sources: ["history"],
-            text: t.text,
-            flags: { forward: false, unstarted: false, outside: false, hindsight: false },
-          }),
-        ),
-      );
-    }
-
     if (recipe.layers.grounding) {
       // Block-level grounding: every source scores blocks, fused by reciprocal rank.
       const blocks = new Map<string, { bookId: string; seq: number; score: number; sources: Set<string> }>();
@@ -618,37 +893,48 @@ export class Assembler {
       for (const e of b.books) {
         if (this.d.searchable && !this.d.searchable(e.bookId)) degraded.push(`lexical-only:${e.bookId}`);
       }
-      const vec = await L.searchPassages(b, query, recipe.retrieve.vector * wide, turn);
-      vec
-        .map((h) => {
-          const seqs: number[] = [];
-          for (let s = h.startSeq; s <= h.endSeq; s++) if (knownBlock(h.bookId, s)) seqs.push(s);
-          return { bookId: h.bookId, seqs };
-        })
-        .filter((h) => h.seqs.length)
-        .slice(0, recipe.retrieve.vector * b.books.length)
-        .forEach((h, i) => h.seqs.forEach((s) => add(h.bookId, s, i, "vector")));
-      L.searchLexical(b, query, recipe.retrieve.lexical * wide)
-        .filter((h) => knownBlock(h.bookId, h.seq))
-        .slice(0, recipe.retrieve.lexical * b.books.length)
-        .forEach((h, i) => add(h.bookId, h.seq, i, "lexical"));
+      for (const [n, q] of searches.entries()) {
+        // A question that says what it is about needs little of the exchange before it, which may have been
+        // about something else.
+        const weight = n > 0 && lexicalTerms(input.question).length >= statedWords ? statedWeight : 1;
+        const vec = await L.searchPassages(b, q, recipe.retrieve.vector * wide, turn);
+        vec
+          .map((h) => {
+            const seqs: number[] = [];
+            for (let s = h.startSeq; s <= h.endSeq; s++) if (knownBlock(h.bookId, s)) seqs.push(s);
+            return { bookId: h.bookId, seqs };
+          })
+          .filter((h) => h.seqs.length)
+          .slice(0, recipe.retrieve.vector * b.books.length)
+          .forEach((h, i) => h.seqs.forEach((s) => add(h.bookId, s, i, "vector", weight)));
+        L.searchLexical(b, q, recipe.retrieve.lexical * wide)
+          .filter((h) => knownBlock(h.bookId, h.seq))
+          .slice(0, recipe.retrieve.lexical * b.books.length)
+          .forEach((h, i) => add(h.bookId, h.seq, i, "lexical", weight));
+      }
+      // What the last answer rested on, and the text either side: "what happened next?" is usually about that.
+      (before?.cited ?? []).forEach((c, i) => {
+        if (b.books.find((e) => e.bookId === c.bookId)?.contentVersion !== c.contentVersion) return;
+        for (let s = Math.max(0, c.start.seq - 1); s <= c.end.seq + 1; s++)
+          if (knownBlock(c.bookId, s)) add(c.bookId, s, i, "cited");
+      });
       // The text just before the reader point: the page on screen (CONV, "about the page").
       const onPage = (bookId: string, seq: number, rank: number): void => {
         pageRank.set(`${bookId}:${seq}`, rank);
         add(bookId, seq, rank, "recent", pageWeight);
       };
       for (const e of b.books) {
-        if (e.kind === "none" || recipe.retrieve.recent === 0) continue;
+        if (e.kind === "none" || recent === 0) continue;
         // A voice with a horizon has its own "just now": the last of the text it was there for.
         if (horizon?.recent) {
-          horizon.recent(e.bookId, recipe.retrieve.recent).forEach((seq, i) => onPage(e.bookId, seq, i));
+          horizon.recent(e.bookId, recent).forEach((seq, i) => onPage(e.bookId, seq, i));
           continue;
         }
         // A reader at the very start of a block has read none of it: the page ends with the block before.
         const at = e.readerPoint.offset > 0 ? e.readerPoint.seq : e.readerPoint.seq - 1;
-        const near = L.text(b, e.bookId, { fromSeq: Math.max(0, at - recipe.retrieve.recent * 3), toSeq: at })
+        const near = L.text(b, e.bookId, { fromSeq: Math.max(0, at - recent * 3), toSeq: at })
           .filter((t) => t.text.trim())
-          .slice(-recipe.retrieve.recent);
+          .slice(-recent);
         near.reverse().forEach((t, i) => onPage(e.bookId, t.seq, i));
       }
       if (selection && recipe.retrieve.neighbours > 0) {
@@ -663,9 +949,9 @@ export class Assembler {
       // The unit asked about: its own passages nearest the question, or its opening when none share a word
       // with it, and twice the weight for any of its passages another search found.
       if (focus && unitText.length) {
-        const near = relevance(
-          query,
-          unitText.map((t) => t.text),
+        const near = this.near(
+          asked,
+          unitText.map((t) => ({ bookId: focus.bookId, text: t.text })),
         );
         unitText
           .map((t, i) => ({ t, n: near[i]! }))
@@ -674,6 +960,60 @@ export class Assembler {
           .forEach(({ t }, i) => add(focus.bookId, t.seq, i, "unit"));
         for (const x of blocks.values()) if (x.bookId === focus.bookId && inUnit.has(x.seq)) x.score *= 2;
       }
+      // The recaps and summaries made earlier on the way here, which the persona layer's latest one has since
+      // condensed. A broad question can have the whole trail, evenly thinned if there is no room; any other has
+      // those that bear on it, and the text they rest on.
+      const trail = voice.persona.snapshots
+        .flatMap((p) => L.snapshot(b, p.kind, p.subjectId, true))
+        .filter((s) => !candidates.some((c) => c.id === `snapshot:${s.item.id}`))
+        .filter((s) => !focus?.only || ofUnit(s))
+        .filter((s) =>
+          known(
+            {
+              id: `snapshot:${s.item.id}`,
+              kind: "snapshot",
+              type: s.item.kind,
+              bookId: s.bookId,
+              entityIds: [s.item.subjectId],
+            },
+            `snapshot:${s.item.id}`,
+          ),
+        )
+        .sort((x, y) => comparePoints(x.stamp, y.stamp));
+      const nearTrail = this.near(
+        before ? `${before.question}\n${asked}` : asked,
+        trail.map((s) => ({ bookId: s.bookId, text: s.item.text })),
+      );
+      const bearing = trail
+        .map((s, i) => ({ s, n: nearTrail[i]! }))
+        .filter((x) => x.n > 0)
+        .sort((x, y) => y.n - x.n)
+        .slice(0, recipe.retrieve.recaps)
+        .map((x) => x.s);
+      (kind.kind === "broad" ? spread(trail) : bearing).forEach((s, i) =>
+        candidates.push(
+          mk({
+            id: `snapshot:${s.item.id}`,
+            kind: "snapshot",
+            type: s.item.kind,
+            layer: 4,
+            bookId: s.bookId,
+            contentVersion: s.contentVersion,
+            stamp: s.stamp,
+            citations: s.citations,
+            entityIds: [s.item.subjectId],
+            score: rankScore(i),
+            sources: ["recap"],
+            text: `${s.item.kind} (an earlier one): ${s.item.text}`,
+            flags: s.flags,
+          }),
+        ),
+      );
+      bearing.forEach((s, i) => {
+        for (const c of s.citations)
+          for (let q = c.start.seq; q <= c.end.seq; q++) if (knownBlock(s.bookId, q)) add(s.bookId, q, i, "recap", 0.5);
+      });
+      if (whole) for (const t of all) add(t.bookId, t.seq, 0, "whole", 0);
       // Fetch each scored block's in-bounds text through the layer (clipped at the boundary).
       const byBook = new Map<string, number[]>();
       for (const x of blocks.values()) byBook.set(x.bookId, [...(byBook.get(x.bookId) ?? []), x.seq]);
@@ -686,21 +1026,23 @@ export class Assembler {
           const x = blocks.get(`${bookId}:${t.seq}`)!;
           // A long block is cut to its start, but one on the page to what the reader has just read.
           const onPage = pageRank.has(`${bookId}:${t.seq}`) && !x.sources.has("neighbour");
-          const cut =
-            onPage && t.text.length > recipe.maxBlockChars
+          const cut = whole
+            ? { from: 0, text: t.text }
+            : onPage && t.text.length > recipe.maxBlockChars
               ? cutBefore(t.text, readTo(bookId, t.seq, t.text.length), recipe.maxBlockChars)
               : { from: 0, text: cutBlock(t.text, recipe.maxBlockChars) };
           const shown = cut.text;
           const start = { seq: t.seq, offset: cut.from };
           const end = { seq: t.seq, offset: cut.from + shown.length };
-          // A selected block is already in the question layer.
-          const s = input.selection;
+          // A block selected from end to end is already in the question layer. One selected in part is shown for
+          // the rest of it, and all of the text stays all of it.
+          const s = selection?.citations[0];
           if (
             s &&
-            s.bookId === bookId &&
-            t.seq >= s.start.seq &&
-            t.seq <= s.end.seq &&
-            !selection!.sources.includes("apparatus")
+            !whole &&
+            selection!.bookId === bookId &&
+            (t.seq > s.start.seq || (t.seq === s.start.seq && s.start.offset <= 0)) &&
+            (t.seq < s.end.seq || (t.seq === s.end.seq && s.end.offset >= t.text.length))
           )
             continue;
           candidates.push(
@@ -723,36 +1065,44 @@ export class Assembler {
           );
         }
       }
-      // Facts about entities the question names (BND-35: facts by entity and type).
-      const named = this.namedEntities(b, query);
-      if (named.length) {
-        const facts = L.facts(b, { entityIds: named }).filter(knownFact);
-        // Asked about someone, a voice that is itself in the story answers first from what concerns the two
-        // of them: a question like "are you them?" is lost among everything else known about the other.
-        const own = new Set(horizon ? voice.persona.facts.flatMap((q) => q.entityIds ?? []) : []);
-        const others = named.filter((id) => !own.has(id));
-        const both = (f: (typeof facts)[number]): number =>
-          Number(f.item.entities.some((x) => own.has(x)) && f.item.entities.some((x) => others.includes(x)));
-        facts.sort((x, y) => both(y) - both(x) || comparePoints(y.stamp, x.stamp));
-        facts.slice(0, recipe.retrieve.facts).forEach((f, i) =>
-          candidates.push(
-            mk({
-              id: `fact:${f.item.id}`,
-              kind: "fact",
-              layer: 4,
-              bookId: f.bookId,
-              contentVersion: f.contentVersion,
-              stamp: f.stamp,
-              citations: f.citations,
-              entityIds: f.item.entities,
-              score: rankScore(i),
-              sources: ["entity"],
-              text: f.item.text,
-              flags: f.flags,
-            }),
-          ),
-        );
+      // Facts compete by how near they are to the question, with those about anyone it names (BND-35). The latest
+      // comes first only between equals: the answer to "how did they meet?" is seldom the newest thing known.
+      const facts = L.facts(b, {}).filter((f) => f.item.text.trim());
+      const texts = facts.map((f) => ({ bookId: f.bookId, text: f.item.text }));
+      const near = this.near(asked, texts);
+      const nearBefore = before ? this.near(before.question, texts) : null;
+      const ranked = facts
+        .map((f, i) => ({
+          f,
+          both: Number(f.item.entities.some((x) => own.has(x)) && f.item.entities.some((x) => others.includes(x))),
+          named: f.item.entities.some((x) => named.includes(x)),
+          near: near[i]! + (nearBefore ? nearBefore[i]! / 2 : 0),
+        }))
+        .filter((x) => x.near > 0 || x.named)
+        .sort((x, y) => y.both - x.both || y.near - x.near || comparePoints(y.f.stamp, x.f.stamp));
+      const found: typeof facts = [];
+      for (const x of ranked) {
+        if (found.length >= recipe.retrieve.facts) break;
+        if (knownFact(x.f)) found.push(x.f);
       }
+      found.forEach((f, i) =>
+        candidates.push(
+          mk({
+            id: `fact:${f.item.id}`,
+            kind: "fact",
+            layer: 4,
+            bookId: f.bookId,
+            contentVersion: f.contentVersion,
+            stamp: f.stamp,
+            citations: f.citations,
+            entityIds: f.item.entities,
+            score: rankScore(i),
+            sources: ["entity"],
+            text: f.item.text,
+            flags: f.flags,
+          }),
+        ),
+      );
     }
 
     // Deduplicate by id (a fact can be persona data and named by the question): keep the higher layer
@@ -794,43 +1144,13 @@ export class Assembler {
             c.citations.every((r) => inUnit.has(r.start.seq) && inUnit.has(r.end.seq))),
       );
 
-    // 3. Context lint (BND-29): book-derived items and history; the reader's own words are not linted.
-    const lintable = selection ? [...pool, selection] : pool;
-    const lint = L.lintContext(b, lintable);
-    const droppedIds = new Set(lint.dropped.map((x) => x.id));
-    pool = pool.filter((c) => !droppedIds.has(c.id));
-    if (selection && droppedIds.has("selection")) selection = null;
+    // 3. Context lint (BND-29) for what was found; the selection and history passed it before the search.
+    pool = clean(pool);
 
     // 4. Budget (BND-37).
-    let exact = true;
-    const tok = (s: string): number => {
-      const r = this.count(s);
-      if (!r.exact) exact = false;
-      return r.tokens;
-    };
     for (const c of pool) c.tokens = tok(c.text);
     if (selection) selection.tokens = tok(selection.text);
-    const rulesTokens = tok(input.rules.text);
-    const questionTokens = tok(input.question);
-    const fixed = rulesTokens + questionTokens + (selection?.tokens ?? 0);
-
-    const model = this.d.window?.() ?? null;
-    const reservedOutput = Math.min(recipe.budget.maxOutputTokens, model?.maxOutput ?? Infinity);
-    const window = (model?.contextWindow ?? recipe.budget.fallbackWindow) - reservedOutput;
-    const chars = [...L.inBoundsChars(b).values()].reduce((n, x) => n + x, 0);
-    const inBoundsTokens = Math.ceil(chars / 4);
-    const kindBudget = recipe.budget.perKind[kind.kind];
-    const f = recipe.floors;
-    // Sparse early chapters get a smaller context, not padding: grounding may draw on at most a share of
-    // what is in bounds (but always its floor).
-    const dataBudget =
-      fixed +
-      f.persona +
-      f.samples +
-      f.history +
-      Math.max(f.page + f.passages, Math.ceil(inBoundsTokens * recipe.budget.dataShare));
-    const userLimit = input.userMaxInputTokens ?? null;
-    const budget = Math.min(window, recipe.budget.cap, kindBudget, dataBudget, userLimit ?? Infinity);
+    const budget = whole ? wholeLimit : Math.min(limit, recipe.budget.usual);
     if (fixed > budget)
       throw new ContextError("budget-refused", "the question and selection do not fit this turn's budget");
 
@@ -852,6 +1172,8 @@ export class Assembler {
     };
     const byScore = (xs: Candidate[]): Candidate[] =>
       [...xs].sort((x, y) => y.score - x.score || (x.id < y.id ? -1 : 1));
+    // All of the text when it fits, before anything else: it was counted with the floors below beside it.
+    if (whole) for (const c of pool) if (c.kind === "block" && fits(c)) take(c);
     fill(byScore(pool.filter((c) => c.kind === "snapshot")), f.persona);
     fill(byScore(pool.filter((c) => c.kind === "sample")), f.samples);
     const turns = pool.filter((c) => c.kind === "turn");
@@ -863,18 +1185,23 @@ export class Assembler {
       const page = pool.filter((c) => c.sources.includes("recent")).sort((x, y) => back(x) - back(y));
       let spent = 0;
       for (const c of page) {
+        if (chosen.has(c)) continue;
         // With little room, the reader's own paragraph gives up its start and keeps the end they are at.
         if (back(c) === 0 && !fits(c))
           this.shortenPage(c, readTo(c.bookId!, c.seq!, c.end!.offset), budget - used, tok);
-        if (chosen.has(c) || !fits(c) || (back(c) > 0 && spent + c.tokens > f.page)) continue;
+        if (!fits(c) || (back(c) > 0 && spent + c.tokens > f.page)) continue;
         take(c);
         spent += c.tokens;
       }
     }
-    fill(byScore(pool.filter((c) => c.layer === 4)), f.passages);
+    // Asked about something else for certain, the voice needs no more of the page than that: the rest of it is only
+    // sent where a search found it too.
+    const elsewhere = f.page > 0 && !whole && (kind.kind === "detail" || kind.kind === "broad");
+    const wanted = elsewhere ? pool.filter((c) => c.sources.some((x) => x !== "recent")) : pool;
+    fill(byScore(wanted.filter((c) => c.layer === 4)), f.passages);
     if (b.books.length > 1)
-      for (const e of b.books) fill(byScore(pool.filter((c) => c.layer === 4 && c.bookId === e.bookId)), f.perBook);
-    for (const c of byScore(pool)) if (!chosen.has(c) && fits(c)) take(c);
+      for (const e of b.books) fill(byScore(wanted.filter((c) => c.layer === 4 && c.bookId === e.bookId)), f.perBook);
+    for (const c of byScore(wanted)) if (!chosen.has(c) && fits(c)) take(c);
     const dropped = pool.filter((c) => !chosen.has(c));
 
     // 5. Render.
@@ -911,26 +1238,7 @@ export class Assembler {
       return handle;
     };
 
-    const layer2 = byScore([...chosen].filter((c) => c.layer === 2));
-    const t2: TraceItem[] = [];
-    if (layer2.length) {
-      const lines = layer2.map((c) => {
-        const h = cite(c);
-        t2.push(traceItem(c, h));
-        return `[${h}]${c.kind === "sample" ? sampleLabel : ""}${labelOf(c.flags)} ${c.text}`;
-      });
-      parts.push({ kind: "context", text: `${headers.persona}\n\n${lines.join("\n\n")}`, cacheable: true });
-    }
-
-    const t3: TraceItem[] = [];
-    for (const c of turns) {
-      if (!chosen.has(c)) continue;
-      const t = history.find((x) => `turn:${x.id}` === c.id)!;
-      parts.push({ kind: "history", speaker: t.speaker, text: t.text });
-      t3.push(traceItem(c));
-    }
-
-    // Grounding: chosen blocks grouped into contiguous excerpts per book, in book order; facts after.
+    // The text: chosen blocks grouped into contiguous excerpts per book, in book order.
     const t4: TraceItem[] = [];
     const chosenBlocks = [...chosen]
       .filter((c) => c.kind === "block")
@@ -985,12 +1293,47 @@ export class Assembler {
       }
       lines.push(group.join("\n\n"));
     }
-    for (const c of byScore([...chosen].filter((c) => c.layer === 4 && c.kind !== "block"))) {
+    // All of it is the same from one question to the next and only grows as the reader goes on, so it comes before
+    // what changes, where a provider that caches the start of a request need not read it again (BND-32).
+    if (whole && lines.length)
+      parts.push({
+        kind: "context",
+        text: `${headers.whole}\n\n${lines.splice(0).join("\n\n[…]\n\n")}`,
+        cacheable: true,
+      });
+
+    const layer2 = byScore([...chosen].filter((c) => c.layer === 2));
+    const t2: TraceItem[] = [];
+    if (layer2.length) {
+      const lines = layer2.map((c) => {
+        const h = cite(c);
+        t2.push(traceItem(c, h));
+        return `[${h}]${c.kind === "sample" ? sampleLabel : ""}${labelOf(c.flags)} ${c.text}`;
+      });
+      parts.push({ kind: "context", text: `${headers.persona}\n\n${lines.join("\n\n")}`, cacheable: true });
+    }
+
+    const t3: TraceItem[] = [];
+    const chosenTurns = new Set(turns.filter((c) => chosen.has(c)).map((c) => c.id.slice("turn:".length)));
+    for (const c of turns) {
+      if (!chosen.has(c)) continue;
+      const t = history.find((x) => `turn:${x.id}` === c.id)!;
+      parts.push({ kind: "history", speaker: t.speaker, text: t.text });
+      t3.push(traceItem(c));
+    }
+
+    // Earlier recaps in the order of the story, then facts, the nearest to the question first.
+    const more = byScore([...chosen].filter((c) => c.layer === 4 && c.kind !== "block"));
+    const recapsFirst = [
+      ...more.filter((c) => c.kind === "snapshot").sort((x, y) => comparePoints(x.stamp!, y.stamp!)),
+      ...more.filter((c) => c.kind !== "snapshot"),
+    ];
+    for (const c of recapsFirst) {
       const h = cite(c);
       t4.push(traceItem(c, h));
       lines.push(`[${h}]${labelOf(c.flags)} ${c.text}`);
     }
-    if (recipe.layers.grounding)
+    if (recipe.layers.grounding && (lines.length || !whole))
       parts.push({
         kind: "context",
         // A gap between two excerpts is marked, so neighbouring numbers are not read as running text.
@@ -1008,7 +1351,7 @@ export class Assembler {
     // "This essay" means nothing to the model without its name; an unreached one is never named (B3). A title
     // can tell what happens in the piece, so a voice with a horizon is given it only when it was there for
     // all of it (BND-22).
-    const named =
+    const nameUnit =
       unitText.length > 0 &&
       (!horizon ||
         unitText.every((t) =>
@@ -1020,7 +1363,8 @@ export class Assembler {
             seqs: [t.seq],
           }),
         ));
-    if (focus && input.unitName && named) userText = `${headers.focus} ${input.unitName}.\n\n${userText}`;
+    const unitNamed = !!focus && !!input.unitName && nameUnit;
+    if (unitNamed) userText = `${headers.focus} ${input.unitName}.\n\n${userText}`;
     // These are the reader's own words, so they stay in the reader's part: the book's part holds book text only.
     const missing = voice.persona.absentWords
       ? this.absentWords(b, input.question, focus?.only ? unitText.map((t) => t.text) : null)
@@ -1066,10 +1410,9 @@ export class Assembler {
         window,
         windowSource: model ? "model" : "recipe",
         reservedOutput,
-        recipeCap: recipe.budget.cap,
-        kindBudget,
+        recipeCap: whole ? wholeSize : recipe.budget.usual,
         inBoundsTokens,
-        dataBudget,
+        whole,
         userLimit,
         budget,
         fixed,
@@ -1099,14 +1442,42 @@ export class Assembler {
         { layer: 5, name: "question", items: t5 },
       ],
       droppedForBudget: dropped.map((c) => traceItem(c)),
-      lint: lint.dropped,
+      lint: early,
       screening: [],
       degraded: historyLeftOut ? [...degraded, `history-left-out:${historyLeftOut}`] : degraded,
       inputHash,
       ms: 0,
     };
     trace.ms = Math.round(((this.d.clock ?? performance.now.bind(performance))() - t0) * 10) / 10;
-    return { parts, citationMap, trace, excerpts };
+    return {
+      parts,
+      evidence: horizon
+        ? evidenceOf(
+            [...chosen, ...(selection ? [selection] : [])],
+            [
+              ...history.filter((t) => chosenTurns.has(t.id)).map((t) => t.evidence),
+              input.draft?.evidence,
+              // The title told it something of the whole piece.
+              unitNamed
+                ? {
+                    blocks: [
+                      {
+                        bookId: focus.bookId,
+                        contentVersion: b.books.find((x) => x.bookId === focus.bookId)!.contentVersion,
+                        runs: unitText.map((t): [number, number] => [t.seq, t.seq]),
+                      },
+                    ],
+                    facts: [],
+                    snapshots: [],
+                  }
+                : null,
+            ],
+          )
+        : null,
+      citationMap,
+      trace,
+      excerpts,
+    };
   }
 
   /**

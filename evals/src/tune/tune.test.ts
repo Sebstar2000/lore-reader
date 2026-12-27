@@ -65,7 +65,8 @@ describe("prompt-tuning environment (QA-40a)", { tags: ["integration"] }, () => 
     const { status, json } = await call("POST", "/api/dry", { scenario: scenarioText() });
     expect(status).toBe(200);
     const d = json as unknown as { parts: { kind: string; text: string }[]; lint: { futureTerms: unknown[] } };
-    expect(d.parts.map((p) => p.kind)).toEqual(["system", "context", "user"]);
+    // Everything read so far, then what is known of it, each its own part (BND-37).
+    expect(d.parts.map((p) => p.kind)).toEqual(["system", "context", "context", "user"]);
     expect(d.lint.futureTerms).toEqual([]);
   });
 

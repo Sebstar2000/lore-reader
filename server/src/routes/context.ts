@@ -53,6 +53,13 @@ export const contextProblems: Record<ContextError["code"], () => ProblemError> =
       "Too long to answer",
       "The question and selection are too long for this answer's budget. Shorten them and try again.",
     ),
+  "draft-outdated": () =>
+    new ProblemError(
+      409,
+      "context.draft-outdated",
+      "This answer can't be continued",
+      "What this voice can speak of has changed since it began. Ask for the answer again instead.",
+    ),
 };
 
 /** Maps a context error to its problem (one spelling per code, D25). */

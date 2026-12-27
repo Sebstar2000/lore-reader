@@ -100,8 +100,13 @@ const persona: PersonaPlan = {
   facts: [{ facet: "ideas", match: "question" }],
   absentWords: true,
 };
-const ask = (question: string, over: Partial<AssembleInput> = {}, history?: HistorySource): Promise<Assembly> =>
-  new Assembler({ bounded, ...(history ? { history } : {}) }).assemble({
+const ask = (
+  question: string,
+  over: Partial<AssembleInput> = {},
+  history?: HistorySource,
+  data = bounded,
+): Promise<Assembly> =>
+  new Assembler({ bounded: data, ...(history ? { history } : {}) }).assemble({
     voice: { id: "book:book-1", identity: "book", stance: "conversation", persona },
     rules: { text: "Rules.", templates: [] },
     boundary: at(),
@@ -132,13 +137,15 @@ describe("unit focus: ask about this essay (philosophy-and-essays §4.1)", { tag
 
   it("prefers the focused unit's passages without leaving the others out", async () => {
     const q = "How does it begin?";
-    const plain = await ask(q);
     const a = await ask(q, { unitFocus: focus });
     const scores = a.trace.layers[3]!.items.filter((x) => x.kind === "excerpt").sort((x, y) => y.score - x.score);
     const best = scores.slice(0, 3).map((x) => view.blocks[x.citations[0]!.start.seq]!.unitId);
     expect(best).toEqual(["anger", "anger", "anger"]);
     expect(blocksOf(a).some((u) => u !== "anger")).toBe(true);
-    expect(blocksOf(plain).filter((u) => u === "anger").length).toBeLessThan(3);
+    // Without the focus, the page on screen comes first, and it is in another essay.
+    const plain = (await ask(q)).trace.layers[3]!.items.filter((x) => x.kind === "excerpt");
+    const top = plain.sort((x, y) => y.score - x.score)[0]!;
+    expect(view.blocks[top.citations[0]!.start.seq]!.unitId).not.toBe("anger");
   });
 
   it("answers from nothing but the unit when it is the whole scope", async () => {
@@ -147,6 +154,68 @@ describe("unit focus: ask about this essay (philosophy-and-essays §4.1)", { tag
     expect(ids(a)).toContain("snapshot:s-anger");
     expect(ids(a)).not.toContain("snapshot:s-book");
     for (const c of a.citationMap) expect(view.blocks[c.start.seq]!.unitId).toBe("anger");
+  });
+
+  it("leaves out an earlier recap of the book too, even one that cites only the unit", async () => {
+    // Each recap starts from the one before, so its words can tell of essays that its citations do not name.
+    const recap: SnapshotItem = {
+      ...state("s-early", 6),
+      text: "Grief passes, and anger is a judgement.",
+      citations: [{ start: { seq: 4, offset: 0 }, end: end(6) }],
+    };
+    const withRecap = new BoundedData({
+      view: () => view,
+      knowledge: { ...knowledge, snapshots: (...a) => [...knowledge.snapshots(...a), recap] },
+      terms: () => [],
+      exemptions: () => new Set(),
+      reveals: () => [],
+    });
+    const asked = async (only: boolean): Promise<string[]> =>
+      ids(await ask("What of grief and anger?", { unitFocus: { ...focus, only } }, undefined, withRecap));
+    expect(await asked(false)).toContain("snapshot:s-early");
+    expect(await asked(true)).not.toContain("snapshot:s-early");
+  });
+
+  it("leaves out a person's summary of the whole book, whatever it cites", async () => {
+    const dossier: SnapshotItem = {
+      ...state("s-dossier", 6),
+      kind: "narrative.dossier",
+      subjectId: "p-1",
+      text: "She grieved long before.",
+      citations: [{ start: { seq: 4, offset: 0 }, end: end(6) }],
+    };
+    const elsewhere: SnapshotItem = { ...dossier, id: "s-other", scopeKind: "unit", unitId: "grief" };
+    const own: SnapshotItem = { ...dossier, id: "s-own", scopeKind: "unit", unitId: "anger" };
+    const withDossier = new BoundedData({
+      view: () => view,
+      knowledge: {
+        ...knowledge,
+        entities: () => [{ id: "p-1", kind: "narrative.character", name: "Maren", firstSeen: end(4), citations: [] }],
+        snapshots: () => [dossier, elsewhere, own],
+      },
+      terms: () => [],
+      exemptions: () => new Set(),
+      reveals: () => [],
+    });
+    const asked = async (only: boolean): Promise<string[]> =>
+      ids(
+        await ask(
+          "Is Maren angry?",
+          {
+            unitFocus: { ...focus, only },
+            voice: {
+              id: "book:book-1",
+              identity: "book",
+              stance: "conversation",
+              persona: { snapshots: [], facts: [], namedSnapshots: ["narrative.dossier"] },
+            },
+          },
+          undefined,
+          withDossier,
+        ),
+      ).filter((x) => x.startsWith("snapshot:"));
+    expect(await asked(false)).toContain("snapshot:s-dossier");
+    expect(await asked(true)).toEqual(["snapshot:s-own"]);
   });
 
   it("refuses a scope the reader has not reached, and serves the boundary, never the hint", async () => {
@@ -193,6 +262,11 @@ describe("unit focus: ask about this essay (philosophy-and-essays §4.1)", { tag
     for (const seqs of [[], [4], [4, 5]])
       expect(text(await ask("What happened?", { ...about, voice: voice(seqs) }))).not.toContain("Boathouse");
     expect(text(await ask("What happened?", { ...about, voice: voice([4, 5, 6]) }))).toContain("Boathouse");
+    // The reply then rests on the whole piece, even when none of its passages were sent.
+    const recipe = { ...recipes.chat, layers: { ...recipes.chat.layers, grounding: false } };
+    const titled = await ask("What happened?", { ...about, voice: voice([4, 5, 6]), recipe });
+    expect(titled.excerpts).toEqual([]);
+    expect(titled.evidence!.blocks[0]!.runs).toEqual([[4, 6]]);
   });
 
   it("takes outside arguments out of history for an answer from the text alone, and keeps them marked otherwise", async () => {

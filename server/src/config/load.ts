@@ -46,7 +46,13 @@ export interface Config {
   sync: { tombstoneRetentionDays: number; frontierToleranceChars: number };
   activity: { retentionDays: number };
   context: { traceRetentionDays: number; traceFullText: boolean };
-  conversation: { turnsPerMinute: number; turnsPerHour: number; maxInputChars: number; maxParticipants: number };
+  conversation: {
+    turnsPerMinute: number;
+    turnsPerHour: number;
+    maxInputChars: number;
+    wholeText: number;
+    maxParticipants: number;
+  };
   importers: { gutenbergCatalogUrl: string; gutenbergMirrorUrl: string };
   ai: { modelsDir: string | undefined; embedThreads: number; callRecordRetentionDays: number };
   ingestion: {
@@ -221,6 +227,7 @@ export function loadConfig(env: Env, opts: { file?: string } = {}): LoadResult {
       turnsPerMinute: get("conversation.turnsPerMinute"),
       turnsPerHour: get("conversation.turnsPerHour"),
       maxInputChars: get("conversation.maxInputChars"),
+      wholeText: get("conversation.wholeText"),
       maxParticipants: get("conversation.maxParticipants"),
     },
     importers: {

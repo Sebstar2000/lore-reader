@@ -615,9 +615,10 @@ export class BoundedData {
 
   /**
    * The latest in-bounds snapshot per book (BND-12): the latest book-scoped one at or before the point,
-   * and under per-unit the latest unit-scoped one for each reached unit.
+   * and under per-unit the latest unit-scoped one for each reached unit. With `trail`, the earlier ones too,
+   * in reading order: a recap made at each chapter tells more of the way here than the last one does.
    */
-  snapshot(b: Boundary, kind: string, subjectId: string): Bounded<SnapshotView>[] {
+  snapshot(b: Boundary, kind: string, subjectId: string, trail = false): Bounded<SnapshotView>[] {
     const out: Bounded<SnapshotView>[] = [];
     for (const e of this.books(b)) {
       if (e.kind === "none") continue;
@@ -633,7 +634,7 @@ export class BoundedData {
         // A snapshot whose citations all fall outside the boundary is dropped, text included (BND-13).
         const citations = s.citations.length ? this.citations(e, v, s.citations, false) : [];
         if (!citations) continue;
-        const slot = s.scopeKind === "unit" ? `unit:${s.unitId ?? ""}` : "book";
+        const slot = trail ? s.id : s.scopeKind === "unit" ? `unit:${s.unitId ?? ""}` : "book";
         const cur = best.get(slot);
         if (!cur || comparePoints(s.asOf, cur.item.asOf) > 0) best.set(slot, { item: s, citations });
       }

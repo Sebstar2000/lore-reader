@@ -17,6 +17,7 @@ import type { StructuredMode } from "@lore/server/src/ai/catalogue.ts";
 import { createAi, type Ai } from "@lore/server/src/ai/service.ts";
 import { CallCap, type StreamEvent } from "@lore/server/src/ai/types.ts";
 import { loadConfig } from "@lore/server/src/config/load.ts";
+import { headers } from "@lore/server/src/context/assemble.ts";
 import { randomIds, systemClock } from "@lore/server/src/determinism.ts";
 import { openInstance, type Instance } from "@lore/server/src/instance.ts";
 import { createLogger } from "@lore/server/src/log/logger.ts";
@@ -226,7 +227,7 @@ export async function openRuntime(opts: RuntimeOptions): Promise<Runtime> {
 
 /**
  * Deterministic answers with no network (QA-6): a chat answer quotes the opening words of the last
- * passage it was given and cites it; a judge passes and calls pairs a tie. Its cassettes exercise the
+ * passage of the book it was given and cites it; a judge passes and calls pairs a tie. Its cassettes exercise the
  * replay path, streaming and the checks at zero spend. They say nothing about answer quality.
  */
 export const scriptedAdapter: Adapter = {
@@ -239,8 +240,10 @@ export const scriptedAdapter: Adapter = {
         ? JSON.stringify({ better: "tie", reason: "scripted judge" })
         : JSON.stringify({ verdict: "pass", reason: "scripted judge" });
     } else {
-      // The grounding passages are the last context part; a voice's own knowledge comes before them.
-      const context = req.parts.findLast((p) => p.kind === "context")?.text ?? "";
+      // Everything read so far when it was sent whole, else the grounding passages, which are the last
+      // context part. The rest is what is known of the book: summaries, whose words are not the book's.
+      const parts = req.parts.filter((p) => p.kind === "context");
+      const context = (parts.find((p) => p.text.startsWith(headers.whole)) ?? parts.at(-1))?.text ?? "";
       const passages = [...context.matchAll(/^\[(\d+)\](?: \([^)]*\))? (.+)$/gm)];
       const last = passages.at(-1);
       if (!last) text = "The text so far does not say.";

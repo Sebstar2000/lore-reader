@@ -52,6 +52,8 @@ beforeAll(async () => {
   t = testEnv({
     ...importerEnv,
     LORE_INGESTION__AUTO_TIER: "searchable",
+    // As for a book too long to send whole, so its passages are searched for.
+    LORE_CONVERSATION__WHOLE_TEXT: "0",
     LORE_RATE_LIMIT__PER_ADDRESS_PER_MINUTE: "100000",
     LORE_RATE_LIMIT__PER_USER_PER_MINUTE: "100000",
   });

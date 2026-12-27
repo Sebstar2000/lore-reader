@@ -6,6 +6,7 @@
 //   pnpm evals calibrate [--mode replay|record|live] [--profile <name>] [--budget <usd> --max-calls <n>]
 //   pnpm evals baseline --report <report.json> [--write]
 //   pnpm evals snapshot [--update]
+//   pnpm evals retrieval [--update]   whether answering passages reach the model; --update embeds new texts locally
 //   pnpm evals context --scenario <id> [--question <q>] [--position <blockId[:offset]>] [--boundary-mode <m>]
 //                      [--voice <identity>] [--dump] [--save <file>] [--diff <file>]
 //   pnpm evals extraction --fixture <id> [--facet <f>] [--mode dry-run|record|replay] [--profile <name>]
@@ -180,6 +181,11 @@ async function main(): Promise<number> {
       });
       console.log(r.out);
       return r.changed ? 1 : 0;
+    }
+    case "retrieval": {
+      const { measureRetrieval, summariseRetrieval } = await import("./retrieval.ts");
+      emit(summariseRetrieval(await measureRetrieval({ embed: values.update === true })));
+      return 0;
     }
     case "snapshot": {
       const d = await checkSnapshots(repoTree, values.update === true);

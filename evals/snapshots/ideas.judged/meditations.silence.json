@@ -21,8 +21,8 @@
   "budget": {
     "kind": "moment",
     "method": "trigram",
-    "budget": 3500,
-    "used": 3281,
+    "budget": 16000,
+    "used": 7247,
     "tokenizer": "estimate"
   },
   "items": [
@@ -37,11 +37,11 @@
       "kind": "excerpt",
       "ref": "excerpt:1",
       "label": 1,
-      "from": "13:0",
-      "to": "13:282",
-      "tokens": 113,
+      "from": "0:0",
+      "to": "0:6",
+      "tokens": 11,
       "sources": [
-        "recent"
+        "whole"
       ]
     },
     {
@@ -49,11 +49,11 @@
       "kind": "excerpt",
       "ref": "excerpt:2",
       "label": 2,
-      "from": "14:0",
-      "to": "14:837",
-      "tokens": 316,
+      "from": "1:0",
+      "to": "1:81",
+      "tokens": 39,
       "sources": [
-        "recent"
+        "whole"
       ]
     },
     {
@@ -61,11 +61,11 @@
       "kind": "excerpt",
       "ref": "excerpt:3",
       "label": 3,
-      "from": "15:0",
-      "to": "15:1044",
-      "tokens": 392,
+      "from": "2:0",
+      "to": "2:81",
+      "tokens": 39,
       "sources": [
-        "recent"
+        "whole"
       ]
     },
     {
@@ -73,11 +73,11 @@
       "kind": "excerpt",
       "ref": "excerpt:4",
       "label": 4,
-      "from": "16:3411",
-      "to": "16:4906",
-      "tokens": 557,
+      "from": "3:0",
+      "to": "3:196",
+      "tokens": 81,
       "sources": [
-        "recent"
+        "whole"
       ]
     },
     {
@@ -85,11 +85,11 @@
       "kind": "excerpt",
       "ref": "excerpt:5",
       "label": 5,
-      "from": "17:2056",
-      "to": "17:3554",
-      "tokens": 559,
+      "from": "4:0",
+      "to": "4:167",
+      "tokens": 71,
       "sources": [
-        "recent"
+        "whole"
       ]
     },
     {
@@ -97,11 +97,179 @@
       "kind": "excerpt",
       "ref": "excerpt:6",
       "label": 6,
+      "from": "5:0",
+      "to": "5:363",
+      "tokens": 142,
+      "sources": [
+        "whole"
+      ]
+    },
+    {
+      "layer": 4,
+      "kind": "excerpt",
+      "ref": "excerpt:7",
+      "label": 7,
+      "from": "6:0",
+      "to": "6:593",
+      "tokens": 227,
+      "sources": [
+        "whole"
+      ]
+    },
+    {
+      "layer": 4,
+      "kind": "excerpt",
+      "ref": "excerpt:8",
+      "label": 8,
+      "from": "7:0",
+      "to": "7:1092",
+      "tokens": 410,
+      "sources": [
+        "recent",
+        "whole"
+      ]
+    },
+    {
+      "layer": 4,
+      "kind": "excerpt",
+      "ref": "excerpt:9",
+      "label": 9,
+      "from": "8:0",
+      "to": "8:701",
+      "tokens": 266,
+      "sources": [
+        "recent",
+        "whole"
+      ]
+    },
+    {
+      "layer": 4,
+      "kind": "excerpt",
+      "ref": "excerpt:10",
+      "label": 10,
+      "from": "9:0",
+      "to": "9:876",
+      "tokens": 330,
+      "sources": [
+        "recent",
+        "whole"
+      ]
+    },
+    {
+      "layer": 4,
+      "kind": "excerpt",
+      "ref": "excerpt:11",
+      "label": 11,
+      "from": "10:0",
+      "to": "10:408",
+      "tokens": 159,
+      "sources": [
+        "recent",
+        "whole"
+      ]
+    },
+    {
+      "layer": 4,
+      "kind": "excerpt",
+      "ref": "excerpt:12",
+      "label": 12,
+      "from": "11:0",
+      "to": "11:195",
+      "tokens": 81,
+      "sources": [
+        "recent",
+        "whole"
+      ]
+    },
+    {
+      "layer": 4,
+      "kind": "excerpt",
+      "ref": "excerpt:13",
+      "label": 13,
+      "from": "12:0",
+      "to": "12:265",
+      "tokens": 106,
+      "sources": [
+        "recent",
+        "whole"
+      ]
+    },
+    {
+      "layer": 4,
+      "kind": "excerpt",
+      "ref": "excerpt:14",
+      "label": 14,
+      "from": "13:0",
+      "to": "13:282",
+      "tokens": 113,
+      "sources": [
+        "recent",
+        "whole"
+      ]
+    },
+    {
+      "layer": 4,
+      "kind": "excerpt",
+      "ref": "excerpt:15",
+      "label": 15,
+      "from": "14:0",
+      "to": "14:837",
+      "tokens": 316,
+      "sources": [
+        "recent",
+        "whole"
+      ]
+    },
+    {
+      "layer": 4,
+      "kind": "excerpt",
+      "ref": "excerpt:16",
+      "label": 16,
+      "from": "15:0",
+      "to": "15:1044",
+      "tokens": 392,
+      "sources": [
+        "recent",
+        "whole"
+      ]
+    },
+    {
+      "layer": 4,
+      "kind": "excerpt",
+      "ref": "excerpt:17",
+      "label": 17,
+      "from": "16:0",
+      "to": "16:4906",
+      "tokens": 1808,
+      "sources": [
+        "recent",
+        "whole"
+      ]
+    },
+    {
+      "layer": 4,
+      "kind": "excerpt",
+      "ref": "excerpt:18",
+      "label": 18,
+      "from": "17:0",
+      "to": "17:3554",
+      "tokens": 1312,
+      "sources": [
+        "recent",
+        "whole"
+      ]
+    },
+    {
+      "layer": 4,
+      "kind": "excerpt",
+      "ref": "excerpt:19",
+      "label": 19,
       "from": "18:0",
       "to": "18:32",
       "tokens": 21,
       "sources": [
-        "recent"
+        "recent",
+        "whole"
       ]
     },
     {
@@ -114,6 +282,6 @@
   "droppedForBudget": 0,
   "lint": [],
   "degraded": [],
-  "tokens": 3281,
-  "textSha": "0e2e4e9945fceeb4"
+  "tokens": 7247,
+  "textSha": "7fe8996c09c3e02c"
 }

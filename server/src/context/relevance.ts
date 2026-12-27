@@ -10,10 +10,54 @@ const stem = (w: string): string => (w.length > 5 ? w.slice(0, 5) : w.replace(/s
 
 export const stems = (text: string): Set<string> => new Set(lexicalTerms(text).map(stem));
 
+/**
+ * The words of what books hold, kept because facts are ranked for every question, by the thousand. Only a
+ * book's own data goes in, never a reader's words or their selection, and it goes when the book does.
+ */
+export class BookWords {
+  private readonly books = new Map<string, { chars: number; words: Map<string, Set<string>> }>();
+  private chars = 0;
+  private readonly maxChars: number;
+
+  constructor(maxChars = 8_000_000) {
+    this.maxChars = maxChars;
+  }
+
+  of(bookId: string, text: string): Set<string> {
+    const hit = this.books.get(bookId)?.words.get(text);
+    if (hit) return hit;
+    const s = stems(text);
+    if (text.length > this.maxChars) return s;
+    // Full: the books least recently added to go first, and this one too when it alone is too large.
+    while (this.chars + text.length > this.maxChars) this.forget(this.books.keys().next().value!);
+    const b = this.books.get(bookId) ?? { chars: 0, words: new Map<string, Set<string>>() };
+    this.books.delete(bookId);
+    this.books.set(bookId, b);
+    b.words.set(text, s);
+    b.chars += text.length;
+    this.chars += text.length;
+    return s;
+  }
+
+  forget(bookId: string): void {
+    this.chars -= this.books.get(bookId)?.chars ?? 0;
+    this.books.delete(bookId);
+  }
+
+  /** Books and characters held now. */
+  get size(): { books: number; chars: number } {
+    return { books: this.books.size, chars: this.chars };
+  }
+}
+
 /** One score per text: each question word it shares, counted for more the fewer texts have it; 0 for none. */
-export function relevance(question: string, texts: readonly string[]): number[] {
+export function relevance(
+  question: string,
+  texts: readonly string[],
+  words: (text: string, i: number) => Set<string> = stems,
+): number[] {
   const q = stems(question);
-  const docs = texts.map(stems);
+  const docs = texts.map((t, i) => words(t, i));
   const weight = new Map(
     [...q].map((w) => [w, Math.log(1 + texts.length / (1 + docs.filter((d) => d.has(w)).length))]),
   );

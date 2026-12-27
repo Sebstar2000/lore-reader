@@ -115,8 +115,8 @@ describe("retrieval in a long book", { tags: ["unit"] }, () => {
   });
 
   describe("a paragraph longer than one excerpt", () => {
-    // 700 words, about 4,000 characters, with a marker sentence every 500 or so.
-    const long = Array.from({ length: 7 }, (_, i) => `${filler(100)} Mark ${"abcdefg"[i]} here.`).join(" ");
+    // 1,400 words, about 8,000 characters, with a marker sentence every 1,100 or so.
+    const long = Array.from({ length: 7 }, (_, i) => `${filler(200)} Mark ${"abcdefg"[i]} here.`).join(" ");
     const view = tinyView([{ title: "One", paras: [...Array.from({ length: 99 }, () => filler(140)), long] }]);
     const at = (mark: string): number => long.indexOf(`Mark ${mark}`) + `Mark ${mark} here.`.length;
     const page = (a: Assembly): Assembly["excerpts"][number] => a.excerpts.find((x) => x.start.seq === last)!;

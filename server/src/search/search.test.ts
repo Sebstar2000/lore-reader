@@ -239,6 +239,13 @@ describe("searchable tier with a fake embedding provider (acceptance 7)", { tags
     expect(queries()).toBe(before + 1);
     const rec = app.ai.records.list({ purpose: "search" })[0]!;
     expect(rec).toMatchObject({ payerUserId: "payer-1", purposeRef: "turn-1" });
+    // A turn that searches for more than its question embeds them all in one call: each call counts against the
+    // few a turn may make, and a follow-up's searches must not use up the answer's (AI-20).
+    const several = turnScope({ turnId: "turn-2" });
+    several.queries = ["who broke it?", "what broke? who broke it?", "a lamp. who broke it?"];
+    for (const q of several.queries)
+      expect((await app.passages.searchUnbounded(bookId, q, { turn: several })).status).toBe("ok");
+    expect(queries()).toBe(before + 2);
     // A cancelled turn makes no further calls.
     const ac = new AbortController();
     ac.abort();

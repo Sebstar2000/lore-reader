@@ -6,7 +6,7 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { Point } from "@lore/api";
 import type { BoundaryStamp } from "../boundary/layer.ts";
-import type { HistoryTurn, UnitFocus } from "../context/assemble.ts";
+import type { Evidence, HistoryTurn, UnitFocus } from "../context/assemble.ts";
 import type { BoundaryMode } from "../boundary/service.ts";
 import { transaction } from "../db/database.ts";
 import { uuid7, type Clock, type Ids } from "../determinism.ts";
@@ -115,6 +115,8 @@ export interface Turn {
   boundaryLabels: Record<string, string>;
   status: TurnStatus;
   citations: TurnCitation[];
+  /** What a reply by a voice with a horizon rested on (B10); null for any other. */
+  evidence: Evidence | null;
   labels: TurnLabel[];
   checkEvents: CheckEvent[];
   safetyEvents: { kind: string }[];
@@ -166,6 +168,7 @@ interface TurnRow {
   boundary_labels: string;
   status: string;
   citations: string;
+  evidence: string | null;
   labels: string;
   check_events: string;
   safety_events: string;
@@ -214,6 +217,7 @@ function turnOf(r: TurnRow): Turn {
     boundaryLabels: JSON.parse(r.boundary_labels) as Record<string, string>,
     status: r.status as TurnStatus,
     citations: JSON.parse(r.citations) as TurnCitation[],
+    evidence: r.evidence ? (JSON.parse(r.evidence) as Evidence) : null,
     labels: JSON.parse(r.labels) as TurnLabel[],
     checkEvents: JSON.parse(r.check_events) as CheckEvent[],
     safetyEvents: JSON.parse(r.safety_events) as { kind: string }[],
@@ -273,6 +277,7 @@ export type TurnPatch = Partial<
     | "text"
     | "status"
     | "citations"
+    | "evidence"
     | "labels"
     | "checkEvents"
     | "safetyEvents"
@@ -515,6 +520,7 @@ export class ConversationStore {
     if (p.text !== undefined) plain("text", p.text);
     if (p.status !== undefined) plain("status", p.status);
     if (p.citations !== undefined) json("citations", p.citations);
+    if (p.evidence !== undefined) json("evidence", p.evidence);
     if (p.labels !== undefined) json("labels", p.labels);
     if (p.checkEvents !== undefined) json("check_events", p.checkEvents);
     if (p.safetyEvents !== undefined) json("safety_events", p.safetyEvents);
@@ -563,6 +569,14 @@ export class ConversationStore {
         speaker: t.author === "reader" ? "user" : "assistant",
         text: t.text,
         stamp: t.boundaryAt,
+        ...(t.citations.length
+          ? {
+              cited: t.citations
+                .filter((c) => !c.orphaned)
+                .map((c) => ({ bookId: c.bookId, contentVersion: c.contentVersion, start: c.start, end: c.end })),
+            }
+          : {}),
+        ...(t.author === "reader" ? {} : { evidence: t.evidence }),
         ...(only.has(t.replyTo ?? t.id) ? { only: only.get(t.replyTo ?? t.id)! } : {}),
         ...(t.labels.some((l) => l.kind === "outside-knowledge")
           ? { outside: t.labels.filter((l) => l.kind === "outside-knowledge") }

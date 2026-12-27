@@ -258,6 +258,7 @@ Refines data model section 8. Fields added by this area are marked (+).
 | id, conversation, author, text, citations, `boundaryAt`, model and provider, safety events, created | foundation |
 | clientTurnId (+) | idempotent send |
 | replyTo (+), variantIndex (+), selected (+) | regenerate variants |
+| evidence (+) | what a character's reply rested on, as ids and places (B10); never returned to a client |
 | participantId (+), directorChoice (+) | ensembles and compare columns |
 | selection (+) | anchor (range, quote selector, content version) |
 | boundaryMode (+) | mode used (B8) |
@@ -373,7 +374,8 @@ Decided while building (recorded in the M14 pull request):
 - Save to notebook (CONV-42, WEB-33) waits for the generated store at M24.
 - Outside knowledge is off by default (`conversation.outsideKnowledge` instance setting); crisis resources are the `safety.crisisResources` setting.
 - The simulation note shows the first time a reader opens each voice, as CONV-34 says: the server records it per reader and voice (`voice_notices`, `POST /api/v1/voices/{voiceId}/notice-seen`, `noticeSeen` on the voice listing).
-- A truncated turn offers Continue (CONV-46): the same reply grows from where it stopped, with the earlier text as the model's own words and the screen seeded with what was already shown, so a term cannot be completed across the join. The rest is told from where the reader is now, so the reply takes that place's boundary stamp before any of it is released, and going back hides all of it (B5, D19); a continuation that adds nothing leaves the stamp as it was.
+- A truncated turn offers Continue (CONV-46): the same reply grows from where it stopped, with the earlier text as the model's own words and the screen seeded with what was already shown, so a term cannot be completed across the join. The rest is told from where the reader is now, so the reply takes that place's boundary stamp before any of it is released, and going back hides all of it (B5, D19); a continuation that adds nothing leaves the stamp as it was. The earlier text is sent once, as the draft and not in the history too, and is counted in the budget; when it may not be sent any more (a future term, or for a character something it may no longer know) the turn is refused with `context.draft-outdated` and the reader can ask again.
+- History for an answer asked for again, or gone on with, ends just before its question: the question is sent once, as the question, and the answer being replaced not at all.
 - A turn cut off before any text was released (for example a regeneration after a screen hit that ran out of room) ends `failed` with error `no-answer` and a retry, rather than as an empty "cut off" answer.
 - Reasoning models count thinking against the output limit, so the provider layer adds a thinking allowance to the caller's cap (by reasoning effort: low 1024, medium 4096, high 8192; medium when the catalogue says the model reasons and no effort is set). The binding's maximum output and the model's bound the total. Found in the first live check, where an 800-token answer cap was spent entirely on thinking. OpenRouter is sent its own `reasoning: { effort }` field; other OpenAI-compatible hosts get `reasoning_effort`.
 - The CONV-D2 small-model spike was not run: it needs live calls.

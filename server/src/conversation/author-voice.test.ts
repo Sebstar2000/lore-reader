@@ -30,8 +30,14 @@ const partsOf = (req: ChatRequest, kind: string): string =>
 
 /** The text passages given, by number, without the ideas and snapshots before them. */
 function passages(req: ChatRequest): { h: string; text: string }[] {
-  const text = partsOf(req, "context").split("Passages and facts from the book").at(-1)!;
-  return [...text.matchAll(/^\[(\d+)\](?: \([^)]*\))? (.*)$/gm)].map((m) => ({ h: m[1]!, text: m[2]! }));
+  // The book's own text: what a facet made of it starts with its kind ("ideas.argument-state: ...").
+  const text = partsOf(req, "context").replace(
+    /^What you know as of[^]*?(?=^(?:Passages|All of the text)|$(?![^]))/m,
+    "",
+  );
+  return [...text.matchAll(/^\[(\d+)\](?: \([^)]*\))? (.*)$/gm)]
+    .map((m) => ({ h: m[1]!, text: m[2]! }))
+    .filter((x) => !/^[a-z]+\.[a-z-]+/.test(x.text));
 }
 function grounded(req: ChatRequest): { text: string } {
   const p = passages(req)[0];
@@ -96,6 +102,7 @@ async function classify(realPerson: string, policyRole: string | null = null): P
   expect(r.status, JSON.stringify(r.json)).toBe(200);
 }
 const last = (): ChatRequest => requests.at(-1)!;
+const fake = new FakeAdapter();
 
 beforeAll(async () => {
   t = testEnv({
@@ -104,8 +111,9 @@ beforeAll(async () => {
     LORE_CONVERSATION__TURNS_PER_MINUTE: "500",
     LORE_CONVERSATION__TURNS_PER_HOUR: "1000",
     LORE_INGESTION__AUTO_TIER: "searchable",
+    // As for a book too long to send whole, so its passages are searched for.
+    LORE_CONVERSATION__WHOLE_TEXT: "0",
   });
-  const fake = new FakeAdapter();
   const ideas = ideasResponder();
   fake.respond = (req) => {
     if (req.schema) return ideas.respond(req);
@@ -202,6 +210,25 @@ describe("the author voice (PHIL-7, PHIL-I3)", { tags: ["integration"], timeout:
       expect(v.counts(seq)).toBe(true);
       expect(essays.map((e) => e.title)).toContain(c.unit.title);
     }
+  });
+
+  it("embeds a follow-up's searches in one call, and again from the same exchange when asked again (BND-35, AI-20)", async () => {
+    const id = await talk("author");
+    await send(id, "What are we disturbed by, events or judgements?");
+    const queries = (from: number): string[][] =>
+      fake.embedCalls.slice(from).flatMap((r) => (r.inputType === "query" ? [r.texts] : []));
+    let from = fake.embedCalls.length;
+    await send(id, "Why is that so?");
+    const asked = queries(from);
+    expect(asked).toHaveLength(1);
+    expect(asked[0]![0]).toBe("Why is that so?");
+    expect(asked[0]!.slice(1).every((q) => q.includes("What are we disturbed by"))).toBe(true);
+    expect(asked[0]!.length).toBeGreaterThan(2);
+    from = fake.embedCalls.length;
+    const reply = (await transcript(id)).turns.at(-1).id as string;
+    const again = await send(id, "", {}, `/api/v1/conversations/${id}/turns/${reply}/regenerate`);
+    expect(again.status, JSON.stringify(again.json)).toBe(200);
+    expect(queries(from)).toEqual(asked);
   });
 
   it("is told which words of the question the text never uses, and may answer that it is silent", async () => {
