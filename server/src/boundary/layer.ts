@@ -19,6 +19,7 @@ import {
   type KnowledgeSource,
   type SnapshotItem,
 } from "./knowledge.ts";
+import type { PersonClass } from "../policy/classification.ts";
 import { Matcher, matchTerm, type MatchTerm, type TermEntry, knownWithin, normaliseTerm } from "./terms.ts";
 import { StreamScreen, type RevealCheck } from "./screen.ts";
 import type { TextView } from "./view.ts";
@@ -157,9 +158,11 @@ export interface LayerDeps {
   voiceKinds?: ReadonlySet<string>;
   /** The one named author of a book, who may have a voice of their own (CONV-1, PHIL-7). */
   authors?: (bookId: string) => {
+    contributorId: string;
     name: string;
     realPerson: EntityItem["realPerson"] | null;
     policyRole: EntityItem["policyRole"] | null;
+    also?: PersonClass[];
   } | null;
   /** Facet horizon rules by id (BND-22). */
   horizons?: (id: string) => HorizonRule | undefined;
@@ -186,6 +189,7 @@ export interface Voice {
   /** Policy data for S2 to S6; server-only, never sent to reader clients. */
   realPerson: EntityItem["realPerson"] | null;
   policyRole: EntityItem["policyRole"] | null;
+  also?: PersonClass[];
   flags: Flags;
 }
 
@@ -673,7 +677,9 @@ export class BoundedData {
       const author = this.d.authors?.(e.bookId);
       if (author)
         out.push({
-          id: `author:${e.bookId}`,
+          // The person is part of the id: another name on the cover is another voice, never the same one
+          // continued, so nobody's words are carried on as someone else's.
+          id: `author:${e.bookId}:${author.contributorId}`,
           kind: "author",
           bookId: e.bookId,
           entityId: null,
@@ -681,6 +687,7 @@ export class BoundedData {
           entityKind: null,
           realPerson: author.realPerson ?? null,
           policyRole: author.policyRole ?? null,
+          ...(author.also ? { also: author.also } : {}),
           flags: noFlags,
         });
       for (const x of this.d.knowledge.entities(e.bookId, e.contentVersion)) {
@@ -705,6 +712,7 @@ export class BoundedData {
           entityKind: x.kind,
           realPerson: x.realPerson ?? null,
           policyRole: x.policyRole ?? null,
+          ...(x.also ? { also: x.also } : {}),
           flags: this.flags(e, present),
         });
       }

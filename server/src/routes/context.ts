@@ -30,6 +30,13 @@ export const contextProblems: Record<ContextError["code"], () => ProblemError> =
       "They weren't there for that passage",
       "This voice doesn't know that part of the book. Choose the book as the voice to ask about it.",
     ),
+  "selection-outside-scope": () =>
+    new ProblemError(
+      409,
+      "context.selection-outside-scope",
+      "That passage is from another part",
+      "You asked for an answer from one part of the book only, and the passage is not in it. Remove the passage or the limit.",
+    ),
   "voice-unavailable": () =>
     new ProblemError(409, "context.voice-unavailable", "That voice isn't available here", "Choose another voice."),
   "capability-missing": () =>

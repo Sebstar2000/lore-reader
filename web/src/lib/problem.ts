@@ -22,6 +22,8 @@ const byCode: Record<string, string> = {
     "They weren't there for that passage. Remove it and ask again, or start a new conversation with the book.",
   "conversation.voice-unavailable":
     "That voice isn't available where you are in the book. Start a new conversation with another.",
+  "context.selection-outside-scope":
+    "That passage isn't in the part you asked about. Remove the passage, or untick “Answer from this part only”.",
   "context.selection-outside-boundary":
     "That passage is past where you've read. Mark the book as read up to there first, or choose an earlier passage.",
 };

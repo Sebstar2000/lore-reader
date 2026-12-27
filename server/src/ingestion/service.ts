@@ -806,6 +806,7 @@ export class IngestionService {
         kind: e.kind,
         realPerson: e.realPerson ?? "living-public",
         policyRole: e.policyRole ?? null,
+        ...(e.also ? { also: e.also } : {}),
       }))
       .sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
   }

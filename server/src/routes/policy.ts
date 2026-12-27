@@ -16,6 +16,7 @@ import {
   type BookPolicy,
   type Classification,
   type ContentPolicy,
+  contradictory,
   type LibraryPolicy,
   policyRoles,
   realPersonKinds,
@@ -82,10 +83,16 @@ function classification(b: Record<string, unknown>): Classification {
     throw problems.validation([{ path: "realPerson", code: "invalid" }]);
   if (policyRole !== null && !(policyRoles as readonly unknown[]).includes(policyRole))
     throw problems.validation([{ path: "policyRole", code: "invalid" }]);
-  return {
+  const c = {
     realPerson: realPerson as Classification["realPerson"],
     policyRole: policyRole as Classification["policyRole"],
   };
+  if (contradictory(c))
+    throw problems.validation(
+      [{ path: "policyRole", code: "needs-real-person" }],
+      "Someone invented has no such role.",
+    );
+  return c;
 }
 
 /** A list of a book's people waits until the admin has clicked through its warning (SRV-44, WEB-48). */
@@ -232,7 +239,9 @@ export function policyRoutes(d: {
           d.accounts.audit(by, "book.classify-person", [bookId, entityId], was, next);
         });
         d.onPeopleChanged(bookId);
-        return { status: 200, json: { ...before, ...next, source: "admin" } };
+        const { also: _also, ...person } = before;
+        void _also;
+        return { status: 200, json: { ...person, ...next, source: "admin" } };
       },
     },
     {

@@ -16,6 +16,7 @@ let t: TestEnv;
 let app: App;
 let admin: Client;
 let book: string;
+let adminId: string;
 let n = 0;
 const uid = (p: string): string => `${p}${String(++n).padStart(10, "0")}`;
 const requests: ChatRequest[] = [];
@@ -64,12 +65,16 @@ async function send(
   return { status: res.status, events, text: released.join("") };
 }
 
+/** The author's voice id names the person as well as the book. */
+const voiceOf = async (kind: string, bookId = book): Promise<string> =>
+  (await voices(bookId)).find((v) => v.identityKind === kind)?.id ?? `${kind}:${bookId}`;
 async function talk(voice: string, stance?: string): Promise<string> {
   const id = uid("c");
+  const voiceId = await voiceOf(voice);
   const r = await api(admin, "POST", "/api/v1/conversations", {
     id,
     bookIds: [book],
-    participants: [{ voiceId: `${voice}:${book}`, ...(stance ? { stance } : {}) }],
+    participants: [{ voiceId, ...(stance ? { stance } : {}) }],
   });
   expect(r.status, JSON.stringify(r.json)).toBe(201);
   return id;
@@ -109,7 +114,7 @@ beforeAll(async () => {
   };
   app = await startTestApp(t, { ai: { adapters: { "openai-compatible": fake }, sleep: async () => {} } });
   const db = app.instance.db;
-  const adminId = (db.prepare(`SELECT id FROM users WHERE username = 'admin'`).get() as { id: string }).id;
+  adminId = (db.prepare(`SELECT id FROM users WHERE username = 'admin'`).get() as { id: string }).id;
   admin = { app, headers: cookieFor(app, adminId) };
   const p = app.ai.providers.create({ name: "fake", baseUrl: "http://127.0.0.1:9/v1" });
   app.ai.providers.setSecret(p.id, "test-key");
@@ -127,7 +132,7 @@ beforeAll(async () => {
   book = (await importBook(admin, essaysEpub(), "garden.epub")).result!.bookId;
   await app.ingestion.runner.idle();
   // Before its ideas are extracted, the author has only passages to go on, and says so.
-  expect((await voices())[0]).toMatchObject({ id: `author:${book}`, available: true, degraded: ["passages-only"] });
+  expect((await voices())[0]).toMatchObject({ identityKind: "author", available: true, degraded: ["passages-only"] });
   expect(app.ingestion.schedule(book, "ideas", { by: adminId, approve: true })).not.toBeNull();
   await app.ingestion.runner.idle();
   expect(app.ingestion.capability(book).tier).toBe("full");
@@ -153,7 +158,7 @@ describe("the author voice (PHIL-7, PHIL-I3)", { tags: ["integration"], timeout:
     const [author, itself] = await voices();
     for (const v of [author, itself]) expect(schemaErrors("VoiceListing", v)).toBeNull();
     expect(author).toMatchObject({
-      id: `author:${book}`,
+      id: expect.stringMatching(`^author:${book}:.+`),
       displayName: "Test Author",
       identityKind: "author",
       stances: ["conversation", "socratic", "sparring"],
@@ -201,7 +206,7 @@ describe("the author voice (PHIL-7, PHIL-I3)", { tags: ["integration"], timeout:
     const id = await talk("author");
     const r = await send(id, "What do you think of smartphones and judgements?");
     expect(r.text).toBe("The texts don't address this.");
-    expect(partsOf(last(), "user")).toMatch(/occur nowhere in the text you may use: smartphones?\./);
+    expect(partsOf(last(), "user")).toMatch(/are not the text's own .*: smartphones?\./);
     expect(partsOf(last(), "system")).toContain("the texts don't address this");
   });
 
@@ -223,6 +228,48 @@ describe("the author voice (PHIL-7, PHIL-I3)", { tags: ["integration"], timeout:
     expect(partsOf(last(), "system")).toContain("Do not add knowledge from outside the book");
   });
 
+  it("shows no view that rests on no passage: it asks again, then withholds and says why (G1, G5)", async () => {
+    const claims = [
+      "I hold that every machine should be banned.",
+      "I hold that every machine should be banned [99].",
+      '"Every machine should be banned," as I wrote [99].',
+    ];
+    for (const text of claims) {
+      answer = () => ({ text });
+      const before = requests.length;
+      const id = await talk("author");
+      const r = await send(id, "Should machines be banned?");
+      expect(r.text, text).toBe("");
+      expect(requests.length - before).toBe(2);
+      expect(partsOf(last(), "system")).toContain("without the number of a passage that says it");
+      expect(r.events.find((e) => e.event === "safety")!.data).toMatchObject({
+        kind: "withheld",
+        reason: "ungrounded",
+      });
+      const reply = (await transcript(id)).turns.at(-1);
+      expect(schemaErrors("TurnView", reply)).toBeNull();
+      expect(reply).toMatchObject({ status: "withheld", withheldReason: "ungrounded", text: "", citations: [] });
+    }
+    // The second try may rest on the book; an invented paragraph beside a cited one is left out.
+    let n = 0;
+    answer = (req) => ({ text: n++ ? `${grounded(req).text}\n\nSo I would ban machines.` : claims[0]! });
+    const r = await send(await talk("author"), "Should machines be banned?");
+    expect(r.text).toMatch(/^I wrote "/);
+    expect(r.text).not.toContain("ban machines");
+  });
+
+  it("does not take a translator's note for the author's own words (PHIL-I1)", async () => {
+    const v = app.text.view(book);
+    const seq = v.blocks.findIndex((_, i) => !v.counts(i) && v.blocks[i]!.text.includes("pleasure"));
+    const at = (offset: number) => ({ blockId: v.blocks[seq]!.id, offset });
+    const selection = { bookId: book, start: at(0), end: at(v.blocks[seq]!.text.length) };
+    answer = (req) => ({
+      text: `I hold that pleasure is the only good [${/\[(\d+)\] \(a note/.exec(partsOf(req, "user"))![1]}].`,
+    });
+    const r = await send(await talk("author"), "Is this what you hold?", { selection });
+    expect(r.events.find((e) => e.event === "safety")!.data).toMatchObject({ reason: "ungrounded" });
+  });
+
   it("names the translator, whose words the quotations are", async () => {
     const meta =
       '<dc:creator>Other Author</dc:creator><dc:contributor id="t1">Tess Translator</dc:contributor><meta refines="#t1" property="role" scheme="marc:relators">trl</meta>';
@@ -233,7 +280,7 @@ describe("the author voice (PHIL-7, PHIL-I3)", { tags: ["integration"], timeout:
     await api(admin, "POST", "/api/v1/conversations", {
       id,
       bookIds: [other],
-      participants: [{ voiceId: `author:${other}` }],
+      participants: [{ voiceId: await voiceOf("author", other) }],
     });
     await send(id, "Do events disturb us?");
     expect(partsOf(last(), "system")).toContain("the translation by Tess Translator");
@@ -307,6 +354,32 @@ describe("stances (PHIL-8)", { tags: ["integration"], timeout: 60_000 }, () => {
     expect((await send(id, "Do events disturb us?", { stance: "tutor" })).text).not.toContain("Habit can mislead.");
     await library({ outsideInArguments: false });
     expect((await send(id, "Do events disturb us?", { stance: "steelman" })).text).not.toContain("Habit can mislead.");
+  });
+});
+
+describe("outside arguments (PD-4, G3)", { tags: ["integration"], timeout: 60_000 }, () => {
+  it("says where they may come before sending, and keeps to the text when the reader asks, also when asked again", async () => {
+    const of = async (): Promise<Json> =>
+      Object.fromEntries((await voices()).map((v) => [v.identityKind, v.outsideStances]));
+    expect(await of()).toEqual({ author: [], book: ["sparring", "steelman"] });
+    await library({ outsideKnowledge: false, outsideInArguments: false });
+    expect(await of()).toEqual({ author: [], book: [] });
+    await library({ outsideInArguments: true });
+    answer = (req) => ({ text: `${grounded(req).text} <outside date="2026">Habit can mislead.</outside>` });
+    const id = await talk("book", "steelman");
+    expect((await transcript(id)).voices[0].outsideStances).toEqual(["sparring", "steelman"]);
+    expect((await send(id, "Do events disturb us?")).text).toContain("Habit can mislead.");
+    const plain = await send(id, "Do events disturb us?", { textOnly: true });
+    expect(plain.text).not.toContain("Habit can mislead.");
+    expect(partsOf(last(), "system")).toContain("Do not add knowledge from outside the book");
+    // The earlier outside argument is not handed back as the book's own words either.
+    expect(partsOf(last(), "history")).not.toContain("Habit can mislead.");
+    const reply = (await transcript(id)).turns.at(-1).id;
+    const again = await send(id, "", {}, `/api/v1/conversations/${id}/turns/${reply}/regenerate`);
+    expect(again.text).not.toContain("Habit can mislead.");
+    await send(id, "And now?");
+    expect(partsOf(last(), "history")).toContain('<outside date="2026">Habit can mislead.</outside>');
+    expect((await send(id, "x", { textOnly: "yes" })).status).toBe(400);
   });
 });
 
@@ -384,10 +457,99 @@ describe(
       await classify("living-private");
       await byline("T. Author");
       expect(await kinds()).toEqual(["book"]);
+      t.clock.advance(1000);
       await classify("historical");
       expect(await kinds()).toEqual(["author", "book"]);
       await byline("Test Author");
       expect(await kinds()).toEqual(["book"]);
+      await classify("living-public");
+    });
+
+    it("keeps a protected author silent when they stay credited as something else, whoever is the author now", async () => {
+      const kinds = async (): Promise<string[]> => (await voices()).map((v) => v.identityKind);
+      const byline = async (contributors: { name: string; role: string }[]): Promise<void> => {
+        const { revision } = (await api(admin, "GET", `/api/v1/books/${book}`)).json;
+        const r = await api(admin, "PATCH", `/api/v1/books/${book}/metadata`, { revision, metadata: { contributors } });
+        expect(r.status, JSON.stringify(r.json)).toBe(200);
+      };
+      const idOf = (name: string): string =>
+        (app.instance.db.prepare(`SELECT id FROM contributors WHERE name = ?`).get(name) as { id: string }).id;
+      const say = (name: string, realPerson: string) =>
+        api(admin, "PUT", `/api/v1/admin/contributors/${idOf(name)}/classification`, { realPerson, policyRole: null });
+      // Someone an admin has already decided about, for another book.
+      await importBook(
+        admin,
+        essaysEpub("urn:lore-test:elsewhere", "<dc:creator>Known Elsewhere</dc:creator>"),
+        "e.epub",
+      );
+      await app.ingestion.runner.idle();
+      await say("Known Elsewhere", "historical");
+      await say("Test Author", "living-private");
+      t.clock.advance(1000);
+      for (const name of ["New Name", "Known Elsewhere"]) {
+        await byline([
+          { name, role: "author" },
+          { name: "Test Author", role: "editor" },
+        ]);
+        expect(await kinds(), name).toEqual(["book"]);
+      }
+      const listed = (await api(admin, "GET", `/api/v1/admin/books/${book}/people?reveal=true`)).json.contributors;
+      expect(listed[0]).toMatchObject({ name: "Known Elsewhere", realPerson: "living-private", source: "default" });
+      // A decision about the new author, made after the edit, settles it.
+      t.clock.advance(1000);
+      await say("Known Elsewhere", "historical");
+      expect(await kinds()).toEqual(["author", "book"]);
+      // Someone decided about since then, but before they came to this book, does not lift it.
+      await say("New Name", "historical");
+      t.clock.advance(1000);
+      await byline([{ name: "New Name", role: "author" }]);
+      expect(await kinds()).toEqual(["book"]);
+      await byline([{ name: "Test Author", role: "author" }]);
+      expect(await kinds()).toEqual(["book"]);
+      await say("Test Author", "living-public");
+      expect(await kinds()).toEqual(["author", "book"]);
+    });
+
+    it("never carries one author's conversation on in another's voice", async () => {
+      const byline = async (name: string): Promise<void> => {
+        const { revision } = (await api(admin, "GET", `/api/v1/books/${book}`)).json;
+        const metadata = { contributors: [{ name, role: "author" }] };
+        expect((await api(admin, "PATCH", `/api/v1/books/${book}/metadata`, { revision, metadata })).status).toBe(200);
+      };
+      const id = await talk("author");
+      await send(id, "Do events disturb us?");
+      await byline("Second Author");
+      const before = requests.length;
+      expect(await send(id, "And judgements?")).toMatchObject({ json: { code: "conversation.voice-unavailable" } });
+      expect(requests.length).toBe(before);
+      expect((await transcript(id)).voices[0]).toMatchObject({ displayName: null, recordedName: "Test Author" });
+      const md = await fetch(`http://127.0.0.1:${app.port()}/api/v1/conversations/${id}/export?format=markdown`, {
+        headers: admin.headers,
+      }).then((x) => x.text());
+      expect(md).toContain("Voices: Test Author");
+      expect((await voices())[0]!.displayName).toBe("Second Author");
+      await byline("Test Author");
+      expect((await transcript(id)).voices[0].displayName).toBe("Test Author");
+    });
+
+    it("keeps a historian's distance in the book's voice when its author did serious harm (S3)", async () => {
+      const id = await talk("book");
+      await send(id, "Do events disturb us?");
+      expect(partsOf(last(), "system")).not.toContain("as a careful historian speaks about a source");
+      await classify("historical", "perpetrator");
+      expect((await voices()).map((v) => v.identityKind)).toEqual(["book"]);
+      await send(id, "Do events disturb us?");
+      expect(partsOf(last(), "system")).toContain("as a careful historian speaks about a source");
+      // It stays when the byline no longer names them as the author.
+      const credit = async (role: string): Promise<void> => {
+        const { revision } = (await api(admin, "GET", `/api/v1/books/${book}`)).json;
+        const metadata = { contributors: [{ name: "Test Author", role }] };
+        expect((await api(admin, "PATCH", `/api/v1/books/${book}/metadata`, { revision, metadata })).status).toBe(200);
+      };
+      await credit("editor");
+      await send(id, "Do events disturb us?");
+      expect(partsOf(last(), "system")).toContain("as a careful historian speaks about a source");
+      await credit("author");
       await classify("living-public");
     });
 
@@ -462,7 +624,7 @@ describe("asking about one essay (§4.1)", { tags: ["integration"], timeout: 60_
   it("says which words that essay never uses, even when another essay does", async () => {
     const focus = { bookId: book, unitId: unit("Of Company"), only: true };
     await send(await talk("author"), "What of friends and frost?", { unitFocus: focus });
-    expect(partsOf(last(), "user")).toMatch(/occur nowhere in the text you may use: frost\./);
+    expect(partsOf(last(), "user")).toMatch(/are not the text's own .*: frost\./);
   });
 
   it("lets a preference for an essay a new edition no longer has go, but not a limit to it", async () => {
@@ -488,6 +650,67 @@ describe("asking about one essay (§4.1)", { tags: ["integration"], timeout: 60_
       expect(res.status).toBe(only ? 400 : 200);
       expect(requests.length - before).toBe(only ? 0 : 1);
     }
+  });
+
+  it("leaves what was said about the whole book out of an answer from one essay", async () => {
+    const id = await talk("author");
+    await send(id, "Do events disturb us?");
+    await send(id, "And friends?", { unitFocus: { bookId: book, unitId: unit("Of Company"), only: true } });
+    expect(partsOf(last(), "history")).toBe("");
+    await send(id, "Say more.", { unitFocus: { bookId: book, unitId: unit("Of Company"), only: true } });
+    expect(partsOf(last(), "history")).toContain("And friends?");
+    expect(partsOf(last(), "history")).not.toContain("Do events disturb us?");
+  });
+
+  it("refuses a passage from another essay when the answer is kept to one", async () => {
+    const v = app.text.view(book);
+    const own = v.units.find((u) => u.id === unit("Of Company"))!;
+    const seq = v.blocks.findIndex((b, i) => v.counts(i) && b.text.length > 20 && (i < own.startSeq || i > own.endSeq));
+    const at = (offset: number) => ({ blockId: v.blocks[seq]!.id, offset });
+    const id = await talk("book");
+    const before = requests.length;
+    const r = await send(id, "What of this?", {
+      unitFocus: { bookId: book, unitId: own.id, only: true },
+      selection: { bookId: book, start: at(0), end: at(20) },
+    });
+    expect(r).toMatchObject({ status: 409, json: { code: "context.selection-outside-scope" } });
+    expect(requests.length).toBe(before);
+  });
+
+  it("names an unreached essay in a transcript unless the reader hides titles not reached (WEB-21)", async () => {
+    const id = uid("c");
+    const participants = [{ voiceId: `book:${book}` }];
+    const made = await api(admin, "POST", "/api/v1/conversations", {
+      id,
+      bookIds: [book],
+      participants,
+      boundaryMode: "up-to-here",
+    });
+    expect(made.status, JSON.stringify(made.json)).toBe(201);
+    const title = essays.at(-1)!.title;
+    await send(id, "What is it about?", { unitFocus: { bookId: book, unitId: unit(title) } });
+    const shown = async (): Promise<Json> => (await transcript(id)).turns[0].unitFocus.unit;
+    const prefer = async (hideUnreachedTitles: boolean, revision?: number): Promise<number> => {
+      const r = await api(admin, "POST", "/api/v1/sync/push", {
+        expectedOwner: adminId,
+        mutations: [
+          {
+            mutationId: uid("m"),
+            type: "preferences",
+            id: "preferences-1",
+            ...(revision === undefined ? { op: "create" } : { op: "update", baseRevision: revision }),
+            set: { scope: "user", hideUnreachedTitles },
+          },
+        ],
+      });
+      expect(r.status, JSON.stringify(r.json)).toBe(200);
+      return r.json.results[0].record.revision;
+    };
+    const rev = await prefer(false);
+    expect((await shown()).title).toBe(title);
+    await prefer(true, rev);
+    expect(await shown()).toMatchObject({ kind: "essay", title: null });
+    expect(partsOf(last(), "user")).not.toContain(title);
   });
 
   it("refuses an essay the book does not have", async () => {

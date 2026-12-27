@@ -5,6 +5,7 @@
 // the settings themselves belongs to the content policy (SRV-44); listing, creating a conversation and
 // every turn ask this again, so a changed classification or setting takes effect at once.
 import type { EntityItem } from "../boundary/knowledge.ts";
+import type { PersonClass } from "../policy/classification.ts";
 
 export interface PeopleSettings {
   /** Living authors and living public figures speak in the first person (S2; on by default). */
@@ -24,6 +25,8 @@ export const defaultPeopleSettings: PeopleSettings = {
 export interface PersonInput {
   realPerson: EntityItem["realPerson"] | null;
   policyRole: EntityItem["policyRole"] | null;
+  /** What other records of the same person say: every one of them must allow the voice. */
+  also?: readonly PersonClass[];
 }
 
 export interface PersonRule {
@@ -37,15 +40,26 @@ export interface PersonRule {
 
 /**
  * The rule for one person. `unclassified` is what the facet says its unclassified entities are: invented
- * (`none`) or people, who count as living public. A policy role without a classification is a person too.
+ * (`none`) or people, who count as living public. Someone with a policy role is a person, whatever else is
+ * said of them: "not a real person" never opens a protected voice.
  */
 export function personRule(
   p: PersonInput,
   s: PeopleSettings,
   unclassified: "none" | "living-public" = "living-public",
 ): PersonRule {
+  const all = [p, ...(p.also ?? [])].map((x) => ruleFor(x, s, unclassified));
+  return {
+    voice: all.every((r) => r.voice),
+    real: all.some((r) => r.real),
+    perpetrator: all.some((r) => r.perpetrator),
+  };
+}
+
+function ruleFor(p: Omit<PersonInput, "also">, s: PeopleSettings, unclassified: "none" | "living-public"): PersonRule {
   const role = p.policyRole ?? null;
-  const kind = p.realPerson ?? (role ? "living-public" : unclassified);
+  const said = p.realPerson ?? (role ? "living-public" : unclassified);
+  const kind = role && said === "none" ? "living-public" : said;
   if (kind === "none") return { voice: true, real: false, perpetrator: false };
   const perpetrator = role === "perpetrator";
   const voice =

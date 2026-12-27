@@ -90,6 +90,10 @@ export interface HistoryTurn {
   text: string;
   /** The boundary the turn was made under (Turn.`boundaryAt`). */
   stamp: readonly BoundaryStamp[];
+  /** The unit the exchange was kept to, when the reader limited it to one (§4.1). */
+  only?: { bookId: string; unitId: string };
+  /** Where in `text` a reply went outside the book, with the year of that knowledge (G3). */
+  outside?: readonly { from: number; to: number; date?: string }[];
   /** A summary of older turns carries the widest stamp of its inputs (BND-33). */
   summary?: boolean;
 }
@@ -106,6 +110,8 @@ export interface AssembleInput {
   unitFocus?: UnitFocus;
   /** How that unit is named to the model. */
   unitName?: string;
+  /** This answer may use outside material: earlier outside arguments stay in history, marked. Default no. */
+  outside?: boolean;
   conversationId?: string;
   recipe: Recipe;
   /** The most input the user's budget allows for this turn (RL3), if the caller computed one. */
@@ -237,6 +243,7 @@ export interface Assembly {
 export type ContextErrorCode =
   | "selection-outside-boundary"
   | "selection-outside-horizon"
+  | "selection-outside-scope"
   | "voice-unavailable"
   | "capability-missing"
   | "budget-refused";
@@ -263,7 +270,8 @@ export const headers = {
   selection: "The reader selected this passage",
   apparatus: "a note or introduction, not the author's own text",
   focus: "The reader is asking about",
-  absent: "Words of the question that occur nowhere in the text you may use",
+  absent:
+    "Words of the question that are not the text's own (it may still speak of the matter in other words; look at the passages first)",
 } as const;
 
 function labelOf(f: Flags): string {
@@ -283,6 +291,19 @@ function cutBlock(text: string, max: number): string {
   let i = max;
   while (i > 0 && /[\p{L}\p{N}'’]/u.test(text[i]!)) i--;
   return text.slice(0, i > max / 2 ? i : max).trimEnd();
+}
+
+/**
+ * An earlier turn as the model may have it now. What a reply added from outside the book is taken out when
+ * this answer keeps to the text, and is marked as it was written when it does not (G3, CONV-41).
+ */
+function historyText(t: HistoryTurn, outside: boolean): string {
+  let text = t.text;
+  for (const s of [...(t.outside ?? [])].sort((x, y) => y.from - x.from)) {
+    const said = outside && s.date ? `<outside date="${s.date}">${text.slice(s.from, s.to)}</outside>` : "";
+    text = text.slice(0, s.from) + said + text.slice(s.to);
+  }
+  return text.trim();
 }
 
 export class Assembler {
@@ -368,6 +389,12 @@ export class Assembler {
     const inUnit = new Set(unitText.map((t) => t.seq));
     if (focus?.only && !unitText.length)
       throw new ContextError("selection-outside-boundary", "the piece asked about is past the boundary");
+    // One scope for every layer: a passage from another piece contradicts "from this part only", so it is
+    // refused rather than answered from more than the reader allowed.
+    const scoped = (bookId: string, r: Citation): boolean =>
+      bookId === focus!.bookId && r.start.seq >= unitText[0]!.seq && r.end.seq <= unitText.at(-1)!.seq;
+    if (focus?.only && input.selection && !scoped(input.selection.bookId, input.selection))
+      throw new ContextError("selection-outside-scope", "the selection is not in the piece the answer is kept to");
 
     // 2. Gather.
     const candidates: Candidate[] = [];
@@ -503,7 +530,12 @@ export class Assembler {
     if (recipe.layers.history && input.conversationId && this.d.history) {
       const all = this.d.history(input.conversationId, recipe.historyTurns);
       // B5, BND-33: only turns whose boundary stamp the current Boundary contains.
-      history = all.filter((t) => L.containsStamp(b, t.stamp));
+      // Kept to one unit, only exchanges kept to the same one: what others drew on cannot be told apart.
+      history = all
+        .filter((t) => L.containsStamp(b, t.stamp))
+        .filter((t) => !focus?.only || (t.only?.bookId === focus.bookId && t.only.unitId === focus.unitId))
+        .map((t) => ({ ...t, text: historyText(t, input.outside === true) }))
+        .filter((t) => t.text);
       historyLeftOut = all.length - history.length;
       history.forEach((t, i) =>
         candidates.push(
@@ -887,8 +919,22 @@ export class Assembler {
       const note = selection.sources.includes("apparatus") ? ` (${headers.apparatus})` : "";
       userText = `${headers.selection} [${h}]${note}:\n"${selection.text}"\n\n${input.question}`;
     }
-    // "This essay" means nothing to the model without its name; an unreached one is never named (B3).
-    if (focus && input.unitName && unitText.length) userText = `${headers.focus} ${input.unitName}.\n\n${userText}`;
+    // "This essay" means nothing to the model without its name; an unreached one is never named (B3). A title
+    // can tell what happens in the piece, so a voice with a horizon is given it only when it was there for
+    // all of it (BND-22).
+    const named =
+      unitText.length > 0 &&
+      (!horizon ||
+        unitText.every((t) =>
+          horizon.keep({
+            id: `block:${focus!.bookId}:${t.seq}`,
+            kind: "block",
+            bookId: focus!.bookId,
+            entityIds: [],
+            seqs: [t.seq],
+          }),
+        ));
+    if (focus && input.unitName && named) userText = `${headers.focus} ${input.unitName}.\n\n${userText}`;
     // These are the reader's own words, so they stay in the reader's part: the book's part holds book text only.
     const missing = voice.persona.absentWords
       ? this.absentWords(b, input.question, focus?.only ? unitText.map((t) => t.text) : null)

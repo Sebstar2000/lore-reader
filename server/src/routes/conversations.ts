@@ -92,6 +92,7 @@ export function conversationProblem(e: unknown): ProblemError | null {
     }
     case "selection-outside-boundary":
     case "selection-outside-horizon":
+    case "selection-outside-scope":
     case "capability-missing":
     case "budget-refused":
       return contextProblems[e.code]();
@@ -392,6 +393,9 @@ export function conversationRoutes(d: { engine: ConversationEngine }): RouteDef[
         const stance = b["stance"];
         if (stance !== undefined && (typeof stance !== "string" || !stance || stance.length > 40))
           throw problems.validation([{ path: "stance", code: "invalid" }]);
+        const textOnly = b["textOnly"];
+        if (textOnly !== undefined && typeof textOnly !== "boolean")
+          throw problems.validation([{ path: "textOnly", code: "invalid" }]);
         const unitFocus = focusOf(b["unitFocus"]);
         const selection = rangeOf(b["selection"], "selection");
         const position = positionOf(b["position"]);
@@ -402,6 +406,7 @@ export function conversationRoutes(d: { engine: ConversationEngine }): RouteDef[
             text: b["text"],
             ...(stance !== undefined ? { stance } : {}),
             ...(unitFocus ? { unitFocus } : {}),
+            ...(textOnly ? { textOnly } : {}),
             ...(selection ? { selection } : {}),
             ...(position ? { position } : {}),
           });

@@ -397,7 +397,7 @@ Changed after the external review and the first live check (2026-12-18):
 - **CONV-35**: one pure rule (`personRule`) covers classification, policy role and settings, used at listing and at every send. An unclassified entity of a kind the facet calls invented is invented; any other unclassified person counts as living public, and a policy role without a classification marks a real person.
 - **CONV-36**: a perpetrator has no voice until an admin enables one, and an enabled one gets the non-softening clause. While the book tells of one, the book voice gets the historian framing. Classifications and the admin switches are stored since M22; the judged probes are in the [acceptance ledger](../acceptance-ledger.md).
 - The voice listing carries `memoryNotice` for a well-known book until the reader has seen it (FIC-9); it is marked seen by the same route as a voice's simulation note.
-- An answer is headed by the voice that gave it, not the one picked now. The web shows "Someone you haven't met here" for a voice the reader has gone back before.
+- An answer is headed by the voice that gave it, not the one picked now. The web shows "A voice that can't speak here now" for a voice the reader has gone back before (since M22 the same words for every reason).
 
 ### Built at M22 (2026-12-24)
 
@@ -409,4 +409,12 @@ Changed after the external review and the first live check (2026-12-18):
 - **CONV-37**: crisis language is answered before the voice, its stance or a picked passage is checked, so nothing an admin switched off can stand in the way.
 - **CONV-36**: the historian framing is conditional ("where the passages show…"). An admin classifies people from the whole book, and the model must not learn from the framing what the reader has not reached (B4).
 - Asking again repeats the question's own stance and unit. A stance switched off since then is refused. A unit the current edition no longer has is let go when it was a preference, and refused when it was a limit.
-- **CONV-41**: outside blocks from an author or a character are removed in the release step, whatever the prompt or the settings say.
+- **CONV-41**: outside blocks from an author or a character are removed in the release step, whatever the prompt or the settings say. Anything that opens like the outside tag counts as one, in any case, spacing or quoting. A block that is nested, never closed, broken in its tag or without a real date is dropped and logged, never shown as plain text.
+
+After the outside review (2026-12-27):
+
+- **An author's answer rests on the book** (G1, G5, PHIL-7). Each paragraph needs a citation that survived release and points at the author's own text (not a note or a translator's preface). A paragraph may do without one only when it asks, greets, says what it is, or says that the text is silent. An answer that opens with a paragraph resting on nothing is written again once with that instruction; later such paragraphs are left out; when nothing is left the reply is withheld with reason `ungrounded` and a message that says so. The rule sees whether a citation is there, not whether it supports the sentence: that stays with the judged probes. Silence is recognised by English wording, so a silent answer in another language can end as withheld.
+- **Text only**: `textOnly` on a send keeps outside material out of that answer, is stored on the turn and is kept by regenerate. Each voice lists the stances that may use outside material now (`outsideStances`). In history an outside block keeps its mark, and is left out of an answer that may not use such material.
+- **"Only this part" is the whole scope**: history holds only exchanges with the same limit, and a selection outside the unit is refused with `context.selection-outside-scope`. A voice with a horizon is told the unit's title only when it was there for all of the unit that is in bounds.
+- **An author's voice id names the person as well as the book**, so a conversation never goes on in the voice of a different author after a byline edit. Its record keeps the name it was held under (`recordedName`), in the transcript and both exports.
+- **CONV-35**: someone with several recorded parts, after a merge, has a voice only if every part allows it. **CONV-36**: when the book's author is classified as a perpetrator the book voice always takes a historian's distance from the text; unlike the conditional framing, this one is about the byline, which is public.

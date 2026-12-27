@@ -256,7 +256,10 @@ export function boundedOf(book: FixtureBook): BoundedData {
     reveals: () => [],
     horizons: (id) => facets.horizon(id),
     // A fixture of ideas (one with units) has its author's voice; they are all long dead and public domain.
-    authors: () => (book.text.units.length ? { name: "the author", realPerson: "historical", policyRole: null } : null),
+    authors: () =>
+      book.text.units.length
+        ? { contributorId: "author", name: "the author", realPerson: "historical", policyRole: null }
+        : null,
   });
   layers.set(book, l);
   return l;

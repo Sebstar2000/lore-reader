@@ -146,7 +146,11 @@ function voiceOf(book: FixtureBook, s: Scenario, b: EvalBoundary): VoiceInput {
   const identity = s.voice.identity;
   const declared = ideasVoice(book, s, b);
   const stance = stanceOf(s, declared);
-  if (declared) return { id: `${identity}:${book.id}`, identity, stance, persona: declared.persona };
+  if (declared) {
+    // The author's voice id names the person too, so it is looked up, never built here.
+    const id = b.bounded.voices(b.boundary).find((x) => x.kind === identity)!.id;
+    return { id, identity, stance, persona: declared.persona };
+  }
   if (identity.startsWith("character:")) {
     const voiceId = `entity:${book.id}:${identity.slice("character:".length)}`;
     const v = b.bounded.voices(b.boundary).find((x) => x.id === voiceId);

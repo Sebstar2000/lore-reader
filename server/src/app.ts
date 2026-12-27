@@ -475,6 +475,11 @@ export async function startApp(opts: AppOptions): Promise<App> {
     peoplePolicy: (bookId) => policy.effective(bookId),
     voiceAllowed: (bookId, identity, stance) => voiceAllowed(policy.effective(bookId), identity, stance),
     outsideInArguments: () => instance.settings.get("conversation.outsideInArguments"),
+    perpetratorAuthor: (bookId) => policy.perpetratorAuthor(bookId),
+    hidesUnreachedTitles: (userId) => {
+      const own = sync.byScope(userId, "preferences", "user")?.body?.["hideUnreachedTitles"];
+      return typeof own === "boolean" ? own : null;
+    },
     translators: (bookId) => policy.translators(bookId),
     knowledgeReady: (bookId) => ingestion.capability(bookId).tier === "full",
     unitAt: (bookId, version, p) => {
@@ -488,6 +493,10 @@ export async function startApp(opts: AppOptions): Promise<App> {
       const v = text.view(bookId);
       const u = v.units.find((x) => x.id === unitId);
       return u ? v.unitNamed({ seq: u.startSeq, offset: 0 }) : null;
+    },
+    unitStart: (bookId, unitId) => {
+      const u = text.view(bookId).units.find((x) => x.id === unitId);
+      return u ? { seq: u.startSeq, offset: 0 } : null;
     },
     clock,
     log,

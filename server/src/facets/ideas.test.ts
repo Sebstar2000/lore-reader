@@ -503,7 +503,11 @@ describe("rejected output on a real run", { tags: ["integration"], timeout: 60_0
   it("goes on past a page that argues nothing, first in the book or between essays (PHIL-3)", async () => {
     for (const before of [0, 2]) {
       const w = await world();
-      const rec = await importBook(w.admin, essaysEpub(`urn:lore-test:plain-${before}`, undefined, { before }), "plain.epub");
+      const rec = await importBook(
+        w.admin,
+        essaysEpub(`urn:lore-test:plain-${before}`, undefined, { before }),
+        "plain.epub",
+      );
       await w.app.ingestion.runner.idle();
       const { bookId } = rec.result!;
       await extract(w, bookId);

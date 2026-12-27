@@ -15,6 +15,7 @@
 //
 // Reads here are unbounded: only the bounded layer (as its knowledge source) and ingestion use them. The
 // static check keeps reader-facing modules off these tables (BND-20).
+import type { PersonClass } from "../policy/classification.ts";
 import type { DatabaseSync } from "node:sqlite";
 import { comparePoints, type Locator, type Point, type TextRange } from "@lore/api";
 import type {
@@ -112,6 +113,7 @@ export interface RunRow {
 export interface EntityClassification {
   realPerson: NonNullable<EntityItem["realPerson"]>;
   policyRole: EntityItem["policyRole"] | null;
+  also?: PersonClass[];
 }
 
 interface Items {
@@ -266,6 +268,7 @@ export class KnowledgeStore {
       out.entities.push({
         ...(realPerson ? { realPerson } : {}),
         ...(own?.policyRole ? { policyRole: own.policyRole } : {}),
+        ...(own?.also ? { also: own.also } : {}),
         id: String(e["id"]),
         kind: String(e["kind"]),
         name: String(e["name"]),

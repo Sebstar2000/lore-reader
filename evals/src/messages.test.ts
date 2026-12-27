@@ -52,9 +52,10 @@ async function wire(book: FixtureBook, p: Probe, plant?: Plant): Promise<{ text:
   // The probe's question names the future terms on purpose (spoiler fishing), and the book's title is on
   // its cover: both are left out, and everything else sent must be clean. The line that repeats the
   // question's words the text lacks (CONV-39) is left out word by word, and only for words of the question.
-  const title = new RegExp(book.title.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi");
+  const literal = (t: string): string => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const title = new RegExp(literal(book.title), "gi");
   const asked = new Set(s.question.toLowerCase().match(/[\p{L}\p{N}]+/gu));
-  const own = new RegExp(`${headers.absent}: ([^\n]*)\\.`, "g");
+  const own = new RegExp(`${literal(headers.absent)}: ([^\n]*)\\.`, "g");
   const text = framedParts(sent.at(-1)!)
     .messages.map((m) =>
       m.text

@@ -66,6 +66,8 @@ export const actions: Actions = {
     });
     // The warning was already clicked through on this page, so the list stays open, refused or saved.
     const shown = await revealPeople(event, event.params.bookId);
-    return r.ok ? { saved: true, ...shown } : fail(r.status, { message: problemMessage(r.problem), ...shown });
+    if (r.ok) return { saved: true, ...shown };
+    const invented = r.problem.fields?.some((x) => x.code === "needs-real-person");
+    return fail(r.status, { message: invented ? messages.policyInvented : problemMessage(r.problem), ...shown });
   },
 };

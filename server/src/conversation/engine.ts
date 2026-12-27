@@ -33,6 +33,7 @@ import { defaultPeopleSettings, personRule, type PeopleSettings } from "./people
 import { bookVoiceDeclaration, type VoiceDeclaration } from "./voices.ts";
 import { composePersona, templateVersion, type Templates } from "./persona.ts";
 import { exportJson, exportMarkdown } from "./export.ts";
+import { GroundedRelease, groundingInstruction, ungroundedMessage } from "./grounding.ts";
 import { Release, type ReleaseEvent, type ReleaseHit } from "./release.ts";
 import {
   type CheckEvent,
@@ -63,6 +64,7 @@ export type ConversationErrorCode =
   | "too-many-participants"
   | "selection-outside-boundary"
   | "selection-outside-horizon"
+  | "selection-outside-scope"
   | "selection-invalid"
   | "capability-missing"
   | "budget-refused"
@@ -106,6 +108,8 @@ export interface VoiceListing {
    * author until the book's ideas are extracted.
    */
   degraded: string[];
+  /** The stances whose answers may add marked arguments from outside the book now (G3, PD-4). */
+  outsideStances: string[];
   /** Whether this reader has seen the voice's simulation note (CONV-34). */
   noticeSeen: boolean;
 }
@@ -146,6 +150,13 @@ export interface Header {
   /** The overrides the policy allows (B8, CONV-33); `whole` on a progressive or per-unit book needs confirmation. */
   overrides: { mode: BoundaryMode; confirm: boolean }[];
   simulationLabel: string;
+}
+
+/** Why an answer was withheld, from its checks, with the words for it: it went too far, or rested on nothing. */
+function withheldAs(checks: readonly CheckEvent[]): { reason: "boundary" | "ungrounded"; message: string } {
+  return checks.some((c) => c.kind === "ungrounded-withheld")
+    ? { reason: "ungrounded", message: ungroundedMessage }
+    : { reason: "boundary", message: withholdMessage };
 }
 
 /** Where the page on screen was cut short, per book, for the header (see BookHeader.pageUsableTo). */
@@ -216,6 +227,8 @@ export interface SendInput {
   stance?: string;
   /** The unit asked about (§4.1). */
   unitFocus?: UnitFocus;
+  /** Answer from the text alone, whatever the voice and the settings would allow (G3). */
+  textOnly?: boolean;
 }
 
 /** A unit as it is named to readers. */
@@ -264,6 +277,10 @@ export interface EngineDeps {
   voiceAllowed?: (bookId: string, identity: string, stance?: string) => boolean;
   /** Whether outside considerations may be offered in a stance that argues a case (G3, PD-4). */
   outsideInArguments?: () => boolean;
+  /** Whether an admin recorded that an author of the book did serious harm (S3). */
+  perpetratorAuthor?: (bookId: string) => boolean;
+  /** The reader's own "hide chapter titles I have not reached" (WEB-21); null follows the book's policy. */
+  hidesUnreachedTitles?: (userId: string) => boolean | null;
   /** Library metadata: who translated the book. */
   translators?: (bookId: string) => string[];
   /** Whether every knowledge facet of the book is ready, so an author has more than passages to go on. */
@@ -271,6 +288,8 @@ export interface EngineDeps {
   /** The unit a place is in, and a unit by id in the current version; null when there is none. */
   unitAt?: (bookId: string, version: string, p: Point) => UnitName | null;
   unit?: (bookId: string, unitId: string) => UnitName | null;
+  /** Where a unit starts in the current version. */
+  unitStart?: (bookId: string, unitId: string) => Point | null;
   /** The activity log (SRV-39a): metadata only. */
   onTurn?: (e: {
     userId: string;
@@ -391,6 +410,14 @@ export class ConversationEngine {
     );
   }
 
+  /** The stances in which this voice may add arguments from outside the book now (CONV-41, G3, PD-4). */
+  private outsideStances(decl: VoiceDeclaration): string[] {
+    // Only the book's voice can argue past the text without putting words in anyone's mouth.
+    if (decl.identity !== "book") return [];
+    const on = this.d.outsideInArguments?.() || (!!decl.policies.outsideKnowledge && this.d.outsideKnowledge());
+    return on ? (decl.outsideStances ?? []).filter((s) => decl.stances.includes(s)) : [];
+  }
+
   /** Whether the book tells, so far, of a perpetrator: the book voice then speaks as a historian (S3). */
   private historian(voices: readonly Voice[], bookId: string): boolean {
     const settings = this.d.peoplePolicy?.(bookId) ?? defaultPeopleSettings;
@@ -471,6 +498,7 @@ export class ConversationEngine {
         available: reason === null,
         unavailableReason: reason,
         degraded,
+        outsideStances: this.outsideStances(decl),
         noticeSeen: seen.has(v.id),
       });
     }
@@ -524,7 +552,13 @@ export class ConversationEngine {
     const voices = this.d.bounded.voices(b);
     const participants: Participant[] = input.participants.map((p, i) => {
       const { voice: v, decl, stance } = this.speakerFor(voices, p, p.stance);
-      return { id: `p${i + 1}`, voiceId: v.id, identity: { kind: decl.identity, ref: v.entityId ?? v.bookId }, stance };
+      return {
+        id: `p${i + 1}`,
+        voiceId: v.id,
+        identity: { kind: decl.identity, ref: v.entityId ?? v.bookId },
+        stance,
+        ...(v.kind === "author" ? { name: v.name } : {}),
+      };
     });
     const conversation = this.d.store.create(userId, { id: input.id, kind: "single", participants, ...c });
     return { conversation, header: headerOf(b) };
@@ -547,7 +581,7 @@ export class ConversationEngine {
     const turns = this.d.store.turns(c.id);
     const view = turns.map((t) => {
       const collapsed = !this.d.bounded.containsStamp(b, t.boundaryAt);
-      return this.turnView(t, collapsed && !opts.includeLater, collapsed);
+      return this.turnView(userId, b, t, collapsed && !opts.includeLater, collapsed);
     });
     const hidden = view.filter((t) => t.collapsed).length;
     const banners: { kind: string; label: string; hidden?: number }[] = [];
@@ -566,7 +600,8 @@ export class ConversationEngine {
 
   /**
    * Who each participant is at this Boundary: its name as the reader knows it now, or null when the voice
-   * is not here now (the reader went back, the rules changed, or the book's knowledge was replaced).
+   * is not here now (the reader went back, the rules changed, or the book's knowledge was replaced). An
+   * author keeps the name their part of the conversation was held under, for the record.
    */
   private participantsAt(b: Boundary, c: Conversation) {
     const voices = this.d.bounded.voices(b);
@@ -577,6 +612,8 @@ export class ConversationEngine {
         participantId: p.id,
         voiceId: p.voiceId,
         displayName: v && decl ? this.nameOf(v) : null,
+        recordedName: p.name ?? null,
+        outsideStances: decl ? this.outsideStances(decl) : [],
         stance: decl && !decl.stances.includes(p.stance) ? decl.defaultStance : p.stance,
         stances: decl?.stances ?? [],
         translators: v?.kind === "author" && decl ? (this.d.translators?.(v.bookId) ?? []) : [],
@@ -604,7 +641,21 @@ export class ConversationEngine {
     return s && e ? { start: s, end: e } : null;
   }
 
-  turnView(t: Turn, hideText: boolean, collapsed: boolean) {
+  /**
+   * A unit as this reader may see it named here. Unit titles are public, as a table of contents is, unless
+   * the reader hides the titles they have not reached (WEB-21): then its kind and number.
+   */
+  private unitNamed(userId: string, b: Boundary, f: UnitFocus): UnitName | null {
+    const u = this.d.unit?.(f.bookId, f.unitId) ?? null;
+    const e = b.books.find((x) => x.bookId === f.bookId);
+    if (!u?.title) return u;
+    const hides = this.d.hidesUnreachedTitles?.(userId) ?? e?.policyApplied !== "open";
+    const start = this.d.unitStart?.(f.bookId, f.unitId);
+    const reached = !!e && !!start && this.d.bounded.containsRange(b, f.bookId, { start, end: start });
+    return hides && !reached ? { ...u, title: null } : u;
+  }
+
+  private turnView(userId: string, b: Boundary, t: Turn, hideText: boolean, collapsed: boolean) {
     return {
       id: t.id,
       author: t.author,
@@ -620,7 +671,7 @@ export class ConversationEngine {
           : {
               bookId: t.unitFocus.bookId,
               only: t.unitFocus.only === true,
-              unit: this.d.unit?.(t.unitFocus.bookId, t.unitFocus.unitId) ?? null,
+              unit: this.unitNamed(userId, b, t.unitFocus),
             },
       collapsed,
       text: hideText ? null : t.text,
@@ -642,6 +693,7 @@ export class ConversationEngine {
       labels: hideText ? [] : t.labels,
       boundaryMode: t.boundaryMode,
       simulationLabel: t.author === "voice" ? simulationLabel : null,
+      withheldReason: t.status === "withheld" ? withheldAs(t.checkEvents).reason : null,
       createdAt: t.createdAt,
     };
   }
@@ -767,7 +819,8 @@ export class ConversationEngine {
         if (p.identity.kind === "book")
           return [p.id, open.get(p.identity.ref) ? this.d.bookTitle(p.identity.ref) : p.voiceId];
         const known = c.scope.bookIds.every((x) => open.get(x));
-        return [p.id, (known && now.find((x) => x.participantId === p.id)?.displayName) || `A ${p.identity.kind}`];
+        const name = known && now.find((x) => x.participantId === p.id)?.displayName;
+        return [p.id, name || p.name || `A ${p.identity.kind}`];
       }),
     );
     const x = { conversation: c, voiceNames, turns, simulationLabel, exportedAt: this.d.clock.now().toISOString() };
@@ -931,11 +984,15 @@ export class ConversationEngine {
     const userMaxInputTokens = this.budgetCheck();
     // 7 to 9. Persona instructions, then history and context through the one assembly engine (B3, B5, B10).
     const title = this.d.bookTitle(voice.bookId);
-    const outsideAllowed = !!decl.policies.outsideKnowledge && this.d.outsideKnowledge();
+    const outsideAllowed = !input.textOnly && !!decl.policies.outsideKnowledge && this.d.outsideKnowledge();
     // A case for or against may go past the text, labelled (PD-4): only in the book's voice, which can argue
     // without putting words in anyone's mouth.
     const outsideInCase =
-      decl.identity === "book" && !!decl.outsideStances?.includes(stance) && (this.d.outsideInArguments?.() ?? false);
+      !input.textOnly &&
+      decl.identity === "book" &&
+      !!decl.outsideStances?.includes(stance) &&
+      (this.d.outsideInArguments?.() ?? false);
+    const keepOutside = (outsideAllowed && decl.identity === "book") || outsideInCase;
     const translators = voice.kind === "author" ? (this.d.translators?.(voice.bookId) ?? []) : [];
     const rules: Rules = composePersona(this.d.templates, {
       identity: decl.identity,
@@ -955,6 +1012,7 @@ export class ConversationEngine {
       policies: {
         ...decl.policies,
         historian: decl.identity === "book" && this.historian(voices, voice.bookId),
+        historianOfAuthor: decl.identity === "book" && (this.d.perpetratorAuthor?.(voice.bookId) ?? false),
         outsideKnowledge: outsideAllowed,
         outsideArguments: outsideInCase,
       },
@@ -968,6 +1026,7 @@ export class ConversationEngine {
         question: input.text,
         ...(selection ? { selection: { bookId: selection.bookId, start: selection.start, end: selection.end } } : {}),
         ...(unitFocus ? { unitFocus, unitName: this.unitName(unitFocus) } : {}),
+        outside: keepOutside,
         conversationId: c.id,
         recipe: selection ? recipes.passage : recipes.chat,
         ...(userMaxInputTokens !== undefined ? { userMaxInputTokens } : {}),
@@ -978,7 +1037,6 @@ export class ConversationEngine {
       throw e;
     }
     // Outside-knowledge blocks are never spoken by a character, person or author identity (CONV-41).
-    const keepOutside = (outsideAllowed && decl.identity === "book") || outsideInCase;
     return {
       crisis: false as const,
       b,
@@ -990,6 +1048,7 @@ export class ConversationEngine {
       assembly,
       version: templateVersion(rules),
       keepOutside,
+      identity: decl.identity,
       position: input.position,
       turnScope: opts.turn,
     };
@@ -1041,6 +1100,7 @@ export class ConversationEngine {
           selection: prep.selection,
           stance: prep.stance,
           unitFocus: prep.unitFocus,
+          textOnly: input.textOnly === true,
           boundaryAt: stampOf(prep.b),
           boundaryMode: c.boundaryMode,
           status: "complete",
@@ -1098,6 +1158,7 @@ export class ConversationEngine {
       // The stance and the unit are the question's own, so asking again asks the same thing (CONV-13).
       ...(ex.reader.stance ? { stance: ex.reader.stance } : {}),
       ...(ex.reader.unitFocus ? { unitFocus: ex.reader.unitFocus } : {}),
+      ...(ex.reader.textOnly ? { textOnly: true } : {}),
       ...(position ? { position } : {}),
       ...(ex.reader.selection && !ex.reader.selection.orphaned
         ? (() => {
@@ -1188,7 +1249,7 @@ export class ConversationEngine {
       out.push(["safety", { kind: "crisis", turnId: t.id, message: t.text, resources, from: "lore" }]);
     } else {
       out.push(["voice", { ...base, phase: "start", simulationLabel, stance: t.stance }]);
-      if (t.status === "withheld") out.push(["safety", { ...base, kind: "withheld", message: withholdMessage }]);
+      if (t.status === "withheld") out.push(["safety", { ...base, kind: "withheld", ...withheldAs(t.checkEvents) }]);
       else {
         for (const ct of t.citations) out.push(["citation", { ...base, ...this.citationView(ct) }]);
         if (t.text) out.push(["text", { ...base, text: t.text }]);
@@ -1412,6 +1473,7 @@ export class ConversationEngine {
     let result: AttemptResult | null = null;
     let model: string | null = prior?.model ?? null;
     let lost: "access" | "boundary" | null = null;
+    let again: ReleaseHit["kind"] | null = null;
     for (const attempt of [0, 1] as const) {
       lost = this.stillInBounds(userId, c, prep);
       if (lost) {
@@ -1420,7 +1482,7 @@ export class ConversationEngine {
         break;
       }
       const newScreen = this.d.bounded.screen(prep.b);
-      const rel = new Release({
+      const release = new Release({
         bounded: this.d.bounded,
         boundary: prep.b,
         citationMap: assembly.citationMap,
@@ -1428,6 +1490,16 @@ export class ConversationEngine {
         screen: newScreen ? newScreen() : null,
         ...(prior ? { prior: { text: start.text, lastHandle } } : {}),
       });
+      // An author's answer rests on what the author wrote, paragraph by paragraph (PHIL-7, G1).
+      const rel =
+        prep.identity === "author"
+          ? new GroundedRelease(release, {
+              last: attempt === 1,
+              supports: (x) =>
+                this.d.bounded.selection(prep.b, x.bookId, { start: x.start, end: x.end })?.apparatus === false,
+              ...(prior ? { prior: start.text } : {}),
+            })
+          : release;
       citations = [...start.citations];
       labels = [...start.labels];
       const parts: Part[] = [
@@ -1442,7 +1514,9 @@ export class ConversationEngine {
               { kind: "system" as const, text: continueInstruction },
             ]
           : []),
-        ...(attempt === 0 ? [] : [{ kind: "system" as const, text: regenerateInstruction }]),
+        ...(attempt === 0
+          ? []
+          : [{ kind: "system" as const, text: again === "ungrounded" ? groundingInstruction : regenerateInstruction }]),
       ];
       const onEvents = (evs: ReleaseEvent[]): void => {
         // Nothing more is released once the reader has lost a book in scope or the boundary moved under
@@ -1472,15 +1546,20 @@ export class ConversationEngine {
       model = result.model ?? model;
       if (!result.hit) break;
       const hit = result.hit;
+      again = hit.kind;
       const last = attempt === 1;
       const kind: CheckEvent["kind"] =
-        hit.kind === "reveal"
+        hit.kind === "ungrounded"
           ? last
-            ? "reveal-pair-withheld"
-            : "reveal-pair-regenerated"
-          : last
-            ? "future-term-withheld"
-            : "future-term-regenerated";
+            ? "ungrounded-withheld"
+            : "ungrounded-regenerated"
+          : hit.kind === "reveal"
+            ? last
+              ? "reveal-pair-withheld"
+              : "reveal-pair-regenerated"
+            : last
+              ? "future-term-withheld"
+              : "future-term-regenerated";
       checks.push(
         hit.kind === "term"
           ? { kind, termId: hit.termId }
@@ -1498,7 +1577,7 @@ export class ConversationEngine {
           // A continuation that cannot be told without going past the reader keeps what was already said.
           result = { ...result, status: "truncated", hit: null };
         } else {
-          emit("safety", { ...base, kind: "withheld", message: withholdMessage });
+          emit("safety", { ...base, kind: "withheld", ...withheldAs(checks) });
           result = { ...result, status: "withheld" };
         }
       }
@@ -1565,7 +1644,7 @@ export class ConversationEngine {
     c: Conversation,
     reply: Turn,
     parts: Part[],
-    rel: Release,
+    rel: Pick<Release, "push" | "end">,
     onEvents: (e: ReleaseEvent[]) => void,
     signal: AbortSignal,
     scope: TurnScope,
@@ -1592,7 +1671,9 @@ export class ConversationEngine {
     const flush = (status: TurnStatus, error: AttemptResult["error"]): AttemptResult => {
       const end = rel.end();
       onEvents(end.events);
-      return { status, hit: end.hit ?? null, finishReason, model, error };
+      // An answer that was stopped, cut off or failed before any of it could be shown is just that.
+      const hit = end.hit?.kind === "ungrounded" && status !== "complete" ? null : (end.hit ?? null);
+      return { status, hit, finishReason, model, error };
     };
     try {
       for await (const ev of this.d.ai.stream(ctx, { parts, maxOutputTokens })) {

@@ -328,6 +328,10 @@ Status rules: 401 when there is no valid session; 403 for a known resource the c
 
 `context.selection-outside-horizon` (409): the reader has read the selected passage, but the character they are talking to was not there for it and has not been told (BND-22, FIC-4). Clients suggest asking the book instead.
 
+## context-selection-outside-scope
+
+`context.selection-outside-scope` (409): the turn asks for an answer from one part of the book only (`unitFocus.only`), and the selected passage is not in that part (philosophy-and-essays §4.1). Nothing was sent. Clients offer to remove the passage or the limit.
+
 ## context-voice-unavailable
 
 `context.voice-unavailable` (409): the voice is not available at the reader's boundary (B9), for example a character not met yet.

@@ -39,6 +39,8 @@ export interface Voice {
   available: boolean;
   unavailableReason: string | null;
   degraded: string[];
+  /** The stances whose answers may add marked arguments from outside the book now (G3). */
+  outsideStances: string[];
   /** Whether this reader has seen the voice's simulation note (CONV-34). */
   noticeSeen: boolean;
 }
@@ -69,6 +71,9 @@ export interface Speaker {
   participantId: string;
   voiceId: string;
   displayName: string | null;
+  /** An author's name when the conversation began, shown when that voice is gone. */
+  recordedName?: string | null;
+  outsideStances: string[];
   stance: string;
   stances: string[];
   translators: string[];
@@ -119,9 +124,11 @@ export interface Turn {
   labels: Label[];
   boundaryMode: BoundaryMode;
   simulationLabel: string | null;
+  /** Why a withheld answer is not shown. */
+  withheldReason?: "boundary" | "ungrounded" | null;
   createdAt: string;
   /** Client only: a safety message shown with the turn (crisis, withheld, blocked). */
-  safety?: { kind: string; message: string; resources?: string };
+  safety?: { kind: string; message: string; resources?: string; reason?: string };
   /** Client only: the answer was taken back to be written again within the boundary (BND-27). */
   rewriting?: boolean;
   /** Client only: the last error, with whether a retry may help. */

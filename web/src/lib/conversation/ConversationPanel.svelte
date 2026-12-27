@@ -79,6 +79,8 @@
   let stance = $state("conversation");
   /** Answer from the unit asked about alone. */
   let onlyUnit = $state(false);
+  /** Keep arguments from outside the book out of the answers. */
+  let textOnly = $state(false);
   let header = $state<Header | null>(null);
   /** The mode chosen before the first message: the new conversation is created with it (B8). */
   let newMode = $state<BoundaryMode>("follow");
@@ -106,7 +108,7 @@
   const conv = $derived(transcript?.conversation ?? null);
   /** Who the reader is talking with: the open conversation's own voice, or the one picked for a new one. */
   const speaker = $derived.by(
-    (): Pick<Speaker, "displayName" | "stances" | "translators" | "realPersonLabel"> | null =>
+    (): Pick<Speaker, "displayName" | "stances" | "outsideStances" | "translators" | "realPersonLabel"> | null =>
       transcript ? (transcript.voices[0] ?? null) : voice,
   );
   const byAuthor = $derived((conv?.participants[0]?.identity.kind ?? voice?.identityKind) === "author");
@@ -119,10 +121,16 @@
   const shownHeader = $derived(transcript?.header ?? header);
   /** The open conversation's voice may not speak now: not met at the reader's place, or switched off. */
   const away = $derived(!!transcript && !speaker?.displayName);
-  const byCharacter = $derived(conv?.participants[0]?.identity.kind === "character");
+  /** Said before anything is sent: the way of talking, or a one-press ask on a passage, may go past the book. */
+  const mayGoOutside = $derived(
+    !away &&
+      (!!speaker?.outsideStances.includes(stance) ||
+        (!!selection &&
+          quick.some((q) => (transcript ? speaker : voiceFor(q.stance))?.outsideStances.includes(q.stance)))),
+  );
   const speakerName = $derived(
     transcript
-      ? (speaker?.displayName ?? (byCharacter ? messages.convVoiceAway : messages.convVoiceOff))
+      ? (speaker?.displayName ?? transcript.voices[0]?.recordedName ?? messages.convVoiceOff)
       : messages.convTitle,
   );
   /** The listed voice in play: the open conversation's, or the one picked for a new one. */
@@ -317,6 +325,7 @@
           kind: String(d["kind"]),
           message: String(d["message"] ?? ""),
           resources: String(d["resources"] ?? ""),
+          reason: String(d["reason"] ?? ""),
         };
         if (d["kind"] === "crisis") t.author = "lore";
         break;
@@ -415,12 +424,21 @@
         return;
       }
       const p = c.data.conversation.participants[0]!;
-      const { displayName, stances, translators, realPersonLabel } = voice;
+      const { displayName, stances, outsideStances, translators, realPersonLabel } = voice;
       transcript = {
         conversation: c.data.conversation,
         header: c.data.header,
         voices: [
-          { participantId: p.id, voiceId: p.voiceId, stance, displayName, stances, translators, realPersonLabel },
+          {
+            participantId: p.id,
+            voiceId: p.voiceId,
+            stance,
+            displayName,
+            stances,
+            outsideStances,
+            translators,
+            realPersonLabel,
+          },
         ],
         turns: [],
         banners: [],
@@ -450,6 +468,7 @@
         text,
         stance,
         ...(about ? { unitFocus: { bookId, unitId: about.id, only } } : {}),
+        ...(textOnly ? { textOnly } : {}),
         ...(sel ? { selection: { bookId, start: sel.range.start, end: sel.range.end } } : {}),
         ...(v ? { position: v } : {}),
       },
@@ -768,9 +787,14 @@
       {#if active && (!active.noticeSeen || noticeShown === active.id)}
         <p class="note" {@attach () => void seen(active)}>{messages.convSimulationNote}</p>
       {/if}
-      {#if away}<p class="note" role="status">
-          {byCharacter ? messages.convVoiceAwayNote : messages.convVoiceGone}
-        </p>{/if}
+      {#if away}
+        <div class="note" role="status">
+          <p>{messages.convVoiceGone}</p>
+          <button type="button" onclick={() => void beginWith({ voiceId: null, draft: "" })}>
+            {messages.convAskBook}
+          </button>
+        </div>
+      {/if}
       {#if transcript.banners.length && !dismissedBanner}
         {#each transcript.banners as b, i (i)}
           {#if b.kind === "gone-back"}
@@ -822,7 +846,11 @@
                   <p>{t.text || t.safety.message}</p>
                 </div>
               {:else if t.status === "withheld" || t.safety?.kind === "withheld"}
-                <p class="safety">{messages.convWithheld}</p>
+                <p class="safety">
+                  {(t.withheldReason ?? t.safety?.reason) === "ungrounded"
+                    ? messages.convUngrounded
+                    : messages.convWithheld}
+                </p>
               {:else if t.text}
                 <div class="text" {...t.author === "voice" ? textLang : {}}>
                   {#each layout(t.text, t.labels) as para, j (j)}<p>{@render pieces(t, para)}</p>{/each}
@@ -923,6 +951,15 @@
             </select>
           </label>
           {#if stanceHint}<p class="muted hint">{stanceHint}</p>{/if}
+        </div>
+      {/if}
+      {#if mayGoOutside}
+        <div class="outside">
+          <p class="muted hint">{textOnly ? messages.convOutsideOff : messages.convOutsideOn}</p>
+          <label class="only">
+            <input type="checkbox" bind:checked={textOnly} disabled={busy} />
+            {messages.convTextOnly}
+          </label>
         </div>
       {/if}
       <label>

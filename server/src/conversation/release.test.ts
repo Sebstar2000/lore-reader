@@ -239,6 +239,58 @@ describe("screened release (CONV-27, §6.4)", { tags: ["unit"] }, () => {
     }
   });
 
+  it("never shows outside material whose markup is not exactly right, whole or one character at a time (G3)", () => {
+    const ways: [string, string][] = [
+      ["<outside date='2026'>LEAK</outside>", "not-allowed"],
+      ["<outside date=2026>LEAK</outside>", "not-allowed"],
+      ["<outside>LEAK</outside>", "not-allowed"],
+      ["<Outside Date=“2026”>LEAK</OUTSIDE>", "not-allowed"],
+      ["< outside date='2026' >LEAK</ outside >", "not-allowed"],
+      ["<outside-knowledge year='2026'>LEAK</outside-knowledge>", "not-allowed"],
+      ["<outside date='2026'>a <outside>b</outside> LEAK</outside>", "nested"],
+      ["<outside date='2026' LEAK</outside>", "malformed"],
+      ["<outsideKnowledge date='2026'>LEAK</outsideKnowledge>", "not-allowed"],
+      ["<outside>a <outside>b</outside> c <outside>d</outside> LEAK</outside>", "nested"],
+      ["<outside>a <outside>b <outside>c</outside> LEAK</outside> LEAK</outside>", "nested"],
+      ["<outside date='2026' <outside>b</outside> LEAK</outside>", "malformed"],
+    ];
+    for (const [s, reason] of ways)
+      for (const r of both(`Before ${s} after [1].`)) {
+        expect(r.text, s).toBe("Before  after [1].");
+        expect(r.steps.join(""), s).not.toContain("LEAK");
+        expect(r.events, s).toContainEqual({ type: "check", check: { kind: "outside-removed", reason } });
+      }
+    for (const s of ["<outside date='2026'>LEAK", "<outside date='2026", "<outside LEAK"])
+      for (const r of both(`Before ${s}`)) expect(r.text, s).toBe("Before ");
+    // Inside a quotation the attempt ends: nothing of it is shown, whatever the settings.
+    for (const q of [
+      "“As said <outside date='2026'>LEAK</outside> here” [1]",
+      '"As said <outside date="2026">LEAK</outside>" [1]',
+    ])
+      for (const allowed of [true, false])
+        for (const r of both(`Before ${q}`, allowed)) {
+          expect(r.hit, q).toMatchObject({ kind: "quote-overflow" });
+          expect(r.steps.join(""), q).not.toContain("LEAK");
+        }
+    // Signs that only look like the tag stay.
+    for (const s of ["a <b and c", "x < outer"])
+      for (const r of both(`Before ${s} [1].`)) expect(r.text).toBe(`Before ${s} [1].`);
+  });
+
+  it("where outside material is allowed, shows it only with a real date (G3)", () => {
+    for (const d of ['date="2026"', "date='2026'", "date=2026-03", 'lang="en" date="2026-03-04"'])
+      for (const r of both(`<outside ${d}>Lanterns burned oil.</outside>`, true)) {
+        expect(r.text, d).toBe("Lanterns burned oil.");
+        const label = r.events.find((e) => e.type === "label");
+        expect(label, d).toMatchObject({ label: { kind: "outside-knowledge", date: expect.stringMatching(/^2026/) } });
+      }
+    for (const d of ["", 'date=""', 'date="recently"', 'date="20"'])
+      for (const r of both(`<outside ${d}>Lanterns burned oil.</outside>`, true)) {
+        expect(r.text, d).toBe("");
+        expect(r.events).toContainEqual({ type: "check", check: { kind: "outside-removed", reason: "undated" } });
+      }
+  });
+
   it("drops an overlong outside block through its end tag, even in small chunks (G3)", () => {
     const reply = `Start. <outside>${"x ".repeat(1100)}TAILSECRET</outside> End.`;
     for (const r of [run([...reply]), run([reply]), run([...reply], true)]) {

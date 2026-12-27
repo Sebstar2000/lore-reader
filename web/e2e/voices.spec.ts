@@ -115,7 +115,7 @@ test.describe("author voice and ways of talking (M22)", () => {
     await expect(page.locator(".speaker")).toContainText("Test Author");
   });
 
-  test("the book makes the strongest case, labelled Steelman", async ({ page, lore }) => {
+  test("the book makes the strongest case, labelled Steelman", async ({ page, lore, axe }) => {
     test.setTimeout(40_000);
     await start(page, lore);
     await page.getByRole("button", { name: "Ask", exact: true }).click();
@@ -123,11 +123,21 @@ test.describe("author voice and ways of talking (M22)", () => {
       .getByRole("combobox", { name: "Voice", exact: true })
       .selectOption({ label: "The book: The Garden Essays" });
     await page.getByRole("combobox", { name: "Way of talking" }).selectOption("steelman");
+    // Outside arguments are said before anything is sent, with a way to keep to the book.
+    await expect(page.getByText("May add arguments from outside the book")).toBeVisible();
+    await axe(page);
     await ask(page, "Why examine each judgement?");
     await expect(page.locator(".turn.voice").last()).toContainText("That is my view.", { timeout: 30_000 });
     await expect(page.locator(".turn.voice .stance")).toHaveText("Steelman");
     await expect(page.locator(".head .stance")).toHaveText("Steelman");
     expect(said(requests.at(-1), "system")).toContain("Take a steelman stance");
+    expect(said(requests.at(-1), "system")).not.toContain("Do not add knowledge from outside the book");
+    await page.getByLabel("From the book only").check();
+    await expect(page.getByText("Answers from the book's text only")).toBeVisible();
+    await ask(page, "And why look at them again?");
+    await expect(page.locator(".turn.voice")).toHaveCount(2);
+    await expect(page.locator(".turn.voice").last()).toContainText("That is my view.", { timeout: 30_000 });
+    expect(said(requests.at(-1), "system")).toContain("Do not add knowledge from outside the book");
   });
 
   test("asks about one essay from the contents, and keeps to it when told to", async ({ page, lore, axe }) => {
