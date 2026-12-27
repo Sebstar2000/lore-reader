@@ -260,6 +260,25 @@ export class ContentPolicy {
     return author;
   }
 
+  /**
+   * Whether Lore knows who the book's author is, which first person needs (D22 as amended 2026-12-27): an admin
+   * has classified them, or the book and its byline come from a public-domain source Lore fetched or ships. A
+   * name on an uploaded file does not show that its owner is a public person, and an edited byline is only
+   * somebody's word.
+   */
+  authorKnown(bookId: string): boolean {
+    const authors = this.contributors(bookId).filter((c) => c.role === "author");
+    if (authors.length && authors.every((c) => c.source === "admin")) return true;
+    const b = this.db
+      .prepare(
+        `SELECT json_extract(provenance, '$.contributors.kind') AS byline FROM books
+         WHERE id = ? AND rights_label = 'public-domain'
+           AND (id IN (SELECT book_id FROM book_sources) OR rights_source LIKE '%(bundled sample)')`,
+      )
+      .get(bookId) as { byline: string | null } | undefined;
+    return b?.byline === "importer";
+  }
+
   /** Whether an author of the book did serious harm: the book's own voice then keeps a historian's distance (S3). */
   perpetratorAuthor(bookId: string): boolean {
     const authors = this.contributors(bookId).filter((c) => c.role === "author");

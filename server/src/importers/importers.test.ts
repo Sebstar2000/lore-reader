@@ -8,6 +8,7 @@ import { fakeSource, type FakeSource, importerEnv, sourceShapedEpub } from "../t
 import { api, type Client, type Json } from "../testing/library.ts";
 import { ZipReader } from "../library/zip.ts";
 import { confidentReport } from "../library/imports.ts";
+import { ContentPolicy } from "../policy/policy.ts";
 import { csvRows } from "./csv.ts";
 import { parseGutenbergCatalog } from "./gutenberg.ts";
 import { stripGutenbergEpub } from "./gutenberg-strip.ts";
@@ -149,6 +150,9 @@ describe("Project Gutenberg importer (M20)", { tags: ["integration"] }, () => {
     const bookId = done.json.result.bookId as string;
     const book = (await api(w.member, "GET", `/api/v1/books/${bookId}`)).json;
     expect(book.rights).toMatchObject({ label: "public-domain", source: "Project Gutenberg", sourceId: "575" });
+    // The source says who wrote it, so its author may speak in the first person (D22 as amended).
+    const policy = new ContentPolicy({ db: w.app.instance.db, clock: w.t.clock, settings: w.app.instance.settings });
+    expect(policy.authorKnown(bookId)).toBe(true);
     // The confirmed book keeps what the record filled in.
     expect(JSON.stringify(book)).toContain("Francis Bacon");
     expect(JSON.stringify(book)).toContain("Test subject heading");

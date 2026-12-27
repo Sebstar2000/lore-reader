@@ -605,7 +605,7 @@ const en = {
   policyRealPeople: "Real people",
   policyLiving: "Let living authors and living public figures speak in the first person",
   policyLivingHint:
-    "When this is off, their voice gives the book's position in the third person instead. Someone nobody has classified counts as living.",
+    "When this is off, their voice gives the book's position in the third person instead. An author Lore knows nothing about always gets the book's position, until an admin says who they are on the book's page.",
   policyNever: "Victims and living private people never have a voice, and no setting here can give them one.",
   policyOutside: "Knowledge from outside the book",
   policyOutsideGeneral: "Let the book's voice add general knowledge, marked as from outside the book",
@@ -634,7 +634,8 @@ const en = {
   policySpoilerShow: "Show the people in this book",
   policyNoPeople: "Lore hasn't found anyone in this book yet. They appear once its book knowledge is prepared.",
   policyContributors: "Author and contributors",
-  policyContributorHint: "This holds for every book of theirs in the library.",
+  policyContributorHint:
+    "This holds for every book of theirs in the library. Until an admin saves an answer, the author's voice gives the book's position and never says “I”, except in books from Lore's public-domain sources.",
   policyClassify: (name: string) => `Who ${name} is`,
   policyRole: (name: string) => `${name}'s part in what happened`,
   policyInvented: "Only a real person can have a part like that. Say who they are first, then save.",

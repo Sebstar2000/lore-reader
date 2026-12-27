@@ -133,6 +133,9 @@ beforeAll(async () => {
   await app.ingestion.runner.idle();
   // Before its ideas are extracted, the author has only passages to go on, and says so.
   expect((await voices())[0]).toMatchObject({ identityKind: "author", available: true, degraded: ["passages-only"] });
+  // Nobody has said who the author is, so it gives the book's position (D22 as amended).
+  expect((await voices())[0]!.realPersonLabel).toBe("The book's position, not the author speaking");
+  await classify("living-public");
   expect(app.ingestion.schedule(book, "ideas", { by: adminId, approve: true })).not.toBeNull();
   await app.ingestion.runner.idle();
   expect(app.ingestion.capability(book).tier).toBe("full");
@@ -530,6 +533,34 @@ describe(
       expect((await voices())[0]!.displayName).toBe("Second Author");
       await byline("Test Author");
       expect((await transcript(id)).voices[0].displayName).toBe("Test Author");
+    });
+
+    it("speaks in the first person only for an author Lore knows, from the next turn on (D22 as amended)", async () => {
+      const id = await talk("author");
+      const forget = (): void => void app.instance.db.exec(`DELETE FROM contributor_classifications`);
+      const first = async (): Promise<boolean> => {
+        await send(id, "Do events disturb us?");
+        const rules = partsOf(last(), "system");
+        const label = (await voices())[0]!.realPersonLabel;
+        const speaks = rules.includes("You speak as the author, in the first person");
+        expect(rules.includes("in the third person")).toBe(!speaks);
+        expect(label).toBe(speaks ? "Speaks only from this book" : "The book's position, not the author speaking");
+        return speaks;
+      };
+      expect(await first()).toBe(true);
+      forget();
+      expect(await first()).toBe(false);
+      // An admin's public-domain label is about the text, not about who a name on an uploaded file is.
+      const edit = async (change: Json): Promise<void> => {
+        const { revision } = (await api(admin, "GET", `/api/v1/books/${book}`)).json;
+        const r = await api(admin, "PATCH", `/api/v1/books/${book}/metadata`, { revision, ...change });
+        expect(r.status, JSON.stringify(r.json)).toBe(200);
+      };
+      await edit({ rights: { label: "public-domain", source: "Somewhere" } });
+      expect(await first()).toBe(false);
+      await edit({ rights: { label: "user-supplied" } });
+      await classify("living-public");
+      expect(await first()).toBe(true);
     });
 
     it("keeps a historian's distance in the book's voice when its author did serious harm (S3)", async () => {

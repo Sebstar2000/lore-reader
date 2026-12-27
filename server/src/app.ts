@@ -487,7 +487,12 @@ export async function startApp(opts: AppOptions): Promise<App> {
       const enabled = ingestion.enabledFacets(v.bookId);
       return v.kind === "book"
         ? bookVoiceDeclaration(v, ingestion.facets.bookVoiceSnapshots(), ingestion.facets.voicesFor("book", enabled))
-        : authorVoiceDeclaration(v, ingestion.facets.voicesFor("author", enabled)[0], policy.effective(v.bookId));
+        : authorVoiceDeclaration(
+            v,
+            ingestion.facets.voicesFor("author", enabled)[0],
+            policy.effective(v.bookId),
+            policy.authorKnown(v.bookId),
+          );
     },
     peoplePolicy: (bookId) => policy.effective(bookId),
     voiceAllowed: (bookId, identity, stance) => voiceAllowed(policy.effective(bookId), identity, stance),

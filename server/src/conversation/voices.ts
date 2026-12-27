@@ -69,18 +69,20 @@ export function bookVoiceDeclaration(
 
 /**
  * The author's own voice (PHIL-7), where a facet of the book declares one and the real-person rules allow
- * it (CONV-35). With the first person of living people switched off it stays, as the book's position in the
- * third person; a victim or a living private person has none.
+ * it (CONV-35). Where nobody knows who the author is (`known`), or with the first person of living people
+ * switched off, it stays, as the book's position in the third person; a victim or a living private person
+ * has none.
  */
 export function authorVoiceDeclaration(
   v: Voice,
   decl: VoiceDecl | undefined,
   settings: PeopleSettings,
+  known: boolean,
 ): VoiceDeclaration | null {
   if (v.kind !== "author" || !decl) return null;
   const rule = personRule(v, { ...settings, livingFirstPerson: true });
   if (!rule.voice) return null;
-  const first = personRule(v, settings).voice;
+  const first = known && personRule(v, settings).voice;
   return {
     identity: decl.identity,
     stances: [...decl.stances],
