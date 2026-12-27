@@ -145,10 +145,14 @@ const words = (bs: readonly Block[]): number => bs.reduce((n, b) => n + wordsIn(
 const maxEmptyWords = 500;
 /**
  * Whether a window reads as a list (a publisher's catalogue, an index the book does not mark as such): many
- * blocks, most of them a line of at most 15 words. Such a page may add nothing at any length.
+ * blocks, most of them a line of at most 15 words, and no more running text than a short page. Such a page may
+ * add nothing at any length. A dialogue is never one, however short its turns.
  */
-const isList = (bs: readonly Block[]): boolean =>
-  bs.length >= 20 && bs.filter((b) => wordsIn(b) <= 15).length > bs.length / 2;
+export function isList(bs: readonly Block[], dialogues: ReadonlySet<string>): boolean {
+  if (bs.length < 20 || bs.some((b) => b.unitId && dialogues.has(b.unitId))) return false;
+  const running = bs.filter((b) => wordsIn(b) > 15);
+  return running.length < bs.length / 2 && words(running) <= maxEmptyWords;
+}
 const blockEnd = (b: Block): Point => ({ seq: b.seq, offset: b.text.length });
 const before = (v: TextView, b: Block): Point => (b.seq === 0 ? notStarted : v.blockEnd(b.seq - 1));
 
@@ -964,11 +968,12 @@ export class ExtractionKind implements KindHandler {
   private mayAddNothing(job: JobView, m: FacetModule, key: string, b: PassBundle): boolean {
     const layout = this.layoutOf(job);
     const s = layout.byKey.get(key)!;
-    if (s.words > maxEmptyWords && !isList(s.blocks)) return false;
+    const v = this.d.view(job.bookId, job.contentVersion);
+    const dialogues = new Set(v.units.filter((u) => u.kind === "dialogue").map((u) => u.id));
+    if (s.words > maxEmptyWords && !isList(s.blocks, dialogues)) return false;
     const siblings = layout.steps.filter((x) => x.kind === "prog" && x.pass === s.pass && x.unitId === s.unitId);
     if (s.unitId ? siblings.length > 1 : siblings.at(-1) === s && !b.snapshots.some((x) => x.subject === "book"))
       return false;
-    const v = this.d.view(job.bookId, job.contentVersion);
     const first = s.blocks[0]!.seq;
     const last = s.blocks[s.blocks.length - 1]!.seq;
     return !this.layerFor(this.run(job), m)

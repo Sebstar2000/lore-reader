@@ -569,6 +569,32 @@ describe("a long list that argues nothing", { tags: ["integration"], timeout: 60
       bookId,
     ).map((r) => v.blocks.find((b) => b.id === r["b"])!);
     expect(ends.sort((a, b) => a.seq - b.seq).at(-1)!.text).toBe(essays.at(-1)!.paras.at(-1)!);
+    // A reader who has read past the catalogue is still given it.
+    const last = ends.at(-1)!;
+    const end = v.blocks.at(-1)!;
+    expect(last.seq).toBeLessThan(end.seq);
+    const past = computeBoundary({
+      userId: w.adminId,
+      mode: "follow",
+      now: new Date(0),
+      scope: "book",
+      members: [
+        {
+          view: v,
+          policy: "progressive",
+          frontier: v.blockEnd(end.seq),
+          position: v.blockEnd(end.seq),
+          storedRange: null,
+          hint: null,
+          reachedUnits: [],
+          toleranceChars: 0,
+        },
+      ],
+    });
+    const book = w.app.bounded
+      .snapshot(past, "ideas.argument-state", "book")
+      .filter((x) => x.item.scopeKind !== "unit");
+    expect(book.map((x) => x.stamp.seq)).toEqual([last.seq]);
   });
 
   it("still fails when another pass found an idea in the list (PHIL-3)", async () => {
