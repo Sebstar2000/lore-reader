@@ -41,6 +41,8 @@
     textLang: Record<string, string>;
     /** The page on screen now (BND-1). */
     visible: () => Visible | null;
+    /** Counts the times the reader's place went back: what is shown from later than there goes (WEB-31, B5). */
+    turnedBack: number;
     /** A passage the reader chose to ask about, until it is sent or dismissed. */
     selection: { range: { start: Locator; end: Locator }; text: string } | null;
     onselectionused: () => void;
@@ -60,6 +62,7 @@
     open,
     textLang,
     visible,
+    turnedBack,
     selection,
     onselectionused,
     onselectionkept,
@@ -144,8 +147,21 @@
     wasOpen = open;
     if (!open) return;
     // Opened again: the reader may have met someone, or gone back, since (CONV-7).
-    if (loaded) void untrack(() => refreshVoices());
+    if (loaded) void untrack(() => refresh());
     else void untrack(() => load());
+  });
+  let wentBack = 0;
+  $effect(() => {
+    if (turnedBack === wentBack) return;
+    wentBack = turnedBack;
+    // Consent to show later turns was for the place the reader has left (CONV-31).
+    laterShown = false;
+    untrack(() => {
+      // Nothing can be reloaded over an answer being written, so everything folds away until it ends: the
+      // reload then says what belongs here.
+      if (busy) for (const t of transcript?.turns ?? []) t.collapsed = true;
+      if (open && loaded) void refresh();
+    });
   });
   $effect(() => {
     // Wait for the voices and the last conversation, so opening it cannot replace the new one.
@@ -164,16 +180,18 @@
 
   async function load(): Promise<void> {
     loaded = true;
-    const [, l] = await Promise.all([refreshVoices(), api.list(bookId, visible())]);
-    if (l.ok) {
-      conversations = l.data.items;
-      if (conversations[0] && !begin) await openConversation(conversations[0].id);
-    }
+    await Promise.all([refreshVoices(), refreshList()]);
+    if (conversations[0] && !begin) await openConversation(conversations[0].id);
     ready = true;
   }
 
+  /** Only the latest answer counts: one from a page already left must not land over a newer one (B5). */
+  let voicesRun = 0;
+  let listRun = 0;
   async function refreshVoices(): Promise<void> {
+    const run = ++voicesRun;
     const v = await api.voices(bookId, newMode, visible());
+    if (run !== voicesRun) return;
     if (!v.ok) {
       error = problemMessage(v.problem);
       return;
@@ -187,6 +205,15 @@
     }
   }
 
+  /**
+   * Everything here again for where the reader is now: who can be talked to, the open conversation and the
+   * list, each of which can hold something from later in the book (B5). A reply being written ends with the
+   * same reload.
+   */
+  async function refresh(): Promise<void> {
+    await Promise.all([refreshVoices(), refreshList(), ...(busy ? [] : [reload()])]);
+  }
+
   /** Choose the voice for a new conversation, with its own way of talking. */
   function pick(id: string): void {
     voiceId = id;
@@ -197,6 +224,7 @@
   async function beginWith(b: { voiceId: string | null; draft: string }): Promise<void> {
     onbegun();
     if (busy) return;
+    opening++;
     transcript = null;
     laterShown = false;
     newMode = "follow";
@@ -209,22 +237,29 @@
   }
 
   async function refreshList(): Promise<void> {
+    const run = ++listRun;
     const l = await api.list(bookId, visible());
-    if (l.ok) conversations = l.data.items;
+    if (l.ok && run === listRun) conversations = l.data.items;
   }
 
-  async function openConversation(id: string): Promise<void> {
+  let opening = 0;
+  async function openConversation(id: string, stay = false): Promise<void> {
+    const run = ++opening;
     // Consent to show later turns is for one conversation at one place in the book (CONV-31).
     if (conv?.id !== id) laterShown = false;
     const t = await api.transcript(id, visible(), laterShown);
+    // Another was asked for since, or this conversation closed: this one is for a place already left.
+    if (run !== opening) return;
     if (!t.ok) {
+      // One already open and not to be had again here is not left on screen as it was (B12).
+      if (conv?.id === id) transcript = null;
       error = problemMessage(t.problem);
       return;
     }
     transcript = t.data;
     stance = t.data.voices[0]?.stance ?? stance;
     dismissedBanner = false;
-    view = "chat";
+    if (!stay) view = "chat";
     error = "";
     if (t.data.active && t.data.active !== streamingId) void follow(t.data.active);
   }
@@ -243,10 +278,11 @@
   }
 
   async function reload(): Promise<void> {
-    if (conv) await openConversation(conv.id);
+    if (conv) await openConversation(conv.id, true);
   }
 
   function startNew(): void {
+    opening++;
     transcript = null;
     laterShown = false;
     newMode = "follow";
@@ -529,7 +565,7 @@
       await refreshVoices();
       return;
     }
-    const r = await api.update(conv.id, conv.revision, { boundaryMode: mode });
+    const r = await api.update(conv.id, conv.revision, { boundaryMode: mode }, visible());
     if (!r.ok) error = problemMessage(r.problem);
     await reload();
   }
@@ -546,7 +582,7 @@
   async function rename(c: Conversation): Promise<void> {
     const title = renameText.trim();
     if (!title) return;
-    const r = await api.update(c.id, c.revision, { title });
+    const r = await api.update(c.id, c.revision, { title }, visible());
     if (!r.ok) error = problemMessage(r.problem);
     renaming = null;
     await refreshList();

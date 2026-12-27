@@ -23,7 +23,7 @@ import type { PersonClass } from "../policy/classification.ts";
 import { Matcher, matchTerm, type MatchTerm, type TermEntry, knownWithin, normaliseTerm } from "./terms.ts";
 import { StreamScreen, type RevealCheck } from "./screen.ts";
 import type { TextView } from "./view.ts";
-import { closedHorizon, type Horizon, type HorizonFact, type HorizonRule } from "./horizon.ts";
+import { closedHorizon, type Horizon, type HorizonFact, type HorizonOutput, type HorizonRule } from "./horizon.ts";
 import type { TurnScope } from "../ai/types.ts";
 import { LexicalIndex } from "./lexical.ts";
 
@@ -741,6 +741,7 @@ export class BoundedData {
       knownBy: (f.item.knownBy ?? [])
         .filter((k) => this.placeIn(e, v, k.learnedAt))
         .map((k) => ({ entityId: k.entityId, ...(k.mode ? { mode: k.mode } : {}) })),
+      recorded: !!f.item.knownBy?.length || !!f.item.commonAt,
       common: f.item.common === true || (!!f.item.commonAt && this.placeIn(e, v, f.item.commonAt)),
       hindsight: f.flags.hindsight,
       outside: f.flags.outside,
@@ -748,18 +749,25 @@ export class BoundedData {
     const out = rule({ entityId: voice.entityId, facts, reading: this.readingSection(e, v) });
     const given = new Set(facts.map((f) => f.id));
     const known = new Set([...out.facts].filter((id) => given.has(id)));
-    const present = new Set<number>();
-    for (const r of out.present)
-      for (let s = Math.max(0, r.start.seq); s <= r.end.seq && s < v.blocks.length; s++)
-        if (v.counts(s)) present.add(s);
+    const blocks = (ranges: readonly Citation[]): Set<number> => {
+      const seqs = new Set<number>();
+      for (const r of ranges)
+        for (let s = Math.max(0, r.start.seq); s <= r.end.seq && s < v.blocks.length; s++) if (v.counts(s)) seqs.add(s);
+      return seqs;
+    };
+    const withheld = blocks(out.withheld ?? []);
+    const present = blocks(out.present);
+    for (const s of withheld) present.delete(s);
+    const may = blocks([...out.present, ...facts.filter((f) => known.has(f.id)).flatMap((f) => f.citations)]);
+    for (const s of withheld) may.delete(s);
+    const own = this.ownSnapshots(e, out, may);
     return {
       id: ruleId,
       keep: (c) => {
         if (c.kind === "turn") return true;
         if (c.bookId !== e.bookId) return false;
         if (c.kind === "fact" || c.kind === "sample") return known.has(c.id);
-        if (c.kind === "snapshot")
-          return !!c.type && out.snapshots.has(c.type) && c.entityIds.some((x) => out.self.has(x));
+        if (c.kind === "snapshot") return own.has(c.id);
         return !!c.seqs?.length && c.seqs.every((s) => present.has(s));
       },
       recent: (bookId, count) => {
@@ -774,6 +782,35 @@ export class BoundedData {
       },
       ...(out.samples ? { samples: out.samples.filter((id) => known.has(id)) } : {}),
     };
+  }
+
+  /**
+   * The voice's own snapshots that rest only on text it may know (`may`), by id. Each is written from the one
+   * before it, so one that rests on anything else ends the chain: the later ones can carry it on. One that
+   * cites nothing cannot be checked, so it is not kept.
+   */
+  private ownSnapshots(e: BookBoundary, out: HorizonOutput, may: ReadonlySet<number>): Set<string> {
+    const v = this.viewOf(e);
+    const kept = new Set<string>();
+    const mine = this.d.knowledge
+      .snapshots(e.bookId, e.contentVersion)
+      .filter((s) => out.snapshots.has(s.kind) && out.self.has(s.subjectId))
+      .filter((s) => e.kind === "whole" || this.placeIn(e, v, s.asOf))
+      .sort((x, y) => comparePoints(x.asOf, y.asOf));
+    const ended = new Set<string>();
+    for (const s of mine) {
+      const chain = `${s.kind} ${s.subjectId} ${s.unitId ?? ""}`;
+      if (ended.has(chain)) continue;
+      const rests =
+        s.citations.length > 0 &&
+        s.citations.every((c) => {
+          for (let q = c.start.seq; q <= c.end.seq; q++) if (v.counts(q) && !may.has(q)) return false;
+          return true;
+        });
+      if (rests) kept.add(`snapshot:${s.id}`);
+      else ended.add(chain);
+    }
+    return kept;
   }
 
   /** The section holding the boundary's point, from its first block to the point; null when whole. */

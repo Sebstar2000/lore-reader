@@ -137,6 +137,56 @@ describe("views of the book so far", { tags: ["integration"], timeout: 60_000 },
   });
 });
 
+describe("views at the page on screen", { tags: ["integration"], timeout: 60_000 }, () => {
+  it("end at the page a reader turned back to, and refuse a page that is not in the book (BND-1, BND-34, B12)", async () => {
+    const w = await world(syntheticCast);
+    const { bookId, version } = await extracted(w, synthetic(), "lamplighter.txt");
+    const view = w.app.text.view(bookId);
+    await readTo(w, bookId, version, endOf(view, "Toverin Haske was Red Callow").seq);
+    const range = (id: string, offset = 5) => ({ start: { blockId: id, offset: 0 }, end: { blockId: id, offset } });
+    const block = view.blocks[endOf(view, "She counted the casks").seq]!;
+    const recapAt = (r: ReturnType<typeof range>, v = version) =>
+      api(
+        w.admin,
+        "GET",
+        `/api/v1/books/${bookId}/recap?${new URLSearchParams({
+          version: v,
+          range: `${r.start.blockId}.${r.start.offset},${r.end.blockId}.${r.end.offset}`,
+        })}`,
+      );
+    const whoAt = (position: unknown) =>
+      api(w.admin, "POST", `/api/v1/books/${bookId}/who-is`, { text: "Red Callow", position });
+
+    // Both would tell it from the stored place, which is where the name is given.
+    expect((await who(w, bookId, "Red Callow")).matches).toHaveLength(1);
+    expect(JSON.stringify(await recap(w, bookId))).toMatch(/Dorran|Callow/);
+    const page = range(block.id);
+    const back = await recapAt(page);
+    expect(back.status, JSON.stringify(back.json)).toBe(200);
+    expect(JSON.stringify(back.json)).not.toMatch(/Dorran|Callow/);
+    expect((await whoAt({ bookId, contentVersion: version, range: page })).json.matches).toEqual([]);
+
+    // A page that cannot be placed is not answered from the stored place in its stead.
+    const refused = [
+      await recapAt(range("no-such-block")),
+      await recapAt(page, "v-unknown"),
+      await recapAt({ start: page.end, end: page.start }),
+      await whoAt({ bookId, contentVersion: version, range: range("no-such-block") }),
+      await whoAt({ bookId, contentVersion: "v-unknown", range: page }),
+      await whoAt({ bookId: "another-book", contentVersion: version, range: page }),
+    ];
+    for (const r of refused) expect(r.json, JSON.stringify(r.json)).toMatchObject({ code: "boundary.unavailable" });
+    const bare = await api(w.admin, "GET", `/api/v1/books/${bookId}/recap?range=${block.id}.0,${block.id}.5`);
+    expect(bare.status).toBe(400);
+    const nowhere = await api(
+      w.admin,
+      "GET",
+      `/api/v1/conversations?version=${version}&range=${block.id}.0,${block.id}.5`,
+    );
+    expect(nowhere.status).toBe(400);
+  });
+});
+
 describe("a well-known book (FIC-9, D19)", { tags: ["integration"], timeout: 60_000 }, () => {
   it("tells each reader once that a model may remember it, and the owner can change the mark", async () => {
     const w = await world(syntheticCast);

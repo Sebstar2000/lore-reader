@@ -355,9 +355,10 @@ Code in `web/src/lib/reader/` (`Reader.svelte`, `Panel.svelte`), `web/src/lib/me
 
 ### Built at M18 (2026-12-24)
 
-- **WEB-58**: `GET /api/v1/books/{bookId}/recap` returns the latest in-bounds recap (or argument state), up to three things the book has said since, and the reader's three latest highlights or notes. It is always resolved at the reader point, whatever the book's boundary mode, and calls no model. The reader offers it when the last visit was at least the chosen number of days ago (1, 3, 7, 14 or never; 3 by default), once per opening and only when there is something to say. "Where was I?" in the contents opens it at any time.
+- **WEB-58**: `GET /api/v1/books/{bookId}/recap` returns the latest in-bounds recap (or argument state), up to three things the book has said since, and the reader's three latest highlights or notes. It is always resolved at the reader point, whatever the book's boundary mode, and calls no model. The reader offers it when the last visit was at least the chosen number of days ago (1, 3, 7, 14 or never; 3 by default), once per opening and only when there is something to say. "Where was I?" in the contents opens it at any time. It takes the page on screen (`range` with `version`), so a recap opened after turning back ends there, and refuses one it cannot place.
 - **"Who is this?"** joins the selection actions when the selection is short enough to be a name; the card opens in the side panel.
-- The conversation panel's voice picker lists the characters met so far and is refreshed at the page on screen each time the panel opens.
+- The conversation panel's voice picker lists the characters met so far. The picker, the open conversation and the list are refreshed at the page on screen each time the panel opens.
+- **Turning back with a panel open** (B5, WEB-31): a card or recap goes at once and is asked for again at the earlier page, the conversation reloads with later turns folded, and an answer still on its way from the later place is dropped (one being written folds away until it ends). Consent to show later turns ends there. Going to a passage from a card or an answer is a look, not a turn back, until the reader reads on from it; asking anything from there still uses the page on screen.
 - Asking about a selection now clears it in the engine too: choosing the same words again used to show no actions.
 
 ### Built at M22 (2026-12-24)

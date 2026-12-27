@@ -188,4 +188,26 @@ describe("character voices on the synthetic story", { tags: ["integration"], tim
     });
     expect(res.json.code).toBe("context.selection-outside-horizon");
   });
+
+  it("still have what an ordinary question needs, and what the reveal says of them (FIC-4)", async () => {
+    const w = await world(syntheticCast);
+    const { bookId, version } = await extracted(w, synthetic(), "lamplighter.txt");
+    const ask = asker(w);
+    const view = w.app.text.view(bookId);
+    await readTo(w, bookId, version, endOf(view, "I was fond of you, Ilsabet").seq);
+    const voices = await voicesOf(w, bookId);
+    const ilsabet = named(voices, "Ilsabet")!.id;
+    // What she was told, did and said herself, in scenes shared with someone the reader knows more about.
+    for (const [question, has] of [
+      ["When is your aunt coming?", /Aunt Merriwen never says exactly when/],
+      ["What did you find out about the casks?", /I wanted air|counted the casks/],
+      ["Was your brother a fool to stop speaking to you?", /I was a fool to stop speaking to you/],
+    ] as const)
+      expect((await ask(ilsabet, question)).context, question).toMatch(has);
+    // Fenwick speaks where he is shown to be the Grey Factor, so he is given it when asked; and no voice is
+    // left to deny a link its passages do not settle.
+    const fenwick = await ask(named(voices, "Fenwick")!.id, "Are you the Grey Factor?");
+    expect(fenwick.context).toMatch(/revealed to be the same/);
+    expect(fenwick.system).toContain("neither deny it nor confirm it");
+  });
 });

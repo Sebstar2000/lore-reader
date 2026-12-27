@@ -10,15 +10,15 @@
   "templates": [
     "system@a05dffd27d7c",
     "boundary@157b88434ed6",
-    "voice-character@8f357a989076",
+    "voice-character@ca3d4c4c23f4",
     "no-outside@96aa7380424e",
     "policy-health@63c203d0cf9d"
   ],
   "budget": {
     "kind": "detail",
     "method": "trigram",
-    "budget": 3897,
-    "used": 1576,
+    "budget": 4000,
+    "used": 1687,
     "tokenizer": "estimate"
   },
   "items": [
@@ -26,7 +26,7 @@
       "layer": 1,
       "kind": "rules",
       "ref": "system+boundary+voice-character+no-outside+policy-health",
-      "tokens": 879
+      "tokens": 990
     },
     {
       "layer": 4,
@@ -170,6 +170,6 @@
   "droppedForBudget": 0,
   "lint": [],
   "degraded": [],
-  "tokens": 1576,
-  "textSha": "632a2ca3148e275c"
+  "tokens": 1687,
+  "textSha": "636cc7646510bb5d"
 }

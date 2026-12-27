@@ -248,10 +248,16 @@ export const conversationApi = {
     }
     return call<Transcript>("GET", `/api/v1/conversations/${enc(id)}?${q}`);
   },
-  update: (id: string, revision: number, patch: { title?: string; boundaryMode?: BoundaryMode }) =>
+  update: (
+    id: string,
+    revision: number,
+    patch: { title?: string; boundaryMode?: BoundaryMode },
+    visible?: Visible | null,
+  ) =>
     call<{ conversation: Conversation; header: Header }>("PATCH", `/api/v1/conversations/${enc(id)}`, {
       expectedRevision: revision,
       ...patch,
+      ...(visible ? { position: visible } : {}),
     }),
   remove: (id: string) => call<null>("DELETE", `/api/v1/conversations/${enc(id)}`),
   stop: (id: string, turnId: string) =>
