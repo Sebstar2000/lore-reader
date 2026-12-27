@@ -4,7 +4,7 @@
 // neither request calls a model.
 import type { Locator } from "@lore/api";
 import type { Problem } from "#lib/types.ts";
-import type { Visible } from "../conversation/client.ts";
+import { formatRange, type Visible } from "../conversation/client.ts";
 
 export interface Range {
   start: Locator;
@@ -59,8 +59,12 @@ export const whoIs = (bookId: string, text: string, visible: Visible | null): Pr
     body: JSON.stringify({ text, ...(visible ? { position: visible } : {}) }),
   });
 
-export const getRecap = (bookId: string): Promise<Answer<Recap>> =>
-  ask(`/api/v1/books/${encodeURIComponent(bookId)}/recap`, { headers: { accept: "application/json" } });
+export function getRecap(bookId: string, visible: Visible | null): Promise<Answer<Recap>> {
+  const q = visible
+    ? `?${new URLSearchParams({ version: visible.contentVersion, range: formatRange(visible.range) })}`
+    : "";
+  return ask(`/api/v1/books/${encodeURIComponent(bookId)}/recap${q}`, { headers: { accept: "application/json" } });
+}
 
 /** Selections longer than this are passages, not names: "Who is this?" is not offered for them. */
 export const NAME_LENGTH = 80;

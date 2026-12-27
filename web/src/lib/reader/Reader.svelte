@@ -23,7 +23,7 @@
     SearchHit,
     SelectionEvent,
   } from "@lore/engine";
-  import { eligibleUnitRanges, HIGHLIGHT_COLOURS, paintable, type SeqRange } from "@lore/api";
+  import { basisOf, eligibleUnitRanges, HIGHLIGHT_COLOURS, paintable, type SeqRange } from "@lore/api";
   import { replaceState } from "$app/navigation";
   import { page } from "$app/state";
   import { bookLang } from "#lib/format.ts";
@@ -53,6 +53,7 @@
     type Who,
     type WhoCard,
   } from "./views.ts";
+  import { type Moved, PlaceWatch } from "./place.ts";
   import RecapPanel from "./RecapPanel.svelte";
   import WhoPanel from "./WhoPanel.svelte";
   import { MarkReadOffer } from "./mark-offer.ts";
@@ -371,6 +372,9 @@
   /** A panel closed: nothing is open now, unless another took its place (a card that leads to a conversation). */
   function closed(id: typeof panel): void {
     if (panel === id) panel = null;
+    // Asked again when next opened, wherever the reader is by then.
+    if (id === "who") who = { text: "", answer: null };
+    if (id === "recap") recap = null;
   }
 
   /** The page on screen now, for a server that places it (BND-1). */
@@ -385,9 +389,39 @@
     void engine?.clearSelection();
     who = { text, answer: null };
     panel = "who";
-    const answer = await whoIs(book.id, text, visiblePage());
-    // A later question may have replaced this one while it was on its way.
-    if (who.text === text) who = { text, answer };
+    await loadWho(true);
+  }
+
+  /**
+   * What a card or a recap says holds for one place in the book. `drop` takes it away at once (asked afresh, or
+   * the reader went back); reading on leaves it until there is a newer one. Only the latest request counts, so
+   * an answer from an earlier question or a later place never lands.
+   */
+  let viewRun = 0;
+  async function loadWho(drop: boolean): Promise<void> {
+    const run = ++viewRun;
+    if (drop) who.answer = null;
+    const answer = await whoIs(book.id, who.text, visiblePage());
+    if (run === viewRun && (drop || (answer.ok && !same(answer, who.answer)))) who.answer = answer;
+  }
+  async function loadRecap(drop: boolean): Promise<void> {
+    const run = ++viewRun;
+    if (drop) recap = null;
+    const answer = await getRecap(book.id, visiblePage());
+    if (run === viewRun && (drop || (answer.ok && !same(answer, recap)))) recap = answer;
+  }
+  const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
+
+  /** The reader's place, and how many times it has gone back: a conversation beside the text follows it too. */
+  const place = new PlaceWatch();
+  let turnedBack = $state(0);
+  function moved(m: Moved): void {
+    if (!m) return;
+    if (m === "back") turnedBack += 1;
+    // One still on its way when the reader went back is dropped and asked for again.
+    const drop = m === "back" || (panel === "who" ? who.answer : recap) === null;
+    if (panel === "who") void loadWho(drop);
+    if (panel === "recap") void loadRecap(drop);
   }
 
   function talkAbout(card: WhoCard, voiceId: string | null): void {
@@ -399,14 +433,13 @@
     recapOffered = false;
     panel = "recap";
     // Always the current place: the reader may have read on since the last look.
-    recap = null;
-    recap = await getRecap(book.id);
+    await loadRecap(true);
   }
 
   /** Offer the recap to a reader coming back after some days (WEB-58), and only when it has something to say. */
   async function offerRecap(): Promise<void> {
     if (!recapDue(book.progress?.lastReadAt ?? null, prefs.recapAfterDays, Date.now())) return;
-    const r = await getRecap(book.id);
+    const r = await getRecap(book.id, visiblePage());
     if (r.ok && !emptyRecap(r.data) && panel === null) recapOffered = true;
   }
 
@@ -437,6 +470,7 @@
     frontierSection = blockSection.get(point.frontier.blockId) ?? frontierSection;
     frontierOrder = s.body.frontier ? order(point.frontier) : -1;
     sendContext(point.context(policy, position?.visibleRange));
+    moved(place.read(frontierOrder, `${s.body.passId ?? ""}:${basisOf(s.body).generation}`));
     // Sustained reading past the frontier offers it, once per section (SYNC-24, SO2).
     if (stalled) offer.stalled();
     // Caught up (here or on another device): the offer has nothing left to do.
@@ -445,6 +479,7 @@
 
   function onPosition(r: PositionReport): void {
     position = r;
+    moved(place.turned(r, order(r.visibleRange.end)));
     scrub = null;
     progress?.record(r);
     if (point?.advance(r)) frontierSection = blockSection.get(point.frontier.blockId) ?? frontierSection;
@@ -1297,6 +1332,7 @@
       open={panel === "conversation"}
       textLang={bookLang(book.language)}
       visible={visiblePage}
+      {turnedBack}
       selection={askAbout}
       onselectionused={() => (askAbout = null)}
       onselectionkept={(s) => (askAbout ??= s)}

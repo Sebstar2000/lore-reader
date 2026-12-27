@@ -1394,7 +1394,8 @@ paths:
       description: >-
         Changes nothing; a POST so the selected words stay out of URLs and logs. The words are matched
         against names and aliases inside the caller's boundary only. A name the book has not given yet and
-        a name it never gives answer the same: `matches` is empty. No model is called.
+        a name it never gives answer the same: `matches` is empty. No model is called. A `position` that is
+        not in the book's text is refused (`boundary.unavailable`), never answered from the stored place.
       parameters:
         - $ref: "#/components/parameters/BookId"
       requestBody:
@@ -1434,6 +1435,14 @@ paths:
         latest highlights and notes. It ends at the reader point under every policy. No model is called.
       parameters:
         - $ref: "#/components/parameters/BookId"
+        - name: range
+          in: query
+          description: "The page on screen (`<blockId>.<offset>,<blockId>.<offset>`), so a recap opened after turning back ends there (BND-1). Needs `version`. One that is not in the book's text is refused (`boundary.unavailable`)."
+          schema: { type: string }
+        - name: version
+          in: query
+          description: "With `range`: the content version the range is in."
+          schema: { type: string }
       responses:
         "200":
           description: The recap; every part may be empty.

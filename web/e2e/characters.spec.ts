@@ -149,6 +149,59 @@ test.describe("characters and coming back (M18)", () => {
     await expect(recap.getByText(/^Grounded to /)).toBeVisible();
   });
 
+  test("what is open beside the text goes when the reader turns back before it (B5, WEB-31)", async ({
+    page,
+    lore,
+  }) => {
+    // Beside the text only on wide windows: elsewhere a panel covers the book, so no page turns under it.
+    test.skip((page.viewportSize()?.width ?? 0) < 1200, "Panels are docked on wide windows only.");
+    const bookId = await lore.storyBook(() => ({ text: "He wrote his name as he wished it read." }));
+    const at = await lore.readTo("reader", bookId, "Toverin Haske was Red Callow");
+    await signIn(page);
+    await openReader(page, bookId, at);
+    const turnBack = async (): Promise<void> => {
+      await page.locator('iframe[title="Book text"]').focus();
+      for (let i = 0; i < 3; i++) await page.keyboard.press("ArrowLeft");
+    };
+    const returnThere = async (): Promise<void> => {
+      await openReader(page, bookId, at);
+    };
+
+    await askWho(page, "Red Callow");
+    const card = page.getByRole("dialog", { name: "Who is this?" });
+    await expect(card.getByRole("heading", { level: 3 })).toContainText("Haske");
+    // Looking at what it rests on is not going back: the card stays.
+    await card
+      .getByRole("button", { name: /^Go to passage/ })
+      .first()
+      .click();
+    await page.getByRole("button", { name: "Back to where I was" }).click();
+    await expect(card.getByRole("heading", { level: 3 })).toContainText("Haske");
+    // An answer still on its way from the later place does not land on the earlier page either.
+    await turnBack();
+    await expect(card.getByRole("heading", { level: 3 })).toHaveCount(0);
+    await expect(card).not.toContainText("Grounded to VI");
+
+    await returnThere();
+    await page.getByRole("button", { name: "Contents" }).click();
+    await page.getByRole("button", { name: "Where was I?" }).click();
+    const recap = page.getByRole("dialog", { name: "Where was I?" });
+    await expect(recap.getByText(/^Grounded to VI\./)).toBeVisible();
+    await turnBack();
+    await expect(recap.getByText(/^Grounded to V\./)).toBeVisible();
+    await expect(recap).not.toContainText("Callow");
+
+    await returnThere();
+    await page.getByRole("button", { name: "Ask" }).click();
+    await page.getByLabel("Your message").fill("Why Red Callow?");
+    await page.getByRole("button", { name: "Send" }).click();
+    const answer = page.getByText("He wrote his name as he wished it read.");
+    await expect(answer).toBeVisible({ timeout: 30_000 });
+    await turnBack();
+    await expect(answer).toBeHidden();
+    await expect(page.getByRole("dialog", { name: "Ask" })).not.toContainText("Why Red Callow?");
+  });
+
   test("a well-known book says once that an AI may remember it (FIC-9)", async ({ page, lore }) => {
     lore.bindChat(() => ({ text: "Good evening." }));
     const bookId = await lore.sampleBook();

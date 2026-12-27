@@ -129,10 +129,12 @@ export function positionOf(v: unknown): PositionHint | undefined {
  * `?bookId=&version=&range=<blockId>.<offset>,<blockId>.<offset>`: the page on screen, as the reader route
  * writes it, with the content version it is in.
  */
-function visibleOf(q: URLSearchParams): { position?: PositionHint } {
+export function visibleOf(q: URLSearchParams): { position?: PositionHint } {
   const bookId = q.get("bookId");
   const range = q.get("range");
-  if (!bookId || !range) return {};
+  if (range === null) return {};
+  // A page sent is never dropped quietly: the answer would come from a place the client did not mean.
+  if (!bookId) throw problems.validation([{ path: "bookId", code: "required" }]);
   const contentVersion = q.get("version");
   if (!contentVersion) throw problems.validation([{ path: "version", code: "required" }]);
   const at = (v: string | undefined): Locator | null => {
@@ -184,7 +186,8 @@ async function stream(ctx: RequestContext, events: AsyncIterable<TurnEvent>): Pr
 }
 
 /** The page on screen in the book the path names. */
-function visible(ctx: RequestContext): PositionHint | undefined {
+/** The same on a route that names its book in the path. */
+export function visible(ctx: RequestContext): PositionHint | undefined {
   const q = new URLSearchParams(ctx.url.searchParams);
   q.set("bookId", ctx.params["bookId"]!);
   return visibleOf(q).position;

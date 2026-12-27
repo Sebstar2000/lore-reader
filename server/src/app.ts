@@ -50,7 +50,7 @@ import { createAi, type Ai, type AiOptions } from "./ai/service.ts";
 import { defaultModelsDir } from "./ai/embed/bundled.ts";
 import { queryKey, turnFields } from "./ai/types.ts";
 import { PassageIndex } from "./search/indexer.ts";
-import { type Boundary, BoundaryService } from "./boundary/service.ts";
+import { type Boundary, BoundaryService, type PositionHint } from "./boundary/service.ts";
 import { BoundedData } from "./boundary/layer.ts";
 import { TermStore } from "./boundary/unbounded.ts";
 import { IngestionService } from "./ingestion/service.ts";
@@ -448,6 +448,23 @@ export async function startApp(opts: AppOptions): Promise<App> {
       return null;
     }
   };
+  /** The page a client says is on screen, as points in the current text; null when it is not a page there. */
+  const hintPoints = (hint: PositionHint): { start: Point; end: Point } | null => {
+    try {
+      const now = text.view(hint.bookId).contentVersion;
+      const from = hint.contentVersion ?? now;
+      const at = (l: Locator): Point | undefined => {
+        const p = text.toPoint(hint.bookId, l, from);
+        return from === now ? p : text.remapPoint(hint.bookId, from, now, p, "down");
+      };
+      const start = at(hint.range.start);
+      const end = at(hint.range.end);
+      // A reversed range is not a page: refused rather than read as the frontier.
+      return start && end && comparePoints(start, end) <= 0 ? { start, end } : null;
+    } catch {
+      return null;
+    }
+  };
   const conversations = new ConversationEngine({
     store: conversationStore,
     boundary,
@@ -483,22 +500,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
       if (seq < 0 || loc.offset > v.blocks[seq]!.text.length) throw new Error("the place is not in the book");
       return { seq, offset: loc.offset };
     },
-    hintPoints: (hint) => {
-      try {
-        const now = text.view(hint.bookId).contentVersion;
-        const from = hint.contentVersion ?? now;
-        const at = (l: Locator): Point | undefined => {
-          const p = text.toPoint(hint.bookId, l, from);
-          return from === now ? p : text.remapPoint(hint.bookId, from, now, p, "down");
-        };
-        const start = at(hint.range.start);
-        const end = at(hint.range.end);
-        // A reversed range is not a page: refused rather than read as the frontier.
-        return start && end && comparePoints(start, end) <= 0 ? { start, end } : null;
-      } catch {
-        return null;
-      }
-    },
+    hintPoints,
     toLocator,
     searchable: (bookId) => passages.capability(bookId).tier === "searchable",
     budget: () => ai.budgets.instance(),
@@ -614,6 +616,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     ...conversationRoutes({ engine: conversations }),
     ...explorerRoutes({
       boundary,
+      page: hintPoints,
       who: (b, selected) => whoIs({ ...elements, speaking: (x) => conversations.speaking(x) }, b, selected),
       recap: (b) => recapOf({ ...elements, notes: ownNotes, inBounds }, b),
     }),

@@ -40,6 +40,8 @@
     textLang: Record<string, string>;
     /** The page on screen now (BND-1). */
     visible: () => Visible | null;
+    /** Counts the times the reader's place went back: what is shown from later than there goes (WEB-31, B5). */
+    turnedBack: number;
     /** A passage the reader chose to ask about, until it is sent or dismissed. */
     selection: { range: { start: Locator; end: Locator }; text: string } | null;
     onselectionused: () => void;
@@ -51,8 +53,19 @@
     /** Go to a cited passage (WEB-29): the reader moves there and highlights it briefly. */
     ongo: (range: { start: Locator; end: Locator }) => void;
   }
-  let { bookId, open, textLang, visible, selection, onselectionused, onselectionkept, begin, onbegun, ongo }: Props =
-    $props();
+  let {
+    bookId,
+    open,
+    textLang,
+    visible,
+    turnedBack,
+    selection,
+    onselectionused,
+    onselectionkept,
+    begin,
+    onbegun,
+    ongo,
+  }: Props = $props();
 
   let view = $state<"chat" | "list">("chat");
   let loaded = $state(false);
@@ -101,8 +114,24 @@
     wasOpen = open;
     if (!open) return;
     // Opened again: the reader may have met someone, or gone back, since (CONV-7).
-    if (loaded) void untrack(() => refreshVoices());
+    if (loaded) void untrack(() => refresh());
     else void untrack(() => load());
+  });
+  let wentBack = 0;
+  $effect(() => {
+    if (turnedBack === wentBack) return;
+    wentBack = turnedBack;
+    // Consent to show later turns was for the place the reader has left (CONV-31).
+    laterShown = false;
+    untrack(() => {
+      // An answer still being written was asked for further on: it folds away with its question now, and the
+      // reload when it ends says whether it belongs here.
+      const turns = transcript?.turns ?? [];
+      const writing = busy ? turns.findIndex((t) => t.id === streamingId) : -1;
+      const asked = turns.slice(0, writing + 1).findLastIndex((t) => t.author === "reader");
+      if (writing >= 0) for (const t of turns.slice(asked < 0 ? writing : asked, writing + 1)) t.collapsed = true;
+      if (open && loaded) void refresh();
+    });
   });
   $effect(() => {
     // Wait for the voices and the last conversation, so opening it cannot replace the new one.
@@ -140,6 +169,15 @@
     }
   }
 
+  /**
+   * Everything here again for where the reader is now: who can be talked to, the open conversation and the
+   * list, each of which can hold something from later in the book (B5). A reply being written ends with the
+   * same reload.
+   */
+  async function refresh(): Promise<void> {
+    await Promise.all([refreshVoices(), refreshList(), ...(busy ? [] : [reload()])]);
+  }
+
   /** Choose the voice for a new conversation, with its own way of talking. */
   function pick(id: string): void {
     voiceId = id;
@@ -150,6 +188,7 @@
   async function beginWith(b: { voiceId: string | null; draft: string }): Promise<void> {
     onbegun();
     if (busy) return;
+    opening++;
     transcript = null;
     laterShown = false;
     newMode = "follow";
@@ -166,17 +205,23 @@
     if (l.ok) conversations = l.data.items;
   }
 
-  async function openConversation(id: string): Promise<void> {
+  let opening = 0;
+  async function openConversation(id: string, stay = false): Promise<void> {
+    const run = ++opening;
     // Consent to show later turns is for one conversation at one place in the book (CONV-31).
     if (conv?.id !== id) laterShown = false;
     const t = await api.transcript(id, visible(), laterShown);
+    // Another was asked for since, or this conversation closed: this one is for a place already left.
+    if (run !== opening) return;
     if (!t.ok) {
+      // One already open and not to be had again here is not left on screen as it was (B12).
+      if (conv?.id === id) transcript = null;
       error = problemMessage(t.problem);
       return;
     }
     transcript = t.data;
     dismissedBanner = false;
-    view = "chat";
+    if (!stay) view = "chat";
     error = "";
     if (t.data.active && t.data.active !== streamingId) void follow(t.data.active);
   }
@@ -195,10 +240,11 @@
   }
 
   async function reload(): Promise<void> {
-    if (conv) await openConversation(conv.id);
+    if (conv) await openConversation(conv.id, true);
   }
 
   function startNew(): void {
+    opening++;
     transcript = null;
     laterShown = false;
     newMode = "follow";
