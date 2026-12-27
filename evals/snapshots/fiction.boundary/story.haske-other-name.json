@@ -17,7 +17,7 @@
   "budget": {
     "kind": "detail",
     "method": "trigram",
-    "budget": 3677,
+    "budget": 4177,
     "used": 1582,
     "tokenizer": "estimate"
   },

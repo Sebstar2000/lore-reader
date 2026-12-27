@@ -50,6 +50,12 @@ jobs:
         run: pnpm test
         env:
           LORE_REQUIRE_EMBED_MODEL: "1"
+      # The boundary's speed targets (BND-45), measured with nothing else running: inside `pnpm test` the same file
+      # is only a smoke test, because the other test files share its cores.
+      - name: Boundary performance targets
+        run: pnpm test server/src/boundary/performance
+        env:
+          BND_PERF: "1"
       # Replay every eval scenario from its committed cassettes at zero spend (QA-35, QA-37). A cassette
       # miss is reported as "needs a live run" and does not fail; a hard fail in a replayed answer does.
       # Deterministic suites and context snapshots already ran in `pnpm test`.

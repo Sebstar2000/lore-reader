@@ -293,6 +293,25 @@ function cutBlock(text: string, max: number): string {
   return text.slice(0, i > max / 2 ? i : max).trimEnd();
 }
 
+/** The part of a block that ends at `end`, from a word start at most `max` characters before it. */
+function cutBefore(text: string, end: number, max: number): { from: number; text: string } {
+  let from = Math.max(0, end - max);
+  if (from > 0) {
+    const word = /[\p{L}\p{N}'’]/u;
+    let i = from;
+    while (i < end && word.test(text[i - 1]!) && word.test(text[i]!)) i++;
+    while (i < end && /\s/.test(text[i]!)) i++;
+    if (i < end) from = i;
+  }
+  return { from, text: text.slice(from, end) };
+}
+
+/** Where a block candidate's shown text starts. */
+const startOf = (c: Candidate): Point => c.citations[0]!.start;
+
+/** Under this many characters, what is left of the reader's paragraph says too little to be worth showing. */
+const minPageChars = 80;
+
 /**
  * An earlier turn as the model may have it now. What a reply added from outside the book is taken out when
  * this answer keeps to the text, and is marked as it was written when it does not (G3, CONV-41).
@@ -314,6 +333,22 @@ export class Assembler {
   constructor(d: AssemblerDeps) {
     this.d = d;
     this.classifier = d.classifier ?? new KindClassifier();
+  }
+
+  /** Cuts a page block, in place, to the longest part ending at `readTo` that fits `room` tokens, if any does. */
+  private shortenPage(c: Candidate, readTo: number, room: number, tok: (s: string) => number): void {
+    const from = startOf(c).offset;
+    const text = c.text.slice(0, readTo - from);
+    let max = Math.floor((text.length * room) / Math.max(1, tok(text)));
+    for (; max >= minPageChars; max = Math.floor(max * 0.9)) {
+      const cut = cutBefore(text, text.length, max);
+      const tokens = tok(cut.text);
+      if (tokens > room) continue;
+      const start = { seq: c.seq!, offset: from + cut.from };
+      const end = { seq: c.seq!, offset: readTo };
+      Object.assign(c, { text: cut.text, tokens, stamp: end, end, citations: [{ start, end }] });
+      return;
+    }
   }
 
   private count(text: string): { tokens: number; exact: boolean } {
@@ -395,6 +430,18 @@ export class Assembler {
       bookId === focus!.bookId && r.start.seq >= unitText[0]!.seq && r.end.seq <= unitText.at(-1)!.seq;
     if (focus?.only && input.selection && !scoped(input.selection.bookId, input.selection))
       throw new ContextError("selection-outside-scope", "the selection is not in the piece the answer is kept to");
+
+    // A question about the moment ranks the page on screen with the best search hits. For any other, the page has
+    // its floor and what the search found shares the rest, unless the recipe gives the page no floor.
+    const kind = await this.classifier.classify(input.question, turn);
+    const pageWeight = kind.kind === "moment" || recipe.floors.page === 0 ? 1 : 0.5;
+    /** How far back from the reader each block of the page on screen is, 0 the nearest. */
+    const pageRank = new Map<string, number>();
+    /** Where the reader is in a block of the page: the end of what is on screen, or the end of the block. */
+    const readTo = (bookId: string, seq: number, length: number): number => {
+      const at = b.books.find((e) => e.bookId === bookId)!.readerPoint;
+      return at.seq === seq && at.offset > 0 ? Math.min(at.offset, length) : length;
+    };
 
     // 2. Gather.
     const candidates: Candidate[] = [];
@@ -586,18 +633,23 @@ export class Assembler {
         .slice(0, recipe.retrieve.lexical * b.books.length)
         .forEach((h, i) => add(h.bookId, h.seq, i, "lexical"));
       // The text just before the reader point: the page on screen (CONV, "about the page").
+      const onPage = (bookId: string, seq: number, rank: number): void => {
+        pageRank.set(`${bookId}:${seq}`, rank);
+        add(bookId, seq, rank, "recent", pageWeight);
+      };
       for (const e of b.books) {
         if (e.kind === "none" || recipe.retrieve.recent === 0) continue;
         // A voice with a horizon has its own "just now": the last of the text it was there for.
         if (horizon?.recent) {
-          horizon.recent(e.bookId, recipe.retrieve.recent).forEach((seq, i) => add(e.bookId, seq, i, "recent"));
+          horizon.recent(e.bookId, recipe.retrieve.recent).forEach((seq, i) => onPage(e.bookId, seq, i));
           continue;
         }
-        const at = e.readerPoint.seq;
+        // A reader at the very start of a block has read none of it: the page ends with the block before.
+        const at = e.readerPoint.offset > 0 ? e.readerPoint.seq : e.readerPoint.seq - 1;
         const near = L.text(b, e.bookId, { fromSeq: Math.max(0, at - recipe.retrieve.recent * 3), toSeq: at })
           .filter((t) => t.text.trim())
           .slice(-recipe.retrieve.recent);
-        near.reverse().forEach((t, i) => add(e.bookId, t.seq, i, "recent"));
+        near.reverse().forEach((t, i) => onPage(e.bookId, t.seq, i));
       }
       if (selection && recipe.retrieve.neighbours > 0) {
         const s = input.selection!;
@@ -632,8 +684,15 @@ export class Assembler {
         for (const t of L.text(b, bookId, { fromSeq: lo, toSeq: hi })) {
           if (!want.has(t.seq) || !t.text.trim()) continue;
           const x = blocks.get(`${bookId}:${t.seq}`)!;
-          const shown = cutBlock(t.text, recipe.maxBlockChars);
-          const end = { seq: t.seq, offset: shown.length };
+          // A long block is cut to its start, but one on the page to what the reader has just read.
+          const onPage = pageRank.has(`${bookId}:${t.seq}`) && !x.sources.has("neighbour");
+          const cut =
+            onPage && t.text.length > recipe.maxBlockChars
+              ? cutBefore(t.text, readTo(bookId, t.seq, t.text.length), recipe.maxBlockChars)
+              : { from: 0, text: cutBlock(t.text, recipe.maxBlockChars) };
+          const shown = cut.text;
+          const start = { seq: t.seq, offset: cut.from };
+          const end = { seq: t.seq, offset: cut.from + shown.length };
           // A selected block is already in the question layer.
           const s = input.selection;
           if (
@@ -652,7 +711,7 @@ export class Assembler {
               bookId,
               contentVersion: b.books.find((e) => e.bookId === bookId)!.contentVersion,
               stamp: end,
-              citations: [{ start: { seq: t.seq, offset: 0 }, end }],
+              citations: [{ start, end }],
               entityIds: [],
               score: x.score,
               sources: [...x.sources].sort(),
@@ -755,7 +814,6 @@ export class Assembler {
     const questionTokens = tok(input.question);
     const fixed = rulesTokens + questionTokens + (selection?.tokens ?? 0);
 
-    const kind = await this.classifier.classify(input.question, turn);
     const model = this.d.window?.() ?? null;
     const reservedOutput = Math.min(recipe.budget.maxOutputTokens, model?.maxOutput ?? Infinity);
     const window = (model?.contextWindow ?? recipe.budget.fallbackWindow) - reservedOutput;
@@ -770,7 +828,7 @@ export class Assembler {
       f.persona +
       f.samples +
       f.history +
-      Math.max(f.passages, Math.ceil(inBoundsTokens * recipe.budget.dataShare));
+      Math.max(f.page + f.passages, Math.ceil(inBoundsTokens * recipe.budget.dataShare));
     const userLimit = input.userMaxInputTokens ?? null;
     const budget = Math.min(window, recipe.budget.cap, kindBudget, dataBudget, userLimit ?? Infinity);
     if (fixed > budget)
@@ -798,6 +856,21 @@ export class Assembler {
     fill(byScore(pool.filter((c) => c.kind === "sample")), f.samples);
     const turns = pool.filter((c) => c.kind === "turn");
     fill(turns.slice(-recipe.historyFloorTurns).reverse(), f.history);
+    // The page on screen keeps a place whatever the kind, since a question about it is not always classified as
+    // one: each book's block nearest the reader however long it is, then the blocks before it up to the floor.
+    if (f.page > 0) {
+      const back = (c: Candidate): number => pageRank.get(`${c.bookId}:${c.seq}`) ?? Infinity;
+      const page = pool.filter((c) => c.sources.includes("recent")).sort((x, y) => back(x) - back(y));
+      let spent = 0;
+      for (const c of page) {
+        // With little room, the reader's own paragraph gives up its start and keeps the end they are at.
+        if (back(c) === 0 && !fits(c))
+          this.shortenPage(c, readTo(c.bookId!, c.seq!, c.end!.offset), budget - used, tok);
+        if (chosen.has(c) || !fits(c) || (back(c) > 0 && spent + c.tokens > f.page)) continue;
+        take(c);
+        spent += c.tokens;
+      }
+    }
     fill(byScore(pool.filter((c) => c.layer === 4)), f.passages);
     if (b.books.length > 1)
       for (const e of b.books) fill(byScore(pool.filter((c) => c.layer === 4 && c.bookId === e.bookId)), f.perBook);
@@ -865,7 +938,14 @@ export class Assembler {
     const runs: Candidate[][] = [];
     for (const c of chosenBlocks) {
       const last = runs.at(-1)?.at(-1);
-      if (last && last.bookId === c.bookId && last.seq! + 1 === c.seq && last.end!.offset > 0 && sameFlags(last, c))
+      if (
+        last &&
+        last.bookId === c.bookId &&
+        last.seq! + 1 === c.seq &&
+        last.end!.offset > 0 &&
+        !startOf(c).offset &&
+        sameFlags(last, c)
+      )
         runs.at(-1)!.push(c);
       else runs.push([c]);
     }
@@ -876,7 +956,7 @@ export class Assembler {
       const group: string[] = [];
       for (const c of run) {
         handle++;
-        const start = { seq: c.seq!, offset: 0 };
+        const start = startOf(c);
         citationMap.push({
           handle,
           bookId: c.bookId!,

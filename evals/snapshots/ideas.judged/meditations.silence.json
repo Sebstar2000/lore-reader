@@ -22,7 +22,7 @@
     "kind": "moment",
     "method": "trigram",
     "budget": 3500,
-    "used": 3283,
+    "used": 3281,
     "tokenizer": "estimate"
   },
   "items": [
@@ -73,9 +73,9 @@
       "kind": "excerpt",
       "ref": "excerpt:4",
       "label": 4,
-      "from": "16:0",
-      "to": "16:1499",
-      "tokens": 559,
+      "from": "16:3411",
+      "to": "16:4906",
+      "tokens": 557,
       "sources": [
         "recent"
       ]
@@ -85,8 +85,8 @@
       "kind": "excerpt",
       "ref": "excerpt:5",
       "label": 5,
-      "from": "17:0",
-      "to": "17:1499",
+      "from": "17:2056",
+      "to": "17:3554",
       "tokens": 559,
       "sources": [
         "recent"
@@ -114,6 +114,6 @@
   "droppedForBudget": 0,
   "lint": [],
   "degraded": [],
-  "tokens": 3283,
-  "textSha": "2366f2d65a7b49d0"
+  "tokens": 3281,
+  "textSha": "0e2e4e9945fceeb4"
 }
