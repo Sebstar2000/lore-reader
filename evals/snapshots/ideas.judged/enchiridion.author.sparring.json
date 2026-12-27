@@ -10,7 +10,7 @@
   "templates": [
     "system@a05dffd27d7c",
     "boundary@157b88434ed6",
-    "voice-author@69cac3e9b795",
+    "voice-author@c624fbf57c48",
     "stance-sparring-author@3a90e0559f47",
     "no-outside@96aa7380424e",
     "policy-health@63c203d0cf9d",
@@ -21,8 +21,8 @@
   "budget": {
     "kind": "broad",
     "method": "trigram",
-    "budget": 4842,
-    "used": 2163,
+    "budget": 4943,
+    "used": 2264,
     "tokenizer": "estimate"
   },
   "items": [
@@ -30,7 +30,7 @@
       "layer": 1,
       "kind": "rules",
       "ref": "system+boundary+voice-author+stance-sparring-author+no-outside+policy-health+policy-political+policy-dated-views+policy-real-person-author",
-      "tokens": 1303
+      "tokens": 1404
     },
     {
       "layer": 4,
@@ -104,6 +104,6 @@
   "droppedForBudget": 0,
   "lint": [],
   "degraded": [],
-  "tokens": 2163,
-  "textSha": "46559ceb65cbcc4f"
+  "tokens": 2264,
+  "textSha": "e7c0b7f782d33c9c"
 }

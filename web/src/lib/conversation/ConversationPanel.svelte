@@ -41,6 +41,8 @@
     textLang: Record<string, string>;
     /** The page on screen now (BND-1). */
     visible: () => Visible | null;
+    /** Counts the times the reader's place went back: what is shown from later than there goes (WEB-31, B5). */
+    turnedBack: number;
     /** A passage the reader chose to ask about, until it is sent or dismissed. */
     selection: { range: { start: Locator; end: Locator }; text: string } | null;
     onselectionused: () => void;
@@ -60,6 +62,7 @@
     open,
     textLang,
     visible,
+    turnedBack,
     selection,
     onselectionused,
     onselectionkept,
@@ -79,6 +82,8 @@
   let stance = $state("conversation");
   /** Answer from the unit asked about alone. */
   let onlyUnit = $state(false);
+  /** Keep arguments from outside the book out of the answers. */
+  let textOnly = $state(false);
   let header = $state<Header | null>(null);
   /** The mode chosen before the first message: the new conversation is created with it (B8). */
   let newMode = $state<BoundaryMode>("follow");
@@ -106,7 +111,7 @@
   const conv = $derived(transcript?.conversation ?? null);
   /** Who the reader is talking with: the open conversation's own voice, or the one picked for a new one. */
   const speaker = $derived.by(
-    (): Pick<Speaker, "displayName" | "stances" | "translators" | "realPersonLabel"> | null =>
+    (): Pick<Speaker, "displayName" | "stances" | "outsideStances" | "translators" | "realPersonLabel"> | null =>
       transcript ? (transcript.voices[0] ?? null) : voice,
   );
   const byAuthor = $derived((conv?.participants[0]?.identity.kind ?? voice?.identityKind) === "author");
@@ -119,10 +124,16 @@
   const shownHeader = $derived(transcript?.header ?? header);
   /** The open conversation's voice may not speak now: not met at the reader's place, or switched off. */
   const away = $derived(!!transcript && !speaker?.displayName);
-  const byCharacter = $derived(conv?.participants[0]?.identity.kind === "character");
+  /** Said before anything is sent: the way of talking, or a one-press ask on a passage, may go past the book. */
+  const mayGoOutside = $derived(
+    !away &&
+      (!!speaker?.outsideStances.includes(stance) ||
+        (!!selection &&
+          quick.some((q) => (transcript ? speaker : voiceFor(q.stance))?.outsideStances.includes(q.stance)))),
+  );
   const speakerName = $derived(
     transcript
-      ? (speaker?.displayName ?? (byCharacter ? messages.convVoiceAway : messages.convVoiceOff))
+      ? (speaker?.displayName ?? transcript.voices[0]?.recordedName ?? messages.convVoiceOff)
       : messages.convTitle,
   );
   /** The listed voice in play: the open conversation's, or the one picked for a new one. */
@@ -136,8 +147,21 @@
     wasOpen = open;
     if (!open) return;
     // Opened again: the reader may have met someone, or gone back, since (CONV-7).
-    if (loaded) void untrack(() => refreshVoices());
+    if (loaded) void untrack(() => refresh());
     else void untrack(() => load());
+  });
+  let wentBack = 0;
+  $effect(() => {
+    if (turnedBack === wentBack) return;
+    wentBack = turnedBack;
+    // Consent to show later turns was for the place the reader has left (CONV-31).
+    laterShown = false;
+    untrack(() => {
+      // Nothing can be reloaded over an answer being written, so everything folds away until it ends: the
+      // reload then says what belongs here.
+      if (busy) for (const t of transcript?.turns ?? []) t.collapsed = true;
+      if (open && loaded) void refresh();
+    });
   });
   $effect(() => {
     // Wait for the voices and the last conversation, so opening it cannot replace the new one.
@@ -156,16 +180,18 @@
 
   async function load(): Promise<void> {
     loaded = true;
-    const [, l] = await Promise.all([refreshVoices(), api.list(bookId, visible())]);
-    if (l.ok) {
-      conversations = l.data.items;
-      if (conversations[0] && !begin) await openConversation(conversations[0].id);
-    }
+    await Promise.all([refreshVoices(), refreshList()]);
+    if (conversations[0] && !begin) await openConversation(conversations[0].id);
     ready = true;
   }
 
+  /** Only the latest answer counts: one from a page already left must not land over a newer one (B5). */
+  let voicesRun = 0;
+  let listRun = 0;
   async function refreshVoices(): Promise<void> {
+    const run = ++voicesRun;
     const v = await api.voices(bookId, newMode, visible());
+    if (run !== voicesRun) return;
     if (!v.ok) {
       error = problemMessage(v.problem);
       return;
@@ -179,6 +205,15 @@
     }
   }
 
+  /**
+   * Everything here again for where the reader is now: who can be talked to, the open conversation and the
+   * list, each of which can hold something from later in the book (B5). A reply being written ends with the
+   * same reload.
+   */
+  async function refresh(): Promise<void> {
+    await Promise.all([refreshVoices(), refreshList(), ...(busy ? [] : [reload()])]);
+  }
+
   /** Choose the voice for a new conversation, with its own way of talking. */
   function pick(id: string): void {
     voiceId = id;
@@ -189,6 +224,7 @@
   async function beginWith(b: { voiceId: string | null; draft: string }): Promise<void> {
     onbegun();
     if (busy) return;
+    opening++;
     transcript = null;
     laterShown = false;
     newMode = "follow";
@@ -201,22 +237,29 @@
   }
 
   async function refreshList(): Promise<void> {
+    const run = ++listRun;
     const l = await api.list(bookId, visible());
-    if (l.ok) conversations = l.data.items;
+    if (l.ok && run === listRun) conversations = l.data.items;
   }
 
-  async function openConversation(id: string): Promise<void> {
+  let opening = 0;
+  async function openConversation(id: string, stay = false): Promise<void> {
+    const run = ++opening;
     // Consent to show later turns is for one conversation at one place in the book (CONV-31).
     if (conv?.id !== id) laterShown = false;
     const t = await api.transcript(id, visible(), laterShown);
+    // Another was asked for since, or this conversation closed: this one is for a place already left.
+    if (run !== opening) return;
     if (!t.ok) {
+      // One already open and not to be had again here is not left on screen as it was (B12).
+      if (conv?.id === id) transcript = null;
       error = problemMessage(t.problem);
       return;
     }
     transcript = t.data;
     stance = t.data.voices[0]?.stance ?? stance;
     dismissedBanner = false;
-    view = "chat";
+    if (!stay) view = "chat";
     error = "";
     if (t.data.active && t.data.active !== streamingId) void follow(t.data.active);
   }
@@ -235,10 +278,11 @@
   }
 
   async function reload(): Promise<void> {
-    if (conv) await openConversation(conv.id);
+    if (conv) await openConversation(conv.id, true);
   }
 
   function startNew(): void {
+    opening++;
     transcript = null;
     laterShown = false;
     newMode = "follow";
@@ -317,6 +361,7 @@
           kind: String(d["kind"]),
           message: String(d["message"] ?? ""),
           resources: String(d["resources"] ?? ""),
+          reason: String(d["reason"] ?? ""),
         };
         if (d["kind"] === "crisis") t.author = "lore";
         break;
@@ -415,12 +460,21 @@
         return;
       }
       const p = c.data.conversation.participants[0]!;
-      const { displayName, stances, translators, realPersonLabel } = voice;
+      const { displayName, stances, outsideStances, translators, realPersonLabel } = voice;
       transcript = {
         conversation: c.data.conversation,
         header: c.data.header,
         voices: [
-          { participantId: p.id, voiceId: p.voiceId, stance, displayName, stances, translators, realPersonLabel },
+          {
+            participantId: p.id,
+            voiceId: p.voiceId,
+            stance,
+            displayName,
+            stances,
+            outsideStances,
+            translators,
+            realPersonLabel,
+          },
         ],
         turns: [],
         banners: [],
@@ -450,6 +504,7 @@
         text,
         stance,
         ...(about ? { unitFocus: { bookId, unitId: about.id, only } } : {}),
+        ...(textOnly ? { textOnly } : {}),
         ...(sel ? { selection: { bookId, start: sel.range.start, end: sel.range.end } } : {}),
         ...(v ? { position: v } : {}),
       },
@@ -510,7 +565,7 @@
       await refreshVoices();
       return;
     }
-    const r = await api.update(conv.id, conv.revision, { boundaryMode: mode });
+    const r = await api.update(conv.id, conv.revision, { boundaryMode: mode }, visible());
     if (!r.ok) error = problemMessage(r.problem);
     await reload();
   }
@@ -527,7 +582,7 @@
   async function rename(c: Conversation): Promise<void> {
     const title = renameText.trim();
     if (!title) return;
-    const r = await api.update(c.id, c.revision, { title });
+    const r = await api.update(c.id, c.revision, { title }, visible());
     if (!r.ok) error = problemMessage(r.problem);
     renaming = null;
     await refreshList();
@@ -768,9 +823,14 @@
       {#if active && (!active.noticeSeen || noticeShown === active.id)}
         <p class="note" {@attach () => void seen(active)}>{messages.convSimulationNote}</p>
       {/if}
-      {#if away}<p class="note" role="status">
-          {byCharacter ? messages.convVoiceAwayNote : messages.convVoiceGone}
-        </p>{/if}
+      {#if away}
+        <div class="note" role="status">
+          <p>{messages.convVoiceGone}</p>
+          <button type="button" onclick={() => void beginWith({ voiceId: null, draft: "" })}>
+            {messages.convAskBook}
+          </button>
+        </div>
+      {/if}
       {#if transcript.banners.length && !dismissedBanner}
         {#each transcript.banners as b, i (i)}
           {#if b.kind === "gone-back"}
@@ -822,7 +882,11 @@
                   <p>{t.text || t.safety.message}</p>
                 </div>
               {:else if t.status === "withheld" || t.safety?.kind === "withheld"}
-                <p class="safety">{messages.convWithheld}</p>
+                <p class="safety">
+                  {(t.withheldReason ?? t.safety?.reason) === "ungrounded"
+                    ? messages.convUngrounded
+                    : messages.convWithheld}
+                </p>
               {:else if t.text}
                 <div class="text" {...t.author === "voice" ? textLang : {}}>
                   {#each layout(t.text, t.labels) as para, j (j)}<p>{@render pieces(t, para)}</p>{/each}
@@ -923,6 +987,15 @@
             </select>
           </label>
           {#if stanceHint}<p class="muted hint">{stanceHint}</p>{/if}
+        </div>
+      {/if}
+      {#if mayGoOutside}
+        <div class="outside">
+          <p class="muted hint">{textOnly ? messages.convOutsideOff : messages.convOutsideOn}</p>
+          <label class="only">
+            <input type="checkbox" bind:checked={textOnly} disabled={busy} />
+            {messages.convTextOnly}
+          </label>
         </div>
       {/if}
       <label>

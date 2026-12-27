@@ -148,19 +148,25 @@ function goldKnowledge(book: FixtureBook): KnowledgeSource {
       payload: { placeIds: [], povId: "" },
       text: "",
     });
-    for (const p of s.present) {
-      const at = find({ chapter: s.chapter, exact: p.from });
-      facts.push({
-        ...common,
-        id: `present-${i}-${p.entity}`,
-        type: "narrative.appearance",
-        entities: [],
-        learnedAt: at.end,
-        citations: [at],
-        payload: { characterId: p.entity, how: "acts" },
-        text: "",
-      });
-    }
+    // The gold says who is there from where to the scene's end, so it shows them at both: an entrance alone
+    // shows a character nowhere else (FIC-4).
+    for (const p of s.present)
+      for (const [part, exact] of [
+        ["from", p.from],
+        ["to", s.to],
+      ] as const) {
+        const at = find({ chapter: s.chapter, exact });
+        facts.push({
+          ...common,
+          id: `present-${i}-${p.entity}-${part}`,
+          type: "narrative.appearance",
+          entities: [],
+          learnedAt: at.end,
+          citations: [at],
+          payload: { characterId: p.entity, how: "acts" },
+          text: "",
+        });
+      }
   });
   const secret = gold.secretKnownToOne;
   if (secret) {
@@ -231,7 +237,13 @@ function truthKnowledge(book: FixtureBook): KnowledgeSource {
           asOf: s.asOfPoint,
           scopeKind: "book" as const,
           text: s.allowedTokens.join(" "),
-          citations: [],
+          // A character's own view rests on what is written about them so far; a dossier's sources are not recorded.
+          citations:
+            kind === "dossier"
+              ? []
+              : truth.facts
+                  .filter((f) => f.entityId === s.entityId && comparePoints(f.learnedAtPoint, s.asOfPoint) <= 0)
+                  .map((f) => ({ start: pt(f.citation.start), end: pt(f.citation.end) })),
         })),
       ),
   };
@@ -256,7 +268,10 @@ export function boundedOf(book: FixtureBook): BoundedData {
     reveals: () => [],
     horizons: (id) => facets.horizon(id),
     // A fixture of ideas (one with units) has its author's voice; they are all long dead and public domain.
-    authors: () => (book.text.units.length ? { name: "the author", realPerson: "historical", policyRole: null } : null),
+    authors: () =>
+      book.text.units.length
+        ? { contributorId: "author", name: "the author", realPerson: "historical", policyRole: null }
+        : null,
   });
   layers.set(book, l);
   return l;

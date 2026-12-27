@@ -13,9 +13,16 @@ import type { DatabaseSync } from "node:sqlite";
 import type { Clock } from "../determinism.ts";
 import { entityId, normaliseName } from "../ingestion/entities.ts";
 import type { Settings } from "../settings.ts";
-import { stricter, type Classification, type PolicyRole, type RealPerson } from "./classification.ts";
+import {
+  type Classification,
+  combine,
+  partsOf,
+  type PersonClass,
+  type PolicyRole,
+  type RealPerson,
+} from "./classification.ts";
 
-export { policyRoles, realPersonKinds, type Classification } from "./classification.ts";
+export { contradictory, policyRoles, realPersonKinds, type Classification } from "./classification.ts";
 
 /** Voice identities an admin can switch off: every kind but the book itself (CONV-9). */
 export const switchableIdentities = ["author", "character", "narrator", "person"] as const;
@@ -180,12 +187,28 @@ export class ContentPolicy {
    * unclassified person (CONV-35). Never guessed from a book's dates, which any reader may edit.
    */
   contributor(id: string): Classification & { source: ClassificationSource } {
+    const { at: _at, ...c } = this.contributorAt(id);
+    void _at;
+    return c;
+  }
+
+  /** The same, with when an admin decided it; null for nobody's decision. */
+  private contributorAt(id: string): Classification & { source: ClassificationSource; at: string | null } {
     const own = this.db
-      .prepare(`SELECT real_person, policy_role FROM contributor_classifications WHERE contributor_id = ?`)
-      .get(id) as { real_person: RealPerson; policy_role: PolicyRole | null } | undefined;
-    return own
-      ? { realPerson: own.real_person, policyRole: own.policy_role, source: "admin" }
-      : { realPerson: "living-public", policyRole: null, source: "default" };
+      .prepare(
+        `SELECT real_person, policy_role, also, updated_at FROM contributor_classifications WHERE contributor_id = ?`,
+      )
+      .get(id) as
+      { real_person: RealPerson; policy_role: PolicyRole | null; also: string; updated_at: string } | undefined;
+    if (!own) return { realPerson: "living-public", policyRole: null, source: "default", at: null };
+    const also = JSON.parse(own.also) as PersonClass[];
+    return {
+      realPerson: own.real_person,
+      policyRole: own.policy_role,
+      ...(also.length ? { also } : {}),
+      source: "admin",
+      at: own.updated_at,
+    };
   }
 
   setContributor(id: string, c: Classification, by: string): boolean {
@@ -195,7 +218,8 @@ export class ContentPolicy {
         `INSERT INTO contributor_classifications (contributor_id, real_person, policy_role, updated_by, updated_at)
          VALUES (?, ?, ?, ?, ?)
          ON CONFLICT (contributor_id) DO UPDATE SET real_person = excluded.real_person,
-           policy_role = excluded.policy_role, updated_by = excluded.updated_by, updated_at = excluded.updated_at`,
+           policy_role = excluded.policy_role, also = '[]', updated_by = excluded.updated_by,
+           updated_at = excluded.updated_at`,
       )
       .run(id, c.realPerson, c.policyRole, by, this.clock.now().toISOString());
     return true;
@@ -209,21 +233,17 @@ export class ContentPolicy {
          WHERE bc.book_id = ? ORDER BY bc.ordinal, c.id`,
       )
       .all(bookId) as { id: string; name: string; role: string }[];
-    // A byline edit can swap a protected author for a new record nobody has classified. The book then keeps
-    // the old author's classification until an admin decides about the new one (S2).
-    const held = this.db
-      .prepare(`SELECT real_person, policy_role FROM book_author_holds WHERE book_id = ?`)
-      .get(bookId) as { real_person: RealPerson; policy_role: PolicyRole | null } | undefined;
+    // A byline edit can take a protected author off the book, or credit them as something else. What was
+    // recorded about them holds for whoever is the author now, until an admin decides about that person
+    // after the edit (S2): an earlier decision, made for another book, was not about this one.
+    const holds = this.db
+      .prepare(`SELECT classification, held_at FROM book_author_holds WHERE book_id = ? ORDER BY contributor_id`)
+      .all(bookId) as { classification: string; held_at: string }[];
     return rows.map((r) => {
-      const c = this.contributor(r.id);
-      const hold = held && r.role === "author" && c.source === "default";
-      return {
-        contributorId: r.id,
-        name: r.name,
-        role: r.role,
-        ...c,
-        ...(hold ? { realPerson: held.real_person, policyRole: held.policy_role } : {}),
-      };
+      const { at, source, ...own } = this.contributorAt(r.id);
+      const held = r.role === "author" ? holds.filter((h) => at === null || at <= h.held_at) : [];
+      const c = combine(own, ...held.map((h) => JSON.parse(h.classification) as Classification));
+      return { contributorId: r.id, name: r.name, role: r.role, ...c, source: held.length ? "default" : source };
     });
   }
 
@@ -240,6 +260,20 @@ export class ContentPolicy {
     return author;
   }
 
+  /** Whether an author of the book did serious harm: the book's own voice then keeps a historian's distance (S3). */
+  perpetratorAuthor(bookId: string): boolean {
+    const authors = this.contributors(bookId).filter((c) => c.role === "author");
+    // A book with no author left on its byline is still that person's text.
+    const people: PersonClass[][] = authors.length
+      ? authors.map(partsOf)
+      : (
+          this.db.prepare(`SELECT classification FROM book_author_holds WHERE book_id = ?`).all(bookId) as {
+            classification: string;
+          }[]
+        ).map((h) => partsOf(JSON.parse(h.classification) as Classification));
+    return people.flat().some((x) => x.policyRole === "perpetrator");
+  }
+
   /** The translators of a book: their words are what an author's quotations are verbatim from. */
   translators(bookId: string): string[] {
     return this.contributors(bookId)
@@ -249,8 +283,8 @@ export class ContentPolicy {
 
   /**
    * The admin's classifications of a book's entities, by entity id. Someone the admin merged into another
-   * (ING-31), by id or by name, passes their classification on. Of two, the one that protects the person
-   * more holds, until the admin classifies the merged person: merging never forgets that someone is a victim.
+   * (ING-31), by id or by name, passes their classification on. Every restriction of
+   * each holds, until the admin classifies the merged person: merging never forgets that someone is a victim.
    */
   entities(bookId: string): Map<string, Classification> {
     const rows = this.db
@@ -297,13 +331,9 @@ export class ContentPolicy {
         at = step.id;
         const there = own.get(at);
         if (there && there.at > step.at) break;
-        out.set(
-          at,
-          stricter(out.get(at) ?? { realPerson: "none", policyRole: null }, {
-            realPerson: c.realPerson,
-            policyRole: c.policyRole,
-          }),
-        );
+        const theirs = { realPerson: c.realPerson, policyRole: c.policyRole };
+        const now = out.get(at);
+        out.set(at, now ? combine(now, theirs) : theirs);
       }
     }
     return out;

@@ -637,7 +637,9 @@ const en = {
   policyContributorHint: "This holds for every book of theirs in the library.",
   policyClassify: (name: string) => `Who ${name} is`,
   policyRole: (name: string) => `${name}'s part in what happened`,
+  policyInvented: "Only a real person can have a part like that. Say who they are first, then save.",
   policyUnconfirmed: "Not confirmed by an admin",
+  policyAlso: (what: string[]) => `Also recorded, from a merged entry: ${what.join("; ")}. Saving replaces it.`,
   policyRealPerson: {
     none: "Not a real person",
     historical: "Real, no longer living",
@@ -796,9 +798,6 @@ const en = {
   convCharacterNote:
     "They know only what they have seen or been told in the part you've read, so they may not know something you do.",
   convVoiceBook: (title: string) => `The book: ${title}`,
-  convVoiceAway: "Someone you haven't met here",
-  convVoiceAwayNote:
-    "You haven't met this character yet at this point in the book. Read on, or start a new conversation.",
   convMemoryNote:
     "This is a well-known book. When Lore answers you, it never gives the AI anything past where you are. The AI may still remember the book from elsewhere, so an answer may occasionally reveal something.",
   convHelp: "About these answers",
@@ -830,7 +829,11 @@ const en = {
   convSpeakingWith: (name: string) => `Talking with ${name}`,
   convTranslator: (names: string[]) => `Quotations are from the translation by ${names.join(", ")}.`,
   convVoiceOff: "A voice that can't speak here now",
-  convVoiceGone: "This voice can't speak here now. You can still read the conversation, or start a new one.",
+  convVoiceGone: "This voice can't speak here now. You can still read the conversation, or ask the book instead.",
+  convAskBook: "Ask the book",
+  convOutsideOn: "May add arguments from outside the book, marked and dated",
+  convOutsideOff: "Answers from the book's text only",
+  convTextOnly: "From the book only",
   convPassagesOnly: "This book's ideas aren't prepared yet, so the author answers from passages alone.",
   convNotSearchable: "The author can answer once this book is prepared for search.",
   convStrongest: "Strongest case",
@@ -899,6 +902,8 @@ const en = {
     blocked: "The AI provider declined to answer this.",
   } as Record<string, string>,
   convWithheld: "I can't answer that without going past where you are.",
+  convUngrounded:
+    "This answer couldn't be tied to a passage in the book, so it isn't shown. Try asking about something the book says.",
   convCiteLabel: (n: number) => `Source ${num(n)}`,
   convPeekTitle: (n: number) => `Source ${num(n)}`,
   convGoToPassage: "Go to passage",

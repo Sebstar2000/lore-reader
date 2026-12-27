@@ -6,9 +6,16 @@ import { describe, expect, it } from "vitest";
 import type { Point } from "@lore/api";
 import { computeBoundary, type Boundary, type BoundaryMode } from "../boundary/core.ts";
 import type { FactItem, KnowledgeSource, SnapshotItem } from "../boundary/knowledge.ts";
-import { BoundedData } from "../boundary/layer.ts";
+import { BoundedData, stampOf } from "../boundary/layer.ts";
 import { tinyView } from "../boundary/testing.ts";
-import { Assembler, type AssembleInput, type Assembly, type PersonaPlan } from "./assemble.ts";
+import {
+  Assembler,
+  type AssembleInput,
+  type Assembly,
+  type HistorySource,
+  type HistoryTurn,
+  type PersonaPlan,
+} from "./assemble.ts";
 import { recipes } from "./recipes.ts";
 import { relevance } from "./relevance.ts";
 
@@ -93,8 +100,8 @@ const persona: PersonaPlan = {
   facts: [{ facet: "ideas", match: "question" }],
   absentWords: true,
 };
-const ask = (question: string, over: Partial<AssembleInput> = {}): Promise<Assembly> =>
-  new Assembler({ bounded }).assemble({
+const ask = (question: string, over: Partial<AssembleInput> = {}, history?: HistorySource): Promise<Assembly> =>
+  new Assembler({ bounded, ...(history ? { history } : {}) }).assemble({
     voice: { id: "book:book-1", identity: "book", stance: "conversation", persona },
     rules: { text: "Rules.", templates: [] },
     boundary: at(),
@@ -151,6 +158,58 @@ describe("unit focus: ask about this essay (philosophy-and-essays §4.1)", { tag
     expect(text(a)).not.toContain("Anger begins");
   });
 
+  it("keeps every layer to the unit when it is the whole scope: history and the selection too", async () => {
+    const stamp = stampOf(at());
+    const only = { bookId: "book-1", unitId: "anger" };
+    const turns: HistoryTurn[] = [
+      { id: "r1", speaker: "user", text: "Asked of everything.", stamp },
+      { id: "v1", speaker: "assistant", text: "Said of everything.", stamp },
+      { id: "r2", speaker: "user", text: "Asked of anger.", stamp, only },
+      { id: "v2", speaker: "assistant", text: "Said of anger.", stamp, only },
+      { id: "r3", speaker: "user", text: "Asked of grief.", stamp, only: { ...only, unitId: "grief" } },
+    ];
+    const scoped = (over: Partial<AssembleInput>): Promise<Assembly> =>
+      ask("And now?", { conversationId: "c", unitFocus: { ...focus, only: true }, ...over }, () => turns);
+    const said = (a: Assembly): string[] => a.parts.filter((p) => p.kind === "history").map((p) => p.text);
+    expect(said(await scoped({}))).toEqual(["Asked of anger.", "Said of anger."]);
+    expect(said(await scoped({ unitFocus: focus }))).toHaveLength(5);
+    const pick = (seq: number) => ({ bookId: "book-1", start: { seq, offset: 0 }, end: end(seq) });
+    await expect(scoped({ recipe: recipes.passage, selection: pick(1) })).rejects.toMatchObject({
+      code: "selection-outside-scope",
+    });
+    const a = await scoped({ recipe: recipes.passage, selection: pick(4) });
+    expect(a.parts.at(-1)!.text).toContain("Anger begins");
+  });
+
+  it("names the piece to a voice with a horizon only when it was there for all of it", async () => {
+    const voice = (seqs: number[]): AssembleInput["voice"] => ({
+      id: "book:book-1",
+      identity: "character",
+      stance: "conversation",
+      persona: { snapshots: [], facts: [] },
+      horizon: { id: "h", keep: (c) => !!c.seqs?.every((s) => seqs.includes(s)) },
+    });
+    const about = { unitFocus: focus, unitName: '"The Boathouse Secret"' };
+    for (const seqs of [[], [4], [4, 5]])
+      expect(text(await ask("What happened?", { ...about, voice: voice(seqs) }))).not.toContain("Boathouse");
+    expect(text(await ask("What happened?", { ...about, voice: voice([4, 5, 6]) }))).toContain("Boathouse");
+  });
+
+  it("takes outside arguments out of history for an answer from the text alone, and keeps them marked otherwise", async () => {
+    const turn: HistoryTurn = {
+      id: "v",
+      speaker: "assistant",
+      text: "The book says so. Habit misleads. Ask on.",
+      stamp: stampOf(at()),
+      outside: [{ from: 18, to: 33, date: "2026" }],
+    };
+    const said = async (outside: boolean): Promise<string | undefined> =>
+      (await ask("Go on.", { conversationId: "c", outside }, () => [turn])).parts.find((p) => p.kind === "history")
+        ?.text;
+    expect(await said(false)).toBe("The book says so.  Ask on.");
+    expect(await said(true)).toBe('The book says so. <outside date="2026">Habit misleads.</outside> Ask on.');
+  });
+
   it("brings the book's summary once, not one for every unit", async () => {
     expect(ids(await ask("What is wealth?")).filter((x) => x.startsWith("snapshot:"))).toEqual(["snapshot:s-book"]);
     const focused = ids(await ask("What is it about?", { unitFocus: focus })).filter((x) => x.startsWith("snapshot:"));
@@ -161,9 +220,9 @@ describe("unit focus: ask about this essay (philosophy-and-essays §4.1)", { tag
 describe("silence (G5, CONV-39)", { tags: ["unit"] }, () => {
   it("names the question's words that occur nowhere in bounds, and says nothing when there are none", async () => {
     expect(text(await ask("What do you make of smartphones and anger?"))).toContain(
-      "occur nowhere in the text you may use: make, smartphones.",
+      "are not the text's own (it may still speak of the matter in other words; look at the passages first): make, smartphones.",
     );
-    expect(text(await ask("What of anger and judgements?"))).not.toContain("occur nowhere");
+    expect(text(await ask("What of anger and judgements?"))).not.toContain("Words of the question");
   });
 
   it("marks a selected note as not the author's own text (PHIL-I1)", async () => {

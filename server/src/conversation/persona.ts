@@ -93,6 +93,8 @@ export interface PersonaInput {
     perpetrator?: boolean;
     /** The book tells of a perpetrator: the book voice speaks as a historian would (S3). */
     historian?: boolean;
+    /** An author of the book is one: the book voice treats what the author claims as a historian would (S3). */
+    historianOfAuthor?: boolean;
     outsideKnowledge?: boolean;
     outsideArguments?: boolean;
   };
@@ -133,5 +135,6 @@ export function composePersona(t: Templates, p: PersonaInput): Rules {
   if (pol.realPerson) first(`policy-real-person-${p.identity}`, "policy-real-person");
   if (pol.perpetrator) parts.push(t.render("policy-perpetrator", vars));
   if (pol.historian) parts.push(t.render("policy-historian", vars));
+  if (pol.historianOfAuthor) parts.push(t.render("policy-historian-author", vars));
   return joinRules(parts);
 }

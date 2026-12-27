@@ -20,6 +20,8 @@ export interface Participant {
   voiceId: string;
   identity: { kind: string; ref: string };
   stance: string;
+  /** An author's name when the conversation began, so its record keeps saying whose voice it was. */
+  name?: string;
 }
 
 export interface Conversation {
@@ -79,6 +81,9 @@ export interface CheckEvent {
     | "quote-relabelled"
     | "quote-beyond"
     | "outside-removed"
+    | "ungrounded-removed"
+    | "ungrounded-regenerated"
+    | "ungrounded-withheld"
     | "future-term-regenerated"
     | "future-term-withheld"
     | "reveal-pair-regenerated"
@@ -120,6 +125,8 @@ export interface Turn {
   stance: string | null;
   /** The unit the reader asked about, on the reader turn (§4.1). */
   unitFocus: UnitFocus | null;
+  /** The reader asked for the text alone, on the reader turn: nothing from outside the book (G3). */
+  textOnly: boolean;
   templateVersion: string | null;
   contextTraceId: string | null;
   usage: { inputTokens: number; outputTokens: number; cost: number | null; finishReason: string | null } | null;
@@ -164,6 +171,7 @@ interface TurnRow {
   safety_events: string;
   stance: string | null;
   unit_focus: string | null;
+  text_only: number;
   template_version: string | null;
   context_trace_id: string | null;
   usage: string | null;
@@ -211,6 +219,7 @@ function turnOf(r: TurnRow): Turn {
     safetyEvents: JSON.parse(r.safety_events) as { kind: string }[],
     stance: r.stance,
     unitFocus: r.unit_focus ? (JSON.parse(r.unit_focus) as UnitFocus) : null,
+    textOnly: r.text_only === 1,
     templateVersion: r.template_version,
     contextTraceId: r.context_trace_id,
     usage: r.usage ? (JSON.parse(r.usage) as Turn["usage"]) : null,
@@ -254,6 +263,7 @@ export interface NewTurn {
   status: TurnStatus;
   stance?: string | null;
   unitFocus?: UnitFocus | null;
+  textOnly?: boolean;
   templateVersion?: string | null;
 }
 
@@ -271,6 +281,10 @@ export type TurnPatch = Partial<
     | "usage"
     | "model"
     | "completedAt"
+    // Only a continuation moves a stamp, and only to a wider one or back to the one it had (CONV-46, D19).
+    | "boundaryAt"
+    | "boundaryMode"
+    | "boundaryLabels"
   >
 >;
 
@@ -445,8 +459,8 @@ export class ConversationStore {
         .prepare(
           `INSERT INTO turns (id, conversation_id, seq, client_turn_id, author, participant_id, reply_to, variant_index,
              selected, text, selection, boundary_at, boundary_mode, boundary_labels, status, stance, unit_focus,
-             template_version, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+             text_only, template_version, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
           id,
@@ -465,6 +479,7 @@ export class ConversationStore {
           t.status,
           t.stance ?? null,
           t.unitFocus ? JSON.stringify(t.unitFocus) : null,
+          t.textOnly ? 1 : 0,
           t.templateVersion ?? null,
           now,
         );
@@ -508,6 +523,9 @@ export class ConversationStore {
     if (p.usage !== undefined) json("usage", p.usage);
     if (p.model !== undefined) plain("model", p.model);
     if (p.completedAt !== undefined) plain("completed_at", p.completedAt);
+    if (p.boundaryAt !== undefined) json("boundary_at", p.boundaryAt);
+    if (p.boundaryMode !== undefined) plain("boundary_mode", p.boundaryMode);
+    if (p.boundaryLabels !== undefined) json("boundary_labels", p.boundaryLabels);
     if (sets.length === 0) return;
     this.db.prepare(`UPDATE turns SET ${sets.join(", ")} WHERE id = ?`).run(...args, id);
   }
@@ -526,6 +544,8 @@ export class ConversationStore {
    */
   history(conversationId: string, limit: number): HistoryTurn[] {
     const all = this.turns(conversationId);
+    // An exchange kept to one unit says so on its question; the answer is under the same limit.
+    const only = new Map(all.filter((t) => t.unitFocus?.only).map((t) => [t.id, t.unitFocus!]));
     // A crisis exchange never goes back to a model, the reader's words included (S4, P6).
     const crisis = new Set(all.filter((t) => t.status === "crisis" && t.replyTo).map((t) => t.replyTo!));
     return all
@@ -543,6 +563,10 @@ export class ConversationStore {
         speaker: t.author === "reader" ? "user" : "assistant",
         text: t.text,
         stamp: t.boundaryAt,
+        ...(only.has(t.replyTo ?? t.id) ? { only: only.get(t.replyTo ?? t.id)! } : {}),
+        ...(t.labels.some((l) => l.kind === "outside-knowledge")
+          ? { outside: t.labels.filter((l) => l.kind === "outside-knowledge") }
+          : {}),
       }));
   }
 

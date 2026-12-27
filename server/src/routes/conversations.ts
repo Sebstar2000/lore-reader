@@ -92,6 +92,7 @@ export function conversationProblem(e: unknown): ProblemError | null {
     }
     case "selection-outside-boundary":
     case "selection-outside-horizon":
+    case "selection-outside-scope":
     case "capability-missing":
     case "budget-refused":
       return contextProblems[e.code]();
@@ -147,10 +148,12 @@ export function positionOf(v: unknown): PositionHint | undefined {
  * `?bookId=&version=&range=<blockId>.<offset>,<blockId>.<offset>`: the page on screen, as the reader route
  * writes it, with the content version it is in.
  */
-function visibleOf(q: URLSearchParams): { position?: PositionHint } {
+export function visibleOf(q: URLSearchParams): { position?: PositionHint } {
   const bookId = q.get("bookId");
   const range = q.get("range");
-  if (!bookId || !range) return {};
+  if (range === null) return {};
+  // A page sent is never dropped quietly: the answer would come from a place the client did not mean.
+  if (!bookId) throw problems.validation([{ path: "bookId", code: "required" }]);
   const contentVersion = q.get("version");
   if (!contentVersion) throw problems.validation([{ path: "version", code: "required" }]);
   const at = (v: string | undefined): Locator | null => {
@@ -202,7 +205,8 @@ async function stream(ctx: RequestContext, events: AsyncIterable<TurnEvent>): Pr
 }
 
 /** The page on screen in the book the path names. */
-function visible(ctx: RequestContext): PositionHint | undefined {
+/** The same on a route that names its book in the path. */
+export function visible(ctx: RequestContext): PositionHint | undefined {
   const q = new URLSearchParams(ctx.url.searchParams);
   q.set("bookId", ctx.params["bookId"]!);
   return visibleOf(q).position;
@@ -351,13 +355,15 @@ export function conversationRoutes(d: { engine: ConversationEngine }): RouteDef[
         const title = b["title"];
         if (title !== undefined && (typeof title !== "string" || !title.trim() || title.length > 200))
           throw problems.validation([{ path: "title", code: "invalid" }]);
+        const position = positionOf(b["position"]);
+        const patch = {
+          ...(title !== undefined ? { title: (title as string).trim() } : {}),
+          ...(b["boundaryMode"] !== undefined ? { boundaryMode: modeOf(b["boundaryMode"]) } : {}),
+        };
         try {
           return {
             status: 200,
-            json: e.update(me(ctx).userId, ctx.params["conversationId"]!, rev as number, {
-              ...(title !== undefined ? { title: (title as string).trim() } : {}),
-              ...(b["boundaryMode"] !== undefined ? { boundaryMode: modeOf(b["boundaryMode"]) } : {}),
-            }),
+            json: e.update(me(ctx).userId, ctx.params["conversationId"]!, rev as number, patch, position),
           };
         } catch (err) {
           fail(err);
@@ -392,6 +398,9 @@ export function conversationRoutes(d: { engine: ConversationEngine }): RouteDef[
         const stance = b["stance"];
         if (stance !== undefined && (typeof stance !== "string" || !stance || stance.length > 40))
           throw problems.validation([{ path: "stance", code: "invalid" }]);
+        const textOnly = b["textOnly"];
+        if (textOnly !== undefined && typeof textOnly !== "boolean")
+          throw problems.validation([{ path: "textOnly", code: "invalid" }]);
         const unitFocus = focusOf(b["unitFocus"]);
         const selection = rangeOf(b["selection"], "selection");
         const position = positionOf(b["position"]);
@@ -402,6 +411,7 @@ export function conversationRoutes(d: { engine: ConversationEngine }): RouteDef[
             text: b["text"],
             ...(stance !== undefined ? { stance } : {}),
             ...(unitFocus ? { unitFocus } : {}),
+            ...(textOnly ? { textOnly } : {}),
             ...(selection ? { selection } : {}),
             ...(position ? { position } : {}),
           });

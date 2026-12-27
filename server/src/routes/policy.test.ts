@@ -205,6 +205,45 @@ describe("a book's people (SRV-44, review A12)", { tags: ["integration"] }, () =
     expect(policy.contributor(into)).toMatchObject({ realPerson: "living-private", source: "admin" });
   });
 
+  it("refuses a part in what happened for someone invented, in the API and in the database (S2)", async () => {
+    const id = (await people()).people.find((x: Json) => x.name === "Ostrel").id;
+    const { contributorId } = policy.contributors(book)[0]!;
+    for (const path of [`books/${book}/people/${id}`, `contributors/${contributorId}/classification`])
+      for (const policyRole of ["victim", "accused", "convicted", "perpetrator"]) {
+        const r = await put(path, { realPerson: "none", policyRole });
+        expect(r).toMatchObject({ status: 400, json: { fields: [{ path: "policyRole", code: "needs-real-person" }] } });
+      }
+    const invented = { realPerson: "none", policyRole: "victim" } as const;
+    expect(() => policy.setContributor(contributorId, invented, adminId)).toThrow(/CHECK/);
+    expect(() => policy.setEntity(book, id, invented, adminId)).toThrow(/CHECK/);
+  });
+
+  it("keeps each restriction of merged records, shows them, and clears them with the next decision (S2)", async () => {
+    const other = (await importBook(admin, essaysEpub("urn:lore-test:joined"), "j.epub")).result!.bookId;
+    const living = { realPerson: "living-public", policyRole: null } as const;
+    const harm = { realPerson: "historical", policyRole: "perpetrator" } as const;
+    policy.setEntity(other, "x", living, adminId);
+    policy.setEntity(other, "y", harm, adminId);
+    app.ingestion.decide(other, "ideas", "merge", { from: "x", into: "y" }, adminId);
+    expect(policy.entities(other).get("y")).toEqual({ ...harm, also: [living] });
+
+    const [kept, gone] = ["Vell Aster", "V. Aster"].map(
+      (name, i) => [name, `<dc:creator>${name}</dc:creator>`, `urn:lore-test:aster-${i}`] as const,
+    );
+    const bookOf = async (x: readonly [string, string, string]): Promise<string> =>
+      (await importBook(admin, essaysEpub(x[2], x[1]), "v.epub")).result!.bookId;
+    const b = await bookOf(kept!);
+    const into = policy.contributors(b)[0]!.contributorId;
+    const from = policy.contributors(await bookOf(gone!))[0]!.contributorId;
+    policy.setContributor(into, living, adminId);
+    policy.setContributor(from, harm, adminId);
+    expect((await api(admin, "POST", `/api/v1/admin/contributors/${from}/merge`, { intoId: into })).status).toBe(200);
+    const listed = (await get(`books/${b}/people?reveal=true`)).json.contributors[0];
+    expect(listed).toMatchObject({ ...harm, also: [living] });
+    const r = await put(`contributors/${into}/classification`, { realPerson: "historical" });
+    expect(r.json).toEqual({ contributorId: into, realPerson: "historical", policyRole: null, source: "admin" });
+  });
+
   it("asks for the same click before listing a book's merge proposals", async () => {
     const path = `books/${book}/registry/ideas`;
     expect(await get(path)).toMatchObject({ status: 409, json: { code: "policy.spoilers" } });

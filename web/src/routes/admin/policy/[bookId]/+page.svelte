@@ -13,6 +13,10 @@
   const own = $derived(data.book.policy);
   // Someone who appears in the book may be invented; whoever made the book is not.
   const kinds = Object.keys(messages.policyRealPerson);
+  const described = (c: { realPerson: string; policyRole: string | null }): string =>
+    [messages.policyRealPerson[c.realPerson], c.policyRole && messages.policyRoles[c.policyRole]]
+      .filter(Boolean)
+      .join(", ");
 </script>
 
 <svelte:head><title>{messages.policyBookTitle(data.book.title)}</title></svelte:head>
@@ -23,6 +27,7 @@
     <p>
       <strong translate="no">{name}</strong>
       {#if note}<span class="hint">{note}</span>{/if}
+      {#if c.also}<span class="hint">{messages.policyAlso(c.also.map(described))}</span>{/if}
       {#if c.source === "default"}<span class="hint">{messages.policyUnconfirmed}</span>{/if}
     </p>
     <div class="fields">

@@ -431,6 +431,8 @@ export interface BookPolicy {
 export interface PolicyClassification {
   realPerson: string;
   policyRole: string | null;
+  /** What merged records of the same person said; each restriction holds until they are classified again. */
+  also?: { realPerson: string; policyRole: string | null }[];
   source: "admin" | "default";
 }
 export type PolicyPerson = PolicyClassification & { id: string; name: string; kind: string };

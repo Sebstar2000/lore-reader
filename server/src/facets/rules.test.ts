@@ -4,6 +4,7 @@
 // declared mode, witnessed entries are derived from scenes and appearances (N5), and reveal pairs come
 // from facts the text reveals late (FIC-6). No database, no model.
 import { describe, expect, it } from "vitest";
+import { sortRevealWords } from "../ingestion/knowledge.ts";
 import { FacetRegistry, type SectionFact } from "../ingestion/registry.ts";
 import { Lint, outputSchema, validatePass, type PassBundle } from "../ingestion/steps.ts";
 import type { StepBlock } from "../ingestion/text.ts";
@@ -190,16 +191,26 @@ describe("the narrative module (M16)", { tags: ["unit"] }, () => {
     });
     const facts = [
       f("s", "narrative.scene", {}, [cite(0, 0, 5), cite(5, 0, 5)]),
-      f("a1", "narrative.appearance", { characterId: "x" }, [cite(1, 0, 4)]),
-      f("a2", "narrative.appearance", { characterId: "y" }, [cite(4, 0, 4)]),
-      f("ev", "narrative.event", { participantIds: ["x", "y", "z"] }, [cite(2, 0, 9)]),
+      f("a1", "narrative.appearance", { characterId: "x", how: "speaks" }, [cite(1, 0, 4)]),
+      f("a2", "narrative.appearance", { characterId: "y", how: "acts" }, [cite(4, 0, 4)]),
+      f("a3", "narrative.appearance", { characterId: "seen", how: "perceived" }, [cite(1, 0, 4)]),
+      f("a4", "narrative.appearance", { characterId: "writer", how: "writes" }, [cite(1, 0, 4)]),
+      f("ev", "narrative.event", { participantIds: ["x", "y", "z", "seen", "writer"] }, [cite(2, 0, 9)]),
       f("out", "narrative.event", { participantIds: ["x"] }, [cite(9, 0, 9)]),
     ];
     const w = witnessed(facts);
-    // x was on the page before the event; y arrives after it; z never appears; no scene covers "out".
+    // x was on the page before the event; y arrives after it; z never appears; no scene covers "out". Being
+    // seen or writing a letter does not show someone taking in what happens around it.
     expect(w.get("ev")!.map((k) => [k.entityId, k.mode])).toEqual([["x", "witnessed"]]);
     expect(w.get("ev")![0]!.learnedAt).toEqual(loc(2, 9));
     expect(w.has("out")).toBe(false);
+    // Gone before it: named in it, not there for it, until the text shows them back.
+    const move = (id: string, kind: string, b: number) =>
+      f(id, "narrative.event", { kind, participantIds: ["x"] }, [cite(b, 0, 9)]);
+    const later = f("later", "narrative.event", { participantIds: ["x"] }, [cite(4, 0, 9)]);
+    const left = [...facts, move("go", "departure", 2), later];
+    expect(witnessed(left).has("later")).toBe(false);
+    expect(witnessed([...left, move("back", "arrival", 3)]).has("later")).toBe(true);
   });
 
   it("makes reveal pairs only from facts that name what the text reveals (FIC-6)", () => {
@@ -235,6 +246,34 @@ describe("the narrative module (M16)", { tags: ["unit"] }, () => {
     expect(
       factReveal({ type: "narrative.event", payload: { revealedId: "", revealWords: ["murderer"] }, entities: [] }),
     ).toBeNull();
+  });
+
+  it("keeps only words that are not names the reader has among a reveal's words (BND-29a)", () => {
+    const p = (seq: number) => ({ seq, offset: 0 });
+    const entity = (id: string, name: string, seq: number) => ({
+      id,
+      name,
+      kind: "k",
+      firstSeen: p(seq),
+      citations: [],
+    });
+    const all = {
+      entities: [entity("a", "Mr. Wren", 1), entity("b", "Dr. Osk", 2), entity("c", "Lord Vane", 3)],
+      aliases: [{ entityId: "a", text: "Tobin Wren", learnedAt: p(4), citations: [] }],
+    };
+    const sort = (words: string[], at = 9) => sortRevealWords(words, ["a"], all, p(at));
+    expect(sort(["Wren", "the Wrens", "Wrens", "Tobin"])).toEqual({ words: ["the Wrens"], others: [] });
+    expect(sort(["Osk", "thief"])).toEqual({ words: ["thief"], others: ["b"] });
+    expect(sort(["Osk's", "Wren’s"])).toEqual({ words: [], others: ["b"] });
+    // A title is a role, a member's own too; a phrase that says more than a name stays; so does a name first given here.
+    expect(sort(["Lord", "murderer of Osk"])).toEqual({ words: ["Lord", "murderer of Osk"], others: [] });
+    expect(sort(["Mr", "Father"])).toEqual({ words: ["Mr", "Father"], others: [] });
+    // First given in the block that reveals, before the fact's own point: a reader before it lacks the name.
+    const first = { ...entity("d", "Marl", 9), firstSeen: { seq: 9, offset: 20 } };
+    const seen = { ...all, entities: [...all.entities, first, entity("e", "the Murderer", 1)] };
+    expect(sortRevealWords(["Marl"], ["a"], seen, { seq: 9, offset: 80 })).toEqual({ words: ["Marl"], others: [] });
+    // Someone the text calls by the role: it stays a role.
+    expect(sortRevealWords(["Murderer"], ["a"], seen, p(9))).toEqual({ words: ["Murderer"], others: [] });
   });
 
   it("states facts with typed roles, never losing who is which side (FIC-D3)", () => {

@@ -8,6 +8,7 @@
 // A stamp is the point where the reader has read what establishes the item: the end of an entity's first
 // mention, not its start, so a boundary that falls inside a name never serves the name (BND-I3).
 import type { Point } from "@lore/api";
+import type { PersonClass } from "../policy/classification.ts";
 
 export interface Citation {
   start: Point;
@@ -26,6 +27,8 @@ export interface EntityItem {
   /** Server-only (data model §5): never sent to reader clients. */
   realPerson?: "none" | "historical" | "living-public" | "living-private";
   policyRole?: "victim" | "accused" | "convicted" | "perpetrator" | null;
+  /** What other records of the same person say of them; every restriction holds (S2). */
+  also?: PersonClass[];
   citations: Citation[];
 }
 

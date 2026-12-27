@@ -7,7 +7,7 @@ import { type Clock, type Ids, uuid7 } from "../determinism.ts";
 import { problems, type ProblemError } from "../http/problem.ts";
 import { isoDate } from "./opf-metadata.ts";
 import type { ContributorRole, RawMetadata } from "./types.ts";
-import { restricted, stricter, type Classification } from "../policy/classification.ts";
+import { restricted, type Classification } from "../policy/classification.ts";
 
 export const CONTRIBUTOR_ROLES: readonly ContributorRole[] = ["author", "translator", "editor", "illustrator"];
 
@@ -295,32 +295,48 @@ export function writeMetadata(
     now,
     bookId,
   );
-  const protectedAuthors = db
-    .prepare(
-      `SELECT c.contributor_id AS id, c.real_person AS realPerson, c.policy_role AS policyRole
-       FROM book_contributors b JOIN contributor_classifications c ON c.contributor_id = b.contributor_id
-       WHERE b.book_id = ? AND b.role = 'author'`,
-    )
-    .all(bookId) as unknown as ({ id: string } & Classification)[];
+  const authorIds = (): string[] =>
+    (
+      db
+        .prepare(`SELECT contributor_id AS id FROM book_contributors WHERE book_id = ? AND role = 'author'`)
+        .all(bookId) as { id: string }[]
+    ).map((x) => x.id);
+  const authorsBefore = authorIds();
   db.prepare(`DELETE FROM book_contributors WHERE book_id = ?`).run(bookId);
   const ins = db.prepare(
     `INSERT OR IGNORE INTO book_contributors (book_id, contributor_id, role, ordinal) VALUES (?, ?, ?, ?)`,
   );
   meta.contributors.forEach((c, i) => ins.run(bookId, contributorFor(db, d, c), c.role, i));
-  // An edited byline must not undo an admin's protection of the person it named (S2): the book keeps it.
-  const credited = new Set(
-    (
-      db.prepare(`SELECT contributor_id AS id FROM book_contributors WHERE book_id = ?`).all(bookId) as { id: string }[]
-    ).map((x) => x.id),
-  );
-  const gone = protectedAuthors.filter((a) => !credited.has(a.id) && restricted(a));
-  if (gone.length) {
-    const held = gone.reduce((a, x) => stricter(a, x));
-    db.prepare(
-      `INSERT OR REPLACE INTO book_author_holds (book_id, real_person, policy_role, held_at) VALUES (?, ?, ?, ?)`,
-    ).run(bookId, held.realPerson, held.policyRole, now);
+  // An edited byline must not undo an admin's protection of the person it named (S2): the book keeps it when
+  // they are no longer its author, whether they left or are now credited as something else.
+  const authorsNow = authorIds();
+  for (const id of authorsNow)
+    db.prepare(`DELETE FROM book_author_holds WHERE book_id = ? AND contributor_id = ?`).run(bookId, id);
+  for (const id of authorsBefore.filter((x) => !authorsNow.includes(x))) {
+    const c = storedClassification(db, id);
+    if (c && restricted(c))
+      db.prepare(
+        `INSERT OR REPLACE INTO book_author_holds (book_id, contributor_id, classification, held_at) VALUES (?, ?, ?, ?)`,
+      ).run(bookId, id, JSON.stringify(c), now);
   }
+  // A hold counts from the latest change of author, so a decision about the newest one made before it does not
+  // lift the hold.
+  if (authorsNow.length !== authorsBefore.length || authorsNow.some((x) => !authorsBefore.includes(x)))
+    db.prepare(`UPDATE book_author_holds SET held_at = ? WHERE book_id = ?`).run(now, bookId);
   refreshSearchText(db, bookId);
+}
+
+/** What an admin recorded about a contributor, or null. */
+export function storedClassification(db: DatabaseSync, contributorId: string): Classification | null {
+  const r = db
+    .prepare(
+      `SELECT real_person AS realPerson, policy_role AS policyRole, also FROM contributor_classifications
+       WHERE contributor_id = ?`,
+    )
+    .get(contributorId) as (Classification & { also: string }) | undefined;
+  if (!r) return null;
+  const also = JSON.parse(r.also as unknown as string) as NonNullable<Classification["also"]>;
+  return { realPerson: r.realPerson, policyRole: r.policyRole, ...(also.length ? { also } : {}) };
 }
 
 /** Rebuild the folded search text of a book: title, subtitle, contributors and their alternate names, series, subjects. */

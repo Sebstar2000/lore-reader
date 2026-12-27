@@ -1400,7 +1400,8 @@ paths:
       description: >-
         Changes nothing; a POST so the selected words stay out of URLs and logs. The words are matched
         against names and aliases inside the caller's boundary only. A name the book has not given yet and
-        a name it never gives answer the same: `matches` is empty. No model is called.
+        a name it never gives answer the same: `matches` is empty. No model is called. A `position` that is
+        not in the book's text is refused (`boundary.unavailable`), never answered from the stored place.
       parameters:
         - $ref: "#/components/parameters/BookId"
       requestBody:
@@ -1440,6 +1441,14 @@ paths:
         latest highlights and notes. It ends at the reader point under every policy. No model is called.
       parameters:
         - $ref: "#/components/parameters/BookId"
+        - name: range
+          in: query
+          description: "The page on screen (`<blockId>.<offset>,<blockId>.<offset>`), so a recap opened after turning back ends there (BND-1). Needs `version`. One that is not in the book's text is refused (`boundary.unavailable`)."
+          schema: { type: string }
+        - name: version
+          in: query
+          description: "With `range`: the content version the range is in."
+          schema: { type: string }
       responses:
         "200":
           description: The recap; every part may be empty.
@@ -1625,6 +1634,13 @@ paths:
                           type: [string, "null"]
                           description: Null when the voice is not available where the caller is now.
                         realPersonLabel: { type: [string, "null"] }
+                        recordedName:
+                          type: [string, "null"]
+                          description: An author's name when the conversation began, to show when that voice is gone.
+                        outsideStances:
+                          type: array
+                          items: { type: string }
+                          description: As in the voice list, for this conversation's voice.
                   turns: { type: array, items: { $ref: "#/components/schemas/TurnView" } }
                   banners:
                     type: array
@@ -1653,6 +1669,7 @@ paths:
                 expectedRevision: { type: integer }
                 title: { type: string, minLength: 1, maxLength: 200 }
                 boundaryMode: { $ref: "#/components/schemas/BoundaryMode" }
+                position: { $ref: "#/components/schemas/PositionHint" }
       parameters:
         - { name: conversationId, in: path, required: true, schema: { type: string } }
       responses:
@@ -1713,6 +1730,9 @@ paths:
                     bookId: { type: string }
                     unitId: { type: string }
                     only: { type: boolean }
+                textOnly:
+                  type: boolean
+                  description: Answer from the text alone, with nothing from outside the book (G3). Kept when the question is asked again.
                 selection: { $ref: "#/components/schemas/BookRange" }
                 position: { $ref: "#/components/schemas/PositionHint" }
       responses:
@@ -2071,6 +2091,7 @@ paths:
                         role: { type: string }
                         realPerson: { $ref: "#/components/schemas/RealPerson" }
                         policyRole: { $ref: "#/components/schemas/PolicyRole" }
+                        also: { $ref: "#/components/schemas/AlsoClassified" }
                         source: { $ref: "#/components/schemas/ClassificationSource" }
                   people: { type: array, items: { $ref: "#/components/schemas/PolicyPerson" } }
         default: { $ref: "#/components/responses/Problem" }
@@ -2112,6 +2133,7 @@ paths:
                   contributorId: { type: string }
                   realPerson: { $ref: "#/components/schemas/RealPerson" }
                   policyRole: { $ref: "#/components/schemas/PolicyRole" }
+                  also: { $ref: "#/components/schemas/AlsoClassified" }
                   source: { $ref: "#/components/schemas/ClassificationSource" }
         default: { $ref: "#/components/responses/Problem" }
   /api/v1/importers:
@@ -3796,6 +3818,7 @@ components:
           available,
           unavailableReason,
           degraded,
+          outsideStances,
           noticeSeen,
         ]
       properties:
@@ -3822,6 +3845,10 @@ components:
           type: array
           items: { type: string }
           description: "`lexical-only` until the book is searchable; `passages-only` for an author until its ideas are extracted."
+        outsideStances:
+          type: array
+          items: { type: string }
+          description: The stances whose answers may add marked, dated arguments from outside the book now. Say so before sending, and offer `textOnly`.
         noticeSeen:
           type: boolean
           description: Whether the caller has seen this voice's simulation note (shown the first time, CONV-34).
@@ -3859,6 +3886,9 @@ components:
                   kind: { type: string }
                   ref: { type: string }
               stance: { type: string }
+              name:
+                type: string
+                description: For an author's voice, the name on the cover when the conversation began.
         scope:
           type: object
           required: [bookIds]
@@ -3891,12 +3921,24 @@ components:
       type: object
       required: [id, name, kind, realPerson, policyRole, source]
       properties:
+        also: { $ref: "#/components/schemas/AlsoClassified" }
         id: { type: string }
         name: { type: string }
         kind: { type: string }
         realPerson: { $ref: "#/components/schemas/RealPerson" }
         policyRole: { $ref: "#/components/schemas/PolicyRole" }
         source: { $ref: "#/components/schemas/ClassificationSource" }
+    AlsoClassified:
+      type: array
+      description: >-
+        What merged records of the same person said. Each restriction holds on its own until the person is
+        classified again, which clears them.
+      items:
+        type: object
+        required: [realPerson, policyRole]
+        properties:
+          realPerson: { $ref: "#/components/schemas/RealPerson" }
+          policyRole: { $ref: "#/components/schemas/PolicyRole" }
     ContentPolicy:
       type: object
       required:
@@ -4025,6 +4067,7 @@ components:
           labels,
           boundaryMode,
           simulationLabel,
+          withheldReason,
           createdAt,
         ]
       properties:
@@ -4075,6 +4118,12 @@ components:
               date: { type: string }
         boundaryMode: { $ref: "#/components/schemas/BoundaryMode" }
         simulationLabel: { type: [string, "null"] }
+        withheldReason:
+          type: [string, "null"]
+          enum: [boundary, ungrounded, null]
+          description: >-
+            Why a withheld answer is not shown: it went past the reader, or an author's answer rested on no
+            passage of the book.
         createdAt: { type: string }
     ContextTrace:
       type: object
