@@ -348,6 +348,25 @@ describe("conversation (M14)", { tags: ["integration"] }, () => {
       (x: Json) => x.id === id,
     );
     expect(bare).toMatchObject({ title: "", preview: { later: true } });
+    // A change made from a page answers at that page, and one that cannot be placed changes nothing.
+    const patch = (position?: Json) =>
+      api(member, "PATCH", `/api/v1/conversations/${id}`, {
+        boundaryMode: "follow",
+        expectedRevision: current,
+        ...(position ? { position } : {}),
+      });
+    const at = (blockId: string) => ({
+      bookId: book,
+      contentVersion: version,
+      range: { start: { blockId, offset: 0 }, end: { blockId, offset: 40 } },
+    });
+    let current = stored.conversation.revision;
+    expect((await patch(at("nowhere"))).status).toBeGreaterThanOrEqual(400);
+    const placed = await patch(at(here.id));
+    expect(placed.status).toBe(200);
+    expect(placed.json.conversation.title).toBe("What is on this page?");
+    current = placed.json.conversation.revision;
+    expect((await patch()).json.conversation.title).toBe("");
   });
 
   it("refuses a page on screen that does not resolve, and says which part of a page past the tolerance counts (CONV-17, BND-34)", async () => {
@@ -740,6 +759,15 @@ describe("conversation review regressions (M14 review)", { tags: ["integration"]
       api(me2, "PATCH", `/api/v1/conversations/${id}`, { boundaryMode: "follow", expectedRevision });
     for (const r of [await patch(back.conversation.revision), await patch(back.conversation.revision)])
       expect(JSON.stringify(r.json)).not.toContain("Stone 203");
+    // Nor does sending the create again.
+    const again = await api(me2, "POST", "/api/v1/conversations", {
+      id,
+      bookIds: [book],
+      participants: [{ voiceId: `book:${book}` }],
+      boundaryMode: "follow",
+    });
+    expect(again.status).toBeLessThan(300);
+    expect(JSON.stringify(again.json)).not.toContain("Stone 203");
   });
 
   it("ends an answer when the reader goes back while it streams, and releases nothing more (B1, B5, B11)", async () => {
