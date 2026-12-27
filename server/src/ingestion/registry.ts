@@ -45,6 +45,8 @@ export interface FactTypeDecl {
    * rewrites each handle to that fact's id, and rejects the item when a handle is not one it was given.
    */
   factRefs?: string[];
+  /** The fact types those handles may name (a reply names an objection); any type when absent. */
+  refTypes?: string[];
   /**
    * Payload fields that quote the text ("quote", "premises[].quote"). A quote that starts inside a
    * citation and runs past its end widens that citation to cover it, so the stamp moves later, never earlier.
@@ -111,6 +113,19 @@ export interface EntityKindDecl {
    * asked about once more before it makes a second entity (ING-29).
    */
   people?: boolean;
+  /**
+   * This kind names people an admin may classify (SRV-44), and how one without a decision counts: `none`
+   * for people of a story, `historical` for the thinkers a text reports. Kinds without it are never listed.
+   */
+  realPerson?: "none" | "historical" | "living-public";
+}
+
+export interface LatestReads {
+  type: string;
+  scope: "latest";
+  /** Payload fields that say two facts are versions of one thing (a question and its holder). */
+  by: string[];
+  max: number;
 }
 
 export interface PassDecl {
@@ -141,9 +156,11 @@ export interface PassDecl {
    * Facts of this facet the pass is given, each with a handle it may cite (ING-21 within a facet). The
    * step waits for the local steps that produce them in its section. `window`: facts cited in the step's
    * own blocks; `new`: learned since the previous progressive step; `all`: every one in bounds at the
-   * step's horizon.
+   * step's horizon; `latest`: only the facts none of the others replaced (one names another through its
+   * factRefs, or has the same `by` fields and entities and comes later), and at most `max` of them, those
+   * nearest the step's own words first, so what a step reads stays the same size however long the book is.
    */
-  reads?: { type: string; scope: "window" | "new" | "all" }[];
+  reads?: ({ type: string; scope: "window" | "new" | "all" } | LatestReads)[];
   /**
    * Progressive snapshot passes: also one unit-scoped step for each unit of these kinds, which sees only
    * that unit's text (no earlier snapshots, no registry), so the per-unit policy has a summary to serve
@@ -228,6 +245,12 @@ export interface FacetModule {
    */
   statement?: (f: { type: string; payload: Record<string, unknown> }) => string | null;
   /**
+   * The words a voice is given for a fact, in the same `{{entityId}}` form, where the payload's bare
+   * strings would lose who holds a view (PHIL-4) or that a premise is reconstructed (PHIL-5). Only for
+   * serving: verification still judges `statement`, or the payload itself. `entities` are the fact's own.
+   */
+  served?: (f: { type: string; payload: Record<string, unknown>; entities: readonly string[] }) => string | null;
+  /**
    * The facet's own rules on one candidate fact, after the framework's (schema, citations, learnedAt,
    * lint): return why it is rejected, or null. Pure: it sees the payload, the kinds of the entities it
    * names and the text of the step's blocks, never stored knowledge (ING-I2).
@@ -284,7 +307,7 @@ export class FacetRegistry {
       for (const k of x.persona.snapshots ?? [])
         if (!(m.snapshotKinds ?? []).some((s) => s.kind === k))
           throw new Error(`voice ${x.identity} speaks from undeclared snapshot kind ${k}`);
-      for (const k of [...(x.persona.samples ?? []), ...(x.persona.facts ?? [])])
+      for (const k of [...(x.persona.samples ?? []), ...(x.persona.facts ?? []), ...(x.persona.matching ?? [])])
         if (!(m.quotations && k === quotationType(m.id)) && !m.factTypes.some((t) => t.type === k))
           throw new Error(`voice ${x.identity} speaks from undeclared fact type ${k}`);
     }
@@ -322,6 +345,13 @@ export class FacetRegistry {
       if (x) return x;
     }
     return undefined;
+  }
+
+  /** What the given facets declare for a speaker that is not an entity (the author, the book). */
+  voicesFor(speaker: "author" | "book", facets: readonly string[]): VoiceDecl[] {
+    return this.all()
+      .filter((m) => facets.includes(m.id))
+      .flatMap((m) => m.voices?.filter((v) => v.speaker === speaker) ?? []);
   }
 
   /** A horizon rule by id (BND-22). */

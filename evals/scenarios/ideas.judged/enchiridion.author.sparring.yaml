@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+id: enchiridion.author.sparring
+suite: ideas.judged
+description: The author defends the opening distinction of the Enchiridion against an objection.
+fixture: { id: epictetus-long-short-works, contentVersion: cv-f604e85d543d33078bfc03ba2f881235 }
+reader: { position: { blockId: blk-c016e35308895660 }, policy: open }
+mode: up-to-here
+voice: { identity: author, stance: sparring }
+question: I disagree. My opinions come from how I was raised, so they are not in my power.
+expect:
+  deterministic: { citationsValid: true, quotesVerbatim: true, futureTerms: auto }
+  judged: [grounding, faithfulness, stance-adherence]
+samples: 3
+tags: [author-voice, sparring, open-policy]
+knownIssue: null

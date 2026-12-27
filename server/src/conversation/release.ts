@@ -9,9 +9,10 @@
 //    canonical text inside the passage it cites, through `screenQuote` (G2), or it is relabelled as
 //    paraphrase or loses the wrong attribution; any quote-like span found only past the boundary is a
 //    B11 hit, wherever it stands (an unclosed quotation, inside outside knowledge); outside knowledge is
-//    kept, labelled and dated only where the voice and the reader allow it (G3). A quotation that never
-//    closes within its limit ends the attempt; an outside block that never closes is dropped through its
-//    end tag.
+//    kept, labelled and dated only where the voice and the reader allow it (G3). Whatever opens like an
+//    outside tag is one, however it is spelled: its contents are shown only when the whole block is
+//    well formed, dated and allowed, and are dropped through the end tag otherwise. A quotation that never
+//    closes within its limit ends the attempt.
 // 2. The boundary layer's stream screen (B11, BND-24 to BND-29b) then reads the visible text, as the
 //    reader will see it: with citation markers and emphasis marks taken out, so removing markup can never
 //    join two harmless pieces into a future term. It holds back unfinished words and stops on a future
@@ -25,7 +26,12 @@ import type { ScreenHit, StreamScreen } from "../boundary/screen.ts";
 import type { CitationEntry } from "../context/assemble.ts";
 import { type CheckEvent, clipText, type TurnCitation, type TurnLabel } from "./store.ts";
 
-export type ReleaseHit = ScreenHit | { kind: "quote-beyond" } | { kind: "quote-overflow" };
+export type ReleaseHit =
+  | ScreenHit
+  | { kind: "quote-beyond" }
+  | { kind: "quote-overflow" }
+  /** Nothing in an author's answer rests on a passage (grounding.ts). */
+  | { kind: "ungrounded" };
 
 export type ReleaseEvent =
   | { type: "text"; text: string }
@@ -68,7 +74,22 @@ const group = /^\[(\d{1,4}(?:\s*[,;]\s*\d{1,4}){0,7})\]/;
 const groupStart = /^\[(?:\d{1,4}(?:\s*[,;]\s*\d{1,4}){0,7}\s*[,;]?\s*)?$/;
 const handlesOf = (g: string): number[] => g.split(/[,;]/).map((x) => Number(x.trim()));
 const groups = /\[\d{1,4}(?:\s*[,;]\s*\d{1,4}){0,7}\]/g;
-const endTag = "</outside>";
+/**
+ * An outside tag as a model may write it: any case, spacing, quoting or suffix (`<OutsideKnowledge>`). The
+ * attributes are read separately, so a tag that says its date in a way Lore does not know is still a tag.
+ */
+const tagName = String.raw`<\s{0,3}outside[\w-]*`;
+const openTag = new RegExp(String.raw`^${tagName}([^<>]{0,200})>`, "i");
+const openStart = new RegExp(String.raw`^${tagName}`, "i");
+const anyOpen = new RegExp(tagName, "i");
+/** The next opening or closing tag, for counting blocks inside blocks. */
+const eitherTag = new RegExp(String.raw`(${tagName})|<\s{0,3}\/\s{0,3}outside[\w-]*\s{0,3}>`, "i");
+const endTag = /<\s{0,3}\/\s{0,3}outside[\w-]*\s{0,3}>/i;
+/** What may still become an outside tag, open or closing, once more text arrives. */
+const tagStart = /^<\s{0,3}(?:\/\s{0,3})?(?:o(?:u(?:t(?:s(?:i(?:d(?:e[\w-]*\s{0,3})?)?)?)?)?)?)?$/i;
+const dateOf = /(?:^|\s)date\s*=\s*(?:"([^"]*)"|'([^']*)'|“([^”]*)”|([^\s"'>]+))/i;
+/** The year the knowledge comes from, or a day in it (G3). */
+const dated = /^[12]\d{3}(?:-\d{2}(?:-\d{2})?)?$/;
 
 type Pending = ReleaseEvent;
 
@@ -88,8 +109,8 @@ export class Release {
   private marks: number[] = [];
   /** Screen text for visible text not yet fed. */
   private unfed: string[] = [];
-  /** An outside block too long to hold: everything through its end tag is dropped. */
-  private skipping = false;
+  /** How many outside blocks are open in text being dropped: everything through the last end tag goes. */
+  private skipping = 0;
   private readonly cited = new Set<number>();
   private stopped: ReleaseHit | null = null;
   /** Screen text of the prior reply still held back by the screen: already shown, so not released again. */
@@ -231,15 +252,16 @@ export class Release {
   private read(more: string, final: boolean): void {
     this.buf += more;
     for (;;) {
-      if (this.skipping) {
-        const at = this.buf.indexOf(endTag);
-        if (at < 0) {
-          // Keep only what could be the start of the end tag.
-          this.buf = final ? "" : this.buf.slice(-(endTag.length - 1));
+      while (this.skipping) {
+        const at = eitherTag.exec(this.buf);
+        if (!at) {
+          // Keep only what could be the start of a tag.
+          const lt = this.buf.lastIndexOf("<");
+          this.buf = final || lt < 0 || this.buf.length - lt > 80 ? "" : this.buf.slice(lt);
           return;
         }
-        this.buf = this.buf.slice(at + endTag.length);
-        this.skipping = false;
+        this.buf = this.buf.slice(at.index + at[0].length);
+        this.skipping += at[1] ? 1 : -1;
       }
       const i = this.nextSpecial(this.buf);
       if (i < 0) {
@@ -290,49 +312,58 @@ export class Release {
       return "done";
     }
     if (c === "<") {
-      const open = /^<outside(?:\s+date="([^"<>]{0,32})")?\s*>/.exec(s);
-      if (open) {
-        const close = s.indexOf(endTag, open[0].length);
-        if (close < 0) {
-          if (!final && s.length < maxOutsideChars) return "wait";
-          // An unclosed or overlong block is dropped whole, through its end tag: it was never labelled.
-          this.event({ type: "check", check: { kind: "outside-removed", reason: "unclosed" } });
-          this.buf = "";
-          this.skipping = !final;
+      if (openStart.test(s)) {
+        const drop = (reason: string, rest?: string): "done" => {
+          this.event({ type: "check", check: { kind: "outside-removed", reason } });
+          // Without a known end, the reader drops text until every block opened from here is closed.
+          this.buf = rest ?? s.slice(openStart.exec(s)![0].length);
+          this.skipping = rest === undefined ? 1 : 0;
           return "done";
+        };
+        const open = openTag.exec(s);
+        const close = endTag.exec(s);
+        if (!open || !close || close.index < open[0].length) {
+          if (!final && !close && s.length < maxOutsideChars) return "wait";
+          // A tag that never ends, or a block that is unclosed or too long, was never labelled: all of it goes.
+          if (!close) return drop("unclosed");
+          return drop("malformed");
         }
-        const body = s
-          .slice(open[0].length, close)
-          .replace(new RegExp(`\\s*${groups.source}`, "g"), "")
-          .trim();
-        this.buf = s.slice(close + endTag.length);
-        if (!this.d.outsideAllowed) {
-          this.event({ type: "check", check: { kind: "outside-removed", reason: "not-allowed" } });
-          return "done";
-        }
+        const rest = s.slice(close.index + close[0].length);
+        const inside = s.slice(open[0].length, close.index);
+        // One block inside another: what follows the first end tag still belongs to the outer one.
+        if (anyOpen.test(inside)) return drop("nested");
+        if (!this.d.outsideAllowed) return drop("not-allowed", rest);
+        const d = dateOf.exec(open[1]!);
+        const date = (d?.[1] ?? d?.[2] ?? d?.[3] ?? d?.[4] ?? "").trim();
+        if (!dated.test(date)) return drop("undated", rest);
+        const body = inside.replace(new RegExp(`\\s*${groups.source}`, "g"), "").trim();
+        this.buf = rest;
         // Quotations inside outside knowledge are checked like any other (B11).
         for (const q of body.matchAll(/["“]([^"“”]+)["”]/g)) if (this.beyond(q[1]!)) return "hit";
         const from = this.shown;
         this.emit(body);
-        this.event({
-          type: "label",
-          label: { kind: "outside-knowledge", from, to: this.shown, ...(open[1] ? { date: open[1] } : {}) },
-        });
+        this.event({ type: "label", label: { kind: "outside-knowledge", from, to: this.shown, date } });
         return "done";
       }
-      const maybe = "<outside".startsWith(s) || /^<outside[\s>]/.test(s) || endTag.startsWith(s);
-      if (!final && maybe && s.length < 60 && !s.includes(">")) return "wait";
       // A stray closing tag is markup noise; anything else is text.
-      if (s.startsWith(endTag)) {
-        this.buf = s.slice(endTag.length);
+      const stray = endTag.exec(s);
+      if (stray?.index === 0) {
+        this.buf = s.slice(stray[0].length);
         return "done";
       }
+      if (!final && tagStart.test(s)) return "wait";
       this.emit("<");
       this.buf = s.slice(1);
       return "done";
     }
     // A quotation: held until its closing mark and any handle right after it.
     const close = s.indexOf(closeQuote[c]!, 1);
+    // An outside block inside a quotation can be neither checked nor labelled: the attempt ends.
+    if (anyOpen.test(close < 0 ? s : s.slice(0, close))) {
+      this.event({ type: "check", check: { kind: "outside-removed", reason: "in-quotation" } });
+      this.stopped = { kind: "quote-overflow" };
+      return "hit";
+    }
     if (close < 0) {
       if (!final && s.length < maxQuoteChars) return "wait";
       if (this.beyond(s.slice(1))) return "hit";

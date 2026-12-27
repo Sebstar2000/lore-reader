@@ -6,7 +6,7 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { Point } from "@lore/api";
 import type { BoundaryStamp } from "../boundary/layer.ts";
-import type { HistoryTurn } from "../context/assemble.ts";
+import type { HistoryTurn, UnitFocus } from "../context/assemble.ts";
 import type { BoundaryMode } from "../boundary/service.ts";
 import { transaction } from "../db/database.ts";
 import { uuid7, type Clock, type Ids } from "../determinism.ts";
@@ -20,6 +20,8 @@ export interface Participant {
   voiceId: string;
   identity: { kind: string; ref: string };
   stance: string;
+  /** An author's name when the conversation began, so its record keeps saying whose voice it was. */
+  name?: string;
 }
 
 export interface Conversation {
@@ -79,6 +81,9 @@ export interface CheckEvent {
     | "quote-relabelled"
     | "quote-beyond"
     | "outside-removed"
+    | "ungrounded-removed"
+    | "ungrounded-regenerated"
+    | "ungrounded-withheld"
     | "future-term-regenerated"
     | "future-term-withheld"
     | "reveal-pair-regenerated"
@@ -113,6 +118,15 @@ export interface Turn {
   labels: TurnLabel[];
   checkEvents: CheckEvent[];
   safetyEvents: { kind: string }[];
+  /**
+   * The stance the reply was made in, and on a reader turn the one it asked for (PHIL-8): kept per turn, so
+   * an answer stays labelled when a later one takes another stance. Null on turns made before M22.
+   */
+  stance: string | null;
+  /** The unit the reader asked about, on the reader turn (§4.1). */
+  unitFocus: UnitFocus | null;
+  /** The reader asked for the text alone, on the reader turn: nothing from outside the book (G3). */
+  textOnly: boolean;
   templateVersion: string | null;
   contextTraceId: string | null;
   usage: { inputTokens: number; outputTokens: number; cost: number | null; finishReason: string | null } | null;
@@ -155,6 +169,9 @@ interface TurnRow {
   labels: string;
   check_events: string;
   safety_events: string;
+  stance: string | null;
+  unit_focus: string | null;
+  text_only: number;
   template_version: string | null;
   context_trace_id: string | null;
   usage: string | null;
@@ -200,6 +217,9 @@ function turnOf(r: TurnRow): Turn {
     labels: JSON.parse(r.labels) as TurnLabel[],
     checkEvents: JSON.parse(r.check_events) as CheckEvent[],
     safetyEvents: JSON.parse(r.safety_events) as { kind: string }[],
+    stance: r.stance,
+    unitFocus: r.unit_focus ? (JSON.parse(r.unit_focus) as UnitFocus) : null,
+    textOnly: r.text_only === 1,
     templateVersion: r.template_version,
     contextTraceId: r.context_trace_id,
     usage: r.usage ? (JSON.parse(r.usage) as Turn["usage"]) : null,
@@ -241,6 +261,9 @@ export interface NewTurn {
   boundaryMode: BoundaryMode;
   boundaryLabels?: Record<string, string>;
   status: TurnStatus;
+  stance?: string | null;
+  unitFocus?: UnitFocus | null;
+  textOnly?: boolean;
   templateVersion?: string | null;
 }
 
@@ -383,6 +406,17 @@ export class ConversationStore {
     return this.get(ownerUserId, id);
   }
 
+  /** The stance a participant now speaks in: the one of its latest reply, shown in the header (PHIL-8). */
+  setStance(id: string, participantId: string, stance: string): void {
+    const r = this.db.prepare(`SELECT participants FROM conversations WHERE id = ?`).get(id) as
+      { participants: string } | undefined;
+    if (!r) return;
+    const participants = (JSON.parse(r.participants) as Participant[]).map((p) =>
+      p.id === participantId ? { ...p, stance } : p,
+    );
+    this.db.prepare(`UPDATE conversations SET participants = ? WHERE id = ?`).run(JSON.stringify(participants), id);
+  }
+
   /** Tombstones the conversation and drops its turns' text (CONV-14). */
   delete(ownerUserId: string, id: string): boolean {
     const now = this.clock.now().toISOString();
@@ -424,8 +458,9 @@ export class ConversationStore {
       this.db
         .prepare(
           `INSERT INTO turns (id, conversation_id, seq, client_turn_id, author, participant_id, reply_to, variant_index,
-             selected, text, selection, boundary_at, boundary_mode, boundary_labels, status, template_version, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?)`,
+             selected, text, selection, boundary_at, boundary_mode, boundary_labels, status, stance, unit_focus,
+             text_only, template_version, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
           id,
@@ -442,6 +477,9 @@ export class ConversationStore {
           t.boundaryMode,
           JSON.stringify(t.boundaryLabels ?? {}),
           t.status,
+          t.stance ?? null,
+          t.unitFocus ? JSON.stringify(t.unitFocus) : null,
+          t.textOnly ? 1 : 0,
           t.templateVersion ?? null,
           now,
         );
@@ -506,6 +544,8 @@ export class ConversationStore {
    */
   history(conversationId: string, limit: number): HistoryTurn[] {
     const all = this.turns(conversationId);
+    // An exchange kept to one unit says so on its question; the answer is under the same limit.
+    const only = new Map(all.filter((t) => t.unitFocus?.only).map((t) => [t.id, t.unitFocus!]));
     // A crisis exchange never goes back to a model, the reader's words included (S4, P6).
     const crisis = new Set(all.filter((t) => t.status === "crisis" && t.replyTo).map((t) => t.replyTo!));
     return all
@@ -523,6 +563,10 @@ export class ConversationStore {
         speaker: t.author === "reader" ? "user" : "assistant",
         text: t.text,
         stamp: t.boundaryAt,
+        ...(only.has(t.replyTo ?? t.id) ? { only: only.get(t.replyTo ?? t.id)! } : {}),
+        ...(t.labels.some((l) => l.kind === "outside-knowledge")
+          ? { outside: t.labels.filter((l) => l.kind === "outside-knowledge") }
+          : {}),
       }));
   }
 

@@ -14,6 +14,7 @@ import { generatedCoverSvg, makeCover } from "./covers.ts";
 import { libraryDataFiles } from "./files.ts";
 import { collectBookFiles } from "./gc.ts";
 import { readOpfMetadata } from "./opf-metadata.ts";
+import { ContentPolicy } from "../policy/policy.ts";
 import { parseXml, findFirst } from "./xml.ts";
 import { convertTxt } from "./txt.ts";
 import { proposeProfile, detectStructure } from "./profiles.ts";
@@ -728,6 +729,17 @@ describe("bundled sample book (WEB-9, SRV-16)", { tags: ["integration"] }, () =>
     });
     expect(book.contributors.map((c: Json) => c.name)).toEqual(["Robert Louis Stevenson"]);
     expect(book.provenance.title).toEqual({ kind: "importer" });
+    // Its author is known from the source (D22 as amended), until somebody edits the byline.
+    const policy = new ContentPolicy({ db: app.instance.db, clock: t.clock, settings: app.instance.settings });
+    const known = (): boolean => policy.authorKnown(r.json.bookId);
+    expect(known()).toBe(true);
+    const metadata = { contributors: [{ name: "Somebody Else", role: "author" }] };
+    const edited = await api(admin, "PATCH", `/api/v1/books/${r.json.bookId}/metadata`, {
+      revision: book.revision,
+      metadata,
+    });
+    expect(edited.status, JSON.stringify(edited.json)).toBe(200);
+    expect(known()).toBe(false);
     const again = await api(admin, "POST", "/api/v1/admin/sample-books", { id: "stevenson-jekyll-hyde" });
     expect(again.status).toBe(409);
     expect(again.json.code).toBe("import.duplicate");

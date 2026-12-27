@@ -137,6 +137,22 @@ export class TextView {
     return { seq: s, offset: Math.min(b.text.length, n - this.countingBefore[s]!) };
   }
 
+  /**
+   * How to name the unit a place is in: its kind, its own label, and the section's title when the unit is
+   * that whole section (an essay, a discourse; §4.1).
+   */
+  unitNamed(p: Point): { id: string; kind: string; label: string | null; title: string | null } | null {
+    const u = this.unitAt(p);
+    if (!u) return null;
+    const s = this.section(u.startSeq);
+    const whole =
+      !!s &&
+      this.section(u.endSeq)?.id === s.id &&
+      (u.startSeq === 0 || this.section(u.startSeq - 1)?.id !== s.id) &&
+      (u.endSeq + 1 >= this.blocks.length || this.section(u.endSeq + 1)?.id !== s.id);
+    return { id: u.id, kind: u.kind, label: u.label, title: whole ? s.title : null };
+  }
+
   /** The unit a point is inside, if any. */
   unitAt(p: Point): ViewUnit | undefined {
     const b = this.blocks[p.seq];

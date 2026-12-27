@@ -11,7 +11,9 @@ export type Policy = "progressive" | "per-unit" | "open";
 /** The parts of the text manifest the reader uses (GET /api/v1/books/{id}/text). */
 export interface TextManifest extends EngineManifest {
   bookId: string;
-  units: { id: string; kind: string; label: string | null; startSeq: number; endSeq: number }[];
+  sections: (EngineManifest["sections"][number] & { firstSeq: number; lastSeq: number; unitIds?: string[] })[];
+  /** A unit that is a whole section (an essay) carries the section's title. */
+  units: { id: string; kind: string; label: string | null; title?: string | null; startSeq: number; endSeq: number }[];
 }
 
 const enc = encodeURIComponent;

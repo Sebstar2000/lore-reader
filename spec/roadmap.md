@@ -206,6 +206,7 @@ Split from M00 on 2026-12-13 (owner decision): gates that test a server, storage
 - **Scope**: the author voice in the first person (D22); steelman, challenge, Socratic, sparring and tutor stances; admin content and voice policy pages.
 - **Delivers**: PHIL-7, PHIL-8, PHIL-I3, SRV-43 to SRV-46, WEB-48.
 - **Done when**: the author voice cites, says when the text is silent, and labels steelman and challenge.
+- **Built at M22 (2026-12-24)**: all of it, tested with a scripted model. How well a live model keeps the voice and the stances is not measured yet. See [Built at M22](genres/philosophy-and-essays.md#built-at-m22-2026-12-24).
 
 ### M23: Collections and collection-scoped voices
 - **Read**: [library-and-import](areas/library-and-import.md) (collections), [boundary-and-context](areas/boundary-and-context.md) (B7).

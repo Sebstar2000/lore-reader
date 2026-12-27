@@ -13,6 +13,7 @@
   <li><a href="/admin/library">{messages.adminLibrary}</a></li>
   <li><a href="/admin/activity">{messages.adminActivity}</a></li>
   <li><a href="/admin/importers">{messages.adminImporters}</a></li>
+  <li><a href="/admin/policy">{messages.adminPolicy}</a></li>
   <li><a href="/admin/ai">{messages.adminAi}</a></li>
   <li><a href="/admin/budget">{messages.adminBudget}</a></li>
   <li><a href="/admin/jobs">{messages.adminJobs}</a></li>

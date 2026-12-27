@@ -4,6 +4,7 @@
 import { describe, expect, it } from "vitest";
 import type { VoiceDecl } from "../boundary/horizon.ts";
 import type { Voice } from "../boundary/layer.ts";
+import { combine } from "../policy/classification.ts";
 import { composePersona, Templates } from "./persona.ts";
 import { defaultPeopleSettings as defaults, personRule } from "./people.ts";
 import { entityVoiceDeclaration } from "./voices.ts";
@@ -51,6 +52,45 @@ describe("real-person rules (S2, S3)", { tags: ["unit"] }, () => {
     });
     // A role without a classification is a person too, even among invented kinds.
     expect(personRule(person(null, "accused"), defaults, "none")).toMatchObject({ voice: false, real: true });
+  });
+
+  it('holds for every classification, role and setting: a role is never undone by "not a real person"', () => {
+    const kinds = ["none", "historical", "living-public", "living-private", null];
+    const roles = ["victim", "accused", "convicted", "perpetrator", null];
+    const flags = [true, false];
+    for (const kind of kinds)
+      for (const role of roles)
+        for (const unclassified of ["none", "living-public"] as const)
+          for (const livingFirstPerson of flags)
+            for (const accusedEnabled of flags)
+              for (const perpetratorEnabled of flags) {
+                const s = { livingFirstPerson, accusedEnabled, perpetratorEnabled };
+                const r = personRule(person(kind, role), s, unclassified);
+                const what = JSON.stringify({ kind, role, unclassified, s });
+                if (role === "victim" || kind === "living-private") expect(r.voice, what).toBe(false);
+                if ((role === "accused" || role === "convicted") && !accusedEnabled) expect(r.voice, what).toBe(false);
+                if (role === "perpetrator" && !perpetratorEnabled) expect(r.voice, what).toBe(false);
+                if (role) expect(r.real, what).toBe(true);
+                expect(r.perpetrator, what).toBe(role === "perpetrator");
+              }
+  });
+
+  it("keeps every restriction of merged records, under every combination of switches (S2)", () => {
+    const all = (["none", "historical", "living-public", "living-private"] as const).flatMap((realPerson) =>
+      ([null, "victim", "accused", "convicted", "perpetrator"] as const).map((policyRole) => ({
+        realPerson,
+        policyRole,
+      })),
+    );
+    for (const a of all)
+      for (const b of all)
+        for (const n of Array.from({ length: 8 }, (_, i) => i)) {
+          const s = { livingFirstPerson: !!(n & 1), accusedEnabled: !!(n & 2), perpetratorEnabled: !!(n & 4) };
+          const merged = personRule(combine(a, b), s);
+          const what = JSON.stringify({ a, b, s });
+          expect(merged.voice, what).toBe(personRule(a, s).voice && personRule(b, s).voice);
+          expect(merged.perpetrator, what).toBe(personRule(a, s).perpetrator || personRule(b, s).perpetrator);
+        }
   });
 
   it("reach the voice declaration: no voice, or a voice with its policies", () => {

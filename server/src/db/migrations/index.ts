@@ -15,6 +15,7 @@ import { m0011 } from "./0011-conversations.ts";
 import { m0012 } from "./0012-conversation-integrity.ts";
 import { m0013 } from "./0013-call-reasoning.ts";
 import { m0014 } from "./0014-well-known.ts";
+import { m0015 } from "./0015-content-policy.ts";
 
 export const migrations: readonly Migration[] = [
   m0001,
@@ -31,4 +32,5 @@ export const migrations: readonly Migration[] = [
   m0012,
   m0013,
   m0014,
+  m0015,
 ];

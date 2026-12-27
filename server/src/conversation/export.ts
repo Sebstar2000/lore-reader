@@ -4,11 +4,21 @@
 // (every stored field). Collapsed turns are included and marked; trace contents are never exported.
 import type { Conversation, Turn } from "./store.ts";
 
+/** How the stances that need naming read in a transcript (PHIL-8); plain conversation has no label. */
+const stanceNames: Record<string, string> = {
+  steelman: "Steelman",
+  sparring: "Challenge",
+  socratic: "Socratic",
+  tutor: "Tutor",
+};
+
 export interface ExportTurn {
   turn: Turn;
   collapsed: boolean;
   /** Deep links per citation handle (reader route with a range), when the range still resolves. */
   links: Record<number, string>;
+  /** The unit each citation is in, by handle, when the book has units. */
+  units?: Record<number, { label: string | null; title: string | null }>;
 }
 
 export interface ExportInput {
@@ -20,7 +30,7 @@ export interface ExportInput {
 }
 
 /** The JSON export's format version (D25); its schema is api/export/lore.conversation-1.schema.json. */
-export const CONVERSATION_EXPORT_VERSION = "1.0.0";
+export const CONVERSATION_EXPORT_VERSION = "1.1.0";
 
 export function exportJson(x: ExportInput): unknown {
   return {
@@ -43,7 +53,7 @@ export function exportMarkdown(x: ExportInput): string {
   const out: string[] = [`# ${c.title || "Conversation"}`, ""];
   const voices = c.participants.map((p) => x.voiceNames[p.id] ?? p.voiceId).join(", ");
   out.push(`Voices: ${voices} (${x.simulationLabel})`, `Started: ${c.createdAt}`, "");
-  for (const { turn: t, collapsed, links } of x.turns) {
+  for (const { turn: t, collapsed, links, units } of x.turns) {
     const who =
       t.author === "reader"
         ? "You"
@@ -55,6 +65,7 @@ export function exportMarkdown(x: ExportInput): string {
     const meta = [
       where && `Boundary: ${where}`,
       `Mode: ${t.boundaryMode}`,
+      t.author === "voice" && t.stance && stanceNames[t.stance] && `Stance: ${stanceNames[t.stance]}`,
       t.status !== "complete" && `Status: ${t.status}`,
     ];
     if (collapsed) meta.push("From later in the book than where you are now");
@@ -70,7 +81,12 @@ export function exportMarkdown(x: ExportInput): string {
     for (const ct of t.citations) {
       const link = links[ct.handle];
       const tags = ct.labels.length ? ` (${ct.labels.join(", ")})` : "";
-      out.push(`[${ct.handle}]${tags}${ct.orphaned ? " (passage no longer found)" : ""}${link ? ` ${link}` : ""}`, "");
+      const u = units?.[ct.handle];
+      const place = u?.title || u?.label ? ` ${u.title ?? u.label}` : "";
+      out.push(
+        `[${ct.handle}]${place}${tags}${ct.orphaned ? " (passage no longer found)" : ""}${link ? ` ${link}` : ""}`,
+        "",
+      );
       if (ct.text) out.push(quote(ct.text), "");
     }
   }

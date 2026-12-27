@@ -32,11 +32,15 @@ export interface Voice {
   defaultStance: string;
   description: string;
   simulationLabel: string;
-  /** Shown with a real person's voice (S1, S2). */
+  /** For an author, who translated the book: the quotations are their wording (PHIL-7). */
+  translators: string[];
+  /** The note beside a real person's voice (S1, S2). */
   realPersonLabel: string | null;
   available: boolean;
   unavailableReason: string | null;
   degraded: string[];
+  /** The stances whose answers may add marked arguments from outside the book now (G3). */
+  outsideStances: string[];
   /** Whether this reader has seen the voice's simulation note (CONV-34). */
   noticeSeen: boolean;
 }
@@ -54,10 +58,33 @@ export interface Conversation {
   preview?: { text: string | null; later: boolean };
 }
 
+/** An essay, entry or other unit of a book, as readers know it. */
+export interface UnitName {
+  id: string;
+  kind: string;
+  label: string | null;
+  title: string | null;
+}
+
+/** Who a conversation's voice is at the reader's place now; no name when it cannot speak here. */
+export interface Speaker {
+  participantId: string;
+  voiceId: string;
+  displayName: string | null;
+  /** An author's name when the conversation began, shown when that voice is gone. */
+  recordedName?: string | null;
+  outsideStances: string[];
+  stance: string;
+  stances: string[];
+  translators: string[];
+  realPersonLabel: string | null;
+}
+
 export interface Citation {
   handle: number;
   bookId: string;
   range: { start: Locator; end: Locator } | null;
+  unit?: UnitName | null;
   labels: ("ahead" | "not-started")[];
   text: string;
   orphaned: boolean;
@@ -82,6 +109,9 @@ export interface Turn {
   variantIndex: number;
   selected: boolean;
   status: TurnStatus;
+  /** The way of talking the reply was made in, or the question asked for (PHIL-8). */
+  stance: string | null;
+  unitFocus: { bookId: string; only: boolean; unit: UnitName | null } | null;
   collapsed: boolean;
   text: string | null;
   selection: {
@@ -94,9 +124,11 @@ export interface Turn {
   labels: Label[];
   boundaryMode: BoundaryMode;
   simulationLabel: string | null;
+  /** Why a withheld answer is not shown. */
+  withheldReason?: "boundary" | "ungrounded" | null;
   createdAt: string;
   /** Client only: a safety message shown with the turn (crisis, withheld, blocked). */
-  safety?: { kind: string; message: string; resources?: string };
+  safety?: { kind: string; message: string; resources?: string; reason?: string };
   /** Client only: the answer was taken back to be written again within the boundary (BND-27). */
   rewriting?: boolean;
   /** Client only: the last error, with whether a retry may help. */
@@ -106,8 +138,7 @@ export interface Turn {
 export interface Transcript {
   conversation: Conversation;
   header: Header;
-  /** Who each participant is, by the name the reader knows them by now; null when they are not here. */
-  voices: { participantId: string; voiceId: string; displayName: string | null; realPersonLabel: string | null }[];
+  voices: Speaker[];
   turns: Turn[];
   banners: { kind: "gone-back" | "read-on"; label: string; hidden?: number }[];
   active: string | null;

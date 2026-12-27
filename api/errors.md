@@ -328,6 +328,10 @@ Status rules: 401 when there is no valid session; 403 for a known resource the c
 
 `context.selection-outside-horizon` (409): the reader has read the selected passage, but the character they are talking to was not there for it and has not been told (BND-22, FIC-4). Clients suggest asking the book instead.
 
+## context-selection-outside-scope
+
+`context.selection-outside-scope` (409): the turn asks for an answer from one part of the book only (`unitFocus.only`), and the selected passage is not in that part (philosophy-and-essays §4.1). Nothing was sent. Clients offer to remove the passage or the limit.
+
 ## context-voice-unavailable
 
 `context.voice-unavailable` (409): the voice is not available at the reader's boundary (B9), for example a character not met yet.
@@ -360,6 +364,10 @@ Status rules: 401 when there is no valid session; 403 for a known resource the c
 
 `ingestion.plan-changed` (409): the approval named a preview revision that is no longer current: the plan, its estimate, or the models and providers its text would go to changed since the admin saw it (ING-12, D27). Nothing was approved; load the preview again and approve what it shows.
 
+## policy-spoilers
+
+`policy.spoilers` (409): the list names the people in a whole book and their roles, which can spoil it for an admin who is also a reader (SRV-44). Ask again with `reveal=true` once the person has clicked through the warning for that book.
+
 ## conversation-not-found
 
 `conversation.not-found` (404): no such conversation for the caller (another user's conversation reads the same, P1).
@@ -367,6 +375,10 @@ Status rules: 401 when there is no valid session; 403 for a known resource the c
 ## conversation-voice-unavailable
 
 `conversation.voice-unavailable` (409): the voice is not available under the reader's boundary, or the stance is not offered for it (B9, CONV-10). Nothing is said about voices beyond the boundary.
+
+## conversation-voice-disabled
+
+`conversation.voice-disabled` (409): an admin has switched this voice, or the stance asked for, off for this book or the whole library (S6, SRV-43). It is checked on every turn, so an open conversation can meet it; nothing is sent to a model, and the conversation stays readable. Choose another voice or stance.
 
 ## conversation-no-provider
 
@@ -394,7 +406,7 @@ Status rules: 401 when there is no valid session; 403 for a known resource the c
 
 ## conversation-selection-invalid
 
-`conversation.selection-invalid` (400): the selected passage does not resolve in the book's current text, or is not in this conversation's books (CONV-17).
+`conversation.selection-invalid` (400): the selected passage does not resolve in the book's current text, or is not in this conversation's books (CONV-17). The same answer meets a `unitFocus` that names a unit the book does not have.
 
 ## conversation-position-unresolvable
 

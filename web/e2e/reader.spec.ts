@@ -195,7 +195,12 @@ test.describe("the web reader (M07)", () => {
     const bookId = await lore.sampleBook();
     await signIn(page, "reader");
     await openReader(page, bookId);
-    for (let i = 0; i < 3; i++) await page.keyboard.press("ArrowRight");
+    for (let i = 0; i < 3; i++) {
+      const before = at(page);
+      await page.keyboard.press("ArrowRight");
+      // The browser can report the new address a moment after the key: a stale one names the page before.
+      await expect.poll(() => at(page)).not.toBe(before);
+    }
     const place = at(page)!;
     const [blockId, offset] = [place.slice(0, place.lastIndexOf(".")), Number(place.split(".").pop())];
     await chrome(page);

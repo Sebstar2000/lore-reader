@@ -34,6 +34,11 @@ export const settingDefaults = {
   "safety.crisisResources": "",
   /** Voices may add labelled outside knowledge (G3, CONV-41, SRV-45). Off until an admin allows it. */
   "conversation.outsideKnowledge": false,
+  /**
+   * The book voice may add labelled outside knowledge in Steelman and Challenge answers, where the strongest
+   * case may need an argument the text does not make (philosophy-and-essays, PD-4). Never in an author's voice.
+   */
+  "conversation.outsideInArguments": true,
 } as const;
 
 export type SettingKey = keyof typeof settingDefaults;

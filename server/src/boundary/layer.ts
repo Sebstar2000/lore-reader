@@ -19,6 +19,7 @@ import {
   type KnowledgeSource,
   type SnapshotItem,
 } from "./knowledge.ts";
+import type { PersonClass } from "../policy/classification.ts";
 import { Matcher, matchTerm, type MatchTerm, type TermEntry, knownWithin, normaliseTerm } from "./terms.ts";
 import { StreamScreen, type RevealCheck } from "./screen.ts";
 import type { TextView } from "./view.ts";
@@ -155,6 +156,14 @@ export interface LayerDeps {
   passages?: PassageSearch;
   /** Entity kinds that can be voices, with their availability rule (BND-18); facets add theirs. */
   voiceKinds?: ReadonlySet<string>;
+  /** The one named author of a book, who may have a voice of their own (CONV-1, PHIL-7). */
+  authors?: (bookId: string) => {
+    contributorId: string;
+    name: string;
+    realPerson: EntityItem["realPerson"] | null;
+    policyRole: EntityItem["policyRole"] | null;
+    also?: PersonClass[];
+  } | null;
   /** Facet horizon rules by id (BND-22). */
   horizons?: (id: string) => HorizonRule | undefined;
 }
@@ -172,7 +181,7 @@ export interface TextBlock {
 
 export interface Voice {
   id: string;
-  kind: "book" | "entity";
+  kind: "book" | "author" | "entity";
   bookId: string;
   entityId: string | null;
   name: string;
@@ -180,6 +189,7 @@ export interface Voice {
   /** Policy data for S2 to S6; server-only, never sent to reader clients. */
   realPerson: EntityItem["realPerson"] | null;
   policyRole: EntityItem["policyRole"] | null;
+  also?: PersonClass[];
   flags: Flags;
 }
 
@@ -641,7 +651,11 @@ export class BoundedData {
     return out;
   }
 
-  /** Voices available within the boundary (B9, BND-18): the book voice, and entities present in bounds. */
+  /**
+   * Voices available within the boundary (B9, BND-18): the book voice, its author's, and entities present in
+   * bounds. The author's name is on the cover, so it is known wherever the reader is; what the voice draws
+   * on is bounded like every other voice's.
+   */
   voices(b: Boundary): Voice[] {
     const out: Voice[] = [];
     const kinds = this.d.voiceKinds ?? defaultVoiceKinds;
@@ -660,6 +674,22 @@ export class BoundedData {
         policyRole: null,
         flags: noFlags,
       });
+      const author = this.d.authors?.(e.bookId);
+      if (author)
+        out.push({
+          // The person is part of the id: another name on the cover is another voice, never the same one
+          // continued, so nobody's words are carried on as someone else's.
+          id: `author:${e.bookId}:${author.contributorId}`,
+          kind: "author",
+          bookId: e.bookId,
+          entityId: null,
+          name: author.name,
+          entityKind: null,
+          realPerson: author.realPerson ?? null,
+          policyRole: author.policyRole ?? null,
+          ...(author.also ? { also: author.also } : {}),
+          flags: noFlags,
+        });
       for (const x of this.d.knowledge.entities(e.bookId, e.contentVersion)) {
         if (!kinds.has(x.kind)) continue;
         // Available once present in bounds; for open policy (whole), once it exists (B9). A narrative
@@ -682,6 +712,7 @@ export class BoundedData {
           entityKind: x.kind,
           realPerson: x.realPerson ?? null,
           policyRole: x.policyRole ?? null,
+          ...(x.also ? { also: x.also } : {}),
           flags: this.flags(e, present),
         });
       }

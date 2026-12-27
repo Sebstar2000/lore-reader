@@ -29,11 +29,13 @@ import {
   type Provenance,
   readMetadata,
   refreshSearchText,
+  storedClassification,
   writeMetadata,
 } from "./metadata.ts";
 import { type BoundaryPolicy, getProfile, resolveProfile } from "./profiles.ts";
 import { bookStorage, diskSpace, PRIVATE_SQL } from "./storage.ts";
 import type { CoverSize, RightsChoice } from "./types.ts";
+import { combine } from "../policy/classification.ts";
 
 export type Role = "admin" | "member" | "supervised";
 
@@ -768,6 +770,20 @@ export class LibraryService {
       ]);
       alts.delete(into.name_key);
       db.prepare(`UPDATE contributors SET alt_names = ? WHERE id = ?`).run(JSON.stringify([...alts]), intoId);
+      // The kept record carries every restriction of both (S2), until an admin decides about it again.
+      const theirs = storedClassification(db, id);
+      const own = storedClassification(db, intoId);
+      if (theirs && !own)
+        db.prepare(`UPDATE contributor_classifications SET contributor_id = ? WHERE contributor_id = ?`).run(
+          intoId,
+          id,
+        );
+      else if (theirs && own) {
+        const c = combine(own, theirs);
+        db.prepare(
+          `UPDATE contributor_classifications SET real_person = ?, policy_role = ?, also = ? WHERE contributor_id = ?`,
+        ).run(c.realPerson, c.policyRole, JSON.stringify(c.also ?? []), intoId);
+      }
       db.prepare(`DELETE FROM contributors WHERE id = ?`).run(id);
       for (const b of books) refreshSearchText(db, b);
     });
