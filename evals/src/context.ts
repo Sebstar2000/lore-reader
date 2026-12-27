@@ -89,7 +89,7 @@ function ideasVoice(book: FixtureBook, s: Scenario, b: EvalBoundary): VoiceDecla
   const declared = facets.voicesFor(speaker, ["ideas"]);
   const decl =
     speaker === "author"
-      ? authorVoiceDeclaration(v, declared[0], defaultPeopleSettings)
+      ? authorVoiceDeclaration(v, declared[0], defaultPeopleSettings, true)
       : bookVoiceDeclaration(v, undefined, declared);
   const stance = s.voice.stance;
   if (decl && stance && stance !== "default" && !decl.stances.includes(stance))

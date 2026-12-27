@@ -192,7 +192,7 @@ Cross-book identity suggestions run per collection (ING-45).
 | Book | the book is `searchable` | `conversation`, `tutor`, `socratic`, `sparring`, `steelman` | as above, plus objections and replies for `sparring` and `steelman` |
 
 - *Author voice grounding.* The voice uses only the texts in its source scope. Translated works speak through the translation, so quotations are verbatim from that translation and the header names the translator. In a dialogue, claims belong to speakers. The voice says "in the dialogue, Socrates argues…" and states the author's own view only where the text supports it.
-- *Living or unclassified authors* (D22, CONV-35). Author Identities and Contributors carry the `realPerson` classification. Unknown means `living-public`. They speak in the first person by default. Where an admin has switched that off (instance-wide or for the book, SRV-44), the voice speaks in the third person as "the book's position". A victim or a living private person has no voice.
+- *Living or unclassified authors* (D22, CONV-35). Author Identities and Contributors carry the `realPerson` classification. Unknown means `living-public`. A classified living author speaks in the first person by default; an unclassified one gives the book's position until an admin classifies them, unless the book comes from a trusted public-domain source (D22, amended 2026-12-27). Where an admin has switched that off (instance-wide or for the book, SRV-44), the voice speaks in the third person as "the book's position". A victim or a living private person has no voice.
 - *No voice for thinkers* in R1. Their views appear only as the author reports them, attributed to them.
 
 **6. Views and tools.**
@@ -246,7 +246,7 @@ Every interaction starts from the text, and capture works with no AI configured 
 - **PHIL-4** MUST store every reported view with a non-author holder, and the author voice MUST never voice it as the author's own.
 - **PHIL-5** MUST mark implicit premises and MUST never render them as quotation or as the author's words.
 - **PHIL-6** MUST signpost every answer span grounded in forward or unstarted material.
-- **PHIL-7** MUST voice the author in the first person, grounded in their works in scope (S2, D22), unless an admin has switched off first-person voices for living authors, in which case the voice uses third-person "the book's position" phrasing.
+- **PHIL-7** MUST voice the author in the first person, grounded in their works in scope (S2, D22), unless nobody has classified the author of a book from outside the trusted public-domain sources, or an admin has switched off first-person voices for living authors; in both cases the voice uses third-person "the book's position" phrasing.
 - **PHIL-8** MUST label each Steelman and Challenge answer with its stance in the answer and the header.
 - **PHIL-9** Idea capture MUST create the card before any AI call. Drafts MUST NOT persist until accepted.
 - **PHIL-10** SHOULD present an author's position development across works in publication order when the collection has an order.

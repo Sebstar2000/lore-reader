@@ -69,11 +69,11 @@ test.describe("author voice and ways of talking (M22)", () => {
     test.setTimeout(40_000);
     await start(page, lore);
     await page.getByRole("button", { name: "Ask", exact: true }).click();
-    // The author is there first, with a note on what the voice is.
+    // The author is there first, with a note on what the voice is: nobody has said who they are yet.
     await expect(page.getByRole("combobox", { name: "Voice", exact: true }).locator("option:checked")).toHaveText(
       "Test Author",
     );
-    await expect(page.getByText("Speaks only from this book")).toBeVisible();
+    await expect(page.getByText("The book's position, not the author speaking")).toBeVisible();
     await axe(page);
     await ask(page, "What are we disturbed by, events or judgements?");
     const turns = page.locator(".turn.voice");
