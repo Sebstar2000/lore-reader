@@ -50,7 +50,7 @@ For books you own, such as your own copy of _1984_ (QA-13): `pnpm evals corpus-i
 
 ## Whether the answer reaches the model
 
-`pnpm evals retrieval` asks the questions in `retrieval/questions.json` of public-domain fixtures through the real assembly engine and says which answering passages were left out. It calls no model and is part of `pnpm test`. The local embedding model's vectors are kept in `retrieval/vectors.json`, so after changing how passages are built, how a follow-up is searched for or a question, run it with `--update` (the model must be installed: `node tools/models/fetch.ts`) and commit the file. Questions marked `held` were written to check a setting, not to choose it: keep it so by adding new ones when you tune.
+`pnpm evals retrieval` asks the questions in `retrieval/questions.json` of public-domain fixtures through the real assembly engine and says which answering passages were left out. It calls no model and is part of `pnpm test`. The local embedding model's vectors are kept in `retrieval/vectors.json`, so after changing how passages are built, how a follow-up is searched for or a question, run it with `--update` (the model must be installed: `node tools/models/fetch.ts`) and commit the file. The figures are kept apart by `set`: unmarked questions were used to choose settings, `held` ones were kept back and have been seen since, and `fresh` ones come from another book and have changed nothing. When a setting is changed because of a `fresh` question, mark that book's questions `held` and write new ones. Compare two versions at the same size (`budget.usual`), or more text will look like a better search.
 
 ## What is a stand-in until later milestones
 

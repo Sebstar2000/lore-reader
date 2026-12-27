@@ -111,6 +111,8 @@ beforeAll(async () => {
     LORE_CONVERSATION__TURNS_PER_MINUTE: "500",
     LORE_CONVERSATION__TURNS_PER_HOUR: "1000",
     LORE_INGESTION__AUTO_TIER: "searchable",
+    // As for a book too long to send whole, so its passages are searched for.
+    LORE_CONVERSATION__WHOLE_TEXT: "0",
   });
   const ideas = ideasResponder();
   fake.respond = (req) => {

@@ -344,6 +344,10 @@ Status rules: 401 when there is no valid session; 403 for a known resource the c
 
 `context.budget-refused` (409): the question and selection alone do not fit the turn's token budget (BND-37, RL3). Nothing was sent.
 
+## context-draft-outdated
+
+`context.draft-outdated` (409): an answer that was cut off cannot be continued, because it rests on something this voice may not use now, or cannot show what it rests on (B10, BND-29). Nothing was sent. Asking for the answer again works.
+
 ## ai-data-ack-required
 
 `ai.data-ack-required` (409): the catalogue's data notes say this provider may use the inputs it is sent (`opt-out`, `yes` or `unknown`), and nobody has acknowledged that for this provider yet (AI-36). `data` holds the notes. Send the request again with `acknowledgeDataPolicy: true` to bind it.

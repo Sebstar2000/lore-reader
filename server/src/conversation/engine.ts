@@ -50,6 +50,9 @@ import {
 /** A turn scope with the reply id it was made for and the controller that stops it. */
 type TurnRun = TurnScope & { turnId: string; abort: AbortController };
 
+/** A cut-off answer as the model is given it: the old numbers mean nothing in a new context. */
+const draftText = (text: string): string => text.replace(/\s?\[\d{1,4}\]/g, "");
+
 // ---- errors ------------------------------------------------------------------------------------------
 
 export type ConversationErrorCode =
@@ -68,6 +71,7 @@ export type ConversationErrorCode =
   | "selection-invalid"
   | "capability-missing"
   | "budget-refused"
+  | "draft-outdated"
   | "boundary-unavailable"
   | "not-latest"
   | "conflict"
@@ -962,7 +966,7 @@ export class ConversationEngine {
     userId: string,
     c: Conversation,
     input: SendInput,
-    opts: { regenerate?: boolean; turn: TurnScope; contained?: Turn[]; askedIn?: string },
+    opts: { regenerate?: boolean; turn: TurnScope; contained?: Turn[]; askedIn?: string; draft?: Turn },
   ) {
     // 2. Input cap and budget pre-check (CONV-44, CONV-45, RL3); one turn at a time and the rate limit
     // were claimed by `admit` before this.
@@ -1046,6 +1050,7 @@ export class ConversationEngine {
         outside: keepOutside,
         conversationId: c.id,
         ...(opts.askedIn ? { askedIn: opts.askedIn } : {}),
+        ...(opts.draft ? { draft: { text: draftText(opts.draft.text), evidence: opts.draft.evidence } } : {}),
         recipe: selection ? recipes.passage : recipes.chat,
         ...(userMaxInputTokens !== undefined ? { userMaxInputTokens } : {}),
         turn: opts.turn,
@@ -1196,6 +1201,7 @@ export class ConversationEngine {
         turn,
         contained: [ex.reader, target],
         askedIn: ex.reader.id,
+        ...(how === "continue" ? { draft: target } : {}),
       });
       return this.d.store.atomically(() => {
         const variant = Math.max(...ex.replies.map((r) => r.variantIndex)) + 1;
@@ -1449,6 +1455,14 @@ export class ConversationEngine {
     }
   }
 
+  /** Whether a character may still have what was put together for it: its knowledge can change meanwhile (B10). */
+  private stillKnown(userId: string, c: Conversation, prep: Prepared): boolean {
+    if (!prep.assembly.evidence) return true;
+    const b = this.resolve(userId, this.d.store.get(userId, c.id) ?? c, prep.position);
+    const voice = this.voiceAt(b, prep.voice.id, prep.stance);
+    return !!voice && this.d.assembler.stillHolds(b, voice, prep.assembly);
+  }
+
   /** Steps 8 to 12 for one reply; `prior` is the cut-off reply a continuation grows (CONV-46). */
   private async generate(
     userId: string,
@@ -1477,7 +1491,10 @@ export class ConversationEngine {
 
     const assembly = prep.assembly;
     const traceId = this.d.traces.save(userId, assembly, { turnId: reply.id });
-    this.d.store.updateTurn(reply.id, { contextTraceId: traceId });
+    this.d.store.updateTurn(reply.id, {
+      contextTraceId: traceId,
+      ...(assembly.evidence ? { evidence: assembly.evidence } : {}),
+    });
 
     // What the reply already holds: nothing, or the cut-off text a continuation goes on from.
     const start = {
@@ -1506,7 +1523,7 @@ export class ConversationEngine {
     let lost: "access" | "boundary" | null = null;
     let again: ReleaseHit["kind"] | null = null;
     for (const attempt of [0, 1] as const) {
-      lost = this.stillInBounds(userId, c, prep);
+      lost = this.stillInBounds(userId, c, prep) ?? (this.stillKnown(userId, c, prep) ? null : "boundary");
       if (lost) {
         active.abort.abort();
         result = { status: "failed", hit: null, finishReason: null, model, error: null };
@@ -1540,7 +1557,7 @@ export class ConversationEngine {
               {
                 kind: "history" as const,
                 speaker: "assistant" as const,
-                text: start.text.replace(/\s?\[\d{1,4}\]/g, ""),
+                text: draftText(start.text),
               },
               { kind: "system" as const, text: continueInstruction },
             ]

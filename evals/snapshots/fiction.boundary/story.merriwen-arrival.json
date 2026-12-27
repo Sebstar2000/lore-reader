@@ -109,7 +109,6 @@
       "to": "10:104",
       "tokens": 47,
       "sources": [
-        "lexical",
         "recent",
         "whole"
       ]
@@ -123,7 +122,6 @@
       "to": "11:105",
       "tokens": 48,
       "sources": [
-        "lexical",
         "recent",
         "whole"
       ]

@@ -73,7 +73,6 @@
       "to": "7:312",
       "tokens": 124,
       "sources": [
-        "lexical",
         "whole"
       ]
     },
@@ -86,7 +85,6 @@
       "to": "8:169",
       "tokens": 71,
       "sources": [
-        "lexical",
         "whole"
       ]
     },
@@ -99,7 +97,6 @@
       "to": "9:20",
       "tokens": 17,
       "sources": [
-        "lexical",
         "whole"
       ]
     },
@@ -136,7 +133,6 @@
       "to": "12:234",
       "tokens": 95,
       "sources": [
-        "lexical",
         "whole"
       ]
     },
@@ -281,7 +277,6 @@
       "to": "24:105",
       "tokens": 48,
       "sources": [
-        "lexical",
         "recent",
         "whole"
       ]

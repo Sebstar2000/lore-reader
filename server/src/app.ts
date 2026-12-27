@@ -412,6 +412,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
   // Context assembly (M13): the one engine every voice surface uses, and kept traces (BND-42 to BND-44).
   const engine = new Assembler({
     bounded,
+    wholeText: () => config.conversation.wholeText,
     history: (conversationId, limit) => conversationStore.history(conversationId, limit),
     classifier: new KindClassifier(async (texts, turn) => {
       // The question is embedded once per turn and space: retrieval reuses this vector (AI-19, AI-20).
@@ -445,6 +446,8 @@ export async function startApp(opts: AppOptions): Promise<App> {
     userTracing: (userId) => sync.byScope(userId, "preferences", "user")?.body?.["contextTracing"] === true,
   });
   events.on("book.deleted", ({ bookId }) => traces.bookDeleted(bookId));
+  events.on("book.deleted", ({ bookId }) => engine.forget(bookId));
+  ingestion.knowledge.onChange = (bookId) => engine.forget(bookId);
   const toLocator = (bookId: string, p: Point, version: string): Locator | null => {
     try {
       return text.locatorOf(bookId, p, version);

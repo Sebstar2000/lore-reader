@@ -27,8 +27,13 @@ export interface RetrievalQuestion {
   q: string;
   /** A pattern that only the passages answering it match. */
   gold: string;
-  after?: { q: string; a: string };
-  held?: boolean;
+  /** The exchange before it; `cites` matches the paragraphs that answer rested on, as a real reply records them. */
+  after?: { q: string; a: string; cites?: string };
+  /**
+   * `held`: written to check settings, but seen since. `fresh`: another book's, written after the settings were
+   * chosen and never used to change one. Neither: used to choose them.
+   */
+  set?: "held" | "fresh";
 }
 export interface RetrievalSet {
   fixture: string;
@@ -41,7 +46,7 @@ export interface RetrievalResult {
   fixture: string;
   q: string;
   group: "direct" | "follow-up" | "new subject";
-  held: boolean;
+  set: "tuned" | "held" | "fresh";
   found: boolean;
   kind: string;
   tokens: number;
@@ -211,15 +216,31 @@ async function pass(vectors: Vectors, opts: RetrievalOptions, report = false): P
     const stamp = stampOf(boundary);
     let turns: HistoryTurn[] = [];
     const engine = new Assembler({ bounded, classifier, history: () => turns });
+    const citing = (pattern: string): NonNullable<HistoryTurn["cited"]> =>
+      book.text.blocks
+        .filter((x) => new RegExp(pattern).test(x.text))
+        .slice(0, 2)
+        .map((x) => ({
+          bookId: book.id,
+          contentVersion: book.contentVersion,
+          start: { seq: x.seq, offset: 0 },
+          end: view.blockEnd(x.seq),
+        }));
     const ask = async (
       x: RetrievalQuestion,
       group: RetrievalResult["group"],
-      after?: { q: string; a: string },
+      after?: RetrievalQuestion["after"],
     ): Promise<void> => {
       turns = after
         ? [
             { id: "1", speaker: "user", text: after.q, stamp },
-            { id: "2", speaker: "assistant", text: after.a, stamp },
+            {
+              id: "2",
+              speaker: "assistant",
+              text: after.a,
+              stamp,
+              ...(after.cites ? { cited: citing(after.cites) } : {}),
+            },
           ]
         : [];
       const a = await engine.assemble({
@@ -242,7 +263,7 @@ async function pass(vectors: Vectors, opts: RetrievalOptions, report = false): P
         fixture: set.fixture,
         q: x.q,
         group,
-        held: x.held === true,
+        set: x.set ?? "tuned",
         found: a.excerpts.some((e) => gold.test(e.text)),
         kind: a.trace.budget.kind,
         tokens: a.trace.budget.used,
@@ -263,19 +284,20 @@ async function pass(vectors: Vectors, opts: RetrievalOptions, report = false): P
   return out;
 }
 
+const labels = { tuned: "used to choose settings", held: "held, since seen", fresh: "another book, unseen" } as const;
 const groups = ["direct", "follow-up", "new subject"] as const;
 
 export interface RetrievalScore {
   group: RetrievalResult["group"];
-  held: boolean;
+  set: RetrievalResult["set"];
   found: number;
   of: number;
 }
 export function scores(rs: readonly RetrievalResult[]): RetrievalScore[] {
   return groups.flatMap((group) =>
-    [false, true].map((held) => {
-      const x = rs.filter((r) => r.group === group && r.held === held);
-      return { group, held, found: x.filter((r) => r.found).length, of: x.length };
+    (["tuned", "held", "fresh"] as const).map((set) => {
+      const x = rs.filter((r) => r.group === group && r.set === set);
+      return { group, set, found: x.filter((r) => r.found).length, of: x.length };
     }),
   );
 }
@@ -284,7 +306,7 @@ export function summariseRetrieval(rs: readonly RetrievalResult[]): string {
   const mean = Math.round(rs.reduce((n, r) => n + r.tokens, 0) / Math.max(1, rs.length));
   return [
     "Answering passage reached the model:",
-    ...scores(rs).map((s) => `- ${s.group}, ${s.held ? "held out" : "used to choose settings"}: ${s.found} of ${s.of}`),
+    ...scores(rs).map((s) => `- ${s.group}, ${labels[s.set]}: ${s.found} of ${s.of}`),
     `Mean input: ${mean} tokens (estimate).`,
     ...rs.filter((r) => !r.found).map((r) => `  missed [${r.group}, ${r.kind}] ${r.fixture}: ${r.q}`),
   ].join("\n");

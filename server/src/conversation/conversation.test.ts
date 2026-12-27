@@ -486,6 +486,8 @@ describe("conversation (M14)", { tags: ["integration"] }, () => {
     const first = tr.turns[1].id;
     const re = await sse(member, "POST", `/api/v1/conversations/${id}/turns/${first}/regenerate`, {});
     expect(re.status).toBe(200);
+    // The answer being replaced is not shown to the model, nor its question a second time.
+    expect(fake.chatCalls.at(-1)!.parts.filter((p) => p.kind === "history")).toEqual([]);
     tr = (await api(member, "GET", `/api/v1/conversations/${id}`)).json;
     expect(tr.turns.filter((x: Json) => x.author === "voice").map((x: Json) => [x.variantIndex, x.selected])).toEqual([
       [0, false],
@@ -618,6 +620,7 @@ describe("conversation (M14)", { tags: ["integration"] }, () => {
     );
     expect(js.format).toBe("lore.conversation");
     expect(js.turns).toHaveLength(2);
+    expect(js.turns[1]).not.toHaveProperty("evidence");
     // The export follows its committed, versioned schema (D25).
     const schema = JSON.parse(
       readFileSync(path.resolve(import.meta.dirname, "../../../api/export/lore.conversation-1.schema.json"), "utf8"),
@@ -886,7 +889,9 @@ describe("conversation review regressions (M14 review)", { tags: ["integration"]
     });
     expect(app.conversationStore.turns(id).filter((x) => x.author === "voice")).toHaveLength(1);
     const sent = fake.chatCalls.at(-1)!.parts;
-    expect(sent.some((p) => p.kind === "history" && p.text.startsWith("The kestrel stone stood"))).toBe(true);
+    // Once, as the answer to go on with, and the question once too.
+    expect(sent.filter((p) => p.text.includes("The kestrel stone stood"))).toHaveLength(1);
+    expect(sent.filter((p) => p.text.includes("Describe the stone."))).toHaveLength(1);
     // Only a cut-off answer can be continued.
     const again = await sse(member, "POST", `/api/v1/conversations/${id}/turns/${cut.id}/continue`, {});
     expect(again.json?.code).toBe("conversation.not-latest");

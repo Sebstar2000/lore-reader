@@ -109,7 +109,6 @@
       "to": "6:162",
       "tokens": 69,
       "sources": [
-        "lexical",
         "whole"
       ]
     },
@@ -158,7 +157,6 @@
       "to": "10:598",
       "tokens": 229,
       "sources": [
-        "lexical",
         "whole"
       ]
     },
@@ -279,7 +277,6 @@
       "to": "20:96",
       "tokens": 44,
       "sources": [
-        "lexical",
         "whole"
       ]
     },
@@ -304,7 +301,6 @@
       "to": "22:512",
       "tokens": 197,
       "sources": [
-        "lexical",
         "whole"
       ]
     },
@@ -389,7 +385,6 @@
       "to": "29:19",
       "tokens": 16,
       "sources": [
-        "lexical",
         "whole"
       ]
     },
@@ -402,7 +397,6 @@
       "to": "30:1946",
       "tokens": 723,
       "sources": [
-        "lexical",
         "whole"
       ]
     },
@@ -463,7 +457,6 @@
       "to": "35:95",
       "tokens": 44,
       "sources": [
-        "lexical",
         "whole"
       ]
     },
@@ -524,7 +517,6 @@
       "to": "40:65",
       "tokens": 33,
       "sources": [
-        "lexical",
         "whole"
       ]
     },
@@ -573,7 +565,6 @@
       "to": "44:59",
       "tokens": 31,
       "sources": [
-        "lexical",
         "whole"
       ]
     },
@@ -610,7 +601,6 @@
       "to": "47:91",
       "tokens": 43,
       "sources": [
-        "lexical",
         "whole"
       ]
     },
@@ -623,7 +613,6 @@
       "to": "48:205",
       "tokens": 84,
       "sources": [
-        "lexical",
         "whole"
       ]
     },
@@ -648,7 +637,6 @@
       "to": "50:168",
       "tokens": 71,
       "sources": [
-        "lexical",
         "whole"
       ]
     },
@@ -697,7 +685,6 @@
       "to": "54:251",
       "tokens": 101,
       "sources": [
-        "lexical",
         "whole"
       ]
     },
@@ -710,7 +697,6 @@
       "to": "55:137",
       "tokens": 60,
       "sources": [
-        "lexical",
         "whole"
       ]
     },
@@ -783,7 +769,6 @@
       "to": "61:69",
       "tokens": 35,
       "sources": [
-        "lexical",
         "whole"
       ]
     },
@@ -796,7 +781,6 @@
       "to": "62:40",
       "tokens": 24,
       "sources": [
-        "lexical",
         "whole"
       ]
     },
@@ -809,7 +793,6 @@
       "to": "63:98",
       "tokens": 45,
       "sources": [
-        "lexical",
         "whole"
       ]
     },
@@ -846,7 +829,6 @@
       "to": "66:1236",
       "tokens": 463,
       "sources": [
-        "lexical",
         "whole"
       ]
     },
@@ -871,7 +853,6 @@
       "to": "68:49",
       "tokens": 27,
       "sources": [
-        "lexical",
         "whole"
       ]
     },
@@ -896,7 +877,6 @@
       "to": "70:675",
       "tokens": 257,
       "sources": [
-        "lexical",
         "whole"
       ]
     },
@@ -909,7 +889,6 @@
       "to": "71:118",
       "tokens": 53,
       "sources": [
-        "lexical",
         "whole"
       ]
     },
@@ -922,7 +901,6 @@
       "to": "72:76",
       "tokens": 37,
       "sources": [
-        "lexical",
         "whole"
       ]
     },
@@ -960,7 +938,6 @@
       "to": "75:53",
       "tokens": 29,
       "sources": [
-        "lexical",
         "recent",
         "whole"
       ]
@@ -1013,7 +990,6 @@
       "to": "79:1642",
       "tokens": 611,
       "sources": [
-        "lexical",
         "recent",
         "whole"
       ]

@@ -176,6 +176,48 @@ describe("unit focus: ask about this essay (philosophy-and-essays §4.1)", { tag
     expect(await asked(true)).not.toContain("snapshot:s-early");
   });
 
+  it("leaves out a person's summary of the whole book, whatever it cites", async () => {
+    const dossier: SnapshotItem = {
+      ...state("s-dossier", 6),
+      kind: "narrative.dossier",
+      subjectId: "p-1",
+      text: "She grieved long before.",
+      citations: [{ start: { seq: 4, offset: 0 }, end: end(6) }],
+    };
+    const elsewhere: SnapshotItem = { ...dossier, id: "s-other", scopeKind: "unit", unitId: "grief" };
+    const own: SnapshotItem = { ...dossier, id: "s-own", scopeKind: "unit", unitId: "anger" };
+    const withDossier = new BoundedData({
+      view: () => view,
+      knowledge: {
+        ...knowledge,
+        entities: () => [{ id: "p-1", kind: "narrative.character", name: "Maren", firstSeen: end(4), citations: [] }],
+        snapshots: () => [dossier, elsewhere, own],
+      },
+      terms: () => [],
+      exemptions: () => new Set(),
+      reveals: () => [],
+    });
+    const asked = async (only: boolean): Promise<string[]> =>
+      ids(
+        await ask(
+          "Is Maren angry?",
+          {
+            unitFocus: { ...focus, only },
+            voice: {
+              id: "book:book-1",
+              identity: "book",
+              stance: "conversation",
+              persona: { snapshots: [], facts: [], namedSnapshots: ["narrative.dossier"] },
+            },
+          },
+          undefined,
+          withDossier,
+        ),
+      ).filter((x) => x.startsWith("snapshot:"));
+    expect(await asked(false)).toContain("snapshot:s-dossier");
+    expect(await asked(true)).toEqual(["snapshot:s-own"]);
+  });
+
   it("refuses a scope the reader has not reached, and serves the boundary, never the hint", async () => {
     const boundary = at("follow", "per-unit", ["grief"]);
     await expect(ask("What is wealth?", { boundary, unitFocus: { ...focus, only: true } })).rejects.toMatchObject({
@@ -220,6 +262,11 @@ describe("unit focus: ask about this essay (philosophy-and-essays §4.1)", { tag
     for (const seqs of [[], [4], [4, 5]])
       expect(text(await ask("What happened?", { ...about, voice: voice(seqs) }))).not.toContain("Boathouse");
     expect(text(await ask("What happened?", { ...about, voice: voice([4, 5, 6]) }))).toContain("Boathouse");
+    // The reply then rests on the whole piece, even when none of its passages were sent.
+    const recipe = { ...recipes.chat, layers: { ...recipes.chat.layers, grounding: false } };
+    const titled = await ask("What happened?", { ...about, voice: voice([4, 5, 6]), recipe });
+    expect(titled.excerpts).toEqual([]);
+    expect(titled.evidence!.blocks[0]!.runs).toEqual([[4, 6]]);
   });
 
   it("takes outside arguments out of history for an answer from the text alone, and keeps them marked otherwise", async () => {

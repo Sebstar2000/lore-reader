@@ -8,23 +8,56 @@ import { lexicalTerms } from "../boundary/lexical.ts";
 /** A word cut to what its inflections share: "judgements" and "judge" meet at "judge". */
 const stem = (w: string): string => (w.length > 5 ? w.slice(0, 5) : w.replace(/s$/, ""));
 
-/** Facts are asked about again and again, by the thousand, so their words are kept, up to a limit. */
-const kept = new Map<string, Set<string>>();
-const keepAtMost = 50_000;
+export const stems = (text: string): Set<string> => new Set(lexicalTerms(text).map(stem));
 
-export function stems(text: string): Set<string> {
-  const hit = kept.get(text);
-  if (hit) return hit;
-  const s = new Set(lexicalTerms(text).map(stem));
-  if (kept.size >= keepAtMost) kept.delete(kept.keys().next().value!);
-  kept.set(text, s);
-  return s;
+/**
+ * The words of what books hold, kept because facts are ranked for every question, by the thousand. Only a
+ * book's own data goes in, never a reader's words or their selection, and it goes when the book does.
+ */
+export class BookWords {
+  private readonly books = new Map<string, { chars: number; words: Map<string, Set<string>> }>();
+  private chars = 0;
+  private readonly maxChars: number;
+
+  constructor(maxChars = 8_000_000) {
+    this.maxChars = maxChars;
+  }
+
+  of(bookId: string, text: string): Set<string> {
+    const hit = this.books.get(bookId)?.words.get(text);
+    if (hit) return hit;
+    const s = stems(text);
+    if (text.length > this.maxChars) return s;
+    // Full: the books least recently added to go first, and this one too when it alone is too large.
+    while (this.chars + text.length > this.maxChars) this.forget(this.books.keys().next().value!);
+    const b = this.books.get(bookId) ?? { chars: 0, words: new Map<string, Set<string>>() };
+    this.books.delete(bookId);
+    this.books.set(bookId, b);
+    b.words.set(text, s);
+    b.chars += text.length;
+    this.chars += text.length;
+    return s;
+  }
+
+  forget(bookId: string): void {
+    this.chars -= this.books.get(bookId)?.chars ?? 0;
+    this.books.delete(bookId);
+  }
+
+  /** Books and characters held now. */
+  get size(): { books: number; chars: number } {
+    return { books: this.books.size, chars: this.chars };
+  }
 }
 
 /** One score per text: each question word it shares, counted for more the fewer texts have it; 0 for none. */
-export function relevance(question: string, texts: readonly string[]): number[] {
+export function relevance(
+  question: string,
+  texts: readonly string[],
+  words: (text: string, i: number) => Set<string> = stems,
+): number[] {
   const q = stems(question);
-  const docs = texts.map(stems);
+  const docs = texts.map((t, i) => words(t, i));
   const weight = new Map(
     [...q].map((w) => [w, Math.log(1 + texts.length / (1 + docs.filter((d) => d.has(w)).length))]),
   );

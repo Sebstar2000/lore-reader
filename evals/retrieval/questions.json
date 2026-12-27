@@ -103,52 +103,52 @@
       {
         "q": "What do people in the household do on the last night when Utterson arrives?",
         "gold": "huddled together like a flock of sheep",
-        "held": true
+        "set": "held"
       },
       {
         "q": "What drug was the doctor sending out for?",
         "gold": "some of the old quality|not pure|perfectly pure",
-        "held": true
+        "set": "held"
       },
       {
         "q": "What did Poole see when he came suddenly into the theatre?",
         "gold": "mask|digging among the crates",
-        "held": true
+        "set": "held"
       },
       {
         "q": "What did they find when they broke down the door?",
         "gold": "sorely contorted|body of a man",
-        "held": true
+        "set": "held"
       },
       {
         "q": "Whose name was in the will they found on the desk?",
         "gold": "name of Gabriel John Utterson|in place of the name of Edward Hyde",
-        "held": true
+        "set": "held"
       },
       {
         "q": "What kind of dinner party did Jekyll give?",
         "gold": "pleasant dinners",
-        "held": true
+        "set": "held"
       },
       {
         "q": "How did Jekyll react when the lawyer brought up the will?",
         "gold": "grew pale to the very lips",
-        "held": true
+        "set": "held"
       },
       {
         "q": "What did Utterson dream about?",
         "gold": "digging at the problem",
-        "held": true
+        "set": "held"
       },
       {
         "q": "What did the lawyer decide to do to find Hyde?",
         "gold": "Mr\\.? Seek|haunt the door",
-        "held": true
+        "set": "held"
       },
       {
         "q": "Why does Mr Enfield never ask questions about strange things?",
         "gold": "day of judgment|Queer Street",
-        "held": true
+        "set": "held"
       },
       {
         "q": "What was he wearing?",
@@ -157,7 +157,7 @@
           "q": "What did they find in the cabinet?",
           "a": "The body of Edward Hyde lay on the floor, still twitching, and he had plainly taken his own life."
         },
-        "held": true
+        "set": "held"
       },
       {
         "q": "How did he die?",
@@ -166,7 +166,7 @@
           "q": "Who was lying in the cabinet?",
           "a": "It was Edward Hyde. Jekyll himself was nowhere to be found."
         },
-        "held": true
+        "set": "held"
       },
       {
         "q": "Where did he live?",
@@ -175,7 +175,7 @@
           "q": "Who killed Sir Danvers Carew?",
           "a": "The maid recognised the killer as Mr. Hyde, who had once visited her master."
         },
-        "held": true
+        "set": "held"
       },
       {
         "q": "What did the servant think had happened to him?",
@@ -184,7 +184,7 @@
           "q": "Why did Poole come to fetch Utterson?",
           "a": "He was frightened for Dr. Jekyll, who had been shut up in his cabinet all week."
         },
-        "held": true
+        "set": "held"
       },
       {
         "q": "Did he say why they had quarrelled?",
@@ -193,7 +193,7 @@
           "q": "Was Dr. Lanyon still friends with Dr. Jekyll?",
           "a": "Hardly. He said they were once close but he now sees very little of the man."
         },
-        "held": true
+        "set": "held"
       },
       {
         "q": "How much did they make him pay?",
@@ -202,7 +202,7 @@
           "q": "What happened after Hyde trampled the child?",
           "a": "The crowd surrounded him and threatened to make a scandal of it, and he agreed to pay the family."
         },
-        "held": true
+        "set": "held"
       }
     ]
   },
@@ -310,52 +310,52 @@
       {
         "q": "What did the good witch give Dorothy after her house landed?",
         "gold": "silver shoes are yours",
-        "held": true
+        "set": "held"
       },
       {
         "q": "Why did the crows stop being scared of the Scarecrow?",
         "gold": "old crow",
-        "held": true
+        "set": "held"
       },
       {
         "q": "What happened when the Kalidahs chased them?",
         "gold": "Kalidahs? (?:were|fell)|chop away|crash",
-        "held": true
+        "set": "held"
       },
       {
         "q": "What did Oz say Dorothy must do before he would send her home?",
         "gold": "[Kk]ill the [Ww]icked [Ww]itch of the West",
-        "held": true
+        "set": "held"
       },
       {
         "q": "What did the wizard look like to the Scarecrow?",
         "gold": "most lovely [Ll]ady|lovely Lady",
-        "held": true
+        "set": "held"
       },
       {
         "q": "What did the Witch do to try and trip Dorothy?",
         "gold": "bar of iron",
-        "held": true
+        "set": "held"
       },
       {
         "q": "Who repaired the Tin Woodman after the monkeys dropped him?",
         "gold": "tinsmiths",
-        "held": true
+        "set": "held"
       },
       {
         "q": "How did Toto expose the wizard?",
         "gold": "tipped over the screen",
-        "held": true
+        "set": "held"
       },
       {
         "q": "What did Oz stuff in the Scarecrow's head?",
         "gold": "measure of bran|bran-new",
-        "held": true
+        "set": "held"
       },
       {
         "q": "Who did Oz leave in charge of the city?",
         "gold": "Scarecrow will rule over you|now the ruler of the Emerald City|Wise Scarecrow to rule",
-        "held": true
+        "set": "held"
       },
       {
         "q": "What did she do with them?",
@@ -364,7 +364,7 @@
           "q": "What did the dead witch leave behind?",
           "a": "A pair of silver shoes, which the good witch handed to Dorothy."
         },
-        "held": true
+        "set": "held"
       },
       {
         "q": "Why was she afraid of it?",
@@ -373,7 +373,7 @@
           "q": "How did the Wicked Witch die?",
           "a": "Dorothy threw a bucket of water over her in a rage."
         },
-        "held": true
+        "set": "held"
       },
       {
         "q": "How did they get it back to life?",
@@ -382,7 +382,7 @@
           "q": "What happened to the Scarecrow in the Witch's country?",
           "a": "The Winged Monkeys pulled out all his straw and threw his clothes into a tree."
         },
-        "held": true
+        "set": "held"
       },
       {
         "q": "How did he get to Oz in the first place?",
@@ -391,7 +391,7 @@
           "q": "Who is the Wizard really?",
           "a": "He is an ordinary man from Omaha who has been fooling everybody."
         },
-        "held": true
+        "set": "held"
       },
       {
         "q": "What did it give him?",
@@ -400,7 +400,7 @@
           "q": "What did the Tin Woodman ask the Wizard for?",
           "a": "He asked for something to put in his chest so that he could feel love again."
         },
-        "held": true
+        "set": "held"
       },
       {
         "q": "And how did they cross it?",
@@ -409,7 +409,7 @@
           "q": "What stopped them on the road through the forest?",
           "a": "A great ditch cut across the road, too wide and deep to climb."
         },
-        "held": true
+        "set": "held"
       }
     ]
   },
@@ -469,42 +469,42 @@
       {
         "q": "How long does fame last according to him?",
         "gold": "posthumous fame|How many after being celebrated|names of those who were famed",
-        "held": true
+        "set": "held"
       },
       {
         "q": "What does he compare life to at the end of the book?",
         "gold": "five acts",
-        "held": true
+        "set": "held"
       },
       {
         "q": "What is his advice about anger?",
         "gold": "fit of passion|passionate|not to be angry|moved by passion",
-        "held": true
+        "set": "held"
       },
       {
         "q": "What does he say about the vine and doing good?",
         "gold": "vine which has produced",
-        "held": true
+        "set": "held"
       },
       {
         "q": "How should you behave when someone else does wrong?",
         "gold": "Teach them then|bear with them|teach (?:him|them)",
-        "held": true
+        "set": "held"
       },
       {
         "q": "What does he think of Alexander the Great and his groom?",
         "gold": "groom",
-        "held": true
+        "set": "held"
       },
       {
         "q": "What does he say about living as if on a mountain?",
         "gold": "mountain",
-        "held": true
+        "set": "held"
       },
       {
         "q": "What part of life do we actually lose when we die?",
         "gold": "loses no other life|deprived only|present is the same",
-        "held": true
+        "set": "held"
       },
       {
         "q": "Why does it not matter how long it is?",
@@ -513,7 +513,7 @@
           "q": "What does he say about losing your life?",
           "a": "That no one loses any life other than the one being lived now."
         },
-        "held": true
+        "set": "held"
       },
       {
         "q": "What example does he give?",
@@ -522,7 +522,7 @@
           "q": "Should we expect thanks for a good deed?",
           "a": "No. Some people do good without even knowing it, and ask for nothing back."
         },
-        "held": true
+        "set": "held"
       },
       {
         "q": "And what should I do about it?",
@@ -531,7 +531,194 @@
           "q": "What does he say really harms us?",
           "a": "Not the event outside you, he says, but what you judge it to be."
         },
-        "held": true
+        "set": "held"
+      }
+    ]
+  },
+  {
+    "fixture": "wilde-earnest",
+    "readTo": 5,
+    "policy": "progressive",
+    "questions": [
+      {
+        "q": "Where was Jack found as a baby?",
+        "gold": "ordinary handbag in fact",
+        "set": "fresh"
+      },
+      {
+        "q": "Why does Algernon say he invented Bunbury?",
+        "gold": "invaluable permanent invalid",
+        "set": "fresh"
+      },
+      {
+        "q": "Which railway line was the cloak-room on?",
+        "gold": "The Brighton line",
+        "set": "fresh"
+      },
+      {
+        "q": "What does Cecily think of learning German?",
+        "gold": "isn’t at all a becoming language",
+        "set": "fresh"
+      },
+      {
+        "q": "How much money does Cecily have?",
+        "gold": "hundred and thirty thousand pounds",
+        "set": "fresh"
+      },
+      {
+        "q": "What happened to Miss Prism's novel?",
+        "gold": "three-volume novel, Cecily|manuscript of a work of fiction|manuscript in the basinette",
+        "set": "fresh"
+      },
+      {
+        "q": "Why did Lane say there were no cucumber sandwiches?",
+        "gold": "Not even for ready money|no cucumbers in the market",
+        "set": "fresh"
+      },
+      {
+        "q": "What illness did Jack decide his brother should die of?",
+        "gold": "by a severe chill",
+        "set": "fresh"
+      },
+      {
+        "q": "Why does Gwendolen want to marry a man called Ernest?",
+        "gold": "someone of the name of Ernest",
+        "set": "fresh"
+      },
+      {
+        "q": "Until what age can Cecily not marry without consent?",
+        "gold": "come legally of age till she is thirty-five",
+        "set": "fresh"
+      },
+      {
+        "q": "Which line was that station on?",
+        "gold": "The Brighton line",
+        "set": "fresh",
+        "after": {
+          "q": "Where was Jack found as a baby?",
+          "a": "He was found in a hand-bag at Victoria Station.",
+          "cites": "ordinary handbag in fact"
+        }
+      },
+      {
+        "q": "Who found him there?",
+        "gold": "charitable and kindly disposition",
+        "set": "fresh",
+        "after": {
+          "q": "Where was Jack found as a baby?",
+          "a": "In a hand-bag in the cloak-room of a railway station.",
+          "cites": "ordinary handbag in fact"
+        }
+      },
+      {
+        "q": "What did her ladyship make of that?",
+        "gold": "display a contempt for the ordinary decencies",
+        "set": "fresh",
+        "after": {
+          "q": "Was Jack brought up by his own parents?",
+          "a": "No, he was found in a hand-bag at a station.",
+          "cites": "ordinary handbag in fact"
+        }
+      },
+      {
+        "q": "What was written inside it?",
+        "gold": "From little.Cecily",
+        "set": "fresh",
+        "after": {
+          "q": "What did Jack leave behind in the smoking-room?",
+          "a": "He left his cigarette case, and Algernon kept it.",
+          "cites": "Bring me that cigarette case"
+        }
+      },
+      {
+        "q": "Who did he say she was?",
+        "gold": "Cecily happens to be my aunt",
+        "set": "fresh",
+        "after": {
+          "q": "Whose name was in the cigarette case?",
+          "a": "It was inscribed from someone called Cecily.",
+          "cites": "From little.Cecily"
+        }
+      },
+      {
+        "q": "And how did the other one put up with that?",
+        "gold": "four lumps of sugar|given me cake",
+        "set": "fresh",
+        "after": {
+          "q": "Did Gwendolen and Cecily get on at tea?",
+          "a": "No, they were icily polite to each other over the tea table.",
+          "cites": "Sugar is not fashionable"
+        }
+      },
+      {
+        "q": "Did he want any left for himself?",
+        "gold": "eat muffins quite calmly|two muffins|muffins",
+        "set": "fresh",
+        "after": {
+          "q": "What did Algernon do when the girls went into the house?",
+          "a": "He sat down in the garden and ate.",
+          "cites": "calmly eating muffins"
+        }
+      },
+      {
+        "q": "Where was he said to have died?",
+        "gold": "carried off suddenly, in Paris|dead. In Paris|Paris",
+        "set": "fresh",
+        "after": {
+          "q": "What did Jack plan to do about his brother?",
+          "a": "He meant to say that his brother had died of a chill.",
+          "cites": "by a severe chill"
+        }
+      },
+      {
+        "q": "What did she put in the bag instead?",
+        "gold": "manuscript",
+        "set": "fresh",
+        "after": {
+          "q": "What did Miss Prism do with the baby?",
+          "a": "She left the baby in a hand-bag by mistake.",
+          "cites": "manuscript in the basinette|manuscript of a work of fiction"
+        }
+      },
+      {
+        "q": "Where did she leave it?",
+        "gold": "cloakroom of one of the larger railway stations in London",
+        "set": "fresh",
+        "after": {
+          "q": "What did Miss Prism do with the baby?",
+          "a": "She put him in a bag by mistake.",
+          "cites": "manuscript in the basinette"
+        }
+      },
+      {
+        "q": "What did he say to being sent there?",
+        "gold": "I’d sooner die",
+        "set": "fresh",
+        "after": {
+          "q": "Where is Uncle Jack sending his brother?",
+          "a": "He means to send him to Australia.",
+          "cites": "sending you to Australia"
+        }
+      },
+      {
+        "q": "Did the clergyman agree to it?",
+        "gold": "Sprinkling is all that is necessary|canonical practice of Adults|perfectly canonical",
+        "set": "fresh",
+        "after": {
+          "q": "What did Jack ask Dr. Chasuble to do?",
+          "a": "He asked to be christened that afternoon.",
+          "cites": "would like to be christened myself"
+        }
+      },
+      {
+        "q": "How did she know about it before he asked?",
+        "gold": "engaged for the last three months",
+        "set": "fresh",
+        "after": {
+          "q": "Did Cecily accept when Algernon proposed?",
+          "a": "Yes, she said they had been engaged already.",
+          "cites": "engaged for the last three months"
+        }
       }
     ]
   }

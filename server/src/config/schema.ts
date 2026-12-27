@@ -260,6 +260,15 @@ export const configSchema = [
     description: "Longest message a reader may send to a voice, in characters (CONV-45).",
   },
   {
+    key: "conversation.wholeText",
+    type: "integer",
+    default: 64000,
+    min: 0,
+    max: 1000000,
+    description:
+      "When everything a voice may use of the book comes to at most this many tokens, all of it is sent with each question, which suits models that charge little for repeated text. 0 always sends a selection instead (BND-37).",
+  },
+  {
     key: "conversation.maxParticipants",
     type: "integer",
     default: 2,

@@ -24,7 +24,7 @@ import type { Horizon, HorizonItem } from "../boundary/horizon.ts";
 import { turnScope, type Part, type TurnScope } from "../ai/types.ts";
 import { KindClassifier, type KindResult } from "./kinds.ts";
 import type { Recipe } from "./recipes.ts";
-import { relevance, wordForms } from "./relevance.ts";
+import { BookWords, relevance, wordForms } from "./relevance.ts";
 import { estimateCount, TokenCache, type CountFn, type CountMethod } from "./tokens.ts";
 
 export const traceVersion = 1;
@@ -84,6 +84,19 @@ export interface Rules {
   templates: { name: string; sha: string }[];
 }
 
+/**
+ * What a reply by a voice with a horizon rested on, by id and place, never its text. What a character may know
+ * can shrink without the reader moving (a better extraction, a fact learned to be someone else's), so a reply
+ * goes back to the model only while the voice may still have all of this (B10).
+ */
+export interface Evidence {
+  /** Runs of blocks per book, as first and last. */
+  blocks: { bookId: string; contentVersion: string; runs: [number, number][] }[];
+  facts: string[];
+  /** Id and a hash of the text: a new extraction keeps a snapshot's id and rewrites it. */
+  snapshots: string[];
+}
+
 export interface HistoryTurn {
   id: string;
   speaker: "user" | "assistant";
@@ -96,6 +109,8 @@ export interface HistoryTurn {
   outside?: readonly { from: number; to: number; date?: string }[];
   /** What a reply cited: where the search for a question that follows it starts. */
   cited?: readonly { bookId: string; contentVersion: string; start: Point; end: Point }[];
+  /** What a reply by a voice with a horizon was given; null when it was made before this was kept. */
+  evidence?: Evidence | null;
   /** A summary of older turns carries the widest stamp of its inputs (BND-33). */
   summary?: boolean;
 }
@@ -115,8 +130,10 @@ export interface AssembleInput {
   /** This answer may use outside material: earlier outside arguments stay in history, marked. Default no. */
   outside?: boolean;
   conversationId?: string;
-  /** The question's own turn, when it is already stored (answering again): what came before it is searched with. */
+  /** The question's own turn, when it is already stored (answering again): history ends just before it. */
   askedIn?: string;
+  /** The cut-off answer to go on with, as it will be sent: counted here, and refused if it may not be sent now. */
+  draft?: { text: string; evidence?: Evidence | null };
   recipe: Recipe;
   /** The most input the user's budget allows for this turn (RL3), if the caller computed one. */
   userMaxInputTokens?: number;
@@ -135,6 +152,8 @@ export interface AssemblerDeps {
   count?: { model: () => string; fn: CountFn; method: CountMethod };
   /** The bound chat model's window and output limit, when one is bound. */
   window?: () => { contextWindow: number; maxOutput: number } | null;
+  /** The most the instance lets a turn send as all of the text, in tokens; 0 for never (BND-37). */
+  wholeText?: () => number;
   /** Whether a book has vectors (the searchable tier); below it, grounding is lexical only (BND-39). */
   searchable?: (bookId: string) => boolean;
   clock?: () => number;
@@ -240,6 +259,8 @@ export interface Assembly {
   parts: Part[];
   citationMap: CitationEntry[];
   trace: ContextTrace;
+  /** For a voice with a horizon: what its reply will rest on, kept with the reply (B10). */
+  evidence: Evidence | null;
   /** Shown grounding excerpts in handle order (for checks and the eval harness). */
   excerpts: { handle: number; bookId: string; blockIds: string[]; start: Point; end: Point; text: string }[];
 }
@@ -250,7 +271,8 @@ export type ContextErrorCode =
   | "selection-outside-scope"
   | "voice-unavailable"
   | "capability-missing"
-  | "budget-refused";
+  | "budget-refused"
+  | "draft-outdated";
 
 export class ContextError extends Error {
   readonly code: ContextErrorCode;
@@ -315,16 +337,24 @@ function cutBefore(text: string, end: number, max: number): { from: number; text
 /** This much of the last answer helps say whom and what a follow-up is about; more would drown the question. */
 const answerChars = 400;
 
+/** An earlier question this long, at most, goes into a follow-up's search. */
+const priorChars = 400;
+
 /**
- * The exchange just before this question, of the turns that may be used now; null when there is none. A
- * question asked again is in the history itself, with the answer being replaced: neither says what it follows.
+ * And this much of the question itself with it. An embedding model reads only the start of a long text (the
+ * bundled one 510 tokens), so what came before must leave room for what is asked now.
  */
+const askedChars = 900;
+
+/** With this many words that carry meaning, a question says what it is about... */
+const statedWords = 3;
+/** ...and its searches with what came before count for this much of a full one. */
+const statedWeight = 0.1;
+
+/** The exchange just before this question, of the turns that may be used now; null when there is none. */
 function lastExchange(
-  all: readonly HistoryTurn[],
-  askedIn: string | undefined,
+  history: readonly HistoryTurn[],
 ): { question: string; answer: string; cited: NonNullable<HistoryTurn["cited"]> } | null {
-  const own = all.findIndex((t) => t.id === askedIn);
-  const history = own < 0 ? all : all.slice(0, own);
   const i = history.findLastIndex((t) => t.speaker === "user");
   if (i < 0) return null;
   const reply = history.slice(i + 1).find((t) => t.speaker === "assistant");
@@ -365,14 +395,70 @@ function historyText(t: HistoryTurn, outside: boolean): string {
   return text.trim();
 }
 
+const snapshotKey = (id: string, text: string): string =>
+  `${id}#${createHash("sha256").update(text).digest("hex").slice(0, 16)}`;
+
+/** What this context gives a reply to rest on, and what the earlier replies in it rested on. */
+function evidenceOf(chosen: Iterable<Candidate>, earlier: readonly (Evidence | null | undefined)[]): Evidence {
+  const facts = new Set<string>();
+  const snapshots = new Set<string>();
+  const books = new Map<string, { bookId: string; contentVersion: string; seqs: Set<number> }>();
+  const block = (bookId: string, contentVersion: string, from: number, to: number): void => {
+    let x = books.get(bookId);
+    if (!x) books.set(bookId, (x = { bookId, contentVersion, seqs: new Set() }));
+    for (let s = from; s <= to; s++) x.seqs.add(s);
+  };
+  for (const c of chosen) {
+    if (c.kind === "fact" || c.kind === "sample") facts.add(c.id.slice("fact:".length));
+    // Each kind of snapshot is given with its kind's name before its text.
+    else if (c.kind === "snapshot") snapshots.add(snapshotKey(c.id, c.text.slice(c.text.indexOf(": ") + 2)));
+    // A note or introduction is the reader's to show: no voice's knowledge covers it.
+    else if (c.kind !== "turn" && !c.sources.includes("apparatus"))
+      for (const r of c.citations) block(c.bookId!, c.contentVersion!, r.start.seq, r.end.seq);
+  }
+  for (const e of earlier) {
+    e?.facts.forEach((x) => facts.add(x));
+    e?.snapshots.forEach((x) => snapshots.add(x));
+    e?.blocks.forEach((x) => x.runs.forEach(([from, to]) => block(x.bookId, x.contentVersion, from, to)));
+  }
+  return {
+    blocks: [...books.values()].map(({ seqs, ...x }) => {
+      const runs: [number, number][] = [];
+      for (const s of [...seqs].sort((p, q) => p - q)) {
+        const last = runs.at(-1);
+        if (last && last[1] + 1 === s) last[1] = s;
+        else runs.push([s, s]);
+      }
+      return { ...x, runs };
+    }),
+    facts: [...facts].sort(),
+    snapshots: [...snapshots].sort(),
+  };
+}
+
 export class Assembler {
   private readonly d: AssemblerDeps;
   private readonly tokens = new TokenCache();
+  private readonly words = new BookWords();
   private readonly classifier: KindClassifier;
 
   constructor(d: AssemblerDeps) {
     this.d = d;
     this.classifier = d.classifier ?? new KindClassifier();
+  }
+
+  /** Drops what is kept of a book that was deleted or changed. */
+  forget(bookId: string): void {
+    this.words.forget(bookId);
+  }
+
+  /** How near each of a book's items is to a question; the question's own words are not kept. */
+  private near(question: string, items: readonly { bookId: string; text: string }[]): number[] {
+    return relevance(
+      question,
+      items.map((x) => x.text),
+      (t, i) => this.words.of(items[i]!.bookId, t),
+    );
   }
 
   /** Cuts a page block, in place, to the longest part ending at `readTo` that fits `room` tokens, if any does. */
@@ -389,6 +475,55 @@ export class Assembler {
       Object.assign(c, { text: cut.text, tokens, stamp: end, end, citations: [{ start, end }] });
       return;
     }
+  }
+
+  /**
+   * Whether a voice may still have everything an assembly gave it. New knowledge can arrive while an assembly
+   * waits for a search, or while a first try at an answer runs: ask with the voice as it is now before sending.
+   */
+  stillHolds(b: Boundary, voice: VoiceInput, a: Assembly): boolean {
+    return !a.evidence || this.stillKnown(b, voice)(a.evidence);
+  }
+
+  /** A check of what a voice's earlier replies rested on against what it may know now (B10). */
+  private stillKnown(b: Boundary, voice: VoiceInput): (e: Evidence | null | undefined) => boolean {
+    const h = voice.horizon;
+    if (!h) return () => true;
+    let states: Set<string> | null = null;
+    return (e) => {
+      if (!e) return false;
+      const item = (id: string, kind: "fact" | "snapshot", bookId: string): boolean =>
+        h.keep({ id, kind, bookId, entityIds: [] });
+      const books = b.books.map((x) => x.bookId);
+      states ??= new Set(
+        voice.persona.snapshots
+          .flatMap((p) => this.d.bounded.snapshot(b, p.kind, p.subjectId, true))
+          .filter((s) => item(`snapshot:${s.item.id}`, "snapshot", s.bookId))
+          .map((s) => snapshotKey(`snapshot:${s.item.id}`, s.item.text)),
+      );
+      return (
+        e.facts.every((id) => books.some((x) => item(id, "fact", x))) &&
+        e.snapshots.every((k) => states!.has(k)) &&
+        e.blocks.every(
+          (x) =>
+            b.books.find((y) => y.bookId === x.bookId)?.contentVersion === x.contentVersion &&
+            x.runs.every(([from, to]) => {
+              for (let seq = from; seq <= to; seq++)
+                if (
+                  !h.keep({
+                    id: `block:${x.bookId}:${seq}`,
+                    kind: "block",
+                    bookId: x.bookId,
+                    entityIds: [],
+                    seqs: [seq],
+                  })
+                )
+                  return false;
+              return true;
+            }),
+        )
+      );
+    };
   }
 
   private count(text: string): { tokens: number; exact: boolean } {
@@ -470,6 +605,19 @@ export class Assembler {
       bookId === focus!.bookId && r.start.seq >= unitText[0]!.seq && r.end.seq <= unitText.at(-1)!.seq;
     if (focus?.only && input.selection && !scoped(input.selection.bookId, input.selection))
       throw new ContextError("selection-outside-scope", "the selection is not in the piece the answer is kept to");
+    /** A summary tells of all it was made from, whatever it cites, so only the unit's own can be kept to it. */
+    const ofUnit = (s: { bookId: string; item: { scopeKind: string; unitId?: string | null } }): boolean =>
+      s.item.scopeKind === "unit" && s.bookId === focus!.bookId && s.item.unitId === focus!.unitId;
+
+    // Context lint (BND-29) comes before any search is made: a search is sent to an embedding model, which may
+    // be another company's. The reader's own question is theirs and is not linted.
+    const early: { id: string; termId: string }[] = [];
+    const clean = <T extends { id: string; text: string }>(items: readonly T[]): T[] => {
+      const r = L.lintContext(b, items);
+      early.push(...r.dropped);
+      return r.kept;
+    };
+    if (selection && !clean([selection]).length) selection = null;
 
     /** How far back from the reader each block of the page on screen is, 0 the nearest. */
     const pageRank = new Map<string, number>();
@@ -489,7 +637,8 @@ export class Assembler {
     };
     const rulesTokens = tok(input.rules.text);
     const questionTokens = tok(input.question);
-    const fixed = rulesTokens + questionTokens + (selection ? tok(selection.text) : 0);
+    const draftTokens = input.draft ? tok(input.draft.text) : 0;
+    const fixed = rulesTokens + questionTokens + draftTokens + (selection ? tok(selection.text) : 0);
     const model = this.d.window?.() ?? null;
     const reservedOutput = Math.min(recipe.budget.maxOutputTokens, model?.maxOutput ?? Infinity);
     const window = (model?.contextWindow ?? recipe.budget.fallbackWindow) - reservedOutput;
@@ -499,7 +648,7 @@ export class Assembler {
     const f = recipe.floors;
     const share = Math.max(Math.floor(window * recipe.budget.windowShare), Math.min(window, smallWindow));
     const limit = Math.min(share, userLimit ?? Infinity);
-    const wholeLimit = Math.min(limit, recipe.budget.whole);
+    const wholeLimit = Math.min(limit, recipe.budget.whole, this.d.wholeText?.() ?? Infinity);
     /** Everything the voice may use fits, so all of it is sent. */
     let whole = false;
 
@@ -527,18 +676,28 @@ export class Assembler {
     /** Look further when a horizon will take some of what is found. */
     const wide = horizon ? 4 : 1;
 
+    /** Whether the voice may still have everything a reply rested on; one that does not say cannot be checked. */
+    const rests = this.stillKnown(b, voice);
+
     let history: HistoryTurn[] = [];
     let historyLeftOut = 0;
     if (recipe.layers.history && input.conversationId && this.d.history) {
-      const all = this.d.history(input.conversationId, recipe.historyTurns);
+      let all = this.d.history(input.conversationId, recipe.historyTurns);
+      // Asked again: the question is sent as the question, and the answer being replaced or gone on with is not
+      // history either.
+      const own = all.findIndex((t) => t.id === input.askedIn);
+      if (own >= 0) all = all.slice(0, own);
       // B5, BND-33: only turns whose boundary stamp the current Boundary contains.
       // Kept to one unit, only exchanges kept to the same one: what others drew on cannot be told apart.
       history = all
         .filter((t) => L.containsStamp(b, t.stamp))
         .filter((t) => !focus?.only || (t.only?.bookId === focus.bookId && t.only.unitId === focus.unitId))
+        .filter((t) => t.speaker === "user" || rests(t.evidence))
         .map((t) => ({ ...t, text: historyText(t, input.outside === true) }))
         .filter((t) => t.text);
       historyLeftOut = all.length - history.length;
+      const sound = new Set(clean(history.map((t) => ({ id: `turn:${t.id}`, text: t.text }))).map((t) => t.id));
+      history = history.filter((t) => sound.has(`turn:${t.id}`));
       history.forEach((t, i) =>
         candidates.push(
           mk({
@@ -560,11 +719,30 @@ export class Assembler {
       );
     }
 
+    if (input.draft && (!rests(input.draft.evidence) || !clean([{ id: "draft", text: input.draft.text }]).length))
+      throw new ContextError("draft-outdated", "the answer rests on something this voice may not use now");
+
+    // When all the voice may use of the books is short enough to send, nothing is left for a search to miss, so no
+    // passages are searched for. What it may not use is taken out first: a small part in a long book is short.
+    let all: { bookId: string; seq: number; text: string }[] = [];
+    if (recipe.layers.grounding && wholeLimit > fixed + reserved(recipe)) {
+      const may = (bookId: string, seq: number): boolean =>
+        !horizon || horizon.keep({ id: `block:${bookId}:${seq}`, kind: "block", bookId, entityIds: [], seqs: [seq] });
+      const room = wholeLimit - fixed - reserved(recipe);
+      all = b.books
+        .flatMap((e) => L.text(b, e.bookId).map((t) => ({ bookId: e.bookId, seq: t.seq, text: t.text })))
+        .filter((t) => t.text.trim() && (!focus?.only || (t.bookId === focus.bookId && inUnit.has(t.seq))))
+        .filter((t) => may(t.bookId, t.seq));
+      // Characters only rule a long text out cheaply, before its tokens are counted.
+      if (all.reduce((n, t) => n + t.text.length, 0) > room * 5) all = [];
+      whole = all.length > 0 && all.reduce((n, t) => n + tok(t.text), 0) <= room;
+    }
+
     // What to search for (BND-35). A follow-up ("why did he do that?") names nothing to look for, so the search is
     // made again with the exchange before it. That exchange has passed the boundary filter just above (B5), and
     // what is found passes the boundary and the voice's horizon like anything else.
     const asked = selection ? `${input.question}\n${selection.text}` : input.question;
-    const before = lastExchange(history, input.askedIn);
+    const before = lastExchange(history);
     const named = this.namedEntities(b, before ? `${before.question}\n${asked}` : asked);
     // Asked about someone, a voice that is itself in the story answers first from what concerns the two of them:
     // "are you them?" names only the other, and is lost among everything else known about them.
@@ -578,13 +756,15 @@ export class Assembler {
         .join(", ");
     };
     // The plain question is always one of the searches, so a change of subject finds its own passages.
-    const searches = [
-      asked,
-      ...(before
-        ? [`${before.question}\n${asked}`, `${before.question}\n${before.answer.slice(0, answerChars)}\n${asked}`]
-        : []),
-      ...(own.size && others.length ? [`${nameOf(own)} and ${nameOf(others)}: ${asked}`] : []),
-    ];
+    const now = cutBlock(asked, askedChars);
+    const prior = before ? cutBlock(before.question, priorChars) : "";
+    const searches = whole
+      ? []
+      : [
+          asked,
+          ...(before ? [`${prior}\n${now}`, `${prior}\n${before.answer.slice(0, answerChars)}\n${now}`] : []),
+          ...(own.size && others.length ? [`${nameOf(own)} and ${nameOf(others)}: ${now}`] : []),
+        ];
 
     // One call embeds them all: a turn may make only a few, and the answer needs the rest (AI-20).
     turn.queries = searches;
@@ -600,7 +780,7 @@ export class Assembler {
         // Every unit has its own summary. The book's covers them all, so where it is served the units' are
         // left out but for the one asked about; otherwise a book of a hundred essays would bring a hundred.
         const all = L.snapshot(b, p.kind, p.subjectId);
-        const asked = (s: (typeof all)[number]): boolean => !!focus && s.item.unitId === focus.unitId;
+        const asked = (s: (typeof all)[number]): boolean => !!focus && ofUnit(s);
         const whole = new Set(all.filter((s) => s.item.scopeKind === "book").map((s) => s.bookId));
         const got = all
           .filter((s) =>
@@ -636,7 +816,7 @@ export class Assembler {
         let i = voice.persona.snapshots.length;
         for (const id of this.namedEntities(b, asked))
           for (const kind of namedKinds)
-            for (const s of L.snapshot(b, kind, id))
+            for (const s of L.snapshot(b, kind, id).filter((x) => !focus?.only || ofUnit(x)))
               candidates.push(
                 mk({
                   id: `snapshot:${s.item.id}`,
@@ -666,9 +846,9 @@ export class Assembler {
         // Latest first: the voice as of now matters more than the voice as it began.
         got.sort((x, y) => comparePoints(y.stamp, x.stamp));
         const near = q.match
-          ? relevance(
+          ? this.near(
               asked,
-              got.map((f) => f.item.text),
+              got.map((f) => ({ bookId: f.bookId, text: f.item.text })),
             )
           : null;
         const picked = near
@@ -712,7 +892,10 @@ export class Assembler {
       for (const e of b.books) {
         if (this.d.searchable && !this.d.searchable(e.bookId)) degraded.push(`lexical-only:${e.bookId}`);
       }
-      for (const q of searches) {
+      for (const [n, q] of searches.entries()) {
+        // A question that says what it is about needs little of the exchange before it, which may have been
+        // about something else.
+        const weight = n > 0 && lexicalTerms(input.question).length >= statedWords ? statedWeight : 1;
         const vec = await L.searchPassages(b, q, recipe.retrieve.vector * wide, turn);
         vec
           .map((h) => {
@@ -722,11 +905,11 @@ export class Assembler {
           })
           .filter((h) => h.seqs.length)
           .slice(0, recipe.retrieve.vector * b.books.length)
-          .forEach((h, i) => h.seqs.forEach((s) => add(h.bookId, s, i, "vector")));
+          .forEach((h, i) => h.seqs.forEach((s) => add(h.bookId, s, i, "vector", weight)));
         L.searchLexical(b, q, recipe.retrieve.lexical * wide)
           .filter((h) => knownBlock(h.bookId, h.seq))
           .slice(0, recipe.retrieve.lexical * b.books.length)
-          .forEach((h, i) => add(h.bookId, h.seq, i, "lexical"));
+          .forEach((h, i) => add(h.bookId, h.seq, i, "lexical", weight));
       }
       // What the last answer rested on, and the text either side: "what happened next?" is usually about that.
       (before?.cited ?? []).forEach((c, i) => {
@@ -765,9 +948,9 @@ export class Assembler {
       // The unit asked about: its own passages nearest the question, or its opening when none share a word
       // with it, and twice the weight for any of its passages another search found.
       if (focus && unitText.length) {
-        const near = relevance(
+        const near = this.near(
           asked,
-          unitText.map((t) => t.text),
+          unitText.map((t) => ({ bookId: focus.bookId, text: t.text })),
         );
         unitText
           .map((t, i) => ({ t, n: near[i]! }))
@@ -782,8 +965,7 @@ export class Assembler {
       const trail = voice.persona.snapshots
         .flatMap((p) => L.snapshot(b, p.kind, p.subjectId, true))
         .filter((s) => !candidates.some((c) => c.id === `snapshot:${s.item.id}`))
-        // Kept to one unit, only that unit's own: a recap of the book tells of the others, whatever it cites.
-        .filter((s) => !focus?.only || (s.item.scopeKind !== "book" && s.item.unitId === focus.unitId))
+        .filter((s) => !focus?.only || ofUnit(s))
         .filter((s) =>
           known(
             {
@@ -797,9 +979,9 @@ export class Assembler {
           ),
         )
         .sort((x, y) => comparePoints(x.stamp, y.stamp));
-      const nearTrail = relevance(
+      const nearTrail = this.near(
         before ? `${before.question}\n${asked}` : asked,
-        trail.map((s) => s.item.text),
+        trail.map((s) => ({ bookId: s.bookId, text: s.item.text })),
       );
       const bearing = trail
         .map((s, i) => ({ s, n: nearTrail[i]! }))
@@ -830,18 +1012,7 @@ export class Assembler {
         for (const c of s.citations)
           for (let q = c.start.seq; q <= c.end.seq; q++) if (knownBlock(s.bookId, q)) add(s.bookId, q, i, "recap", 0.5);
       });
-      // When all the voice may use of the books is short enough to send, nothing is left for a search to miss.
-      const rest = input.rules.text.length + asked.length + reserved(recipe) * 4;
-      let all = b.books
-        .flatMap((e) => L.text(b, e.bookId).map((t) => ({ ...t, bookId: e.bookId })))
-        .filter((t) => t.text.trim() && (!focus?.only || (t.bookId === focus.bookId && inUnit.has(t.seq))));
-      // Characters only rule a long book out cheaply; the tokens are counted below, where the budget is set.
-      if (all.reduce((n, t) => n + t.text.length, rest) > wholeLimit * 5) all = [];
-      else all = all.filter((t) => knownBlock(t.bookId, t.seq));
-      if (all.length && all.reduce((n, t) => n + tok(t.text), 0) + fixed + reserved(recipe) <= wholeLimit) {
-        whole = true;
-        for (const t of all) add(t.bookId, t.seq, 0, "whole", 0);
-      }
+      if (whole) for (const t of all) add(t.bookId, t.seq, 0, "whole", 0);
       // Fetch each scored block's in-bounds text through the layer (clipped at the boundary).
       const byBook = new Map<string, number[]>();
       for (const x of blocks.values()) byBook.set(x.bookId, [...(byBook.get(x.bookId) ?? []), x.seq]);
@@ -862,14 +1033,15 @@ export class Assembler {
           const shown = cut.text;
           const start = { seq: t.seq, offset: cut.from };
           const end = { seq: t.seq, offset: cut.from + shown.length };
-          // A selected block is already in the question layer.
-          const s = input.selection;
+          // A block selected from end to end is already in the question layer. One selected in part is shown for
+          // the rest of it, and all of the text stays all of it.
+          const s = selection?.citations[0];
           if (
             s &&
-            s.bookId === bookId &&
-            t.seq >= s.start.seq &&
-            t.seq <= s.end.seq &&
-            !selection!.sources.includes("apparatus")
+            !whole &&
+            selection!.bookId === bookId &&
+            (t.seq > s.start.seq || (t.seq === s.start.seq && s.start.offset <= 0)) &&
+            (t.seq < s.end.seq || (t.seq === s.end.seq && s.end.offset >= t.text.length))
           )
             continue;
           candidates.push(
@@ -895,9 +1067,9 @@ export class Assembler {
       // Facts compete by how near they are to the question, with those about anyone it names (BND-35). The latest
       // comes first only between equals: the answer to "how did they meet?" is seldom the newest thing known.
       const facts = L.facts(b, {}).filter((f) => f.item.text.trim());
-      const texts = facts.map((f) => f.item.text);
-      const near = relevance(asked, texts);
-      const nearBefore = before ? relevance(before.question, texts) : null;
+      const texts = facts.map((f) => ({ bookId: f.bookId, text: f.item.text }));
+      const near = this.near(asked, texts);
+      const nearBefore = before ? this.near(before.question, texts) : null;
       const ranked = facts
         .map((f, i) => ({
           f,
@@ -971,12 +1143,8 @@ export class Assembler {
             c.citations.every((r) => inUnit.has(r.start.seq) && inUnit.has(r.end.seq))),
       );
 
-    // 3. Context lint (BND-29): book-derived items and history; the reader's own words are not linted.
-    const lintable = selection ? [...pool, selection] : pool;
-    const lint = L.lintContext(b, lintable);
-    const droppedIds = new Set(lint.dropped.map((x) => x.id));
-    pool = pool.filter((c) => !droppedIds.has(c.id));
-    if (selection && droppedIds.has("selection")) selection = null;
+    // 3. Context lint (BND-29) for what was found; the selection and history passed it before the search.
+    pool = clean(pool);
 
     // 4. Budget (BND-37).
     for (const c of pool) c.tokens = tok(c.text);
@@ -1003,12 +1171,12 @@ export class Assembler {
     };
     const byScore = (xs: Candidate[]): Candidate[] =>
       [...xs].sort((x, y) => y.score - x.score || (x.id < y.id ? -1 : 1));
+    // All of the text when it fits, before anything else: it was counted with the floors below beside it.
+    if (whole) for (const c of pool) if (c.kind === "block" && fits(c)) take(c);
     fill(byScore(pool.filter((c) => c.kind === "snapshot")), f.persona);
     fill(byScore(pool.filter((c) => c.kind === "sample")), f.samples);
     const turns = pool.filter((c) => c.kind === "turn");
     fill(turns.slice(-recipe.historyFloorTurns).reverse(), f.history);
-    // All of the text when it fits: it was counted with the floors above beside it.
-    if (whole) for (const c of pool) if (c.kind === "block" && !chosen.has(c) && fits(c)) take(c);
     // The page on screen keeps a place whatever the kind, since a question about it is not always classified as
     // one: each book's block nearest the reader however long it is, then the blocks before it up to the floor.
     if (f.page > 0) {
@@ -1016,10 +1184,11 @@ export class Assembler {
       const page = pool.filter((c) => c.sources.includes("recent")).sort((x, y) => back(x) - back(y));
       let spent = 0;
       for (const c of page) {
+        if (chosen.has(c)) continue;
         // With little room, the reader's own paragraph gives up its start and keeps the end they are at.
         if (back(c) === 0 && !fits(c))
           this.shortenPage(c, readTo(c.bookId!, c.seq!, c.end!.offset), budget - used, tok);
-        if (chosen.has(c) || !fits(c) || (back(c) > 0 && spent + c.tokens > f.page)) continue;
+        if (!fits(c) || (back(c) > 0 && spent + c.tokens > f.page)) continue;
         take(c);
         spent += c.tokens;
       }
@@ -1144,6 +1313,7 @@ export class Assembler {
     }
 
     const t3: TraceItem[] = [];
+    const chosenTurns = new Set(turns.filter((c) => chosen.has(c)).map((c) => c.id.slice("turn:".length)));
     for (const c of turns) {
       if (!chosen.has(c)) continue;
       const t = history.find((x) => `turn:${x.id}` === c.id)!;
@@ -1192,7 +1362,8 @@ export class Assembler {
             seqs: [t.seq],
           }),
         ));
-    if (focus && input.unitName && nameUnit) userText = `${headers.focus} ${input.unitName}.\n\n${userText}`;
+    const unitNamed = !!focus && !!input.unitName && nameUnit;
+    if (unitNamed) userText = `${headers.focus} ${input.unitName}.\n\n${userText}`;
     // These are the reader's own words, so they stay in the reader's part: the book's part holds book text only.
     const missing = voice.persona.absentWords
       ? this.absentWords(b, input.question, focus?.only ? unitText.map((t) => t.text) : null)
@@ -1270,14 +1441,42 @@ export class Assembler {
         { layer: 5, name: "question", items: t5 },
       ],
       droppedForBudget: dropped.map((c) => traceItem(c)),
-      lint: lint.dropped,
+      lint: early,
       screening: [],
       degraded: historyLeftOut ? [...degraded, `history-left-out:${historyLeftOut}`] : degraded,
       inputHash,
       ms: 0,
     };
     trace.ms = Math.round(((this.d.clock ?? performance.now.bind(performance))() - t0) * 10) / 10;
-    return { parts, citationMap, trace, excerpts };
+    return {
+      parts,
+      evidence: horizon
+        ? evidenceOf(
+            [...chosen, ...(selection ? [selection] : [])],
+            [
+              ...history.filter((t) => chosenTurns.has(t.id)).map((t) => t.evidence),
+              input.draft?.evidence,
+              // The title told it something of the whole piece.
+              unitNamed
+                ? {
+                    blocks: [
+                      {
+                        bookId: focus.bookId,
+                        contentVersion: b.books.find((x) => x.bookId === focus.bookId)!.contentVersion,
+                        runs: unitText.map((t): [number, number] => [t.seq, t.seq]),
+                      },
+                    ],
+                    facts: [],
+                    snapshots: [],
+                  }
+                : null,
+            ],
+          )
+        : null,
+      citationMap,
+      trace,
+      excerpts,
+    };
   }
 
   /**

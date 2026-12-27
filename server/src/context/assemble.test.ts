@@ -2,6 +2,7 @@
 // The context assembly engine (BND-30 to BND-39, BND-42) over an in-memory book and knowledge source.
 import { describe, expect, it } from "vitest";
 import type { Point } from "@lore/api";
+import { turnScope } from "../ai/types.ts";
 import { computeBoundary, type BookInput, type Boundary, type BoundaryMode } from "../boundary/core.ts";
 import type { EntityItem, FactItem, KnowledgeSource, SnapshotItem } from "../boundary/knowledge.ts";
 import { BoundedData, stampOf, type PassageSearch } from "../boundary/layer.ts";
@@ -10,7 +11,7 @@ import { tinyView } from "../boundary/testing.ts";
 import { Assembler, ContextError, headers, type AssembleInput, type HistoryTurn, type VoiceInput } from "./assemble.ts";
 import { breakdown, diffSnapshots, traceSnapshot } from "./dryrun.ts";
 import { classifyTrigram, KindClassifier } from "./kinds.ts";
-import { recipes } from "./recipes.ts";
+import { recipes, type Recipe } from "./recipes.ts";
 
 const P = (seq: number, offset = 0): Point => ({ seq, offset });
 const view = tinyView([
@@ -112,6 +113,8 @@ function at(position: Point, mode: BoundaryMode = "follow", over: Partial<BookIn
   });
 }
 
+/** A book too long to send whole is searched instead. */
+const searched: Recipe = { ...recipes.chat, budget: { ...recipes.chat.budget, whole: 0 } };
 const bookVoice: VoiceInput = {
   id: "book:book-1",
   identity: "book",
@@ -185,9 +188,14 @@ describe("context assembly (BND-30 to BND-39)", { tags: ["unit"] }, () => {
     const h = a.citationMap.find((c) => c.kind === "selection")!;
     expect(h.start).toEqual(P(3, 4));
     expect(user).toContain(`[${h.handle}]`);
-    // The selected block is not repeated as grounding; its neighbours are there.
-    expect(a.excerpts.some((x) => x.text.includes("asked the boatmen"))).toBe(false);
+    // Its neighbours are there, and the rest of its own paragraph on either side of it.
     expect(a.excerpts.some((x) => x.text.includes("lantern"))).toBe(true);
+    expect(a.excerpts.find((x) => x.start.seq === 3)).toMatchObject({ start: P(3, 0), end: end(3) });
+    // Selected from end to end, a paragraph is not sent twice.
+    const all = await e.assemble(
+      input(at(end(4)), { recipe: searched, selection: { bookId: "book-1", start: P(3, 0), end: end(3) } }),
+    );
+    expect(all.excerpts.some((x) => x.start.seq === 3)).toBe(false);
     // The passage recipe needs a selection.
     await expect(e.assemble(input(at(end(4)), { recipe: recipes.passage }))).rejects.toMatchObject({
       code: "selection-outside-boundary",
@@ -204,6 +212,41 @@ describe("context assembly (BND-30 to BND-39)", { tags: ["unit"] }, () => {
     );
     expect(textOf(b)).not.toContain("Morvane");
     expect(b.trace.lint).toContainEqual({ id: "selection", termId: expect.any(String) });
+  });
+
+  it("sends no later name to a search or its embedding, from a selection or an earlier question (BND-29)", async () => {
+    const queries: string[] = [];
+    const passages: PassageSearch = (_b, q) => {
+      queries.push(q);
+      return Promise.resolve({ status: "ok", contentVersion: "cv-1", hits: [] });
+    };
+    const b = at(end(4));
+    const stamp = stampOf(b);
+    const history = (): HistoryTurn[] => [
+      { id: "1", speaker: "user", text: "Who asked for the ferry?", stamp },
+      { id: "2", speaker: "assistant", text: "A traveller did.", stamp },
+      { id: "3", speaker: "user", text: "Is Morvane the ferryman?", stamp },
+      { id: "4", speaker: "assistant", text: "Nobody says.", stamp },
+    ];
+    for (const over of [
+      { selection: { bookId: "book-1", start: P(0, 0), end: P(0, 30) } },
+      { conversationId: "c" },
+    ] as Partial<AssembleInput>[]) {
+      queries.length = 0;
+      const turn = turnScope();
+      const a = await new Assembler({ bounded: layer(passages), history }).assemble(
+        input(b, { question: "And why?", recipe: searched, turn, ...over }),
+      );
+      expect(queries.length).toBeGreaterThan(0);
+      expect([...queries, ...turn.queries!, textOf(a)].join("\n")).not.toContain("Morvane");
+      expect(a.trace.lint.length).toBeGreaterThan(0);
+    }
+    // The question itself is the reader's own, and stays as they wrote it.
+    queries.length = 0;
+    await new Assembler({ bounded: layer(passages) }).assemble(
+      input(b, { question: "Who is Morvane?", recipe: searched }),
+    );
+    expect(queries).toEqual(["Who is Morvane?"]);
   });
 
   it("filters history by boundary stamps: going back drops later turns, keeps earlier ones (BND-33, B5)", async () => {
@@ -307,7 +350,7 @@ describe("context assembly (BND-30 to BND-39)", { tags: ["unit"] }, () => {
       const hits = [{ passageId: "p1", sectionId: "sec-1", startSeq: 1, endSeq: 3, score: 0.9 }].filter(within);
       return { status: "ok", contentVersion: "cv-1", hits };
     };
-    const a = await new Assembler({ bounded: layer(passages) }).assemble(input(at(end(4))));
+    const a = await new Assembler({ bounded: layer(passages) }).assemble(input(at(end(4)), { recipe: searched }));
     const seqs = a.excerpts.flatMap((x) => x.blockIds);
     expect(new Set(seqs).size).toBe(seqs.length);
     const grounding = a.trace.layers[3]!.items;
