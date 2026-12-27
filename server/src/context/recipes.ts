@@ -33,7 +33,7 @@ export interface Recipe {
      * how much: a real question taken for small talk would otherwise be answered from next to nothing.
      */
     usual: number;
-    /** Everything in bounds is sent, with no search to miss it, when the whole input stays within this. */
+    /** Everything in bounds is sent, with no search to miss it, when the whole input stays within this. An instance may set its own. */
     whole: number;
     /** At most this share of a small model's window, so a local model keeps room and stays quick. */
     windowShare: number;
@@ -60,7 +60,7 @@ const base: Omit<Recipe, "id"> = {
   retrieve: { vector: 24, lexical: 24, recent: 6, moment: 12, neighbours: 0, facts: 12, recaps: 3 },
   budget: {
     usual: 16_000,
-    whole: 64_000,
+    whole: 16_000,
     windowShare: 0.6,
     maxOutputTokens: 800,
     fallbackWindow: 32_000,

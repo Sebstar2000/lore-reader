@@ -344,6 +344,21 @@ describe("how much is sent (BND-37)", { tags: ["unit"] }, () => {
 
   it("never sends all of it when the instance says so", async () => {
     const s = setup({ view: book(3) });
+    // More than a selection's worth is sent whole only where the instance asks for it.
+    const more = setup({ view: book(10) });
+    const ask = input(more.at(99), "Who is it?");
+    const sent = async (d: { wholeText?: () => number }): Promise<Assembly["trace"]["budget"]> =>
+      (
+        await new Assembler({
+          bounded: more.bounded,
+          window: () => ({ contextWindow: 200_000, maxOutput: 800 }),
+          ...d,
+        }).assemble(ask)
+      ).trace.budget;
+    const usual = await sent({});
+    expect(usual.whole).toBe(false);
+    expect(usual.used).toBeLessThanOrEqual(recipes.chat.budget.usual);
+    expect((await sent({ wholeText: () => 64_000 })).whole).toBe(true);
     const a = await new Assembler({ bounded: s.bounded, wholeText: () => 0 }).assemble(input(s.at(24), "Who is it?"));
     expect(a.trace.budget.whole).toBe(false);
     expect(a.excerpts.length).toBeGreaterThan(0);

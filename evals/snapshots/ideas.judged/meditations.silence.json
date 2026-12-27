@@ -21,7 +21,7 @@
   "budget": {
     "kind": "moment",
     "method": "trigram",
-    "budget": 18720,
+    "budget": 16000,
     "used": 7247,
     "tokenizer": "estimate"
   },

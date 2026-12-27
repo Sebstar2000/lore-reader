@@ -20,7 +20,7 @@
   "budget": {
     "kind": "chat",
     "method": "trigram",
-    "budget": 18720,
+    "budget": 16000,
     "used": 1946,
     "tokenizer": "estimate"
   },

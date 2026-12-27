@@ -152,7 +152,7 @@ export interface AssemblerDeps {
   count?: { model: () => string; fn: CountFn; method: CountMethod };
   /** The bound chat model's window and output limit, when one is bound. */
   window?: () => { contextWindow: number; maxOutput: number } | null;
-  /** The most the instance lets a turn send as all of the text, in tokens; 0 for never (BND-37). */
+  /** The most the instance sends as all of the text, in tokens, in place of the recipe's; 0 for never (BND-37). */
   wholeText?: () => number;
   /** Whether a book has vectors (the searchable tier); below it, grounding is lexical only (BND-39). */
   searchable?: (bookId: string) => boolean;
@@ -648,7 +648,8 @@ export class Assembler {
     const f = recipe.floors;
     const share = Math.max(Math.floor(window * recipe.budget.windowShare), Math.min(window, smallWindow));
     const limit = Math.min(share, userLimit ?? Infinity);
-    const wholeLimit = Math.min(limit, recipe.budget.whole, this.d.wholeText?.() ?? Infinity);
+    const wholeSize = this.d.wholeText?.() ?? recipe.budget.whole;
+    const wholeLimit = Math.min(limit, wholeSize);
     /** Everything the voice may use fits, so all of it is sent. */
     let whole = false;
 
@@ -1409,7 +1410,7 @@ export class Assembler {
         window,
         windowSource: model ? "model" : "recipe",
         reservedOutput,
-        recipeCap: whole ? recipe.budget.whole : recipe.budget.usual,
+        recipeCap: whole ? wholeSize : recipe.budget.usual,
         inBoundsTokens,
         whole,
         userLimit,

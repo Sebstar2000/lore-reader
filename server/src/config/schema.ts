@@ -262,11 +262,11 @@ export const configSchema = [
   {
     key: "conversation.wholeText",
     type: "integer",
-    default: 64000,
+    default: 16000,
     min: 0,
     max: 1000000,
     description:
-      "When everything a voice may use of the book comes to at most this many tokens, all of it is sent with each question, which suits models that charge little for repeated text. 0 always sends a selection instead (BND-37).",
+      "When everything a voice may use of the book comes to at most this many tokens, all of it is sent with each question; otherwise a selection of about 16,000 is. A higher number, such as 64000, gives fuller answers and suits AI hosts that charge little for repeated text. 0 always sends a selection (BND-37).",
   },
   {
     key: "conversation.maxParticipants",
