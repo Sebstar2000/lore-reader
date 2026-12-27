@@ -61,12 +61,26 @@ const author = "<dc:creator>Test Author</dc:creator>";
 /** A page that argues nothing: a title page or a publisher's note the book does not mark as such. */
 export const plainPage = "Printed for the Garden Press by its own hands, and sold at the gate.";
 
-/** `plain`: put a page that starts with `plainPage` before the essay at this index. */
+/** A long page that argues nothing: the list of a publisher's other books, one short line for each. */
+export const catalogue = [
+  plainPage,
+  ...Array.from({ length: 120 }, (_, i) => `Gardener ${i + 1}: Plain Notes on Beds. Cloth, ${i + 2} pence.`),
+];
+
+/**
+ * `plain`: put a page that starts with `plainPage` before the essay at this index, or after the last one.
+ * `times`: say each essay over, so it is long enough to be main text beside a long page.
+ */
 export function essaysEpub(
   identifier = "urn:lore-test:garden-essays",
   metadata = author,
-  plain?: { before: number; text?: string },
+  plain?: { before: number; paras?: readonly string[]; times?: number },
 ): Buffer {
+  const page = {
+    id: "plain",
+    title: "The Press",
+    body: (plain?.paras ?? [plainPage]).map((p) => `<p>${p}</p>`).join(""),
+  };
   return buildEpub({
     title: "The Garden Essays",
     identifier,
@@ -79,11 +93,17 @@ export function essaysEpub(
         bodyType: "frontmatter introduction",
       },
       ...essays.flatMap((e, i) => [
-        ...(i === plain?.before
-          ? [{ id: "plain", title: "The Press", body: `<p>${plain.text ?? plainPage}</p>` }]
-          : []),
-        { id: e.id, title: e.title, body: e.paras.map((p) => `<p>${p}</p>`).join("") },
+        ...(i === plain?.before ? [page] : []),
+        {
+          id: e.id,
+          title: e.title,
+          body: e.paras
+            .map((p) => `<p>${p}</p>`)
+            .join("")
+            .repeat(plain?.times ?? 1),
+        },
       ]),
+      ...(plain && plain.before >= essays.length ? [page] : []),
     ],
   });
 }

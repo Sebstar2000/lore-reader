@@ -10,7 +10,15 @@ import type { App } from "../app.ts";
 import { computeBoundary } from "../boundary/core.ts";
 import { chatModel, FakeAdapter, type Scripted } from "../testing/ai.ts";
 import { cookieFor, startTestApp, testEnv, type TestEnv } from "../testing/harness.ts";
-import { plainPage, essays, essaysEpub, ideasResponder, introduction, type IdeasOptions } from "../testing/ideas.ts";
+import {
+  catalogue,
+  plainPage,
+  essays,
+  essaysEpub,
+  ideasResponder,
+  introduction,
+  type IdeasOptions,
+} from "../testing/ideas.ts";
 import { api, fixtureEpub, importBook, type Client, readingBasis, upload } from "../testing/library.ts";
 import { buildEpub } from "../testing/zip.ts";
 import { checkIdeasFact } from "./ideas.ts";
@@ -486,7 +494,7 @@ describe("rejected output on a real run", { tags: ["integration"], timeout: 60_0
     const long = `${plainPage} ${"It says no more than that. ".repeat(100)}`.trim();
     for (const [o, bytes] of [
       [{ silent: true }, essaysEpub("urn:lore-test:silent")],
-      [{}, essaysEpub("urn:lore-test:long", undefined, { before: 1, text: long })],
+      [{}, essaysEpub("urn:lore-test:long", undefined, { before: 1, paras: [long] })],
     ] as const) {
       const w = await world(o);
       const rec = await importBook(w.admin, bytes, "quiet.epub");
@@ -524,6 +532,62 @@ describe("rejected output on a real run", { tags: ["integration"], timeout: 60_0
       expect(ends).not.toContain(plainPage);
       for (const e of essays) expect(ends).toContain(e.paras.at(-1)!);
     }
+  });
+});
+
+describe("a long list that argues nothing", { tags: ["integration"], timeout: 60_000 }, () => {
+  const run = async (o: Parameters<typeof world>[0], answer?: Parameters<typeof world>[1]) => {
+    const w = await world(o, answer);
+    const bytes = essaysEpub("urn:lore-test:catalogue", undefined, {
+      before: essays.length,
+      paras: catalogue,
+      times: 3,
+    });
+    const { bookId } = (await importBook(w.admin, bytes, "catalogue.epub")).result!;
+    await w.app.ingestion.runner.idle();
+    await extract(w, bookId);
+    return { w, bookId, job: w.app.ingestion.jobs.latest(bookId, "extract", "ideas")! };
+  };
+
+  it("reaches full when the book ends with a publisher's catalogue, and records what it skipped (PHIL-3)", async () => {
+    expect(catalogue.join(" ").split(" ").length).toBeGreaterThan(1000);
+    const { w, bookId, job } = await run({});
+    expect(job.state, JSON.stringify(job.error)).toBe("succeeded");
+    expect(w.app.ingestion.capability(bookId).tier).toBe("full");
+    // Both its step in the book's sequence and its own unit's step were asked and skipped.
+    const skipped = rows(
+      w,
+      `SELECT step_key FROM ingestion_events WHERE book_id = ? AND kind = 'rejected' AND rule = 'empty'`,
+      bookId,
+    ).map((r) => String(r["step_key"]).split(":")[0]);
+    expect(skipped.sort()).toEqual(["prog", "unit"]);
+    // The last essay's snapshot is still the book's latest.
+    const v = w.app.text.view(bookId);
+    const ends = rows(
+      w,
+      `SELECT DISTINCT s.as_of_block AS b FROM snapshots s JOIN extraction_runs r ON r.id = s.run_id WHERE r.book_id = ?`,
+      bookId,
+    ).map((r) => v.blocks.find((b) => b.id === r["b"])!);
+    expect(ends.sort((a, b) => a.seq - b.seq).at(-1)!.text).toBe(essays.at(-1)!.paras.at(-1)!);
+  });
+
+  it("still fails when another pass found an idea in the list (PHIL-3)", async () => {
+    const { job } = await run({}, (req, answer) => {
+      const schema = JSON.stringify(req.schema ?? {});
+      const h = /^\[(b\d+)\](?: \([^)]*\))? Printed for the Garden Press/m.exec(
+        req.parts.map((p) => p.text).join("\n"),
+      )?.[1];
+      if (!h || !schema.includes('"ideas.claim"') || !("text" in answer)) return answer;
+      const claim = {
+        key: "c1",
+        payload: { statement: plainPage, holder: "author", mode: "asserts", kind: "principle", quote: "Printed for" },
+        entities: [],
+        citations: [{ h, quote: plainPage }],
+      };
+      return { ...answer, text: JSON.stringify({ facts: { "ideas.claim": [claim] } }) };
+    });
+    expect(job.state).toBe("failed");
+    expect(JSON.stringify(job.error)).toContain("no valid book snapshot");
   });
 });
 

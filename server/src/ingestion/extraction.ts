@@ -139,9 +139,16 @@ export interface JobOptions {
   [k: string]: unknown;
 }
 
-const words = (bs: readonly Block[]): number => bs.reduce((n, b) => n + (b.text.match(/\S+/g)?.length ?? 0), 0);
+const wordsIn = (b: Block): number => b.text.match(/\S+/g)?.length ?? 0;
+const words = (bs: readonly Block[]): number => bs.reduce((n, b) => n + wordsIn(b), 0);
 /** The longest window that may add nothing where a snapshot is owed: a page or so of front or end matter. */
 const maxEmptyWords = 500;
+/**
+ * Whether a window reads as a list (a publisher's catalogue, an index the book does not mark as such): many
+ * blocks, most of them a line of at most 15 words. Such a page may add nothing at any length.
+ */
+const isList = (bs: readonly Block[]): boolean =>
+  bs.length >= 20 && bs.filter((b) => wordsIn(b) <= 15).length > bs.length / 2;
 const blockEnd = (b: Block): Point => ({ seq: b.seq, offset: b.text.length });
 const before = (v: TextView, b: Block): Point => (b.seq === 0 ? notStarted : v.blockEnd(b.seq - 1));
 
@@ -950,14 +957,14 @@ export class ExtractionKind implements KindHandler {
 
   /**
    * Whether a step that owes a snapshot may answer with nothing, as a model rightly does for a title page or a
-   * publisher's note. Only a short window, where no pass of the facet found any fact. Never the last window of
+   * publisher's note. Only a short window or a list, where no pass of the facet found any fact. Never the last window of
    * a book that has no snapshot yet, so a run without any still fails; and never one window of several in a
    * unit, whose summaries each start from the one before.
    */
   private mayAddNothing(job: JobView, m: FacetModule, key: string, b: PassBundle): boolean {
     const layout = this.layoutOf(job);
     const s = layout.byKey.get(key)!;
-    if (s.words > maxEmptyWords) return false;
+    if (s.words > maxEmptyWords && !isList(s.blocks)) return false;
     const siblings = layout.steps.filter((x) => x.kind === "prog" && x.pass === s.pass && x.unitId === s.unitId);
     if (s.unitId ? siblings.length > 1 : siblings.at(-1) === s && !b.snapshots.some((x) => x.subject === "book"))
       return false;
