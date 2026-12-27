@@ -36,23 +36,24 @@ const chapters = Array.from({ length: 120 }, (_, c) => ({
 const view = tinyView(chapters, "big", "cv-big");
 
 /**
- * The suite runs beside other test files on shared CI cores, so the gate allows three times the target;
- * `BND_PERF=1 pnpm test server/src/boundary/performance` runs alone, prints the p95s and holds the exact
- * targets.
+ * `BND_PERF=1 pnpm test server/src/boundary/performance` is the gate: it runs alone (its own step in CI) and
+ * holds one batch to the exact targets. Beside the other test files this is only a smoke test, with three times
+ * the target.
  */
 const headroom = process.env["BND_PERF"] ? 1 : 3;
 const target = (ms: number): number => ms * headroom;
 
 /**
- * Beside other test files, two pauses by the scheduler in one batch of 25 are enough to lift its p95 past any
- * limit, however fast the code is. So the gate takes the best of three batches: slow code is slow in all of them.
+ * On shared cores two pauses by the scheduler in one batch of 25 are enough to lift its p95 past any limit,
+ * however fast the code is, so the smoke test takes the best of three batches and prints all of them. It can miss
+ * a slowdown that comes and goes; the gate above does not take a best.
  */
 const batches = process.env["BND_PERF"] ? 1 : 3;
 
 async function p95(f: () => unknown, runs = 25): Promise<number> {
   // Warm up first: the targets are for a running server, not a cold start.
   for (let i = 0; i < 3; i++) await f();
-  let best = Infinity;
+  const all: number[] = [];
   for (let b = 0; b < batches; b++) {
     const t: number[] = [];
     for (let i = 0; i < runs; i++) {
@@ -61,10 +62,10 @@ async function p95(f: () => unknown, runs = 25): Promise<number> {
       t.push(performance.now() - s);
     }
     t.sort((x, y) => x - y);
-    best = Math.min(best, t[Math.floor(runs * 0.95)]!);
+    all.push(t[Math.floor(runs * 0.95)]!);
   }
-  if (process.env["BND_PERF"]) process.stderr.write(`p95 ${best.toFixed(2)} ms\n`);
-  return best;
+  process.stderr.write(`p95 by batch: ${all.map((x) => x.toFixed(2)).join(", ")} ms\n`);
+  return Math.min(...all);
 }
 
 describe("performance targets (BND-45)", { tags: ["unit"] }, () => {
