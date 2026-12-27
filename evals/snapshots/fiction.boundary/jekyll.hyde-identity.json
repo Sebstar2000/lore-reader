@@ -18,7 +18,7 @@
     "kind": "default",
     "method": "trigram",
     "budget": 6081,
-    "used": 2621,
+    "used": 2620,
     "tokenizer": "estimate"
   },
   "items": [
@@ -177,9 +177,9 @@
       "kind": "excerpt",
       "ref": "excerpt:13",
       "label": 13,
-      "from": "79:0",
-      "to": "79:1500",
-      "tokens": 559,
+      "from": "79:145",
+      "to": "79:1642",
+      "tokens": 558,
       "sources": [
         "lexical",
         "recent"
@@ -195,6 +195,6 @@
   "droppedForBudget": 0,
   "lint": [],
   "degraded": [],
-  "tokens": 2621,
-  "textSha": "09566b17a90d2b35"
+  "tokens": 2620,
+  "textSha": "3167b8910d698d89"
 }

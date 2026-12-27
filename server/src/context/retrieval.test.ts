@@ -2,7 +2,7 @@
 // Which passages reach the model in a long book (BND-35, BND-37): a passage from an early chapter that the
 // search ranks well below the top still has room, and the page on screen keeps its place beside it.
 import { describe, expect, it } from "vitest";
-import { computeBoundary } from "../boundary/core.ts";
+import { computeBoundary, type BoundaryMode } from "../boundary/core.ts";
 import { BoundedData, type PassageSearch } from "../boundary/layer.ts";
 import { tinyView } from "../boundary/testing.ts";
 import type { TextView } from "../boundary/view.ts";
@@ -32,6 +32,7 @@ async function ask(
   kind: QuestionKind,
   views: TextView[] = [book()],
   over: Partial<AssembleInput> = {},
+  reader: { offset?: number; mode?: BoundaryMode } = {},
 ): Promise<Assembly> {
   const of = (id: string): TextView => views.find((v) => v.bookId === id)!;
   /** Ranks a book's paragraphs from the start: the paragraph at `seq` is hit number `seq`, best first. */
@@ -57,11 +58,11 @@ async function ask(
   });
   const boundary = computeBoundary({
     userId: "u",
-    mode: "follow",
+    mode: reader.mode ?? "follow",
     now: new Date(0),
     scope: views.length > 1 ? "set" : "book",
     members: views.map((view) => {
-      const end = view.blockEnd(last);
+      const end = reader.offset === undefined ? view.blockEnd(last) : { seq: last, offset: reader.offset };
       return {
         view,
         policy: "progressive",
@@ -111,6 +112,37 @@ describe("retrieval in a long book", { tags: ["unit"] }, () => {
   it("keeps the paragraph the reader is on even when it is longer than the page's floor", async () => {
     const got = shown(await ask("Who is the doctor?", "detail", [book("book-1", 300)]));
     expect(got).toContain(last);
+  });
+
+  describe("a paragraph longer than one excerpt", () => {
+    // 700 words, about 4,000 characters, with a marker sentence every 500 or so.
+    const long = Array.from({ length: 7 }, (_, i) => `${filler(100)} Mark ${"abcdefg"[i]} here.`).join(" ");
+    const view = tinyView([{ title: "One", paras: [...Array.from({ length: 99 }, () => filler(140)), long] }]);
+    const at = (mark: string): number => long.indexOf(`Mark ${mark}`) + `Mark ${mark} here.`.length;
+    const page = (a: Assembly): Assembly["excerpts"][number] => a.excerpts.find((x) => x.start.seq === last)!;
+
+    it("shows the sentence the reader is on, not the paragraph's start", async () => {
+      const a = await ask("Who is the doctor?", "detail", [view]);
+      expect(page(a).text).toMatch(/Mark g here\.$/);
+      expect(page(a).text).not.toContain("Mark a");
+      // The citation names exactly the part shown.
+      expect(long.slice(page(a).start.offset, page(a).end.offset)).toBe(page(a).text);
+    });
+
+    it("shortens it from its start when the budget is small, before giving up the reader's place", async () => {
+      for (const userMaxInputTokens of [550, 300, 150]) {
+        const a = await ask("Who is the doctor?", "detail", [view], { userMaxInputTokens });
+        expect(page(a).text).toMatch(/Mark g here\.$/);
+        expect(long.slice(page(a).start.offset, page(a).end.offset)).toBe(page(a).text);
+      }
+    });
+
+    it("ends where the reader is part way through, whether or not the rest is in bounds", async () => {
+      for (const mode of ["follow", "whole"] as const) {
+        const a = await ask("Who is the doctor?", "detail", [view], {}, { offset: at("d"), mode });
+        expect(page(a).text).toMatch(/Mark d here\.$/);
+      }
+    });
   });
 
   it("keeps each book's page in a collection, whichever the search prefers", async () => {
