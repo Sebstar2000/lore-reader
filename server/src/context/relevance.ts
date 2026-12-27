@@ -8,7 +8,18 @@ import { lexicalTerms } from "../boundary/lexical.ts";
 /** A word cut to what its inflections share: "judgements" and "judge" meet at "judge". */
 const stem = (w: string): string => (w.length > 5 ? w.slice(0, 5) : w.replace(/s$/, ""));
 
-export const stems = (text: string): Set<string> => new Set(lexicalTerms(text).map(stem));
+/** Facts are asked about again and again, by the thousand, so their words are kept, up to a limit. */
+const kept = new Map<string, Set<string>>();
+const keepAtMost = 50_000;
+
+export function stems(text: string): Set<string> {
+  const hit = kept.get(text);
+  if (hit) return hit;
+  const s = new Set(lexicalTerms(text).map(stem));
+  if (kept.size >= keepAtMost) kept.delete(kept.keys().next().value!);
+  kept.set(text, s);
+  return s;
+}
 
 /** One score per text: each question word it shares, counted for more the fewer texts have it; 0 for none. */
 export function relevance(question: string, texts: readonly string[]): number[] {

@@ -452,6 +452,20 @@ describe("conversation (M14)", { tags: ["integration"] }, () => {
     expect(fake.chatCalls.at(-1)!.parts.filter((p) => p.kind === "history").length).toBeGreaterThan(0);
   });
 
+  it("searches from what the last answer cited when the next question follows it (BND-35)", async () => {
+    fake.respond = grounded;
+    const id = await newConversation();
+    const first = await send(id, "What happened at the kestrel stone?");
+    expect(first.status).toBe(200);
+    const history = app.conversationStore.history(id, 10);
+    expect(history.map((t) => t.speaker)).toEqual(["user", "assistant"]);
+    expect(history[0]!.cited).toBeUndefined();
+    const answer = (await api(member, "GET", `/api/v1/conversations/${id}`)).json.turns[1];
+    expect(answer.citations.length).toBeGreaterThan(0);
+    expect(history[1]!.cited).toHaveLength(answer.citations.length);
+    expect(history[1]!.cited![0]).toMatchObject({ bookId: book, contentVersion: version });
+  });
+
   it("switches crisis language to the safe response with no model call (S4, CONV-37)", async () => {
     app.instance.settings.set("safety.crisisResources", "Call the support line.");
     const calls = fake.chatCalls.length;

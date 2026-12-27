@@ -25,6 +25,7 @@ pnpm evals run                                  # dry run: assemble and lint eve
 pnpm evals run --mode replay                    # replay committed cassettes (what CI does)
 pnpm evals run --mode replay --suite fiction.boundary --tag late-alias
 pnpm evals snapshot [--update]                  # check or regenerate context snapshots
+pnpm evals retrieval [--update]                 # does the passage that answers a question reach the model?
 pnpm evals calibrate                            # judge agreement with the confirmed gold set (replay)
 pnpm evals compare --report evals/runs/<id>/report.json
 pnpm evals baseline --report <live report> --write
@@ -46,6 +47,10 @@ Keep your own profiles in a file outside the repository and point `LORE_EVAL_BIN
 ## A local corpus
 
 For books you own, such as your own copy of _1984_ (QA-13): `pnpm evals corpus-init <dir>` outside the repository, put the book in `<dir>/books/<id>/` (an `.epub` or `.txt`), and write suites and scenarios under `<dir>/evals/`. Then use `--corpus <dir>` with any command. Reports, cassettes, gold items and template overrides stay in that directory; the harness refuses to write them inside the working tree. Sending a local corpus to a provider whose data notes are not "no training" needs `acknowledgeData: true` in the profile.
+
+## Whether the answer reaches the model
+
+`pnpm evals retrieval` asks the questions in `retrieval/questions.json` of public-domain fixtures through the real assembly engine and says which answering passages were left out. It calls no model and is part of `pnpm test`. The local embedding model's vectors are kept in `retrieval/vectors.json`, so after changing how passages are built, how a follow-up is searched for or a question, run it with `--update` (the model must be installed: `node tools/models/fetch.ts`) and commit the file. Questions marked `held` were written to check a setting, not to choose it: keep it so by adding new ones when you tune.
 
 ## What is a stand-in until later milestones
 

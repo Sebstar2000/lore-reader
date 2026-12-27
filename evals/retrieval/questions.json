@@ -1,0 +1,538 @@
+[
+  {
+    "fixture": "stevenson-jekyll-hyde",
+    "readTo": 7,
+    "policy": "progressive",
+    "questions": [
+      {
+        "q": "Who was the man Hyde murdered?",
+        "gold": "Sir Danvers Carew"
+      },
+      {
+        "q": "What did Hyde do to the little girl?",
+        "gold": "trampled calmly over the child"
+      },
+      {
+        "q": "How did Hyde pay off the child's family?",
+        "gold": "ten pounds in gold"
+      },
+      {
+        "q": "What does Jekyll's will say should happen if he disappears?",
+        "gold": "disappearance or unexplained absence"
+      },
+      {
+        "q": "Why did Lanyon and Jekyll fall out?",
+        "gold": "unscientific balderdash|too fanciful"
+      },
+      {
+        "q": "What weapon was used in the killing, and where was the rest of it?",
+        "gold": "other half of the stick|broken stick|heavy cane"
+      },
+      {
+        "q": "What did the police find when they searched Hyde's rooms in Soho?",
+        "gold": "cheque.?book|check.?book"
+      },
+      {
+        "q": "What is Hyde supposed to look like?",
+        "gold": "pale and dwarfish|gives a strong feeling of deformity"
+      },
+      {
+        "q": "How did Dr Lanyon look the last time Utterson visited him?",
+        "gold": "death-warrant"
+      },
+      {
+        "q": "What did Utterson and Enfield see at the window?",
+        "gold": "abject terror and despair"
+      },
+      {
+        "q": "Who saw the murder happen?",
+        "gold": "maid servant living alone|maid-servant living alone|romantically given"
+      },
+      {
+        "q": "Where does the strange door lead?",
+        "gold": "old dissecting.?room door|back way to Dr\\.? Jekyll|by the old dissecting"
+      },
+      {
+        "q": "What sort of person is the lawyer?",
+        "gold": "rugged countenance"
+      },
+      {
+        "q": "Why was Hyde allowed to come and go from the house?",
+        "gold": "orders to obey him|Mr\\.? Hyde has a key"
+      },
+      {
+        "q": "What was the note that came by hand, and did anyone deliver it?",
+        "gold": "nothing had come except by post"
+      },
+      {
+        "q": "How is Enfield related to Utterson?",
+        "gold": "distant kinsman"
+      },
+      {
+        "q": "What did the envelope Lanyon left say on it?",
+        "gold": "not to be opened till the death"
+      },
+      {
+        "q": "Who noticed that the two handwritings looked alike?",
+        "gold": "singular resemblance"
+      },
+      {
+        "q": "Why did he do that?",
+        "gold": "trampled calmly over the child",
+        "after": {
+          "q": "What did Hyde do to the little girl?",
+          "a": "He knocked her down at the corner and walked straight over her, leaving her screaming on the ground."
+        }
+      },
+      {
+        "q": "Did anyone see it?",
+        "gold": "romantically given",
+        "after": {
+          "q": "How was Sir Danvers Carew killed?",
+          "a": "Mr. Hyde beat him to death with a cane in a lane near the river."
+        }
+      },
+      {
+        "q": "And what did she look like afterwards, was she hurt?",
+        "gold": "not much the worse|more frightened",
+        "after": {
+          "q": "What did Hyde do to the little girl?",
+          "a": "He knocked her down at the corner and walked straight over her."
+        }
+      },
+      {
+        "q": "What do people in the household do on the last night when Utterson arrives?",
+        "gold": "huddled together like a flock of sheep",
+        "held": true
+      },
+      {
+        "q": "What drug was the doctor sending out for?",
+        "gold": "some of the old quality|not pure|perfectly pure",
+        "held": true
+      },
+      {
+        "q": "What did Poole see when he came suddenly into the theatre?",
+        "gold": "mask|digging among the crates",
+        "held": true
+      },
+      {
+        "q": "What did they find when they broke down the door?",
+        "gold": "sorely contorted|body of a man",
+        "held": true
+      },
+      {
+        "q": "Whose name was in the will they found on the desk?",
+        "gold": "name of Gabriel John Utterson|in place of the name of Edward Hyde",
+        "held": true
+      },
+      {
+        "q": "What kind of dinner party did Jekyll give?",
+        "gold": "pleasant dinners",
+        "held": true
+      },
+      {
+        "q": "How did Jekyll react when the lawyer brought up the will?",
+        "gold": "grew pale to the very lips",
+        "held": true
+      },
+      {
+        "q": "What did Utterson dream about?",
+        "gold": "digging at the problem",
+        "held": true
+      },
+      {
+        "q": "What did the lawyer decide to do to find Hyde?",
+        "gold": "Mr\\.? Seek|haunt the door",
+        "held": true
+      },
+      {
+        "q": "Why does Mr Enfield never ask questions about strange things?",
+        "gold": "day of judgment|Queer Street",
+        "held": true
+      },
+      {
+        "q": "What was he wearing?",
+        "gold": "dressed in clothes (?:far )?too large",
+        "after": {
+          "q": "What did they find in the cabinet?",
+          "a": "The body of Edward Hyde lay on the floor, still twitching, and he had plainly taken his own life."
+        },
+        "held": true
+      },
+      {
+        "q": "How did he die?",
+        "gold": "crushed phial|self-destroyer|strong smell of kernels",
+        "after": {
+          "q": "Who was lying in the cabinet?",
+          "a": "It was Edward Hyde. Jekyll himself was nowhere to be found."
+        },
+        "held": true
+      },
+      {
+        "q": "Where did he live?",
+        "gold": "dingy street|Soho",
+        "after": {
+          "q": "Who killed Sir Danvers Carew?",
+          "a": "The maid recognised the killer as Mr. Hyde, who had once visited her master."
+        },
+        "held": true
+      },
+      {
+        "q": "What did the servant think had happened to him?",
+        "gold": "made away with|foul play|murdered|been made away",
+        "after": {
+          "q": "Why did Poole come to fetch Utterson?",
+          "a": "He was frightened for Dr. Jekyll, who had been shut up in his cabinet all week."
+        },
+        "held": true
+      },
+      {
+        "q": "Did he say why they had quarrelled?",
+        "gold": "unscientific balderdash|too fanciful|wrong in mind",
+        "after": {
+          "q": "Was Dr. Lanyon still friends with Dr. Jekyll?",
+          "a": "Hardly. He said they were once close but he now sees very little of the man."
+        },
+        "held": true
+      },
+      {
+        "q": "How much did they make him pay?",
+        "gold": "hundred pounds",
+        "after": {
+          "q": "What happened after Hyde trampled the child?",
+          "a": "The crowd surrounded him and threatened to make a scandal of it, and he agreed to pay the family."
+        },
+        "held": true
+      }
+    ]
+  },
+  {
+    "fixture": "baum-oz-1",
+    "readTo": 18,
+    "policy": "progressive",
+    "questions": [
+      {
+        "q": "How did Dorothy's house kill someone?",
+        "gold": "Witch of the East"
+      },
+      {
+        "q": "What does the Scarecrow want from the Wizard?",
+        "gold": "give me some brains|give me brains|get some brains"
+      },
+      {
+        "q": "How did the Tin Woodman lose his body?",
+        "gold": "enchanted my axe"
+      },
+      {
+        "q": "Why was the Woodman stuck when they found him?",
+        "gold": "rusted"
+      },
+      {
+        "q": "What happens to people who fall asleep among the poppies?",
+        "gold": "sleeps on and on"
+      },
+      {
+        "q": "Who rescued the Lion from the flowers?",
+        "gold": "field mice|field-mice"
+      },
+      {
+        "q": "Why does everyone in the city wear glasses?",
+        "gold": "brightness and glory"
+      },
+      {
+        "q": "What did the Wizard look like to Dorothy when she first met him?",
+        "gold": "enormous Head"
+      },
+      {
+        "q": "How do you kill the Wicked Witch of the West?",
+        "gold": "I shall melt away|melted me|bucket of water"
+      },
+      {
+        "q": "Where do the flying monkeys get their orders?",
+        "gold": "who would obey any order|forced to obey|obey the owner|owner of the Golden Cap"
+      },
+      {
+        "q": "What was the Wizard's job before he came to Oz?",
+        "gold": "ventriloquist|balloonist"
+      },
+      {
+        "q": "What did the Lion drink to become brave?",
+        "gold": "green bottle|square green"
+      },
+      {
+        "q": "What protects Dorothy from being harmed?",
+        "gold": "mark of the good witch|Good Witch's kiss|kissed the child|kissed her"
+      },
+      {
+        "q": "What was Kansas like?",
+        "gold": "great gray prairie"
+      },
+      {
+        "q": "How did the travellers get across the river?",
+        "gold": "logs together with wooden pins|raft was done|raft floated|on the raft"
+      },
+      {
+        "q": "What did the stork do?",
+        "gold": "[Ss]tork (?:with|flew|walked)|the big bird flew|Stork.{0,80}(?:claws|carr)"
+      },
+      {
+        "q": "Why didn't the balloon take Dorothy home?",
+        "gold": "ropes? (?:went crack|holding|that held)|crack! went the ropes"
+      },
+      {
+        "q": "What are the Tin Man's insides made of when he gets his heart?",
+        "gold": "sawdust"
+      },
+      {
+        "q": "How did he end up like that?",
+        "gold": "enchanted my axe",
+        "after": {
+          "q": "What is the Tin Woodman made of?",
+          "a": "He is made entirely of tin, and he was found standing beside a half-chopped tree."
+        }
+      },
+      {
+        "q": "Who saved him in the end?",
+        "gold": "thousands of|make a truck|rolled the Lion out",
+        "after": {
+          "q": "What happened to the Lion in the poppy field?",
+          "a": "He ran ahead, but the scent overcame him and he fell asleep near the edge."
+        }
+      },
+      {
+        "q": "What did it look like?",
+        "gold": "enormous Head",
+        "after": {
+          "q": "What did Dorothy see in the Throne Room?",
+          "a": "She saw the Wizard, who had taken one of his strange shapes, resting on the throne."
+        }
+      },
+      {
+        "q": "What did the good witch give Dorothy after her house landed?",
+        "gold": "silver shoes are yours",
+        "held": true
+      },
+      {
+        "q": "Why did the crows stop being scared of the Scarecrow?",
+        "gold": "old crow",
+        "held": true
+      },
+      {
+        "q": "What happened when the Kalidahs chased them?",
+        "gold": "Kalidahs? (?:were|fell)|chop away|crash",
+        "held": true
+      },
+      {
+        "q": "What did Oz say Dorothy must do before he would send her home?",
+        "gold": "[Kk]ill the [Ww]icked [Ww]itch of the West",
+        "held": true
+      },
+      {
+        "q": "What did the wizard look like to the Scarecrow?",
+        "gold": "most lovely [Ll]ady|lovely Lady",
+        "held": true
+      },
+      {
+        "q": "What did the Witch do to try and trip Dorothy?",
+        "gold": "bar of iron",
+        "held": true
+      },
+      {
+        "q": "Who repaired the Tin Woodman after the monkeys dropped him?",
+        "gold": "tinsmiths",
+        "held": true
+      },
+      {
+        "q": "How did Toto expose the wizard?",
+        "gold": "tipped over the screen",
+        "held": true
+      },
+      {
+        "q": "What did Oz stuff in the Scarecrow's head?",
+        "gold": "measure of bran|bran-new",
+        "held": true
+      },
+      {
+        "q": "Who did Oz leave in charge of the city?",
+        "gold": "Scarecrow will rule over you|now the ruler of the Emerald City|Wise Scarecrow to rule",
+        "held": true
+      },
+      {
+        "q": "What did she do with them?",
+        "gold": "put them on|silver shoes.{0,80}feet|tried them on|took off her old leather",
+        "after": {
+          "q": "What did the dead witch leave behind?",
+          "a": "A pair of silver shoes, which the good witch handed to Dorothy."
+        },
+        "held": true
+      },
+      {
+        "q": "Why was she afraid of it?",
+        "gold": "afraid of the dark|dreadfully afraid of (?:the )?water|fear of water|never touched water",
+        "after": {
+          "q": "How did the Wicked Witch die?",
+          "a": "Dorothy threw a bucket of water over her in a rage."
+        },
+        "held": true
+      },
+      {
+        "q": "How did they get it back to life?",
+        "gold": "nice, clean straw",
+        "after": {
+          "q": "What happened to the Scarecrow in the Witch's country?",
+          "a": "The Winged Monkeys pulled out all his straw and threw his clothes into a tree."
+        },
+        "held": true
+      },
+      {
+        "q": "How did he get to Oz in the first place?",
+        "gold": "ropes got twisted",
+        "after": {
+          "q": "Who is the Wizard really?",
+          "a": "He is an ordinary man from Omaha who has been fooling everybody."
+        },
+        "held": true
+      },
+      {
+        "q": "What did it give him?",
+        "gold": "stuffed with sawdust|pretty heart",
+        "after": {
+          "q": "What did the Tin Woodman ask the Wizard for?",
+          "a": "He asked for something to put in his chest so that he could feel love again."
+        },
+        "held": true
+      },
+      {
+        "q": "And how did they cross it?",
+        "gold": "great tree, standing close to the ditch|chopped nearly through|crossed? the ditch|shot through the air",
+        "after": {
+          "q": "What stopped them on the road through the forest?",
+          "a": "A great ditch cut across the road, too wide and deep to climb."
+        },
+        "held": true
+      }
+    ]
+  },
+  {
+    "fixture": "meditations-long",
+    "readTo": 11,
+    "policy": "open",
+    "questions": [
+      {
+        "q": "What does he say about getting out of bed in the morning?",
+        "gold": "unwillingly|work of a human being|work of a man"
+      },
+      {
+        "q": "How should I deal with rude or ungrateful people?",
+        "gold": "busy-?body"
+      },
+      {
+        "q": "Is there any point in wanting to be remembered after death?",
+        "gold": "posthumous fame|after-fame"
+      },
+      {
+        "q": "Where can you go to find peace?",
+        "gold": "retire into thyself|retire into"
+      },
+      {
+        "q": "What does he say about bees and the common good?",
+        "gold": "not good for the swarm"
+      },
+      {
+        "q": "How should we take the best revenge?",
+        "gold": "avenging thyself|become like the wrong"
+      },
+      {
+        "q": "Does he believe in gods or in atoms?",
+        "gold": "atoms"
+      },
+      {
+        "q": "What does he say about obstacles?",
+        "gold": "hindrance|obstacle"
+      },
+      {
+        "q": "How does he describe the soul taking colour from thoughts?",
+        "gold": "dyed by the thoughts"
+      },
+      {
+        "q": "Is pain something bad?",
+        "gold": "In every pain|About pain|Pain is either"
+      },
+      {
+        "q": "Why shouldn't we fear dying?",
+        "gold": "fear(s)? death|despise death"
+      },
+      {
+        "q": "What did he learn from his adoptive father?",
+        "gold": "I observed mildness of temper"
+      },
+      {
+        "q": "How long does fame last according to him?",
+        "gold": "posthumous fame|How many after being celebrated|names of those who were famed",
+        "held": true
+      },
+      {
+        "q": "What does he compare life to at the end of the book?",
+        "gold": "five acts",
+        "held": true
+      },
+      {
+        "q": "What is his advice about anger?",
+        "gold": "fit of passion|passionate|not to be angry|moved by passion",
+        "held": true
+      },
+      {
+        "q": "What does he say about the vine and doing good?",
+        "gold": "vine which has produced",
+        "held": true
+      },
+      {
+        "q": "How should you behave when someone else does wrong?",
+        "gold": "Teach them then|bear with them|teach (?:him|them)",
+        "held": true
+      },
+      {
+        "q": "What does he think of Alexander the Great and his groom?",
+        "gold": "groom",
+        "held": true
+      },
+      {
+        "q": "What does he say about living as if on a mountain?",
+        "gold": "mountain",
+        "held": true
+      },
+      {
+        "q": "What part of life do we actually lose when we die?",
+        "gold": "loses no other life|deprived only|present is the same",
+        "held": true
+      },
+      {
+        "q": "Why does it not matter how long it is?",
+        "gold": "longest.{0,60}shortest|three thousand years|same to all",
+        "after": {
+          "q": "What does he say about losing your life?",
+          "a": "That no one loses any life other than the one being lived now."
+        },
+        "held": true
+      },
+      {
+        "q": "What example does he give?",
+        "gold": "vine which has produced",
+        "after": {
+          "q": "Should we expect thanks for a good deed?",
+          "a": "No. Some people do good without even knowing it, and ask for nothing back."
+        },
+        "held": true
+      },
+      {
+        "q": "And what should I do about it?",
+        "gold": "Take away thy opinion|not (?:this|the) (?:thing|external)|judgment about it",
+        "after": {
+          "q": "What does he say really harms us?",
+          "a": "Not the event outside you, he says, but what you judge it to be."
+        },
+        "held": true
+      }
+    ]
+  }
+]

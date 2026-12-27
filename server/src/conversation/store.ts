@@ -563,6 +563,13 @@ export class ConversationStore {
         speaker: t.author === "reader" ? "user" : "assistant",
         text: t.text,
         stamp: t.boundaryAt,
+        ...(t.citations.length
+          ? {
+              cited: t.citations
+                .filter((c) => !c.orphaned)
+                .map((c) => ({ bookId: c.bookId, contentVersion: c.contentVersion, start: c.start, end: c.end })),
+            }
+          : {}),
         ...(only.has(t.replyTo ?? t.id) ? { only: only.get(t.replyTo ?? t.id)! } : {}),
         ...(t.labels.some((l) => l.kind === "outside-knowledge")
           ? { outside: t.labels.filter((l) => l.kind === "outside-knowledge") }

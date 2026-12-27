@@ -2,8 +2,6 @@
 // Context recipes (BND-30): each surface's configuration of the one assembly engine: which layers it
 // draws on, the grounding floors, retrieval sizes and its budget profile. A new surface (recaps, "who is
 // this?" cards, compare columns, ensemble participants) adds a recipe here, never a second assembler.
-import type { QuestionKind } from "./kinds.ts";
-
 export interface Recipe {
   id: string;
   layers: { persona: boolean; history: boolean; grounding: boolean };
@@ -20,19 +18,27 @@ export interface Recipe {
     lexical: number;
     /** Blocks just before the reader point: the page on screen. */
     recent: number;
+    /** The same, for a question about the moment. */
+    moment: number;
     /** Blocks either side of a selection. */
     neighbours: number;
+    /** Facts about the voice, and facts the search finds, each. */
     facts: number;
+    /** Earlier recaps that bear on the question; a broad one has the whole trail to choose from. */
+    recaps: number;
   };
   budget: {
-    /** The recipe's own cap on input tokens. */
-    cap: number;
-    /** The budget by question kind (BND-37); `default` is the safe middle when the kind is unsure. */
-    perKind: Record<QuestionKind, number>;
+    /**
+     * Input tokens for a turn that searches (BND-37). The question's kind says what to look for first, never
+     * how much: a real question taken for small talk would otherwise be answered from next to nothing.
+     */
+    usual: number;
+    /** Everything in bounds is sent, with no search to miss it, when the whole input stays within this. */
+    whole: number;
+    /** At most this share of a small model's window, so a local model keeps room and stays quick. */
+    windowShare: number;
     /** Output reserved from the model's window. */
     maxOutputTokens: number;
-    /** Grounding may use at most this share of the in-bounds text: sparse early chapters stay small. */
-    dataShare: number;
     /** The window assumed when no chat model is bound (offline tools and evals). */
     fallbackWindow: number;
   };
@@ -51,15 +57,15 @@ const base: Omit<Recipe, "id"> = {
   floors: { persona: 800, samples: 400, page: 500, passages: 1200, history: 600, perBook: 300 },
   // The passage that answers a question about an earlier chapter often ranks 9th to 20th by meaning, so the search
   // goes deep and the budget has room for what it finds (BND-37).
-  retrieve: { vector: 24, lexical: 8, recent: 6, neighbours: 0, facts: 12 },
+  retrieve: { vector: 24, lexical: 24, recent: 6, moment: 12, neighbours: 0, facts: 12, recaps: 3 },
   budget: {
-    cap: 12_000,
-    perKind: { moment: 3_500, detail: 8_000, broad: 8_000, chat: 2_000, default: 8_000 },
+    usual: 16_000,
+    whole: 64_000,
+    windowShare: 0.6,
     maxOutputTokens: 800,
-    dataShare: 0.5,
     fallbackWindow: 32_000,
   },
-  maxBlockChars: 1_500,
+  maxBlockChars: 4_000,
   historyTurns: 40,
   historyFloorTurns: 2,
   needsSelection: false,
@@ -74,8 +80,7 @@ export const recipes = {
     id: "passage",
     // The text around the selection comes before the page on screen, which may be elsewhere.
     floors: { ...base.floors, page: 0 },
-    retrieve: { ...base.retrieve, recent: 2, neighbours: 3, vector: 6, lexical: 6 },
-    budget: { ...base.budget, perKind: { ...base.budget.perKind, detail: 4_000, broad: 6_000, default: 5_000 } },
+    retrieve: { ...base.retrieve, recent: 2, moment: 2, neighbours: 3 },
     needsSelection: true,
   },
 } satisfies Record<string, Recipe>;

@@ -25,7 +25,7 @@ import type { DatabaseSync } from "node:sqlite";
 import type { Clock } from "../determinism.ts";
 import type { Logger } from "../log/logger.ts";
 import type { CanonicalText } from "../library/text.ts";
-import { isAiError, queryKey, turnFields, type TurnScope } from "../ai/types.ts";
+import { isAiError, queryVector, turnFields, type TurnScope } from "../ai/types.ts";
 import type { EmbeddingSpace, Estimate, ProviderLayer } from "../ai/layer.ts";
 import { estimateRun } from "../ingestion/estimate.ts";
 import {
@@ -669,24 +669,21 @@ export class PassageIndex implements KindHandler {
     if (s.active.contentVersion !== book.v) return { status: "reindexing", reason: "the book's text changed" };
     const set = this.load(bookId, s.active.contentVersion, s.active.spaceId);
     let q: Float32Array;
-    const key = queryKey(s.active.spaceId, query);
+    const spaceId = s.active.spaceId;
     try {
-      const reused = opts.turn?.queryVectors.get(key);
-      if (reused) q = reused;
-      else {
-        const r = await this.layer.embed(
+      const r = await queryVector(opts.turn, spaceId, query, (texts) =>
+        this.layer.embed(
           {
             purpose: "search",
             bookId,
             ...(opts.payerUserId ? { payerUserId: opts.payerUserId } : {}),
             ...turnFields(opts.turn),
           },
-          { texts: [query], inputType: "query", spaceId: s.active.spaceId },
-        );
-        if (r.spaceId !== s.active.spaceId) return { status: "reindexing", reason: "the embedding space changed" };
-        q = r.vectors[0]!;
-        opts.turn?.queryVectors.set(key, q);
-      }
+          { texts, inputType: "query", spaceId },
+        ),
+      );
+      if (r.spaceId !== spaceId) return { status: "reindexing", reason: "the embedding space changed" };
+      q = r.vector;
     } catch (e) {
       if (isAiError(e, "NotConfigured")) return { status: "reindexing", reason: e.message };
       throw e;

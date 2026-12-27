@@ -208,6 +208,6 @@ describe("character voices on the synthetic story", { tags: ["integration"], tim
     // left to deny a link its passages do not settle.
     const fenwick = await ask(named(voices, "Fenwick")!.id, "Are you the Grey Factor?");
     expect(fenwick.context).toMatch(/revealed to be the same/);
-    expect(fenwick.system).toContain("neither deny it nor confirm it");
+    expect(fenwick.system).toContain("do not answer yes, do not guess and do not deny it");
   });
 });

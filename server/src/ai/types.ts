@@ -120,6 +120,8 @@ export interface TurnScope {
   signal?: AbortSignal;
   /** Query vectors already made this turn, by `queryKey(spaceId, text)`. */
   queryVectors: Map<string, Float32Array>;
+  /** Every text this turn searches for: they are embedded in one call, since each call counts against its cap. */
+  queries?: readonly string[];
 }
 
 export function turnScope(s: Omit<TurnScope, "queryVectors"> = {}): TurnScope {
@@ -127,6 +129,22 @@ export function turnScope(s: Omit<TurnScope, "queryVectors"> = {}): TurnScope {
 }
 
 export const queryKey = (spaceId: string, text: string): string => `${spaceId}\u0000${text}`;
+
+/** One query's vector in a space: kept from earlier in the turn, or embedded with all the turn's other queries. */
+export async function queryVector(
+  turn: TurnScope | undefined,
+  spaceId: string,
+  text: string,
+  embed: (texts: string[]) => Promise<{ vectors: Float32Array[]; spaceId: string }>,
+): Promise<{ vector: Float32Array; spaceId: string }> {
+  const kept = turn?.queryVectors.get(queryKey(spaceId, text));
+  if (kept) return { vector: kept, spaceId };
+  const others = (turn?.queries ?? []).filter((q) => q !== text && !turn!.queryVectors.has(queryKey(spaceId, q)));
+  const texts = [text, ...new Set(others)];
+  const r = await embed(texts);
+  texts.forEach((t, i) => turn?.queryVectors.set(queryKey(r.spaceId, t), r.vectors[i]!));
+  return { vector: r.vectors[0]!, spaceId: r.spaceId };
+}
 
 /** The call context fields a turn scope fills in. */
 export function turnFields(t: TurnScope | undefined): Pick<CallContext, "payerUserId" | "turnId" | "caps" | "signal"> {

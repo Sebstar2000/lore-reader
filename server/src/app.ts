@@ -48,7 +48,7 @@ import { randomBytes } from "node:crypto";
 import { aiRoutes } from "./routes/ai.ts";
 import { createAi, type Ai, type AiOptions } from "./ai/service.ts";
 import { defaultModelsDir } from "./ai/embed/bundled.ts";
-import { queryKey, turnFields } from "./ai/types.ts";
+import { queryVector, turnFields } from "./ai/types.ts";
 import { PassageIndex } from "./search/indexer.ts";
 import { type Boundary, BoundaryService, type PositionHint } from "./boundary/service.ts";
 import { BoundedData } from "./boundary/layer.ts";
@@ -415,12 +415,11 @@ export async function startApp(opts: AppOptions): Promise<App> {
     history: (conversationId, limit) => conversationStore.history(conversationId, limit),
     classifier: new KindClassifier(async (texts, turn) => {
       // The question is embedded once per turn and space: retrieval reuses this vector (AI-19, AI-20).
-      const space = ai.layer.embedSpace().id;
-      const one = texts.length === 1 ? turn?.queryVectors.get(queryKey(space, texts[0]!)) : undefined;
-      if (one) return { vectors: [one], spaceId: space };
-      const r = await ai.layer.embed({ purpose: "context-kind", ...turnFields(turn) }, { texts, inputType: "query" });
-      if (texts.length === 1) turn?.queryVectors.set(queryKey(r.spaceId, texts[0]!), r.vectors[0]!);
-      return { vectors: r.vectors, spaceId: r.spaceId };
+      const embed = (all: string[]): Promise<{ vectors: Float32Array[]; spaceId: string }> =>
+        ai.layer.embed({ purpose: "context-kind", ...turnFields(turn) }, { texts: all, inputType: "query" });
+      if (texts.length !== 1) return embed(texts);
+      const r = await queryVector(turn, ai.layer.embedSpace().id, texts[0]!, embed);
+      return { vectors: [r.vector], spaceId: r.spaceId };
     }),
     count: {
       model: () => ai.layer.capabilities("chat").id,

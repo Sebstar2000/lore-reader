@@ -30,8 +30,14 @@ const partsOf = (req: ChatRequest, kind: string): string =>
 
 /** The text passages given, by number, without the ideas and snapshots before them. */
 function passages(req: ChatRequest): { h: string; text: string }[] {
-  const text = partsOf(req, "context").split("Passages and facts from the book").at(-1)!;
-  return [...text.matchAll(/^\[(\d+)\](?: \([^)]*\))? (.*)$/gm)].map((m) => ({ h: m[1]!, text: m[2]! }));
+  // The book's own text: what a facet made of it starts with its kind ("ideas.argument-state: ...").
+  const text = partsOf(req, "context").replace(
+    /^What you know as of[^]*?(?=^(?:Passages|All of the text)|$(?![^]))/m,
+    "",
+  );
+  return [...text.matchAll(/^\[(\d+)\](?: \([^)]*\))? (.*)$/gm)]
+    .map((m) => ({ h: m[1]!, text: m[2]! }))
+    .filter((x) => !/^[a-z]+\.[a-z-]+/.test(x.text));
 }
 function grounded(req: ChatRequest): { text: string } {
   const p = passages(req)[0];

@@ -64,7 +64,7 @@ export function breakdown(a: Assembly): string {
       `boundary ${x.bookId}: ${x.kind}${x.point ? ` at ${pt(x.point)}` : ""}${x.unitIds.length ? ` units ${x.unitIds.join(",")}` : ""} (${x.policy}, ${t.boundary.mode})`,
     );
   lines.push(
-    `budget ${b.used}/${b.budget} tokens (${b.tokenizer}): kind ${b.kind} by ${b.kindMethod} -> ${b.kindBudget}; window ${b.window} (${b.windowSource}), recipe cap ${b.recipeCap}, data ${b.dataBudget} from ${b.inBoundsTokens} in bounds${b.userLimit !== null ? `, user ${b.userLimit}` : ""}; fixed ${b.fixed}`,
+    `budget ${b.used}/${b.budget} tokens (${b.tokenizer}): kind ${b.kind} by ${b.kindMethod}; window ${b.window} (${b.windowSource}), recipe cap ${b.recipeCap}, ${b.inBoundsTokens} in bounds${b.whole ? ", all sent" : ""}${b.userLimit !== null ? `, user ${b.userLimit}` : ""}; fixed ${b.fixed}`,
   );
   if (t.horizon) lines.push(`horizon ${t.horizon.id} removed ${t.horizon.removed}`);
   for (const l of t.layers) {

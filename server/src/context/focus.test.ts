@@ -132,13 +132,15 @@ describe("unit focus: ask about this essay (philosophy-and-essays §4.1)", { tag
 
   it("prefers the focused unit's passages without leaving the others out", async () => {
     const q = "How does it begin?";
-    const plain = await ask(q);
     const a = await ask(q, { unitFocus: focus });
     const scores = a.trace.layers[3]!.items.filter((x) => x.kind === "excerpt").sort((x, y) => y.score - x.score);
     const best = scores.slice(0, 3).map((x) => view.blocks[x.citations[0]!.start.seq]!.unitId);
     expect(best).toEqual(["anger", "anger", "anger"]);
     expect(blocksOf(a).some((u) => u !== "anger")).toBe(true);
-    expect(blocksOf(plain).filter((u) => u === "anger").length).toBeLessThan(3);
+    // Without the focus, the page on screen comes first, and it is in another essay.
+    const plain = (await ask(q)).trace.layers[3]!.items.filter((x) => x.kind === "excerpt");
+    const top = plain.sort((x, y) => y.score - x.score)[0]!;
+    expect(view.blocks[top.citations[0]!.start.seq]!.unitId).not.toBe("anger");
   });
 
   it("answers from nothing but the unit when it is the whole scope", async () => {

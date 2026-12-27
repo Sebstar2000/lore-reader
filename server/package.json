@@ -17,6 +17,7 @@
     "./src/boundary/reference.ts": "./src/boundary/reference.ts",
     "./src/boundary/terms.ts": "./src/boundary/terms.ts",
     "./src/boundary/view.ts": "./src/boundary/view.ts",
+    "./src/search/passages.ts": "./src/search/passages.ts",
     "./src/config/load.ts": "./src/config/load.ts",
     "./src/context/*": "./src/context/*",
     "./src/conversation/*": "./src/conversation/*",

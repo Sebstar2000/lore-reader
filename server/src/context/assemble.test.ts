@@ -7,7 +7,7 @@ import type { EntityItem, FactItem, KnowledgeSource, SnapshotItem } from "../bou
 import { BoundedData, stampOf, type PassageSearch } from "../boundary/layer.ts";
 import { buildTermIndex } from "../boundary/terms.ts";
 import { tinyView } from "../boundary/testing.ts";
-import { Assembler, ContextError, type AssembleInput, type HistoryTurn, type VoiceInput } from "./assemble.ts";
+import { Assembler, ContextError, headers, type AssembleInput, type HistoryTurn, type VoiceInput } from "./assemble.ts";
 import { breakdown, diffSnapshots, traceSnapshot } from "./dryrun.ts";
 import { classifyTrigram, KindClassifier } from "./kinds.ts";
 import { recipes } from "./recipes.ts";
@@ -133,7 +133,8 @@ describe("context assembly (BND-30 to BND-39)", { tags: ["unit"] }, () => {
     expect(all).toContain("ferry");
     expect(all).not.toContain("Morvane");
     expect(all).not.toContain("Written later");
-    expect(a.parts.map((p) => p.kind)).toEqual(["system", "context", "user"]);
+    // All the text there is so far, then the facts nearest the question.
+    expect(a.parts.map((p) => p.kind)).toEqual(["system", "context", "context", "user"]);
     expect(a.parts[0]!.cacheable).toBe(true);
     for (const c of a.citationMap) expect(c.end.seq).toBeLessThanOrEqual(4);
     // Each passage has its own number, so a citation points at one block, not a run of them.
@@ -267,7 +268,7 @@ describe("context assembly (BND-30 to BND-39)", { tags: ["unit"] }, () => {
       persona: { snapshots: [{ kind: "dossier", subjectId: "k", required: true }], facts: [{ entityIds: ["k"] }] },
     };
     const a = await new Assembler({ bounded: layer() }).assemble(input(at(end(4)), { voice: k }));
-    const persona = a.parts.find((p) => p.cacheable && p.kind === "context")!.text;
+    const persona = a.parts.find((p) => p.text.startsWith(headers.persona))!.text;
     expect(persona).toContain("traveller with a lantern");
     expect(persona).toContain("carries a lantern");
     expect(persona).not.toContain("finds the ferryman");
@@ -319,12 +320,11 @@ describe("context assembly (BND-30 to BND-39)", { tags: ["unit"] }, () => {
     expect(a.excerpts.length).toBeGreaterThan(0);
   });
 
-  it("sizes the budget per turn: data-aware, kind, user limit, refusal (BND-37, RL3)", async () => {
+  it("sizes the budget per turn: what is in bounds, user limit, refusal (BND-37, RL3)", async () => {
     const e = new Assembler({ bounded: layer() });
     const early = await e.assemble(input(at(end(1))));
     const later = await e.assemble(input(at(end(6))));
     expect(early.trace.budget.inBoundsTokens).toBeLessThan(later.trace.budget.inBoundsTokens);
-    expect(early.trace.budget.dataBudget).toBeLessThanOrEqual(later.trace.budget.dataBudget);
     const capped = await e.assemble(input(at(end(4)), { userMaxInputTokens: 100 }));
     expect(capped.trace.budget.budget).toBe(100);
     expect(capped.trace.budget.used).toBeLessThanOrEqual(100);
