@@ -612,7 +612,7 @@ export function linkAlike(b: RegistryBundle, first: unknown, pairs: readonly Ali
 }
 
 /** Changes when the same-person question or how its answer is taken changes. */
-export const samePromptVersion = "same-1";
+export const samePromptVersion = "same-2";
 /** Pairs one same-person question may ask about; the pairs named closest together go first. */
 const maxSamePairs = 40;
 
@@ -643,23 +643,29 @@ function namesIn(names: readonly SameName[], blocks: readonly StepBlock[]): { na
   return { names: [...used], at: [...at] };
 }
 
-/** The pairs of people a text names together, closest first, without those already known to be one. */
+/**
+ * The pairs of people a text names together, closest first, without those already known to be one. A pair
+ * the registry pass `claimed` to be one in this text goes first, even if the text names only one of them.
+ */
 export function samePairs(
   people: readonly SamePerson[],
   blocks: readonly StepBlock[],
   linked: (a: string, b: string) => boolean,
+  claimed: (a: string, b: string) => boolean = () => false,
 ): SameBundle["pairs"] {
-  const here = people.map((e) => ({ e, ...namesIn(e.names, blocks) })).filter((x) => x.names.length > 0);
+  const here = people.map((e) => ({ e, ...namesIn(e.names, blocks) }));
   const person = (x: (typeof here)[number]): SamePerson => ({
     id: x.e.id,
-    names: x.names,
+    names: x.names.length ? x.names : x.e.names,
     firstSeen: x.e.firstSeen,
   });
   const found: { a: SamePerson; b: SamePerson; near: number }[] = [];
   here.forEach((x, i) => {
     for (const y of here.slice(i + 1)) {
       if (linked(x.e.id, y.e.id)) continue;
-      const near = Math.min(...x.at.flatMap((m) => y.at.map((n) => Math.abs(m - n))));
+      const claim = claimed(x.e.id, y.e.id);
+      if (!claim && !(x.names.length && y.names.length)) continue;
+      const near = claim ? -1 : Math.min(...x.at.flatMap((m) => y.at.map((n) => Math.abs(m - n))));
       found.push({ a: person(x), b: person(y), near });
     }
   });
@@ -681,7 +687,9 @@ export function sameParts(blocks: readonly StepBlock[], pairs: SameBundle["pairs
       cacheable: true,
       text:
         `${rules}\nEach pair below names two people of this passage. For each pair answer: does this passage itself ` +
-        "state or plainly show that they are one and the same person? A suspicion, a hint, a likeness or a " +
+        "state or plainly show that they are one and the same person? The passage may show it in steps: it may call " +
+        'somebody only "he" or "the stranger", say who that is in another sentence, or show one of the two turning ' +
+        "into the other. Put its sentences together before you answer. A suspicion, a hint, a likeness or a " +
         "connection between two people is not enough. For a yes, give the block where the passage first makes it " +
         "plain and quote the exact words there that show it. Answer every pair.",
     },

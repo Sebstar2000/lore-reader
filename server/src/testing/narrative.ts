@@ -23,6 +23,8 @@ export interface CastMember {
     at: string;
     /** The registry pass does not report it, as a real model often fails to: only the same-person check does. */
     missed?: boolean;
+    /** The registry pass reports it by mistake: asked directly, the model says no. */
+    unfounded?: boolean;
     /** The words the same-person check quotes, when not `at` (an earlier hint that only `at` explains). */
     quoted?: string;
   };
@@ -215,7 +217,11 @@ export function narrativeResponder(
         );
         const c = members.map((i) => cast[i]!).find((x) => x.sameAs && x !== undefined);
         const other = c?.sameAs && cast.findIndex((x) => x.names[0] === c.sameAs!.other);
-        const shown = c?.sameAs && members.includes(other!) && blocks.some((b) => b.text.includes(c.sameAs!.at));
+        const shown =
+          c?.sameAs &&
+          !c.sameAs.unfounded &&
+          members.includes(other!) &&
+          blocks.some((b) => b.text.includes(c.sameAs!.at));
         const quote = shown ? (c.sameAs!.quoted ?? c.sameAs!.at) : "";
         const h = shown ? (blocks.find((b) => b.text.includes(quote))?.h ?? "") : "";
         return { pair: m[1]!, same: !!shown, h, quote };
@@ -428,4 +434,4 @@ export const stevensonCast: CastMember[] = [
   { names: ["Poole"] },
   { names: ["Sir Danvers Carew", "Danvers Carew", "Carew"] },
 ];
-stevensonCast[2]!.sameAs = { other: "Mr. Hyde", at: "there stood Henry Jekyll" };
+stevensonCast[2]!.sameAs = { other: "Mr. Hyde", at: "known by the name of Hyde" };

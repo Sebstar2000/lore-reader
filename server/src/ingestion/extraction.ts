@@ -760,12 +760,19 @@ export class ExtractionKind implements KindHandler {
           ],
         }));
         const linked = this.linkedBefore(job, s);
+        const claimed = this.claimedIn(job, s);
+        const key = (a: string, c: string): string => [a, c].sort().join("\u0000");
         const b: SameBundle = {
           ...base,
           kind: "same",
           promptVersion: samePromptVersion,
           blocks,
-          pairs: samePairs(known, blocks, (a, c) => linked.has([a, c].sort().join("\u0000"))),
+          pairs: samePairs(
+            known,
+            blocks,
+            (a, c) => linked.has(key(a, c)),
+            (a, c) => claimed.has(key(a, c)),
+          ),
         };
         return b;
       }
@@ -992,23 +999,36 @@ export class ExtractionKind implements KindHandler {
   }
 
   /**
-   * Pairs of people already linked by the end of a same-person step's text, from the registry steps and the
-   * same-person steps it waits for. Read from their stored results, so the input is the same at fetch and
-   * at accept whatever else has finished since.
+   * Pairs of people the same-person steps before this one linked. Read from their stored results, so the
+   * input is the same at fetch and at accept whatever else has finished since.
    */
   private linkedBefore(job: JobView, s: StepInfo): Set<string> {
     const root = this.mergeMap(job.bookId, job.facet);
     const out = new Set<string>();
     const steps = this.layoutOf(job).steps;
-    const regEnd = steps.findIndex((x) => s.deps.includes(x.key) && x.kind === "reg");
-    const sameEnd = steps.indexOf(s);
-    steps.forEach((x, i) => {
-      if (!(x.kind === "reg" && i <= regEnd) && !(x.kind === "same" && i < sameEnd)) return;
+    for (const x of steps.slice(0, steps.indexOf(s))) {
+      if (x.kind !== "same") continue;
+      const r = this.storedOf(job, x.key) as { ops: RegistryOp[] } | undefined;
+      for (const op of r?.ops ?? []) if (op.op === "same-as") out.add([root(op.a), root(op.b)].sort().join("\u0000"));
+    }
+    return out;
+  }
+
+  /**
+   * Pairs the registry pass said are revealed as one inside this step's text. That pass reads a whole
+   * chapter for names and can point at the wrong person, so its word is a question to ask, not a link.
+   */
+  private claimedIn(job: JobView, s: StepInfo): Set<string> {
+    const root = this.mergeMap(job.bookId, job.facet);
+    const here = new Set(s.blocks.map((b) => b.id));
+    const out = new Set<string>();
+    for (const x of this.layoutOf(job).steps) {
+      if (x.kind !== "reg" || x.sectionId !== s.sectionId) continue;
       const r = this.storedOf(job, x.key) as { ops: RegistryOp[] } | undefined;
       for (const op of r?.ops ?? [])
-        if (op.op === "same-as" && comparePoints(op.point, s.horizon) <= 0)
+        if (op.op === "same-as" && here.has(op.at.start.blockId))
           out.add([root(op.a), root(op.b)].sort().join("\u0000"));
-    });
+    }
     return out;
   }
 
@@ -1305,10 +1325,15 @@ export class ExtractionKind implements KindHandler {
     const stored = this.stored(job);
     const ops: RegistryOp[] = [];
     const payloads: Record<string, unknown> = {};
+    // Where the job has same-person steps, only they link two people: the registry pass's own claims are
+    // questions for them (claimedIn). A job planned before those steps existed keeps its claims.
+    const checked = this.d.db
+      .prepare(`SELECT 1 FROM job_steps WHERE job_id = ? AND step_key LIKE 'same:%' LIMIT 1`)
+      .get(job.id);
     for (const s of this.layoutOf(job).steps)
       if (s.kind === "reg" && stored.has(s.key)) {
         const r = stored.get(s.key) as { ops: RegistryOp[]; payloads: Record<string, unknown> };
-        ops.push(...r.ops);
+        ops.push(...(checked ? r.ops.filter((op) => op.op !== "same-as") : r.ops));
         for (const [k, p] of Object.entries(r.payloads)) if (!(k in payloads)) payloads[k] = p;
       }
     for (const s of this.layoutOf(job).steps)

@@ -159,6 +159,8 @@ describe(
         offset: found.view.blocks[found.R.seq - 1]!.text.length,
       });
       expect(screens(found.w, before, "Fenwick Orrow is the Grey Factor.")).toBe(true);
+      // What the registry pass claims is asked too, and is no link when the direct answer is no.
+      expect((await revealAt({ unfounded: true })).first).toBeNull();
       // An answer that quotes an earlier hint, which only the later words explain, is not placed at the hint.
       const hint = await revealAt({ missed: true, quoted: "Fenwick Orrow opened the door before she knocked" });
       expect(hint.first).not.toBeNull();
@@ -467,7 +469,7 @@ describe(
       expect(served.filter((f) => f.type !== "narrative.identity-reveal")).toHaveLength(rows.length);
       const reveal = served.filter((f) => f.type === "narrative.identity-reveal");
       expect(reveal).toHaveLength(1);
-      const R = endOf(view, "there stood Henry Jekyll");
+      const R = endOf(view, "known by the name of Hyde");
       expect(reveal[0]!.learnedAt.seq).toBe(R.seq);
       const types = new Set(rows.map((r) => r.type));
       for (const t of ["narrative.scene", "narrative.appearance", "narrative.event", "narrative.quotation"])
@@ -731,8 +733,9 @@ describe(
       const w = await world(stevensonCast);
       const { bookId, version } = await extracted(w, fixtureEpub("stevenson-jekyll-hyde"), "jh.epub");
       const view = w.app.text.view(bookId);
-      // The reveal pair: the two entities, established at the end of the block where the text reveals it.
-      const R = endOf(view, "there stood Henry Jekyll");
+      // The reveal pair: the two entities, established at the end of the block that first gives the changed
+      // visitor the name (the transformation before it calls them only "my visitor").
+      const R = endOf(view, "known by the name of Hyde");
       const pairs = w.app.ingestion.knowledge
         .reveals(bookId, version)
         .filter((x) => "entityId" in x.a && "entityId" in x.b);

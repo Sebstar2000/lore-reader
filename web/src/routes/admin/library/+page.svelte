@@ -33,6 +33,7 @@
         {messages.settingsAiCheck}
       </label>
       <span id="ai-check-hint" class="help">{messages.settingsAiCheckHint}</span>
+      <a class="help" href="/admin/ai#role-extract">{messages.settingsAiCheckLink}</a>
     </div>
     <label>
       {messages.settingsUploadLimit}

@@ -505,7 +505,8 @@ const en = {
   settingsMembersMayAdd: "Members may add books to the library",
   settingsAiCheck: "Check new books with AI",
   settingsAiCheckHint:
-    "When a book is added, short samples of it go to the model that prepares books, to tell chapters from front matter, notes and adverts, and to see what kind of book it is. Without a model, or when this is off, Lore goes by the file alone.",
+    "When anyone adds a book, private books included, its title, subjects and section titles and short samples of its text go to the AI provider chosen for preparing books. Lore uses them to tell chapters from front matter, notes and adverts, and to see what kind of book it is. With no model chosen, or when this is off, nothing is sent and Lore goes by the file alone.",
+  settingsAiCheckLink: "See or change the AI provider",
   settingsUploadLimit: "Upload limit (MB)",
   settingsUploadLimitHint: (max: string) => `0 uses the server's limit of ${max}.`,
   settingsQuota: "Private shelf quota per reader (MB)",
@@ -1011,10 +1012,19 @@ const en = {
   } as Record<string, string>,
   aiRoleHelp: {
     chat: "Answers readers in conversations with a book.",
-    extract: "Reads a book once to prepare people, facts and ideas. This sends the book's full text to the provider.",
+    extract: "Reads a book once to prepare people, facts and ideas, and checks each new book as it is added.",
     embed: "Turns passages into numbers for search by meaning. The built-in model runs inside Lore at no cost.",
     judge: "Scores answers when evals run. Best from another model family than conversations.",
   } as Record<string, string>,
+  aiSentHeading: "What this sends to the provider",
+  aiSentIntro:
+    "Book text goes to the provider you choose here, or to a fallback if one is set. A service such as OpenRouter passes it on to the company that runs the model.",
+  aiSentCheck:
+    "When anyone adds a book, private books included: its title, subjects and section titles, and short samples of its text (up to 900 characters from each section, and three from the book as a whole). Lore uses them to tell chapters from notes and adverts, and to see what kind of book it is.",
+  aiSentCheckOn: "This check is on. To turn it off, clear “Check new books with AI” in",
+  aiSentCheckOff: "This check is off, so nothing is sent when a book is added. To turn it on, go to",
+  aiSentCheckLink: "library settings",
+  aiSentPrepare: "When a book is prepared: its full text.",
   aiBoundTo: (model: string, provider: string) => `Uses ${model} through ${provider}.`,
   aiBuiltIn: "Lore itself",
   aiNotBound: "No model chosen.",

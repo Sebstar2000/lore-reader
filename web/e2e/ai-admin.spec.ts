@@ -171,6 +171,31 @@ test("the suggested model is preselected through OpenRouter, and used only once 
   expect(lore.app.ai.providers.binding("chat")?.modelId).toBe(model);
 });
 
+test("the admin choosing the model that prepares books sees what it is sent, and can stop the import check (LIB-22)", async ({
+  page,
+  lore,
+  axe,
+}) => {
+  await signIn(page, "admin");
+  await page.goto("/admin/ai");
+  const section = page.getByRole("region", { name: "Preparing books" });
+  // Before any model is chosen: private books, the samples and the full text are all named.
+  await expect(section.getByText(/private books included/)).toBeVisible();
+  await expect(section.getByText("When a book is prepared: its full text.")).toBeVisible();
+  await expect(section.getByText(/This check is on\./)).toBeVisible();
+  await section.getByRole("link", { name: "library settings" }).click();
+
+  await page.getByLabel("Check new books with AI").uncheck();
+  await page.getByRole("button", { name: "Save settings" }).click();
+  await expect(page.getByText("Settings saved.")).toBeVisible();
+  await expect(page.getByLabel("Check new books with AI")).not.toBeChecked();
+  expect(lore.app.instance.settings.get("library.aiCheck")).toBe(false);
+
+  await page.getByRole("link", { name: "See or change the AI provider" }).click();
+  await expect(section.getByText(/This check is off, so nothing is sent when a book is added\./)).toBeVisible();
+  await axe(page);
+});
+
 test("what an admin types before the page's scripts arrive is kept", async ({ page, javaScriptEnabled }) => {
   test.skip(!javaScriptEnabled, "nothing replaces the fields without scripts");
   await signIn(page, "admin");

@@ -152,7 +152,15 @@ describe("the same-person check (ING-31)", { tags: ["unit"] }, () => {
     // A description that may be anybody is not a name the text uses for them.
     expect(pairs[0]!.b.names.map((n) => n.text)).toEqual(["the Grey Heron"]);
     expect(samePairs([oren, heron], text, (a, b) => a === "a" && b === "b")).toEqual([]);
-    expect(samePairs([oren, person("z", "Nobody Here", 0)], text, none)).toEqual([]);
+    const absent = person("z", "Nobody Here", 0);
+    expect(samePairs([oren, absent], text, none)).toEqual([]);
+    // A pair the registry pass claims is asked about first, even where the text names only one of them.
+    const claimed = samePairs([oren, heron, absent], text, none, (a, b) => a === "a" && b === "z");
+    expect(claimed.map((x) => [x.a.id, x.b.id])).toEqual([
+      ["a", "z"],
+      ["a", "b"],
+    ]);
+    expect(claimed[0]!.b.names.map((n) => n.text)).toEqual(["Nobody Here"]);
   });
 
   it("learns the link at the quoted block only when the text up to there says so by itself", async () => {

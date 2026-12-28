@@ -208,6 +208,18 @@
     <section class="card" aria-labelledby="role-{role}">
       <h3 id="role-{role}">{label}</h3>
       <p>{messages.aiRoleHelp[role]}</p>
+      {#if role === "extract"}
+        <h4 id="sent-heading">{messages.aiSentHeading}</h4>
+        <p>{messages.aiSentIntro}</p>
+        <ul aria-labelledby="sent-heading">
+          <li>
+            {messages.aiSentCheck}
+            {data.aiCheck ? messages.aiSentCheckOn : messages.aiSentCheckOff}
+            <a href="/admin/library">{messages.aiSentCheckLink}</a>.
+          </li>
+          <li>{messages.aiSentPrepare}</li>
+        </ul>
+      {/if}
       {#if b}
         <p>
           {messages.aiBoundTo(
