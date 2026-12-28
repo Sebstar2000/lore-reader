@@ -180,10 +180,11 @@
   });
   let lastSelection: typeof selection = null;
   $effect(() => {
-    if (selection === lastSelection) return;
+    // One chosen while an answer is being written is dealt with once it has finished.
+    if (busy || !ready || selection === lastSelection) return;
     lastSelection = selection;
     // A passage to ask about belongs in a conversation, not among the explanations.
-    if (selection && ready) untrack(() => void leaveExplanations());
+    if (selection) untrack(() => void leaveExplanations());
   });
   $effect(() => {
     // Another voice may not talk the way the last one did.
@@ -220,29 +221,37 @@
   async function leaveExplanations(): Promise<boolean> {
     if (busy || conv?.purpose !== "explain") return false;
     startNew();
+    const run = opening;
     await refreshList();
-    // Something else may have been opened meanwhile.
-    if (!transcript && !begin && !explain) await openLatest();
+    // Something else may have been opened meanwhile: a card's conversation, or an explanation.
+    if (run === opening && !begin && !explain) await openLatest();
     return true;
   }
 
   /** Explains the words in one press: the question is the words themselves, and the server writes it. */
   async function explainNow(what: NonNullable<typeof explain>): Promise<void> {
-    onexplaining?.();
+    /** The request is over: asked, refused, or left for something else the reader opened. */
+    const over = (): void => {
+      if (explain === what) onexplaining?.();
+    };
     const run = ++opening;
     view = "chat";
     error = "";
     transcript = null;
     laterShown = false;
     const c = await api.explanations(bookId, visible());
-    if (run !== opening) return;
+    if (run !== opening) return over();
     if (!c.ok) {
       error = problemMessage(c.problem);
-      return;
+      return over();
     }
     await openConversation(c.data.conversation.id);
-    // The transcript could not be had, or another device is asking here now.
-    if (!transcript || busy) return;
+    // The transcript could not be had, or the reader opened another conversation.
+    if (conv?.id !== c.data.conversation.id) return over();
+    // An earlier explanation is still being written (the page was reloaded, or another device asked): this one
+    // stays asked for, and comes when that has finished.
+    if (busy) return;
+    over();
     const range = { bookId, start: what.range.start, end: what.range.end };
     const reader = optimistic("reader", "", {
       explain: true,
@@ -1145,8 +1154,9 @@
           class="primary"
           onclick={() => {
             peekDialog?.close();
-            leftToPassage = true;
             ongo(range);
+            // Beside the text the panel stays open, and nothing was left.
+            leftToPassage = !open;
           }}
         >
           {messages.convGoToPassage}

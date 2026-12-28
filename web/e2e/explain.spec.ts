@@ -3,6 +3,8 @@
 // comes from outside the book, and explanations stay in a conversation of their own. The book is the project's
 // own short story and the model a stand-in; no request leaves the process.
 import type { Page } from "@playwright/test";
+import type { ChatRequest } from "../../server/src/ai/adapters/adapter.ts";
+import type { Scripted } from "../../server/src/testing/ai.ts";
 import { expect, selectAnd, test, testPassword } from "./lore.ts";
 
 async function openReader(page: Page, bookId: string, at?: string): Promise<void> {
@@ -74,5 +76,89 @@ test.describe("explain this (M19)", () => {
     await expect(page.getByLabel("Your message")).toHaveValue("");
     await page.getByRole("button", { name: "Conversations" }).click();
     await expect(page.getByText("Explanations")).toBeHidden();
+  });
+
+  /** Explains slowly enough for something else to be pressed meanwhile; anything else is answered at once. */
+  const slowly = (req: ChatRequest): Scripted => {
+    const words = /What does “(.+?)” mean/.exec(req.parts.at(-1)!.text)?.[1];
+    return words ? { text: `Meaning of ${words}. [1]`, delayMs: 2500 } : { text: "It has only begun." };
+  };
+  const quote = "I would keep counting, if I were you";
+
+  test("what is pressed while an explanation is written waits for it, and lands where it belongs", async ({
+    page,
+    lore,
+  }) => {
+    test.skip((page.viewportSize()?.width ?? 0) < 1200, "Panels are docked on wide windows only.");
+    const bookId = await lore.storyBook(slowly);
+    await openReader(page, bookId, await lore.readTo("reader", bookId, quote));
+    await page.getByRole("button", { name: "Ask", exact: true }).click();
+    await page.getByLabel("Your message").fill("What is this story?");
+    await page.getByRole("button", { name: "Send" }).click();
+    await expect(page.getByText("It has only begun.")).toBeVisible({ timeout: 30_000 });
+
+    // A second word, while the first is explained.
+    await selectAnd(page, "keep counting", "Explain this");
+    await selectAnd(page, "good many things", "Explain this");
+    await expect(page.getByText("Your explanation comes next")).toBeVisible();
+    await expect(page.getByText("Meaning of keep counting.")).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByText("Meaning of good many things.")).toBeVisible({ timeout: 15_000 });
+
+    // A cited passage beside the text leaves the panel open: "Ask" later goes on with the talk.
+    await page
+      .getByRole("button", { name: /^Source \d+$/ })
+      .first()
+      .click();
+    await page.getByRole("button", { name: "Go to passage" }).click();
+    await close(page);
+    await page.getByRole("button", { name: "Ask", exact: true }).click();
+    // The talk was held further on than the passage, so it is folded away there (B5): one exchange, not two.
+    await expect(page.getByText("2 messages from later in the book")).toBeVisible();
+    await close(page);
+
+    // A passage to ask about belongs to the talk, even when an explanation was being written.
+    await page.goto(`/read/${bookId}?at=${await lore.readTo("reader", bookId, quote)}`);
+    await selectAnd(page, "keep counting", "Explain this");
+    await selectAnd(page, "good many things", "Ask about this passage");
+    await expect(page.getByText("It has only begun.")).toBeVisible({ timeout: 15_000 });
+    await expect(page.locator(".composer blockquote")).toHaveText("good many things");
+  });
+
+  test("an explanation still being written after a reload does not swallow the next one", async ({ page, lore }) => {
+    const bookId = await lore.storyBook(slowly);
+    const at = await lore.readTo("reader", bookId, quote);
+    await openReader(page, bookId, at);
+    await selectAnd(page, "keep counting", "Explain this");
+    await expect(
+      page.getByText("What does “keep counting” mean here?").or(page.locator("li.turn.reader")),
+    ).toBeVisible();
+    // Sent, and not yet answered.
+    await page.waitForTimeout(500);
+    await page.reload();
+    await expect(page.locator('.stage[aria-busy="false"]')).toHaveCount(1, { timeout: 15_000 });
+    await selectAnd(page, "good many things", "Explain this");
+    await expect(page.getByText("Meaning of keep counting.")).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByText("Meaning of good many things.")).toBeVisible({ timeout: 15_000 });
+  });
+
+  test("a card opened after an explanation starts its own conversation", async ({ page, lore }) => {
+    const bookId = await lore.storyBook((req) => ({ ...slowly(req), delayMs: 0 }));
+    await openReader(page, bookId, await lore.readTo("reader", bookId, quote));
+    await page.getByRole("button", { name: "Ask", exact: true }).click();
+    await page.getByLabel("Your message").fill("What is this story?");
+    await page.getByRole("button", { name: "Send" }).click();
+    await expect(page.getByText("It has only begun.")).toBeVisible({ timeout: 30_000 });
+    await close(page);
+    await selectAnd(page, "keep counting", "Explain this");
+    await expect(page.getByText("Meaning of keep counting.")).toBeVisible({ timeout: 15_000 });
+    await close(page);
+    await selectAnd(page, "Orrow", "Who is this?");
+    await page.getByRole("button", { name: /^Ask / }).last().click();
+    await expect(page.getByLabel("Your message")).not.toHaveValue("");
+    // Long enough for the lists behind it to have come back.
+    await page.waitForLoadState("networkidle");
+    await expect(page.getByText("It has only begun.")).toBeHidden();
+    await expect(page.getByText("Meaning of keep counting.")).toBeHidden();
+    await expect(page.locator("li.turn")).toHaveCount(0);
   });
 });

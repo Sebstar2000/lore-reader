@@ -11,6 +11,7 @@ import { buildEpub } from "../testing/zip.ts";
 const filler = (i: number): string =>
   `Plain line ${i}: the ferry crossed at noon, the gulls went over, and nobody on the quay said a word about it. `;
 const long = `${"The mist lay on the water and the bell rang twice. ".repeat(130)}At last she forswore the lamp. ${"Rain came in from the west. ".repeat(20)}`;
+const deep = `${"The harbour was empty and the chain lay slack. ".repeat(130)}There hung the gimbal of the first boat. ${"Nobody came. ".repeat(20)}`;
 const p = (xs: string[]): string => xs.map((x) => `<p>${x}</p>`).join("");
 const epub = buildEpub({
   identifier: "urn:lore-test:explain",
@@ -21,6 +22,7 @@ const epub = buildEpub({
       title: "One",
       body: `<h1>One</h1>${p([
         "Opening. The Orrery Lamp was a brass thing the first keeper made, and it told the tides.",
+        deep,
         ...Array.from({ length: 60 }, (_, i) => filler(i)),
       ])}`,
     },
@@ -29,6 +31,7 @@ const epub = buildEpub({
       title: "Two",
       body: `<h1>Two</h1>${p([
         "Before it. The keeper came down to the slip.",
+        "Both here. A gimbal, and she forswore it.",
         "Asked here. He forbore to touch the Orrery Lamp, and said he would kill myself and all my kin for less.",
         "After it. The tide turned.",
         ...Array.from({ length: 10 }, (_, i) => filler(100 + i)),
@@ -40,6 +43,12 @@ const epub = buildEpub({
       id: "c3",
       title: "Three",
       body: `<h1>Three</h1>${p(["Later. They met Halvorine there, and Halvorine waved.", "Later still. Halvorine took the Orrery Lamp."])}`,
+    },
+    {
+      id: "notes",
+      title: "Notes",
+      bodyType: "appendix",
+      body: `<h1>Notes</h1>${p(["Editor's note: the slip is where Halvorine lands."])}`,
     },
   ],
 });
@@ -148,6 +157,9 @@ describe("explain this (CONV-47)", { tags: ["integration"] }, () => {
   it("shows the words asked about even deep in a very long paragraph", async () => {
     await explain("The mist lay", "forswore");
     expect(sent("context")).toContain("At last she forswore the lamp.");
+    // And where they were first used, however far into its paragraph.
+    await explain("Both here", "gimbal");
+    expect(sent("context")).toContain("There hung the gimbal of the first boat.");
   });
 
   it("marks what comes from outside the book, unless the reader or an admin keeps to the text (G3)", async () => {
@@ -225,6 +237,14 @@ describe("explain this (CONV-47)", { tags: ["integration"] }, () => {
     const r = await explain("Asked here", "Orrery Lamp");
     expect(r.body).not.toContain("Halvorine");
     expect((await transcript((await explanations()).id)).turns.at(-1).status).toBe("withheld");
+  });
+
+  it("sends nothing anywhere for a note that names what is still to come (BND-29)", async () => {
+    const calls = fake.chatCalls.length;
+    const r = await explain("Editor's note", "Halvorine");
+    expect(r.json.code).toBe("context.selection-outside-boundary");
+    expect(fake.chatCalls.length).toBe(calls);
+    expect((await explain("Editor's note", "slip")).status).toBe(200);
   });
 
   it("takes the book's words for the book's, not for the reader's own (S4)", async () => {

@@ -625,7 +625,11 @@ export class Assembler {
       early.push(...r.dropped);
       return r.kept;
     };
-    if (selection && !clean([selection]).length) selection = null;
+    if (selection && !clean([selection]).length) {
+      // Its words are also the question here, so there is nothing left to ask: a note can name what is to come.
+      if (recipe.term) throw new ContextError("selection-outside-boundary", "the selection names something from later");
+      selection = null;
+    }
 
     /** How far back from the reader each block of the page on screen is, 0 the nearest. */
     const pageRank = new Map<string, number>();
@@ -961,13 +965,16 @@ export class Assembler {
       }
       // Where the words were first used: a person, place or thing is usually introduced there, and a search by
       // closeness has no reason to put that first.
-      if (term !== null) {
-        const words = wholeWords(term);
-        for (const e of words ? b.books : []) {
-          const first = L.text(b, e.bookId).find((t) => words!.test(t.text) && knownBlock(e.bookId, t.seq));
-          if (first) add(e.bookId, first.seq, 0, "first");
+      const words = term === null ? null : wholeWords(term);
+      const firstAt = new Map<string, number>();
+      for (const e of words ? b.books : [])
+        for (const t of L.text(b, e.bookId)) {
+          const i = t.text.search(words!);
+          if (i < 0 || !knownBlock(e.bookId, t.seq)) continue;
+          add(e.bookId, t.seq, 0, "first");
+          firstAt.set(`${e.bookId}:${t.seq}`, i);
+          break;
         }
-      }
       // The unit asked about: its own passages nearest the question, or its opening when none share a word
       // with it, and twice the weight for any of its passages another search found.
       if (focus && unitText.length) {
@@ -1048,13 +1055,15 @@ export class Assembler {
           const x = blocks.get(`${bookId}:${t.seq}`)!;
           // A long block is cut to its start, but one on the page to what the reader has just read.
           const onPage = pageRank.has(`${bookId}:${t.seq}`) && !x.sources.has("neighbour");
-          // The paragraph a selection starts in is cut around it, or the words asked about could be left out.
+          // The paragraph a selection starts in, or its words were first used in, is cut around them, or they
+          // could be left out.
           const at = selection?.citations[0]?.start;
-          const holds = !!at && selection!.bookId === bookId && at.seq === t.seq;
-          const upTo = holds ? Math.min(t.text.length, at.offset + Math.floor(recipe.maxBlockChars / 2)) : 0;
+          const about =
+            at && selection!.bookId === bookId && at.seq === t.seq ? at.offset : firstAt.get(`${bookId}:${t.seq}`);
+          const upTo = about === undefined ? 0 : Math.min(t.text.length, about + Math.floor(recipe.maxBlockChars / 2));
           const cut = whole
             ? { from: 0, text: t.text }
-            : holds && upTo > recipe.maxBlockChars
+            : upTo > recipe.maxBlockChars
               ? cutBefore(t.text, upTo, recipe.maxBlockChars)
               : onPage && t.text.length > recipe.maxBlockChars
                 ? cutBefore(t.text, readTo(bookId, t.seq, t.text.length), recipe.maxBlockChars)
