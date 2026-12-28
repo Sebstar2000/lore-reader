@@ -72,12 +72,13 @@ function atoms(blocks: Block[]): Atom[] {
     pendingBreak = false;
   }
   // A short unit (a poem, a letter) is one atom when it fits.
+  const unitChars = new Map<string, number>();
+  for (const a of out) if (a.unitId) unitChars.set(a.unitId, (unitChars.get(a.unitId) ?? 0) + a.chars);
   const merged: Atom[] = [];
   for (const a of out) {
     const last = merged[merged.length - 1];
     if (last && a.unitId && last.unitId === a.unitId) {
-      const unitChars = out.filter((x) => x.unitId === a.unitId).reduce((n, x) => n + x.chars, 0);
-      if (unitChars <= passageLimits.maxChars) {
+      if (unitChars.get(a.unitId)! <= passageLimits.maxChars) {
         last.blocks.push(...a.blocks);
         last.chars += a.chars;
         continue;

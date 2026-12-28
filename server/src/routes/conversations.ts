@@ -183,7 +183,7 @@ function body(v: unknown): Record<string, unknown> {
 
 /** Writes a turn's events as SSE. The turn goes on if the client leaves (CONV-16). */
 async function stream(ctx: RequestContext, events: AsyncIterable<TurnEvent>): Promise<{ streamed: true }> {
-  const sse = openSse(ctx.res, { shutdown: ctx.shutdown });
+  const sse = openSse(ctx.res, { shutdown: ctx.streamSignal() });
   try {
     for await (const e of events) {
       if (sse.closed) break;

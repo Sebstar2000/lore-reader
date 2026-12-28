@@ -27,8 +27,11 @@ export const limits = {
   /** Records in one pull page. */
   pullDefault: 200,
   pullMax: 500,
-  /** Text history kept per record. */
+  /** A pull page ends once its records pass this many characters. */
+  pullChars: 4_000_000,
+  /** Text history kept per record, newest first to stay: entries, and characters in all of them. */
   historyEntries: 50,
+  historyChars: 100_000,
 };
 
 /** Envelope fields a client may send in a body; they are ignored (SYNC-8). */
@@ -180,11 +183,19 @@ export class SyncService {
       where.push("book_id = ?");
       args.push(q.bookId);
     }
-    const rows = this.db
+    const page: Row[] = [];
+    let hasMore = false;
+    let chars = 0;
+    for (const r of this.db
       .prepare(`SELECT * FROM sync_records WHERE ${where.join(" AND ")} ORDER BY change_number LIMIT ?`)
-      .all(...args, limit + 1) as unknown as Row[];
-    const hasMore = rows.length > limit;
-    const page = rows.slice(0, limit);
+      .iterate(...args, limit + 1) as Iterable<unknown> as Iterable<Row>) {
+      if (page.length === limit || chars > limits.pullChars) {
+        hasMore = true;
+        break;
+      }
+      page.push(r);
+      chars += (r.body?.length ?? 0) + r.meta.length;
+    }
     const next = hasMore ? page.at(-1)!.change_number : (counter?.last_change ?? after);
     return { changes: page.map((r) => envelope(r)), nextCursor: encodeCursor(next), hasMore };
   }
@@ -343,7 +354,7 @@ export class SyncService {
       }
       fieldRevs[k] = revision;
     }
-    const newMeta: Meta = { fieldRevs, ...(history.length ? { history: history.slice(-limits.historyEntries) } : {}) };
+    const newMeta: Meta = { fieldRevs, ...(history.length ? { history: recentHistory(history) } : {}) };
     this.db
       .prepare(
         `UPDATE sync_records SET revision = ?, body = ?, meta = ?, scope_key = ?, change_number = ?,
@@ -472,11 +483,23 @@ export function envelope(r: Row): Envelope {
   };
 }
 
+/** The newest history that fits the limits; the newest entry always stays. */
+function recentHistory(all: HistoryEntry[]): HistoryEntry[] {
+  let from = all.length;
+  let chars = 0;
+  while (from > 0 && all.length - from < limits.historyEntries) {
+    chars += JSON.stringify(all[from - 1]!.text).length;
+    if (chars > limits.historyChars && from < all.length) break;
+    from--;
+  }
+  return all.slice(from);
+}
+
 /** Drop envelope and server-only fields from a pushed body (SYNC-8). */
 function cleanBody(t: RecordType, set: Record<string, unknown>): Body {
   const out: Body = {};
   for (const [k, v] of Object.entries(set)) {
-    if (envelopeFields.has(k)) continue;
+    if (envelopeFields.has(k) || k === "__proto__") continue;
     if (t.fields[k]?.merge === "server-only") continue;
     out[k] = v as Json;
   }
@@ -503,7 +526,7 @@ function validate(t: RecordType, body: Body, op: "create" | "update"): string | 
   if (t.open && open > t.open.maxFields) return "too-many-fields";
   if (op === "create") {
     for (const [k, f] of Object.entries(t.fields)) {
-      if (f.required && !(k in body)) return `required:${k}`;
+      if (f.required && !Object.hasOwn(body, k)) return `required:${k}`;
     }
     const bad = t.check?.(body);
     if (bad) return bad;

@@ -342,6 +342,11 @@ export class ImportService {
     return set > 0 ? Math.min(set, max) : max;
   }
 
+  /** Remove a received upload that will not be started. */
+  discard(staged: { id: string }): Promise<void> {
+    return rm(this.dir(staged.id), { recursive: true, force: true });
+  }
+
   /** startImport for a received upload. Refusals remove the staged file. */
   async start(opts: {
     staged: { id: string; size: number; sha256: string };

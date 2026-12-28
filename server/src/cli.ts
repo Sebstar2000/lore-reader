@@ -81,6 +81,10 @@ async function main(argv: string[]): Promise<void> {
 
   switch (command) {
     case "serve": {
+      // One failed request or background task must not take the whole site down with it.
+      process.on("unhandledRejection", (e) => {
+        log.error("unhandled rejection", { code: "server.internal", error: e instanceof Error ? e : String(e) });
+      });
       let app;
       try {
         app = await startApp({ ...common, attachSink: (s) => (sink = s) });

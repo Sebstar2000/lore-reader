@@ -44,6 +44,7 @@ async function readRaw(ctx: RequestContext, limit: number): Promise<Buffer> {
     if (size > limit) throw problems.bodyTooLarge(limit);
     chunks.push(chunk as Buffer);
   }
+  await ctx.recheck();
   if (size === 0) throw problems.validation([{ path: "body", code: "empty" }], "The upload is empty.");
   return Buffer.concat(chunks);
 }
@@ -236,10 +237,11 @@ export function bookRoutes(d: BookRouteDeps): RouteDef[] {
               "content-type": "image/svg+xml",
               "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; sandbox",
               "cache-control": cache,
+              vary: "Cookie",
             },
           };
         }
-        return sendFile(ctx, c.file, { "content-type": c.mediaType, "cache-control": cache });
+        return sendFile(ctx, c.file, { "content-type": c.mediaType, "cache-control": cache, vary: "Cookie" });
       },
     },
     {

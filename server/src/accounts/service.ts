@@ -9,6 +9,9 @@ import {
   identifierKey,
   maxFailuresPerAddress,
   maxFailuresPerIdentifier,
+  maxFailuresPerIdentifierAnywhere,
+  ownPasswordKey,
+  pairKey,
   SignInThrottle,
 } from "../auth/throttle.ts";
 import { hashToken, newToken, sameSecret } from "../auth/tokens.ts";
@@ -210,22 +213,33 @@ export class Accounts {
     }
     const idKey = identifierKey(identifier);
     const addrKey = addressKey(address);
+    const pair = pairKey(identifier, address);
     this.throttle.check([
-      { key: idKey, max: maxFailuresPerIdentifier },
+      { key: pair, max: maxFailuresPerIdentifier },
       { key: addrKey, max: maxFailuresPerAddress },
+      { key: idKey, max: maxFailuresPerIdentifierAnywhere },
     ]);
-    this.throttle.fail([idKey, addrKey]);
+    this.throttle.fail([pair, idKey, addrKey]);
     const user = findByIdentifier(this.db, identifier);
     const hash = user ? passwordHashOf(this.db, user.id) : undefined;
     const ok = await verifyPassword(password, hash ?? (await dummyHash()));
     if (!user || !hash || !ok || user.status !== "active") throw accountErrors.signInFailed();
-    this.throttle.clear(idKey);
+    const rehashed = needsRehash(hash) ? await hashPassword(password) : undefined;
+    // The hash took time: a reset, a password change or a disabled account in between wins.
+    const token = transaction(this.db, () => {
+      if (getUser(this.db, user.id)?.status !== "active" || passwordHashOf(this.db, user.id) !== hash) {
+        throw accountErrors.signInFailed();
+      }
+      if (rehashed !== undefined) setPasswordHash(this.db, this.det, user.id, rehashed);
+      this.db
+        .prepare(`UPDATE credentials SET last_used_at = ? WHERE user_id = ? AND kind = 'password'`)
+        .run(this.det.clock.now().toISOString(), user.id);
+      return this.sessions.create(user.id, "cookie").token;
+    });
+    this.throttle.clear(pair);
+    this.throttle.forgive(idKey);
     this.throttle.forgive(addrKey);
-    if (needsRehash(hash)) setPasswordHash(this.db, this.det, user.id, await hashPassword(password));
-    this.db
-      .prepare(`UPDATE credentials SET last_used_at = ? WHERE user_id = ? AND kind = 'password'`)
-      .run(this.det.clock.now().toISOString(), user.id);
-    return { user, token: this.sessions.create(user.id, "cookie").token };
+    return { user, token };
   }
 
   // Invites and reset links (SRV-18, SRV-26).
@@ -398,6 +412,7 @@ export class Accounts {
     const hash = await hashPassword(b.password as string);
     const userId = transaction(this.db, () => {
       const row = this.claim("reset", b.token, (r) => r.target_user_id!);
+      if (getUser(this.db, row.target_user_id!)?.status !== "active") throw accountErrors.inviteInvalid();
       setPasswordHash(this.db, this.det, row.target_user_id!, hash);
       this.sessions.revokeAll(row.target_user_id!);
       return row.target_user_id!;
@@ -438,25 +453,49 @@ export class Accounts {
     return getUser(this.db, userId)!;
   }
 
-  /** Change the password after checking the current one; optionally end every other session (SRV-24). */
+  /** Void unused links: those that reset this user's password, and those this user made as an admin. */
+  private revokeLinks(userId: string, which: "for" | "by"): void {
+    const column = which === "for" ? "target_user_id" : "created_by";
+    this.db
+      .prepare(`UPDATE invites SET revoked_at = ? WHERE ${column} = ? AND used_at IS NULL AND revoked_at IS NULL`)
+      .run(this.det.clock.now().toISOString(), userId);
+  }
+
+  /**
+   * Change the password after checking the current one; optionally end every other session (SRV-24). The
+   * browser's own session is replaced, so a copied cookie stops working too.
+   */
   async changePassword(
     userId: string,
     sessionId: string | undefined,
     b: { currentPassword?: unknown; newPassword?: unknown; revokeOtherSessions?: unknown },
-  ): Promise<{ revokedSessions: number }> {
+  ): Promise<{ revokedSessions: number; token?: string }> {
     fields(passwordField(b.newPassword, "newPassword"));
     if (b.revokeOtherSessions !== undefined && typeof b.revokeOtherSessions !== "boolean") {
       throw problems.validation([{ path: "revokeOtherSessions", code: "invalid" }]);
     }
+    const guesses = ownPasswordKey(userId);
+    this.throttle.check([{ key: guesses, max: maxFailuresPerIdentifier }]);
+    this.throttle.fail([guesses]);
     const current = passwordHashOf(this.db, userId);
     if (typeof b.currentPassword !== "string" || !current || !(await verifyPassword(b.currentPassword, current))) {
       throw accountErrors.wrongPassword();
     }
     const hash = await hashPassword(b.newPassword as string);
-    setPasswordHash(this.db, this.det, userId, hash);
-    // Other sessions end unless the user chooses to keep them (SRV-24 offers it; ending is the safe default).
-    const revokedSessions = b.revokeOtherSessions !== false ? this.sessions.revokeAll(userId, sessionId) : 0;
-    return { revokedSessions };
+    return transaction(this.db, () => {
+      // The hashes took time: a reset or a sign-out everywhere in between wins.
+      if (passwordHashOf(this.db, userId) !== current || (sessionId && !this.sessions.isLive(sessionId))) {
+        throw accountErrors.wrongPassword();
+      }
+      this.throttle.clear(guesses);
+      setPasswordHash(this.db, this.det, userId, hash);
+      this.revokeLinks(userId, "for");
+      // Other sessions end unless the user chooses to keep them (SRV-24 offers it; ending is the safe default).
+      const revokedSessions = b.revokeOtherSessions !== false ? this.sessions.revokeAll(userId, sessionId) : 0;
+      if (sessionId === undefined || this.sessions.kindOf(sessionId) !== "cookie") return { revokedSessions };
+      this.sessions.revoke(userId, sessionId);
+      return { revokedSessions, token: this.sessions.create(userId, "cookie").token };
+    });
   }
 
   // Admin: roles and status (SRV-24, SRV-33). Every change applies on the user's next request.
@@ -473,6 +512,8 @@ export class Accounts {
         throw userErrors.lastAdmin();
       }
       this.db.prepare(`UPDATE users SET role = ? WHERE id = ?`).run(role, userId);
+      // Links made as an admin would be a way back in.
+      if (role !== "admin") this.revokeLinks(userId, "by");
       return { before: u.role, after: getUser(this.db, userId)! };
     });
   }
@@ -487,7 +528,11 @@ export class Accounts {
       }
       this.db.prepare(`UPDATE users SET status = ? WHERE id = ?`).run(status, userId);
       // Disabling ends every session, so re-enabling never revives one taken before (SRV-24).
-      if (status === "disabled") this.sessions.revokeAll(userId);
+      if (status === "disabled") {
+        this.sessions.revokeAll(userId);
+        this.revokeLinks(userId, "by");
+        this.revokeLinks(userId, "for");
+      }
       return { before: u.status, after: getUser(this.db, userId)! };
     });
   }

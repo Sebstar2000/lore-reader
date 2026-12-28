@@ -10,6 +10,7 @@ import { derive } from "../config/validate.ts";
 import { uuid7, type Clock, type Ids } from "../determinism.ts";
 import type { Principal } from "../http/router.ts";
 import type { Role } from "../accounts/users.ts";
+import { LiveStreams } from "./live.ts";
 import { hashToken, newToken } from "./tokens.ts";
 
 export type SessionKind = "cookie" | "device";
@@ -32,6 +33,8 @@ export class Sessions {
   private readonly clock: Clock;
   private readonly ids: Ids;
   private readonly config: Config;
+  /** Open streams, ended with the session they were opened under. */
+  readonly streams = new LiveStreams();
   readonly cookieName: string;
   private readonly secure: boolean;
 
@@ -133,22 +136,36 @@ export class Sessions {
     }));
   }
 
+  /** Whether the session has not been ended (expiry is checked by `authenticate`). */
+  isLive(sessionId: string): boolean {
+    return this.db.prepare(`SELECT 1 FROM sessions WHERE id = ? AND revoked_at IS NULL`).get(sessionId) !== undefined;
+  }
+
+  kindOf(sessionId: string): SessionKind | undefined {
+    return (
+      this.db.prepare(`SELECT kind FROM sessions WHERE id = ?`).get(sessionId) as { kind: SessionKind } | undefined
+    )?.kind;
+  }
+
   /** Revoke one of the user's sessions. False when it is not theirs or already ended. */
   revoke(userId: string, sessionId: string): boolean {
-    return (
+    const ended =
       this.db
         .prepare(`UPDATE sessions SET revoked_at = ? WHERE id = ? AND user_id = ? AND revoked_at IS NULL`)
-        .run(this.clock.now().toISOString(), sessionId, userId).changes > 0
-    );
+        .run(this.clock.now().toISOString(), sessionId, userId).changes > 0;
+    if (ended) this.streams.end(userId, { only: sessionId });
+    return ended;
   }
 
   /** Revoke every session of the user except `keepId` (all of them when it is undefined). */
   revokeAll(userId: string, keepId?: string): number {
-    return Number(
+    const ended = Number(
       this.db
         .prepare(`UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL AND id IS NOT ?`)
         .run(this.clock.now().toISOString(), userId, keepId ?? null).changes,
     );
+    this.streams.end(userId, { except: keepId });
+    return ended;
   }
 
   /** Delete expired and revoked sessions (run on a timer, SRV-22). */

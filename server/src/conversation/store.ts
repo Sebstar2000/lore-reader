@@ -623,10 +623,14 @@ export class ConversationStore {
 
   // ---- stream events (CONV-16) --------------------------------------------------------------------
 
+  /** Stores nothing for a turn that is gone: its conversation can be deleted while the reply is written. */
   appendEvent(turnId: string, seq: number, event: string, data: unknown): void {
     this.db
-      .prepare(`INSERT INTO turn_events (turn_id, seq, event, data, created_at) VALUES (?, ?, ?, ?, ?)`)
-      .run(turnId, seq, event, JSON.stringify(data), this.clock.now().toISOString());
+      .prepare(
+        `INSERT INTO turn_events (turn_id, seq, event, data, created_at)
+         SELECT id, ?, ?, ?, ? FROM turns WHERE id = ?`,
+      )
+      .run(seq, event, JSON.stringify(data), this.clock.now().toISOString(), turnId);
   }
 
   events(turnId: string, afterSeq: number): { seq: number; event: string; data: unknown }[] {

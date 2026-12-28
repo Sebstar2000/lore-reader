@@ -34,6 +34,13 @@ export interface RequestContext {
   log: Logger;
   /** The JSON body, read once, within the size limit (SRV-74). */
   body(): Promise<unknown>;
+  /**
+   * Check again that the caller may do this, for a handler that reads the raw body itself; `body()` does it.
+   * A slow body can outlast a sign-out, a demotion or the loss of a book. Updates `principal`.
+   */
+  recheck(): Promise<void>;
+  /** For event streams: fires when the server shuts down (SRV-5) or the caller's session ends (SRV-24). */
+  streamSignal(): AbortSignal;
   /** A signal that fires when the server is shutting down (SRV-5). */
   shutdown: AbortSignal;
 }
@@ -115,9 +122,13 @@ export class Router {
       if (!m) continue;
       if (c.def.method === method || (method === "HEAD" && c.def.method === "GET")) {
         const params: Record<string, string> = {};
-        c.names.forEach((n, i) => {
-          params[n] = decodeURIComponent(m[i + 1]!);
-        });
+        try {
+          c.names.forEach((n, i) => {
+            params[n] = decodeURIComponent(m[i + 1]!);
+          });
+        } catch {
+          return undefined; // A malformed escape names nothing.
+        }
         return { route: c.def, params };
       }
       allow.push(c.def.method);

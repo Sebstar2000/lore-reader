@@ -5,7 +5,15 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { App } from "../app.ts";
-import { removeTemp, startTestApp, tempDir, testEnv, testOrigin, type TestEnv } from "../testing/harness.ts";
+import {
+  rawRequest,
+  removeTemp,
+  startTestApp,
+  tempDir,
+  testEnv,
+  testOrigin,
+  type TestEnv,
+} from "../testing/harness.ts";
 
 const fakeServer = `
 export class Server {
@@ -158,6 +166,16 @@ describe("web app mount (WEB-O1)", { tags: ["integration"] }, () => {
       body: JSON.stringify({ identifier: "admin", password: "x" }),
     });
     expect(r.status).toBe(403); // no Origin: the CSRF rule still applies
+    // As long as the real key in characters but not in bytes: compared without failing.
+    const odd = await get("/healthz", { headers: { "x-lore-internal": "a".repeat(42) + "\u00e9" } });
+    expect(odd.status).toBe(200);
+  });
+
+  it("answers bad escapes and methods the app has no use for", async () => {
+    const get = await boot();
+    expect((await get("/_app/%E0%A4%A")).status).toBeLessThan(500);
+    const raw = await rawRequest(app!.port(), "TRACE /setup HTTP/1.1", [`Origin: ${testOrigin}`]);
+    expect(raw).toMatch(/^HTTP\/1\.1 405 /);
   });
 
   it("serves the API alone when there is no build", async () => {

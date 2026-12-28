@@ -5,7 +5,9 @@
 import { afterEach, describe, expect, it } from "vitest";
 import type { App } from "../app.ts";
 import { hashToken } from "../auth/tokens.ts";
-import { maxFailuresPerIdentifier } from "../auth/throttle.ts";
+import { hashPassword, maxHashesAtOnce, maxHashesWaiting } from "../auth/passwords.ts";
+import { maxFailuresPerIdentifier, maxFailuresPerIdentifierAnywhere } from "../auth/throttle.ts";
+import { setPasswordHash } from "./users.ts";
 import {
   cookieFor,
   seedUser,
@@ -311,7 +313,7 @@ describe("accounts", { tags: ["integration"] }, () => {
     );
 
     // Counters are in the database, so a restart does not reset them.
-    expect(app.instance.db.prepare(`SELECT COUNT(*) AS n FROM sign_in_throttle`).get()).toEqual({ n: 3 });
+    expect(app.instance.db.prepare(`SELECT COUNT(*) AS n FROM sign_in_throttle`).get()).toEqual({ n: 5 });
     t.clock.advance(15 * 60 * 1000);
     expect(
       (await api("POST", "/api/v1/auth/sign-in", { body: { identifier: "known", password: testPassword } })).status,
@@ -442,13 +444,114 @@ describe("accounts", { tags: ["integration"] }, () => {
       body: { currentPassword: testPassword, newPassword: "a brand new passphrase", revokeOtherSessions: true },
     });
     expect(ok.body).toEqual({ revokedSessions: 1 });
-    expect((await api("GET", "/api/v1/me", { cookie: a })).status).toBe(200);
+    // This browser gets a new session, so a copy of its old cookie stops working too.
+    expect((await api("GET", "/api/v1/me", { cookie: ok.cookie! })).status).toBe(200);
+    expect((await api("GET", "/api/v1/me", { cookie: a })).status).toBe(401);
     expect((await api("GET", "/api/v1/me", { cookie: b })).status).toBe(401);
     expect((await sign()).status).toBe(401);
     expect((await sign("a brand new passphrase")).status).toBe(200);
     // Stored as Argon2id, naming its parameters (SRV-O3).
     const row = app.instance.db.prepare(`SELECT password_hash FROM credentials`).all() as { password_hash: string }[];
     for (const r of row) expect(r.password_hash).toMatch(/^\$argon2id\$v=19\$m=19456,t=2,p=1\$/);
+  });
+
+  it("lets a stranger's wrong guesses lock out only their own address, up to a wide limit (SRV-21)", async () => {
+    const { app, t, api } = await boot({ env: { LORE_SERVER__TRUSTED_PROXIES: "127.0.0.1" } });
+    await seedUser(app.instance.db, t, "reader", "member");
+    const from = (address: string, password: string) =>
+      api("POST", "/api/v1/auth/sign-in", {
+        body: { identifier: "reader", password },
+        headers: { "x-forwarded-for": address },
+      });
+    // One IPv6 network is one address, however many addresses it sends from.
+    for (let i = 0; i < maxFailuresPerIdentifier; i++) await from(`2001:db8:1:2::${i + 1}`, "wrong guess here");
+    expect((await from("2001:db8:1:2:ffff::9", testPassword)).status).toBe(429);
+    expect((await from("198.51.100.7", testPassword)).status).toBe(200);
+    app.instance.db
+      .prepare(`UPDATE sign_in_throttle SET failures = ? WHERE key = 'id:reader'`)
+      .run(maxFailuresPerIdentifierAnywhere);
+    expect((await from("198.51.100.8", testPassword)).status).toBe(429);
+  });
+
+  it("lets a reset, a password change or a disabled account win over a sign-in under way (SRV-24)", async () => {
+    const { app, t } = await boot();
+    const { accounts } = app;
+    const id = await seedUser(app.instance.db, t, "reader", "member");
+    const live = (): number => accounts.sessions.list(id, undefined).length;
+
+    const disabledMeanwhile = accounts.signIn("reader", testPassword, "192.0.2.1");
+    accounts.setStatus(id, "disabled");
+    await expect(disabledMeanwhile).rejects.toMatchObject({ code: "auth.sign-in-failed" });
+    accounts.setStatus(id, "active");
+    expect(live()).toBe(0);
+
+    const other = await hashPassword("a password set by the reset");
+    const resetMeanwhile = accounts.signIn("reader", testPassword, "192.0.2.1");
+    setPasswordHash(app.instance.db, t, id, other);
+    await expect(resetMeanwhile).rejects.toMatchObject({ code: "auth.sign-in-failed" });
+
+    const session = accounts.sessions.create(id, "cookie");
+    const change = accounts.changePassword(id, session.id, {
+      currentPassword: "a password set by the reset",
+      newPassword: "the thief's new password",
+    });
+    accounts.sessions.revokeAll(id);
+    await expect(change).rejects.toMatchObject({ code: "auth.wrong-password" });
+    expect((await accounts.signIn("reader", "a password set by the reset", "192.0.2.1")).user.id).toBe(id);
+  });
+
+  it("voids the links a former admin made, and a disabled user's reset link (SRV-24)", async () => {
+    const { app, t } = await boot();
+    const { accounts } = app;
+    for (const lose of ["role", "status"] as const) {
+      const eve = await seedUser(app.instance.db, t, `eve-${lose}`, "admin");
+      const victim = await seedUser(app.instance.db, t, `victim-${lose}`, "admin");
+      const invite = accounts.createInvite(eve, "admin", 30).token;
+      const reset = accounts.issueResetLink(eve, victim).token;
+      if (lose === "role") accounts.setRole(eve, "member");
+      else accounts.setStatus(eve, "disabled");
+      await expect(
+        accounts.acceptInvite({ token: invite, username: "back", password: "back in by the side door" }),
+      ).rejects.toMatchObject({ code: "invite.invalid" });
+      await expect(accounts.acceptReset({ token: reset, password: "back in by the side door" })).rejects.toMatchObject({
+        code: "invite.invalid",
+      });
+    }
+    const reader = await seedUser(app.instance.db, t, "reader", "member");
+    const own = accounts.issueResetLink(null, reader).token;
+    accounts.setStatus(reader, "disabled");
+    accounts.setStatus(reader, "active");
+    await expect(accounts.acceptReset({ token: own, password: "back in by the side door" })).rejects.toMatchObject({
+      code: "invite.invalid",
+    });
+  });
+
+  it("limits guesses at the current password, and a change voids a waiting reset link", async () => {
+    const { app, t } = await boot();
+    const { accounts } = app;
+    const id = await seedUser(app.instance.db, t, "reader", "member");
+    const s = accounts.sessions.create(id, "cookie");
+    const change = (currentPassword: string) =>
+      accounts.changePassword(id, s.id, { currentPassword, newPassword: "a brand new passphrase" });
+    for (let i = 0; i < maxFailuresPerIdentifier; i++) {
+      await expect(change("a wrong guess")).rejects.toMatchObject({ code: "auth.wrong-password" });
+    }
+    await expect(change(testPassword)).rejects.toMatchObject({ code: "rate.limited" });
+    t.clock.advance(15 * 60 * 1000);
+    const link = accounts.issueResetLink(null, id).token;
+    await change(testPassword);
+    await expect(accounts.acceptReset({ token: link, password: "yet another passphrase" })).rejects.toMatchObject({
+      code: "invite.invalid",
+    });
+  });
+
+  it("queues password checks and refuses past a short line rather than slowing everything down", async () => {
+    const asked = Array.from({ length: maxHashesAtOnce + maxHashesWaiting + 5 }, () => hashPassword("some password"));
+    const done = await Promise.allSettled(asked);
+    expect(done.filter((d) => d.status === "rejected").map((d) => (d.reason as { code: string }).code)).toEqual(
+      Array.from({ length: 5 }, () => "server.busy"),
+    );
+    await expect(hashPassword("afterwards")).resolves.toMatch(/^\$argon2id/);
   });
 
   it("resets a password with a single-use link and ends every session (SRV-26)", async () => {

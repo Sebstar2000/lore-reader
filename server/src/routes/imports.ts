@@ -54,10 +54,16 @@ export function importRoutes(d: {
         const allowDuplicate = q.get("allowDuplicate") === "true";
         const targetBookId = q.get("targetBookId") ?? undefined;
         const staged = await imports.receive(ctx.req);
+        try {
+          await ctx.recheck();
+        } catch (e) {
+          await imports.discard(staged);
+          throw e;
+        }
         const record = await imports.start({
           staged,
           userId: p.userId,
-          role: p.role,
+          role: me(ctx).role,
           fileName,
           ...(targetBookId !== undefined ? { targetBookId } : {}),
           options: { visibility, allowDuplicate },
@@ -164,6 +170,7 @@ export function importRoutes(d: {
         res.setHeader("content-security-policy", "default-src 'none'; style-src 'unsafe-inline'; sandbox");
         res.setHeader("x-content-type-options", "nosniff");
         res.setHeader("cache-control", "private, max-age=31536000, immutable");
+        res.setHeader("vary", "Cookie"); // Another account in this browser asks again (P7).
         // pipeline closes the file if the client goes away (a bare pipe leaks it to the garbage collector).
         void pipeline(file.createReadStream(), res).catch(() => res.destroy());
         return { streamed: true };

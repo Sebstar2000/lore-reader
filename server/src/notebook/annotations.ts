@@ -25,7 +25,7 @@ import {
 import { accessibleBookSql, canAccess } from "../access/books.ts";
 import { transaction } from "../db/database.ts";
 import type { Logger } from "../log/logger.ts";
-import type { Anchor } from "../library/remap.ts";
+import type { Anchor, RemapOptions } from "../library/remap.ts";
 import { anchorSources } from "../library/imports.ts";
 import { CanonicalText, TextError } from "../library/text.ts";
 import type { PrepareInput, RecordType } from "../sync/registry.ts";
@@ -109,6 +109,7 @@ export function resolveAnchors(
   text: CanonicalText,
   bookId: string,
   items: { anchor: AnnotationAnchor; kind: AnnotationKind }[],
+  opts: RemapOptions = {},
 ): Resolved[] {
   let current: string;
   try {
@@ -177,6 +178,7 @@ export function resolveAnchors(
         from,
         current,
         list.map((x) => x.remap),
+        opts,
       );
     } catch (e) {
       if (!(e instanceof TextError)) throw e;
@@ -249,6 +251,20 @@ export function annotationType(text: CanonicalText): RecordType {
   };
 }
 
+/**
+ * The fuzzy matching one request may cause (`RemapOptions.work`), shared by everything it pushes: a push is
+ * handled in one go, so what it spends is time nobody else is served. Refilled once it is done.
+ */
+const pushWork = 40_000_000;
+let spending: { left: number } | undefined;
+function requestWork(): { left: number } {
+  if (!spending) {
+    spending = { left: pushWork };
+    setImmediate(() => (spending = undefined));
+  }
+  return spending;
+}
+
 function prepareAnnotation(text: CanonicalText, p: PrepareInput): { body: Body } | { reject: string } {
   let body: Body = { ...p.body };
   if (p.op === "create") body["audience"] = "private";
@@ -267,7 +283,7 @@ function prepareAnnotation(text: CanonicalText, p: PrepareInput): { body: Body }
     if (!p.canAccessBook) return { reject: "no-access" };
     // The client wrote the anchor: resolve it now (NOTE-12). Writing an anchor in the current version is
     // also how the reader confirms or reattaches one (NOTE-10).
-    const [r] = resolveAnchors(text, String(body["bookId"]), [{ anchor, kind }]);
+    const [r] = resolveAnchors(text, String(body["bookId"]), [{ anchor, kind }], { work: requestWork() });
     if (!r || "reject" in r) return { reject: r?.reject ?? "invalid-anchor" };
     const prev = p.previous;
     const prevStatus = prev?.["status"];

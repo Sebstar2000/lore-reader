@@ -3,6 +3,7 @@
 // temp directory, migrated with the real migrations; the harness refuses any path outside it. Clocks and
 // ids are injected: ids come from a seed that is printed when a test fails.
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -150,6 +151,22 @@ export async function completeTestSetup(db: DatabaseSync, t: { clock: Clock; ids
   const id = await seedUser(db, t, "admin", "admin");
   db.prepare(`UPDATE setup_state SET completed_at = ?, token_hash = NULL`).run(t.clock.now().toISOString());
   return id;
+}
+
+/**
+ * Send one request exactly as written (fetch tidies addresses and refuses odd methods). Resolves with the raw
+ * answer, or "" when the server just closed the connection.
+ */
+export function rawRequest(port: number, start: string, headers: string[] = [], body = ""): Promise<string> {
+  return new Promise((resolve, reject) => {
+    let out = "";
+    const socket = connect(port, "127.0.0.1", () =>
+      socket.write([start, "Host: localhost", "Connection: close", ...headers, "", body].join("\r\n"), "latin1"),
+    );
+    socket.on("data", (d) => (out += d.toString("latin1")));
+    socket.on("close", () => resolve(out));
+    socket.on("error", reject);
+  });
 }
 
 /** Headers for requests as the given user: a fresh cookie session plus the instance's Origin. */

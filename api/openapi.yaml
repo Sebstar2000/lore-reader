@@ -440,6 +440,9 @@ paths:
       tags: [account]
       x-lore-access: user
       summary: Change your password, optionally ending your other sessions
+      description: >-
+        A browser session is replaced by a new one (`Set-Cookie`), and unused reset links stop working. Ten
+        wrong guesses in 15 minutes answer `rate.limited`.
       requestBody:
         required: true
         content:

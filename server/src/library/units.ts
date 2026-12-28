@@ -90,6 +90,8 @@ const NUMBERED = /^\s*(\d{1,3}|[IVXLC]{1,7})\.\s+\S/;
 const CONTINUES =
   /^\W*(and|but|or|nor|for|so|then|thus|hence|therefore|again|also|besides|moreover|further|furthermore|second|secondly|third|thirdly|fourth|fifth|sixth|seventh|eighth|ninth|tenth|lastly|finally|like this|like these|in the same way|in like manner)\b/i;
 const POINTS_BACK = /^\W*(\S+\s+){0,3}(then|also|these)\b/i;
+/** The opening those two are tried on: leading marks and four words fit, and a wall of marks costs nothing. */
+const OPENING = 200;
 const QUOTE_SPAN = /[“"‘][^“”"‘’]{2,}[”"’]/;
 
 const words = (blocks: readonly RawBlock[]): number =>
@@ -152,7 +154,8 @@ export function continuesEntry(b: RawBlock): boolean {
   if (b.type !== "paragraph") return true;
   const t = b.text.trim();
   if (!t || /^\p{Ll}/u.test(t)) return true;
-  if (CONTINUES.test(t) || POINTS_BACK.test(t)) return true;
+  const opening = t.slice(0, OPENING);
+  if (CONTINUES.test(opening) || POINTS_BACK.test(opening)) return true;
   return t.split(/\s+/).length <= 6;
 }
 

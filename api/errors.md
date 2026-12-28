@@ -12,6 +12,10 @@ Status rules: 401 when there is no valid session; 403 for a known resource the c
 
 `route.method-not-allowed` (405): the route exists but not with this method. The `Allow` header lists the methods it has.
 
+## route-bad-target
+
+`route.bad-target` (400): the request address is not a plain path on this instance.
+
 ## auth-required
 
 `auth.required` (401): the route needs a signed-in user (or a worker token) and the request has none, or it has expired or been revoked.
@@ -271,6 +275,10 @@ Status rules: 401 when there is no valid session; 403 for a known resource the c
 ## server-internal
 
 `server.internal` (500): something went wrong on the server. Quote the `requestId` when reporting it; the server log has the details.
+
+## server-busy
+
+`server.busy` (503): too many passwords are being checked at once. Wait for the `Retry-After` seconds.
 
 ## server-unavailable
 

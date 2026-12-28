@@ -17,6 +17,7 @@ import { createHttpServer } from "./http/server.ts";
 import { type Instance, openInstance } from "./instance.ts";
 import type { Logger, ProblemSink } from "./log/logger.ts";
 import { Accounts } from "./accounts/service.ts";
+import { getUser } from "./accounts/users.ts";
 import { canAccess } from "./access/books.ts";
 import { Sessions } from "./auth/sessions.ts";
 import { derive } from "./config/validate.ts";
@@ -532,7 +533,9 @@ export async function startApp(opts: AppOptions): Promise<App> {
         ?.title ?? "this book",
     wellKnown: (bookId) =>
       instance.db.prepare(`SELECT 1 FROM books WHERE id = ? AND well_known = 1`).get(bookId) !== undefined,
-    canAccess: (userId, bookId) => canAccess(instance.db, userId, bookId),
+    // Asked again before more of an answer is released, so a disabled account's answer stops too.
+    canAccess: (userId, bookId) =>
+      getUser(instance.db, userId)?.status === "active" && canAccess(instance.db, userId, bookId),
     // A selection's place is the block's own position: apparatus is not rounded to a counting point
     // (B6), so a selected note is read as that note.
     toPoint: (bookId, loc) => {
@@ -700,6 +703,12 @@ export async function startApp(opts: AppOptions): Promise<App> {
     canAccessBook: (userId, bookId) => canAccess(instance.db, userId, bookId),
     publicOrigin,
     shutdown: shutdown.signal,
+    streams: sessions.streams,
+    onUntrustedProxy: (peer) => {
+      const w = `a request from ${peer} carried a forwarded address, but ${peer} is not in LORE_SERVER__TRUSTED_PROXIES; if it is your proxy, add it, or all visitors share one sign-in limit`;
+      warnings.push(w);
+      log.warn(w, { code: "http.untrusted-proxy" });
+    },
   });
 
   await new Promise<void>((resolve, reject) => {
