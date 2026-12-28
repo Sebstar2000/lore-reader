@@ -626,9 +626,8 @@ export interface SameName {
  * The names a text uses for a person. A description with no name in it ("the doctor") may be somebody else
  * here, so it counts only for a person who has no other name.
  */
-function namesIn(names: readonly SameName[], blocks: readonly StepBlock[]): { names: SameName[]; at: number[] } {
+function namesIn(names: readonly SameName[], texts: readonly string[]): { names: SameName[]; at: number[] } {
   const proper = names.filter((n) => /\p{Lu}/u.test(n.text));
-  const texts = blocks.map((b) => ` ${normaliseTerm(b.text)} `);
   const used = new Set<SameName>();
   const at = new Set<number>();
   for (const n of proper.length ? proper : names) {
@@ -640,7 +639,21 @@ function namesIn(names: readonly SameName[], blocks: readonly StepBlock[]): { na
       at.add(i);
     });
   }
-  return { names: [...used], at: [...at] };
+  return { names: [...used], at: [...at].sort((a, b) => a - b) };
+}
+
+/** Blocks as namesIn compares them. */
+const nameTexts = (blocks: readonly StepBlock[]): string[] => blocks.map((b) => ` ${normaliseTerm(b.text)} `);
+
+/** The smallest distance between two sorted lists of block positions, in one walk along both. */
+function nearest(a: readonly number[], b: readonly number[]): number {
+  let near = Infinity;
+  for (let i = 0, j = 0; i < a.length && j < b.length && near > 0;) {
+    near = Math.min(near, Math.abs(a[i]! - b[j]!));
+    if (a[i]! < b[j]!) i++;
+    else j++;
+  }
+  return near;
 }
 
 /**
@@ -653,32 +666,34 @@ export function samePairs(
   linked: (a: string, b: string) => boolean,
   claimed: (a: string, b: string) => boolean = () => false,
 ): SameBundle["pairs"] {
-  const here = people.map((e) => ({ e, ...namesIn(e.names, blocks) }));
+  const texts = nameTexts(blocks);
+  const here = people.map((e) => ({ e, ...namesIn(e.names, texts) }));
   const person = (x: (typeof here)[number]): SamePerson => ({
     id: x.e.id,
     names: x.names.length ? x.names : x.e.names,
     firstSeen: x.e.firstSeen,
   });
-  const found: { a: SamePerson; b: SamePerson; near: number }[] = [];
+  const found: { a: (typeof here)[number]; b: (typeof here)[number]; near: number }[] = [];
   here.forEach((x, i) => {
     for (const y of here.slice(i + 1)) {
       if (linked(x.e.id, y.e.id)) continue;
       const claim = claimed(x.e.id, y.e.id);
       if (!claim && !(x.names.length && y.names.length)) continue;
-      const near = claim ? -1 : Math.min(...x.at.flatMap((m) => y.at.map((n) => Math.abs(m - n))));
-      found.push({ a: person(x), b: person(y), near });
+      const near = claim ? -1 : nearest(x.at, y.at);
+      found.push({ a: x, b: y, near });
     }
   });
   return found
     .sort((x, y) => x.near - y.near)
     .slice(0, maxSamePairs)
-    .map(({ a, b }, i) => ({ p: `p${i + 1}`, a, b }));
+    .map(({ a, b }, i) => ({ p: `p${i + 1}`, a: person(a), b: person(b) }));
 }
 
 /** The same-person question over some of a step's blocks, each person by the names those blocks use. */
 export function sameParts(blocks: readonly StepBlock[], pairs: SameBundle["pairs"], again = false): Part[] {
+  const texts = nameTexts(blocks);
   const say = (x: SamePerson): string => {
-    const [first, ...rest] = namesIn(x.names, blocks).names.map((n) => n.text);
+    const [first, ...rest] = namesIn(x.names, texts).names.map((n) => n.text);
     return rest.length ? `${first} (also ${rest.join(", ")})` : (first ?? x.names[0]!.text);
   };
   return [
@@ -748,7 +763,8 @@ export async function askSame(
       ...x,
       names: x.names.filter((n) => comparePoints(n.learned, end) <= 0),
     });
-    const known = (x: SamePerson): boolean => namesIn(x.names, upTo).names.length > 0;
+    const read = nameTexts(upTo);
+    const known = (x: SamePerson): boolean => namesIn(x.names, read).names.length > 0;
     const pairs = b.pairs
       .filter((x) => answers.some((a) => a["pair"] === x.p))
       .map((x) => ({ p: x.p, a: then(x.a), b: then(x.b) }))

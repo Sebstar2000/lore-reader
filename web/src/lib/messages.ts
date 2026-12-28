@@ -86,6 +86,8 @@ const en = {
   addVisibility: "Where should they go?",
   addToLibrary: "The library, for everyone here",
   addToPrivate: "My private shelf, only for me",
+  addAiNote:
+    "If AI is set up here, short samples of each book, private ones included, may go to the AI service your admin chose, to tell chapters from notes and to see what kind of book it is.",
   addSubmit: "Upload",
   addUploading: (name: string) => `Uploading ${name}`,
   addConverting: "Converting…",

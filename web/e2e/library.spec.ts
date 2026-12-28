@@ -65,6 +65,10 @@ test.describe("adding a book (M05)", () => {
       await signIn(page, "reader");
       await page.getByRole("link", { name: "Add books" }).first().click();
       await expect(page.getByRole("heading", { level: 1, name: "Add books" })).toBeVisible();
+      // Whoever uploads is told that samples may go to the AI provider, private books included (LIB-22).
+      await expect(
+        page.getByText(/samples of each book, private ones included, may go to the AI service/),
+      ).toBeVisible();
       await axe(page);
 
       await page.getByLabel("Book files").setInputFiles(file);

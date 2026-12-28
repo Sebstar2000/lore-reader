@@ -163,6 +163,11 @@ describe("the same-person check (ING-31)", { tags: ["unit"] }, () => {
     expect(claimed[0]!.b.names.map((n) => n.text)).toEqual(["Nobody Here"]);
   });
 
+  it("pairs people named in very many short blocks", () => {
+    const many = blocks(Array.from({ length: 3000 }, (_, i) => (i % 2 ? "Oren Pike" : "Tilda Marsh")));
+    expect(samePairs([oren, tilda], many, none).map((x) => [x.a.id, x.b.id])).toEqual([["a", "c"]]);
+  });
+
   it("learns the link at the quoted block only when the text up to there says so by itself", async () => {
     const b = bundle(text);
     const plain = model("b3", "Oren Pike had been the Grey Heron", "all along");
