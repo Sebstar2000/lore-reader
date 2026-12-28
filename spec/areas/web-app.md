@@ -368,3 +368,8 @@ Code in `web/src/lib/reader/` (`Reader.svelte`, `Panel.svelte`), `web/src/lib/me
 - **Contents**: a book with units lists them under their section, with "Ask about" on each. A question about a unit carries its title in the transcript by the WEB-21 rule: the server leaves out the title of an unreached unit when the reader hides them. Exports carry only the unit's id.
 - **Outside material is said before sending**: when the chosen way of talking may bring in arguments from outside the book, the panel says so above the message box, with a "From the book only" choice beside it for the next questions.
 - **A voice that has gone** is described neutrally ("can't speak here now"), with "Ask the book" beside it. The page never says why: the reason can be a classification, which can give away the plot or label a person.
+
+### Built at M19: account and users pages (2026-12-28)
+
+- **WEB-40 (part)**: `/account`, opened from the name in the header, changes the password (other devices are signed out unless the reader ticks to keep them), lists where the account is signed in, and signs out one or all of the others. It works without scripts. Display name, passkeys and OIDC links stay with M28.
+- **WEB-43 (part)**: `/admin/users` lists accounts, changes a role, disables and enables, and makes a password reset link that is shown once. An admin's own row has no controls, so nobody locks themselves out by a slip.

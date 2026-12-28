@@ -77,6 +77,7 @@ export class Sessions {
         new Date(now.getTime() + idle).toISOString(),
         new Date(now.getTime() + max).toISOString(),
       );
+    this.db.prepare(`UPDATE users SET last_seen_at = ? WHERE id = ?`).run(now.toISOString(), userId);
     return { id, token };
   }
 

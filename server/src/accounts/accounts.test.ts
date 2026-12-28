@@ -353,7 +353,10 @@ describe("accounts", { tags: ["integration"] }, () => {
     const d = await sign();
     expect((await api("GET", "/api/v1/admin/users", { cookie: d })).status).toBe(403);
     await api("PUT", `/api/v1/admin/users/${id}/role`, { cookie: adminCookie(app), body: { role: "admin" } });
-    expect((await api("GET", "/api/v1/admin/users", { cookie: d })).status).toBe(200);
+    const listed = await api("GET", "/api/v1/admin/users", { cookie: d });
+    expect(listed.status).toBe(200);
+    // Signing in counts as being seen, before the session is next touched.
+    expect(listed.json.items.find((u: { id: string }) => u.id === id).lastSeenAt).not.toBeNull();
     await api("PUT", `/api/v1/admin/users/${id}/status`, { cookie: adminCookie(app), body: { status: "disabled" } });
     expect((await api("GET", "/api/v1/me", { cookie: d })).status).toBe(401);
     expect(
