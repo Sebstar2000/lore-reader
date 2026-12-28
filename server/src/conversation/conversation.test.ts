@@ -2,11 +2,13 @@
 // The conversation API and turn pipeline (conversation §10, deterministic): a scripted provider, a real
 // book, reading state and boundary. No model calls leave the process.
 import { readFileSync } from "node:fs";
+import type { ServerResponse } from "node:http";
 import path from "node:path";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { AiError, capSizes } from "../ai/types.ts";
 import type { App } from "../app.ts";
+import { LiveStreams, maxStreamsPerUser } from "../auth/live.ts";
 import type { ChatRequest } from "../ai/adapters/adapter.ts";
 import { chatModel, FakeAdapter, type Scripted } from "../testing/ai.ts";
 import { cookieFor, seedUser, startTestApp, testEnv, type TestEnv } from "../testing/harness.ts";
@@ -840,6 +842,31 @@ describe("conversation review regressions (M14 review)", { tags: ["integration"]
     } finally {
       fake.respond = grounded;
     }
+  });
+
+  it("refuses a turn before it starts when the reader has too many streams open", async () => {
+    await freshReader();
+    const id = await newConversation(me2);
+    const leave = new AbortController();
+    const hints = () =>
+      fetch(`http://127.0.0.1:${app.port()}/api/v1/sync/hints?expectedOwner=${me2Id}`, {
+        headers: me2.headers,
+        signal: leave.signal,
+      });
+    for (let i = 0; i < maxStreamsPerUser; i++) expect((await hints()).status).toBe(200);
+    const before = fake.chatCalls.length;
+    const send = () =>
+      sse(me2, "POST", `/api/v1/conversations/${id}/turns`, { clientTurnId: uid("t"), text: "What are the stones?" });
+    expect((await send()).status).toBe(429);
+    expect(fake.chatCalls.length).toBe(before);
+    expect((await api(me2, "GET", `/api/v1/conversations/${id}`)).json.turns).toEqual([]);
+    // Leaving frees the places; a client that left before its stream began never takes one.
+    leave.abort();
+    await vi.waitFor(async () => expect((await send()).status).toBe(200));
+    const streams = new LiveStreams();
+    const left = { destroyed: true, closed: true } as ServerResponse;
+    for (let i = 0; i <= maxStreamsPerUser; i++)
+      expect(streams.add({ kind: "user", userId: "u", role: "member", via: "cookie" }, left).aborted).toBe(true);
   });
 
   it("lets only the owner stop a turn (P1)", async () => {

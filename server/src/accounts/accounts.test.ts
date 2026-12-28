@@ -356,7 +356,9 @@ describe("accounts", { tags: ["integration"] }, () => {
     const listed = await api("GET", "/api/v1/admin/users", { cookie: d });
     expect(listed.status).toBe(200);
     // Signing in counts as being seen, before the session is next touched.
-    expect(listed.json.items.find((u: { id: string }) => u.id === id).lastSeenAt).not.toBeNull();
+    expect(
+      (listed.body["items"] as { id: string; lastSeenAt: string | null }[]).find((u) => u.id === id)?.lastSeenAt,
+    ).not.toBeNull();
     await api("PUT", `/api/v1/admin/users/${id}/status`, { cookie: adminCookie(app), body: { status: "disabled" } });
     expect((await api("GET", "/api/v1/me", { cookie: d })).status).toBe(401);
     expect(
@@ -555,6 +557,30 @@ describe("accounts", { tags: ["integration"] }, () => {
       Array.from({ length: 5 }, () => "server.busy"),
     );
     await expect(hashPassword("afterwards")).resolves.toMatch(/^\$argon2id/);
+  });
+
+  it("does not hold a busy server's refusals against the reader signing in", async () => {
+    const { app, t } = await boot();
+    const { accounts } = app;
+    const id = await seedUser(app.instance.db, t, "reader", "member");
+    const s = accounts.sessions.create(id, "cookie");
+    const flood = Array.from({ length: maxHashesAtOnce + maxHashesWaiting }, () => hashPassword("some password"));
+    for (let i = 0; i <= maxFailuresPerIdentifier; i++) {
+      await expect(accounts.signIn("reader", testPassword, "10.0.0.1")).rejects.toMatchObject({ code: "server.busy" });
+      await expect(
+        accounts.changePassword(id, s.id, { currentPassword: testPassword, newPassword: "a brand new passphrase" }),
+      ).rejects.toMatchObject({ code: "server.busy" });
+    }
+    await Promise.all(flood);
+    await expect(accounts.signIn("reader", testPassword, "10.0.0.1")).resolves.toBeDefined();
+    await accounts.changePassword(id, s.id, { currentPassword: testPassword, newPassword: "a brand new passphrase" });
+  });
+
+  it("asks the browser to drop its cache at sign-out (P7)", async () => {
+    const { app, t, api } = await boot();
+    const { cookie } = cookieFor(app, await seedUser(app.instance.db, t, "reader", "member"));
+    const out = await api("POST", "/api/v1/auth/sign-out", { cookie: cookie! });
+    expect(out.res.headers.get("clear-site-data")).toBe('"cache"');
   });
 
   it("resets a password with a single-use link and ends every session (SRV-26)", async () => {

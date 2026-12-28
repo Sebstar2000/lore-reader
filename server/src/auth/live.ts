@@ -17,8 +17,13 @@ interface Live {
 export class LiveStreams {
   private readonly open = new Set<Live>();
 
-  /** Register a stream; the signal fires when its session ends. Throws 429 past the per-user limit. */
+  /**
+   * Register a stream; the signal fires when its session ends. Throws 429 past the per-user limit, so call it
+   * before starting the work the stream shows. A client that has already left takes no place: its `close`
+   * has passed, so nothing would free one.
+   */
   add(principal: Extract<Principal, { kind: "user" }>, res: ServerResponse): AbortSignal {
+    if (res.destroyed || res.closed) return AbortSignal.abort("gone");
     let count = 0;
     for (const s of this.open) if (s.userId === principal.userId) count++;
     if (count >= maxStreamsPerUser) throw problems.rateLimited(30);

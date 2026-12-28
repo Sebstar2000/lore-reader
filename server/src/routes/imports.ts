@@ -118,8 +118,8 @@ export function importRoutes(d: {
       access: "user",
       operationId: "reconvertBook",
       handler: async (ctx) => {
-        const p = me(ctx);
         const body = (await ctx.body()) as { edits?: unknown } | undefined;
+        const p = me(ctx);
         return { status: 202, json: await imports.reconvert(ctx.params["bookId"]!, p.userId, p.role, body?.edits) };
       },
     },

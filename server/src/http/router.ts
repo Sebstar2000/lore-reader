@@ -39,7 +39,7 @@ export interface RequestContext {
    * A slow body can outlast a sign-out, a demotion or the loss of a book. Updates `principal`.
    */
   recheck(): Promise<void>;
-  /** For event streams: fires when the server shuts down (SRV-5) or the caller's session ends (SRV-24). */
+  /** For event streams: fires when the server shuts down (SRV-5) or the caller's session ends (SRV-24). Call it before the work starts. */
   streamSignal(): AbortSignal;
   /** A signal that fires when the server is shutting down (SRV-5). */
   shutdown: AbortSignal;

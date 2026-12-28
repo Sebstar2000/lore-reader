@@ -200,6 +200,22 @@ export class Accounts {
     return { user: getUser(this.db, userId)!, token: this.sessions.create(userId, "cookie").token };
   }
 
+  /** Counts an attempt before checking it, so parallel guesses cannot outrun the limit. */
+  private counted<T>(keys: string[], check: () => Promise<T>): Promise<T> {
+    this.throttle.fail(keys);
+    return this.unlessBusy(keys, check);
+  }
+
+  /** A server too busy to check a password has not learned it was wrong: the attempt is given back. */
+  private async unlessBusy<T>(keys: string[], check: () => Promise<T>): Promise<T> {
+    try {
+      return await check();
+    } catch (e) {
+      if (e instanceof ProblemError && e.code === "server.busy") for (const k of keys) this.throttle.forgive(k);
+      throw e;
+    }
+  }
+
   /**
    * Sign in by username or email plus password (SRV-20, SRV-21). The answer is the same whether or not the
    * account exists, and an unknown account costs the same hash as a known one.
@@ -219,10 +235,11 @@ export class Accounts {
       { key: addrKey, max: maxFailuresPerAddress },
       { key: idKey, max: maxFailuresPerIdentifierAnywhere },
     ]);
-    this.throttle.fail([pair, idKey, addrKey]);
     const user = findByIdentifier(this.db, identifier);
     const hash = user ? passwordHashOf(this.db, user.id) : undefined;
-    const ok = await verifyPassword(password, hash ?? (await dummyHash()));
+    const ok = await this.counted([pair, idKey, addrKey], async () =>
+      verifyPassword(password, hash ?? (await dummyHash())),
+    );
     if (!user || !hash || !ok || user.status !== "active") throw accountErrors.signInFailed();
     const rehashed = needsRehash(hash) ? await hashPassword(password) : undefined;
     // The hash took time: a reset, a password change or a disabled account in between wins.
@@ -476,12 +493,14 @@ export class Accounts {
     }
     const guesses = ownPasswordKey(userId);
     this.throttle.check([{ key: guesses, max: maxFailuresPerIdentifier }]);
-    this.throttle.fail([guesses]);
+    const { currentPassword } = b;
     const current = passwordHashOf(this.db, userId);
-    if (typeof b.currentPassword !== "string" || !current || !(await verifyPassword(b.currentPassword, current))) {
-      throw accountErrors.wrongPassword();
-    }
-    const hash = await hashPassword(b.newPassword as string);
+    const right = await this.counted(
+      [guesses],
+      async () => typeof currentPassword === "string" && !!current && (await verifyPassword(currentPassword, current)),
+    );
+    if (!right) throw accountErrors.wrongPassword();
+    const hash = await this.unlessBusy([guesses], () => hashPassword(b.newPassword as string));
     return transaction(this.db, () => {
       // The hashes took time: a reset or a sign-out everywhere in between wins.
       if (passwordHashOf(this.db, userId) !== current || (sessionId && !this.sessions.isLive(sessionId))) {

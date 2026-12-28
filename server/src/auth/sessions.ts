@@ -172,6 +172,13 @@ export class Sessions {
   /** Delete expired and revoked sessions (run on a timer, SRV-22). */
   purge(): number {
     const at = this.clock.now().toISOString();
+    const expired = this.db
+      .prepare(
+        `SELECT id, user_id FROM sessions
+         WHERE revoked_at IS NULL AND (idle_expires_at <= ? OR absolute_expires_at <= ?)`,
+      )
+      .all(at, at) as { id: string; user_id: string }[];
+    for (const s of expired) this.streams.end(s.user_id, { only: s.id });
     return Number(
       this.db
         .prepare(

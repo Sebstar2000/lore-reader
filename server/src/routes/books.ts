@@ -146,8 +146,8 @@ export function bookRoutes(d: BookRouteDeps): RouteDef[] {
       access: "user",
       operationId: "setBookVisibility",
       handler: async (ctx) => {
-        const p = me(ctx);
         const visibility = (await object(ctx))["visibility"];
+        const p = me(ctx);
         if (visibility !== "library" && visibility !== "private") {
           throw problems.validation([{ path: "visibility", code: "invalid" }]);
         }

@@ -163,7 +163,9 @@ describe("OpenAI-compatible adapter (acceptance 5)", { tags: ["unit"] }, () => {
         prompt_tokens_details: { cached_tokens: 9000 },
       }),
     );
-    expect(events.find((e) => (e as { type: string }).type === "usage")).toMatchObject({ usage: { inputTokens: 42, cachedTokens: 42 } });
+    expect(events.find((e) => (e as { type: string }).type === "usage")).toMatchObject({
+      usage: { inputTokens: 42, cachedTokens: 42 },
+    });
   });
 
   it("keeps a thinking model's reasoning tokens apart in the usage (AI-24)", async () => {

@@ -309,6 +309,32 @@ describe("sync protocol (SYNC-1 to SYNC-12)", { tags: ["integration"] }, () => {
     const b = await open(u);
     app.accounts.setStatus(u, "disabled");
     expect(await b.ended()).toContain("signed-out");
+    const v = await newUser();
+    const c = await open(v);
+    app.instance.db.prepare(`UPDATE sessions SET idle_expires_at = '2000-01-01' WHERE user_id = ?`).run(v);
+    app.accounts.sessions.purge();
+    expect(await c.ended()).toContain("signed-out");
+  });
+
+  it("cuts a page by size and goes on from its cursor without losing a record", async () => {
+    const u = await newUser();
+    const ids = Array.from({ length: 60 }, (_, i) => `page-note-${String(i).padStart(4, "0")}`);
+    for (let i = 0; i < ids.length; i += 10) {
+      const batch = ids.slice(i, i + 10).map((id) => ({
+        mutationId: `m-${id}`,
+        type: "longNote",
+        id,
+        op: "create",
+        set: { text: "x".repeat(79_000) },
+      }));
+      expect((await push(u, batch)).status).toBe(200);
+    }
+    const first = (await pull(u)).json;
+    expect(first.hasMore).toBe(true);
+    expect(first.changes.length).toBeLessThan(ids.length);
+    const second = (await pull(u, { cursor: first.nextCursor })).json;
+    expect(second.hasMore).toBe(false);
+    expect([...first.changes, ...second.changes].map((c: { id: string }) => c.id)).toEqual(ids);
   });
 
   it("bounds a record's history by size, not only by count", async () => {

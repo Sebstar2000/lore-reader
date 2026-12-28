@@ -2,6 +2,7 @@
 // Hostile images and imports that are cut short (LIB-6, LIB-11, SRV-75): none may use more memory, time or
 // disk than the server allows, and none may keep the server from starting again.
 import { existsSync, mkdirSync, utimesSync, writeFileSync } from "node:fs";
+import { request } from "node:http";
 import path from "node:path";
 import { crc32, deflateSync } from "node:zlib";
 import jpeg from "jpeg-js";
@@ -187,6 +188,48 @@ describe("imports that are cut short", { tags: ["integration"] }, () => {
     expect(up.status).toBe(202);
     const r = await api(ann, "POST", `/api/v1/imports/${up.json.id}/confirm`, { revision: up.json.report.revision });
     expect([r.status, r.json.code]).toEqual([413, "import.quota-exceeded"]);
+  });
+
+  it("refuses covers past a short line, and takes them again once it has cleared", async () => {
+    const id = (await importBook(admin, book("covered"), "covered.epub")).result!.bookId;
+    const png = PNG.sync.write(new PNG({ width: 40, height: 60 }));
+    const put = () =>
+      fetch(`http://127.0.0.1:${app.port()}/api/v1/books/${id}/cover`, {
+        method: "PUT",
+        headers: { ...admin.headers, "content-type": "image/png" },
+        body: new Uint8Array(png),
+      });
+    const line = Array.from({ length: 8 }, () => makeCoverInWorker(png, maxPixels));
+    const refused = await put();
+    expect(refused.status).toBe(503);
+    expect(refused.headers.get("retry-after")).not.toBeNull();
+    expect(((await refused.json()) as { code: string }).code).toBe("server.busy");
+    await Promise.all(line);
+    expect((await put()).status).toBe(200);
+  });
+
+  it("goes by the role an admin has when a slow request's body arrives, not when it started (SRV-24)", async () => {
+    const id = (await importBook(admin, book("slow"), "slow.epub")).result!.bookId;
+    const bobId = await seedUser(app.instance.db, t, "bob", "admin");
+    const body = JSON.stringify({ visibility: "private" });
+    const status = await new Promise<number>((resolve, reject) => {
+      const req = request(
+        `http://127.0.0.1:${app.port()}/api/v1/books/${id}/visibility`,
+        {
+          method: "PUT",
+          headers: { ...cookieFor(app, bobId), "content-type": "application/json", "content-length": body.length },
+        },
+        (res) => resolve(res.resume().statusCode!),
+      );
+      req.on("error", reject);
+      req.write(body[0]);
+      setTimeout(() => {
+        app.accounts.setRole(bobId, "member");
+        req.end(body.slice(1));
+      }, 100);
+    });
+    expect(status).toBe(403);
+    expect((await api(admin, "GET", `/api/v1/books/${id}`)).json.private).toBe(false);
   });
 
   it("holds each account to a number of open imports", async () => {
