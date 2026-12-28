@@ -35,6 +35,14 @@ The web end-to-end tests (Playwright, in `web/e2e/`) start their own servers fro
 
 CI runs in two parts to save compute. The quick gates in `ci.yml` (everything `pnpm check` runs, plus eval replay and the secret scan) run on every push. The heavy gates in `ci-full.yml` (web end-to-end in three browsers, performance budgets, the engine in browsers, the container smoke test and the arm64 image build) run only when a pull request has the `full-ci` label, or when someone starts that workflow by hand. Add the label when a pull request is ready to merge; the check "Full checks before merge" stays red until the heavy gates have passed on the latest commit, so do not merge before it is green.
 
+## Releasing a version
+
+Only the owner releases. Below 1.0.0, a roadmap stage raises the middle number and fixes raise the last.
+
+1. In a pull request, set the version in the five `package.json` files (`server`, `web`, `engine`, `api`, `evals`), the image tags in [README.md](README.md) and the [setup guide](server/docs/self-hosting.md), and add the version's section to [CHANGELOG.md](CHANGELOG.md). `pnpm test tools/release` checks that they agree.
+2. Merge it, then run the **Release** workflow on `main` (Actions, Release, Run workflow). It runs the container smoke test, publishes the image for amd64 and arm64, tags the commit and creates the GitHub release from the changelog section. If it stops part-way, use **Re-run failed jobs** on that same run; to publish anything newer, raise the version.
+3. The first time only, make the package public: open it from the repository page, then Package settings, Change visibility.
+
 ## Rules for changes
 
 - **No live AI calls in tests or CI.** Tests use stubs and recorded cassettes; the default AI budget in tests is zero. Live runs are manual and need the owner's approval.

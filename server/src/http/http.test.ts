@@ -7,6 +7,7 @@ import type { App } from "../app.ts";
 import { migrations } from "../db/migrations/index.ts";
 import { seededIds, uuid7 } from "../determinism.ts";
 import { startTestApp, testEnv, testOrigin as origin, type TestEnv } from "../testing/harness.ts";
+import { serverVersion } from "../version.ts";
 import { clientAddress, trustedProxyList } from "./client-ip.ts";
 import { IdempotencyStore } from "./idempotency.ts";
 import { encodeCursor, pageOf, parsePageRequest } from "./pagination.ts";
@@ -65,7 +66,7 @@ describe("HTTP server", { tags: ["integration"] }, () => {
     expect(await res.json()).toEqual({
       instanceId: app.instance.instanceId,
       displayName: "Lore",
-      serverVersion: "0.0.0",
+      serverVersion,
       apiVersions: { min: 1, max: 1 },
       minimumClientVersion: "0.0.0",
       signInMethods: ["password"],
@@ -330,7 +331,7 @@ describe("HTTP server", { tags: ["integration"] }, () => {
     const res = await fetch(url("/api/v1/admin/diagnostics"), { headers: { "x-test-as": "admin" } });
     const d = (await res.json()) as Record<string, unknown>;
     expect(d).toMatchObject({
-      version: "0.0.0",
+      version: serverVersion,
       schemaVersion: migrations.length,
       checks: { database: { status: "ok" } },
     });

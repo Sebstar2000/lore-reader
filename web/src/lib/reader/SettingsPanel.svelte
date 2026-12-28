@@ -190,7 +190,7 @@
 
 <div class="foot">
   <button type="button" onclick={onreset}>{messages.settingsReset}</button>
-  <p class="note">{messages.settingsMemoryOnly}</p>
+  <p class="note">{messages.settingsSynced}</p>
   <a href="/licences/fonts">{messages.settingsFontLicences}</a>
 </div>
 

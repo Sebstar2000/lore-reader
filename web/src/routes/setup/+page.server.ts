@@ -2,8 +2,8 @@
 // First-run setup (WEB-9, SRV-15, SRV-16): confirm the instance address, see the configuration checks and
 // create the first admin with a password, confirm the monthly AI spending limit (AI-23), and add the
 // public-domain sample book (M05) unless unticked. Optionally it turns on the Project Gutenberg importer and
-// downloads its catalogue (M20). Passkeys (M28) join this page with the milestone that builds them; provider
-// bindings are set in the admin API until the admin pages (M28).
+// downloads its catalogue (M20). Passkeys (M28) join this page with the milestone that builds them; AI
+// providers are connected afterwards on /admin/ai (M28a).
 import { redirect } from "@sveltejs/kit";
 import { api, cookiesSetSoFar } from "#lib/server/api.ts";
 import { failWith, keep, optional, readForm } from "#lib/server/forms.ts";

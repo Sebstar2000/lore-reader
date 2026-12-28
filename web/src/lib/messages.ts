@@ -371,7 +371,7 @@ const en = {
   settingsRecapNever: "Never",
   settingsFontLicences: "Font licences",
   fontLicencesIntro: "The reader's fonts are free software under the SIL Open Font License 1.1.",
-  settingsMemoryOnly: "Settings last until you close this tab; saving them across devices arrives in the next version.",
+  settingsSynced: "Settings are saved to your account and used on all your devices.",
   settingsStep: {
     compact: "Compact",
     normal: "Normal",
@@ -416,7 +416,7 @@ const en = {
   bookCapability: (tier: string) =>
     tier === "readable"
       ? "Readable. Search by meaning and AI features, with their cost shown first, arrive as the book is processed."
-      : "Readable and searchable by meaning. More AI features, with their cost shown first, arrive in later versions.",
+      : "Readable and searchable by meaning. An admin can prepare more, with the cost shown first, under Admin, Book knowledge.",
   bookPrivateNote: "Only you can see this book.",
   bookMoveToLibrary: "Move to the library",
   bookMakePrivate: "Make private",
@@ -535,7 +535,7 @@ const en = {
     `Lore is configured for ${configured}, but you opened it at ${used}. Sign-in cookies will not work until these agree: set LORE_PUBLIC_URL to the address readers use, then restart.`,
   setupChecks: "Configuration checks",
   setupLater:
-    "Reading works without AI, and search uses a small model that runs inside Lore. Connecting AI providers and public-domain catalogues come in later versions of Lore.",
+    "Reading works without AI, and search uses a small model that runs inside Lore. To talk with books, connect an AI provider afterwards under Admin, AI providers.",
   setupBudget: (currency: string) => `Monthly AI spending limit (${currency})`,
   setupBudgetHint:
     "Lore stops calling paid AI providers when this month's spending reaches the limit. You can change it later. Use 0 to allow no paid calls.",

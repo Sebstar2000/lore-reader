@@ -2,9 +2,30 @@
 
 Lore Reader is an open-source, self-hosted e-reader where you can talk with your books: pause anywhere and talk to a character, the author or the book itself, with answers grounded in the text. When Lore answers you, it never gives the AI anything past where you are; a model may still remember a well-known story ([D27](spec/decisions/D27-budget-estimates-and-the-spoiler-promise.md)).
 
-> **Status: early development.** Lore Reader is not ready for real use yet: there are no releases, the data format can still change between commits, and only the latest commit on `main` is supported. The first usable version is the web alpha at milestone M19.
+> **Status: web alpha (0.1.0).** One household can run its own Lore, read in the browser and talk with its books. It is early: expect rough edges, and keep your own copies of your books. [CHANGELOG.md](CHANGELOG.md) lists what works and the known limits.
 
-It is being built milestone by milestone from the specification in [spec/](spec/README.md). Built so far: the server with backups and restore, accounts and invite links, EPUB and TXT import, the library, the reading engine and web reader (with read-aloud), sync and reading state, highlights and notes, the Project Gutenberg importer, the AI provider layer, the eval harness, the reading boundary, context assembly and the ingestion framework. Talking with a book (M14) comes next. See [spec/roadmap.md](spec/roadmap.md) for the plan, and [server/docs/self-hosting.md](server/docs/self-hosting.md) to run it.
+## Run your own
+
+You need a computer that stays on and Docker. **The [setup guide](server/docs/self-hosting.md)** covers the whole way: a private address for your household, the first account, an AI provider, backups and upgrades.
+
+To try it on your own computer first:
+
+```sh
+docker run -d --name lore -p 127.0.0.1:3000:3000 -v lore-data:/data \
+  -e LORE_PUBLIC_URL=http://localhost:3000 ghcr.io/sebstar2000/lore-reader:0.1.0
+docker logs lore 2>&1 | grep "first-run setup"
+```
+
+Open the address in the last line. Reading, notes and search need no AI provider and send your books nowhere. Talking with books needs one, with your own key and a spending limit you set.
+
+## What works
+
+- **Reading**: EPUB and TXT, paged or scrolling, on phone and desktop, with read-aloud, highlights, notes, bookmarks and sync between devices.
+- **Conversation**: the book, its characters or its author, held to the page you have reached, with every answer linked to its passages.
+- **Help as you read**: "Explain this", "Who is this?" and "Where was I?".
+- **A household library**: invites, private and shared books, Project Gutenberg, a hard monthly AI limit and daily backups.
+
+Next is the household beta: collections of books, a fuller notebook, supervised accounts for children and passkeys. After that come the iPhone, iPad and Mac apps. The [roadmap](spec/roadmap.md) has the order, and [spec/](spec/README.md) the specification it is built from.
 
 ## Repository layout
 

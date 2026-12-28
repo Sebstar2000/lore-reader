@@ -120,6 +120,14 @@ async function main(): Promise<void> {
     const r = await post("/api/v1/auth/sign-in", { identifier, password });
     check(r.status === 200, `signs in with ${identifier.includes("@") ? "the email address" : "the username"}`);
   }
+  const invite = await post("/api/v1/admin/invites", { role: "member" }, { cookie });
+  const inviteToken = /token=([A-Za-z0-9_-]+)/.exec(((await invite.json()) as { url: string }).url)?.[1];
+  const accepted = await post("/api/v1/auth/invites/accept", {
+    token: inviteToken,
+    username: "smoke-member",
+    password,
+  });
+  check(accepted.ok, "an invited reader creates an account");
   const meta = (await (await fetch(`${base}/api/v1/meta`)).json()) as { instanceId: string; apiVersions: unknown };
   check(
     /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(meta.instanceId),
@@ -170,6 +178,9 @@ async function main(): Promise<void> {
   const reset = once(["issue-reset-link", "smoke-admin"]);
   const resetToken = /\/reset\?token=([A-Za-z0-9_-]+)/.exec(reset.out)?.[1];
   check(reset.code === 0 && resetToken !== undefined, "the issue-reset-link command prints a reset link for an admin");
+
+  const memberReset = once(["issue-reset-link", "smoke-member"]);
+  check(memberReset.code === 0 && /\/reset\?token=/.test(memberReset.out), "and for a member");
 
   const second = `lore-smoke-${tag}-2`;
   const base2 = await start(second);
