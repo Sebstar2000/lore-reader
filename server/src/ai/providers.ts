@@ -3,6 +3,7 @@
 // catalogue model; every other area asks the layer for a role, never for a vendor. A provider's key lives
 // in the secret store under `provider:<id>` (AI-29); this module only ever reports whether it is set.
 import type { DatabaseSync } from "node:sqlite";
+import { transaction } from "../db/database.ts";
 import { uuid7, type Clock, type Ids } from "../determinism.ts";
 import type { SecretStore } from "../secrets/store.ts";
 import { bundledEmbedModelId, type Catalogue, type ModelEntry } from "./catalogue.ts";
@@ -97,6 +98,8 @@ interface BindingRow {
   updated_at: string;
 }
 
+const originOf = (url: string): string | null => (URL.canParse(url) ? new URL(url).origin : null);
+
 const providerOf = (r: ProviderRow): Provider => ({
   id: r.id,
   name: r.name,
@@ -174,20 +177,26 @@ export class Providers {
   ): Provider | undefined {
     const cur = this.get(id);
     if (!cur) return undefined;
-    // A new endpoint may send data somewhere else, so the data acknowledgement starts over (AI-36).
-    if (p.baseUrl !== undefined && p.baseUrl !== cur.baseUrl) {
-      this.db.prepare(`UPDATE ai_providers SET data_ack_by = NULL, data_ack_at = NULL WHERE id = ?`).run(id);
-    }
-    this.db
-      .prepare(`UPDATE ai_providers SET name = ?, base_url = ?, no_store = ?, enabled = ?, updated_at = ? WHERE id = ?`)
-      .run(
-        p.name ?? cur.name,
-        p.baseUrl ?? cur.baseUrl,
-        (p.noStore ?? cur.noStore) ? 1 : 0,
-        (p.enabled ?? cur.enabled) ? 1 : 0,
-        this.clock.now().toISOString(),
-        id,
-      );
+    transaction(this.db, () => {
+      if (p.baseUrl !== undefined && p.baseUrl !== cur.baseUrl) {
+        // A new endpoint may send data somewhere else, so the data acknowledgement starts over (AI-36).
+        this.db.prepare(`UPDATE ai_providers SET data_ack_by = NULL, data_ack_at = NULL WHERE id = ?`).run(id);
+        // A key is for the server it was entered for: another one never receives it (AI-29).
+        if (originOf(p.baseUrl) !== originOf(cur.baseUrl)) this.clearSecret(id);
+      }
+      this.db
+        .prepare(
+          `UPDATE ai_providers SET name = ?, base_url = ?, no_store = ?, enabled = ?, updated_at = ? WHERE id = ?`,
+        )
+        .run(
+          p.name ?? cur.name,
+          p.baseUrl ?? cur.baseUrl,
+          (p.noStore ?? cur.noStore) ? 1 : 0,
+          (p.enabled ?? cur.enabled) ? 1 : 0,
+          this.clock.now().toISOString(),
+          id,
+        );
+    });
     return this.get(id);
   }
 

@@ -109,8 +109,8 @@ export const problems = {
       "Cross-origin request refused",
       "Unsafe requests must come from this instance's own pages, or carry a bearer token.",
     ),
-  busy: () =>
-    new ProblemError(503, "server.busy", "Busy", "Too many sign-ins at once. Try again in a moment.", undefined, {
+  busy: (detail = "Too many sign-ins at once. Try again in a moment.") =>
+    new ProblemError(503, "server.busy", "Busy", detail, undefined, {
       "retry-after": "5",
     }),
   internal: () => new ProblemError(500, "server.internal", "Internal error"),

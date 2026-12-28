@@ -500,6 +500,43 @@ describe("provider layer edge cases (self-review)", { tags: ["unit"] }, () => {
     expect(ai.budgets.instance().spent).toBeGreaterThan(0);
   });
 
+  it("counts a thinking model's stopped answer at its whole reservation, since its thinking is billed unseen", async () => {
+    const { ai, fake } = fakeAi(instance, t);
+    ai.catalogue.put(chatModel("fake:chat-a", { reasoning: ["low", "high"] }));
+    const ac = new AbortController();
+    fake.script = [{ text: "slow answer", chunkDelayMs: 5 }];
+    const run = (async () => {
+      for await (const e of ai.layer.stream(
+        { role: "chat", purpose: "test", signal: ac.signal },
+        { parts, maxOutputTokens: 500 },
+      ))
+        if (e.type === "delta") ac.abort();
+    })();
+    await expect(run).rejects.toBeInstanceOf(AiError);
+    // At one unit per million tokens, the 500 output tokens alone are 0.0005; the text seen was a few.
+    expect(ai.budgets.instance().spent).toBeGreaterThanOrEqual(0.0005);
+  });
+
+  it("never sends a queued call or a key to an address the provider was moved to (AI-29)", async () => {
+    const { ai, fake, providerId } = fakeAi(instance, t);
+    ai.providers.bind({ role: "chat", providerId, modelId: "fake:chat-a", settings: { maxConcurrent: 1 } }, null);
+    fake.script = [{ text: "one", delayMs: 30 }];
+    const ask = (): Promise<unknown> =>
+      collect(ai.layer.stream({ role: "chat", purpose: "test" }, { parts, maxOutputTokens: 10 }));
+    const first = ask();
+    const queued = ask();
+    await new Promise((r) => setTimeout(r, 5));
+    ai.providers.update(providerId, { baseUrl: "http://elsewhere.example/v1" });
+    await first;
+    await expect(queued).rejects.toMatchObject({ code: "NotConfigured" });
+    expect(fake.targets).toHaveLength(1);
+    expect(ai.providers.view(providerId)!.secret.set).toBe(false);
+    // The same server at another path keeps its key.
+    ai.providers.setSecret(providerId, "new-key");
+    ai.providers.update(providerId, { baseUrl: "http://elsewhere.example/v2" });
+    expect(ai.providers.view(providerId)!.secret.set).toBe(true);
+  });
+
   it("counts a failed call that never reached the provider as free, one that did at its input estimate", async () => {
     const { ai, fake } = fakeAi(instance, t, { retry: { retries: 0, baseMs: 1, maxMs: 1 } });
     fake.script = [{ error: new AiError("Unavailable", "no route", { notSent: true, transient: false }) }];

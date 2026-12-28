@@ -93,6 +93,8 @@ export interface AppOptions {
   mountinfo?: string;
   /** Overrides the configured conversion timeout (tests). */
   conversionTimeoutMs?: number;
+  /** Overrides the free space read from the data disk (tests). */
+  freeBytes?: () => Promise<number>;
   /** Runs after the instance opens and before the server listens (tests: seed users). */
   beforeServe?: (instance: Instance, accounts: Accounts) => void | Promise<void>;
   /** Extra synced record types (tests: types later milestones own). */
@@ -202,6 +204,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     events,
     settings: instance.settings,
     ...(opts.conversionTimeoutMs !== undefined ? { conversionTimeoutMs: opts.conversionTimeoutMs } : {}),
+    ...(opts.freeBytes ? { freeBytes: opts.freeBytes } : {}),
   });
   imports.resume();
   const library = new LibraryService({
@@ -633,7 +636,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
       chatAvailable: () => ai.layer.available("chat").ok,
     }),
     ...accountRoutes({ accounts, config, warnings, budgets: ai.budgets }),
-    ...aiRoutes({ ai, passages, capability: (bookId) => ingestion.capability(bookId) }),
+    ...aiRoutes({ ai, passages, accounts, capability: (bookId) => ingestion.capability(bookId) }),
     ...ingestionRoutes({ ingestion, db: instance.db }),
     ...policyRoutes({
       db: instance.db,

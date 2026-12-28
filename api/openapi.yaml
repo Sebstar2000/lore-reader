@@ -4834,6 +4834,8 @@ components:
                         unsupported-format,
                         conversion-timeout,
                         conversion-failed,
+                        conversion-interrupted,
+                        disk-full,
                         invalid-choices,
                       ],
                   }

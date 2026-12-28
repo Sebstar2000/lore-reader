@@ -10,9 +10,11 @@
 import { createHash } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { existsSync } from "node:fs";
-import { copyFile, mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { createReadStream, createWriteStream } from "node:fs";
 import path from "node:path";
+import { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
 import type { DatabaseSync } from "node:sqlite";
 import { Worker } from "node:worker_threads";
 import { accessibleBookSql, canAccess } from "../access/books.ts";
@@ -35,7 +37,7 @@ import { checkDrm, ConversionError, looksLikeEpub, openEpub } from "./epub.ts";
 import { type Anchor, type AnchorStatus, buildRemapTable, remapAnchors, type RemapTable } from "./remap.ts";
 import { wordCount } from "./roles.ts";
 import type { Settings } from "../settings.ts";
-import { privateBytes } from "./storage.ts";
+import { diskSpace, privateBytes } from "./storage.ts";
 import type { CanonicalText } from "./text.ts";
 import { looksLikeText } from "./txt.ts";
 import type { SourceMetadata } from "../importers/adapter.ts";
@@ -68,7 +70,7 @@ import {
   type RightsChoice,
   type SourceFormat,
 } from "./types.ts";
-import { isZip } from "./zip.ts";
+import { isZip, type ZipReader } from "./zip.ts";
 
 export type ImportStatus =
   "received" | "converting" | "awaiting-confirmation" | "confirmed" | "failed" | "cancelled" | "expired";
@@ -252,7 +254,21 @@ export interface ImportServiceDeps {
   settings: Settings;
   /** Overrides the configured conversion timeout (tests). */
   conversionTimeoutMs?: number;
+  /** Free bytes on the data disk (tests). */
+  freeBytes?: () => Promise<number>;
 }
+
+/** Uploads and conversions stop while the disk still has room for the database and its backups. */
+export const DISK_RESERVE_BYTES = 256 * 1024 * 1024;
+/** How often a long upload looks at the disk again. */
+const DISK_CHECK_BYTES = 16 * 1024 * 1024;
+/** Imports one account may have open (converting or waiting for confirmation) at a time. */
+export const MAX_OPEN_IMPORTS = 200;
+/** A conversion that the server went down in this many times is not tried again. */
+const MAX_INTERRUPTIONS = 2;
+/** A real encryption.xml lists a few fonts; a larger one is read by the worker, not on this thread. */
+const DRM_CHECK_BYTES = 64 * 1024;
+const STAGING_MAX_AGE_MS = 86_400_000;
 
 const ACTIVE: ImportStatus[] = ["received", "converting", "awaiting-confirmation"];
 
@@ -262,10 +278,26 @@ function refused(status: number, code: string, title: string, detail: string): P
   return new ProblemError(status, code, title, detail);
 }
 
+const diskFull = (): ProblemError =>
+  refused(507, "import.disk-full", "The server's disk is nearly full", "Ask an admin to free some space.");
+
+const drmCheckIsQuick = (zip: ZipReader): boolean => (zip.size("META-INF/encryption.xml") ?? 0) <= DRM_CHECK_BYTES;
+
+/** Bytes a book's text, images and covers will take (the source file is counted separately). */
+function storedBytes(built: CanonicalBook, raw: RawBook): number {
+  let n = 0;
+  for (const b of built.blocks)
+    n += Buffer.byteLength(b.text) + JSON.stringify(b.marks).length + JSON.stringify(b.attrs).length;
+  for (const a of built.assets) n += a.size;
+  for (const c of raw.cover?.sizes ?? []) n += c.bytes;
+  return n;
+}
+
 export class ImportService {
   private readonly d: ImportServiceDeps;
   private queue: Promise<void> = Promise.resolve();
   private confirmQueue: Promise<unknown> = Promise.resolve();
+  private sniffQueue: Promise<unknown> = Promise.resolve();
   private readonly running = new Set<Worker>();
   private closed = false;
 
@@ -314,25 +346,42 @@ export class ImportService {
     const hash = createHash("sha256");
     const limit = this.uploadLimit();
     let size = 0;
-    const out = createWriteStream(path.join(dir, "source"));
+    let checked = 0;
+    // A refusal is still answered, so stopping early must not destroy the request.
+    const source = body instanceof Readable ? body.iterator({ destroyOnReturn: false }) : body;
+    const checkDisk = (): Promise<void> => this.checkDisk();
     try {
-      for await (const chunk of body) {
-        size += chunk.length;
-        if (size > limit) throw problems.bodyTooLarge(limit);
-        hash.update(chunk);
-        if (!out.write(chunk)) await new Promise((r) => out.once("drain", r));
-      }
-      await new Promise<void>((resolve, reject) => out.end((e?: Error | null) => (e ? reject(e) : resolve())));
+      await checkDisk();
+      await pipeline(
+        async function* () {
+          for await (const chunk of source as AsyncIterable<Buffer>) {
+            size += chunk.length;
+            if (size > limit) throw problems.bodyTooLarge(limit);
+            if (size - checked > DISK_CHECK_BYTES) {
+              checked = size;
+              await checkDisk();
+            }
+            hash.update(chunk);
+            yield chunk;
+          }
+        },
+        createWriteStream(path.join(dir, "source")),
+      );
     } catch (e) {
-      out.destroy();
       await rm(dir, { recursive: true, force: true });
-      throw e;
+      throw (e as NodeJS.ErrnoException).code === "ENOSPC" ? diskFull() : e;
     }
     if (size === 0) {
       await rm(dir, { recursive: true, force: true });
       throw problems.validation([{ path: "body", code: "empty" }], "The upload is empty.");
     }
     return { id, size, sha256: hash.digest("hex") };
+  }
+
+  /** Refuse when the disk is nearly full: a full disk stops every write on the server, not just imports. */
+  private async checkDisk(): Promise<void> {
+    const free = await (this.d.freeBytes?.() ?? diskSpace(this.stagingRoot).then((s) => s.freeBytes));
+    if (free < DISK_RESERVE_BYTES) throw diskFull();
   }
 
   /** The upload size limit: the configured maximum, or an admin's lower limit (SRV-41). */
@@ -364,8 +413,7 @@ export class ImportService {
       }
       if (opts.targetBookId !== undefined) this.checkCanReimport(opts.targetBookId, opts.userId, opts.role);
       else this.checkShelf(opts.options.visibility, opts.userId, opts.role, staged.size);
-      const bytes = await readFile(path.join(this.dir(staged.id), "source"));
-      const format = this.sniff(bytes, opts.fileName);
+      const format = await this.sniffStaged(staged.id, opts.fileName);
       if (!opts.options.allowDuplicate) {
         const dupes = this.duplicates(staged.sha256, opts.userId).filter((b) => b !== opts.targetBookId);
         if (dupes.length) {
@@ -438,6 +486,15 @@ export class ImportService {
     if (!b.current_content_version) throw refused(409, "import.conflict", "The book has no text to replace", "");
   }
 
+  /** One file at a time, so many uploads finishing together do not all sit in memory. */
+  private sniffStaged(id: string, fileName: string): Promise<SourceFormat> {
+    const run = this.sniffQueue.then(async () =>
+      this.sniff(await readFile(path.join(this.dir(id), "source")), fileName),
+    );
+    this.sniffQueue = run.catch(() => undefined);
+    return run;
+  }
+
   /** Format, refusing what is not supported or DRM-protected (LIB-4, LIB-5). */
   private sniff(bytes: Buffer, fileName: string): SourceFormat {
     if (isZip(bytes)) {
@@ -451,7 +508,7 @@ export class ImportService {
             "Only EPUB and plain text files can be imported.",
           );
         }
-        checkDrm(zip);
+        if (drmCheckIsQuick(zip)) checkDrm(zip); // Otherwise the conversion refuses it.
       } catch (e) {
         if (e instanceof ConversionError) throw this.conversionProblem(e.code, e.message);
         throw e;
@@ -532,6 +589,19 @@ export class ImportService {
   }): ImportRecordView {
     const now = this.d.clock.now();
     const expires = new Date(now.getTime() + this.d.config.library.importExpiryDays * 86_400_000);
+    const open = this.d.db
+      .prepare(
+        `SELECT COUNT(*) AS n FROM imports
+         WHERE requested_by = ? AND status IN ('received', 'converting', 'awaiting-confirmation')`,
+      )
+      .get(r.userId) as { n: number };
+    if (open.n >= MAX_OPEN_IMPORTS)
+      throw refused(
+        409,
+        "import.too-many-open",
+        "Too many imports are open",
+        "Confirm or cancel some of the books you have already uploaded first.",
+      );
     try {
       transaction(this.d.db, () => {
         this.d.db
@@ -582,16 +652,44 @@ export class ImportService {
   private enqueue(id: string): void {
     this.queue = this.queue
       .then(() => this.convert(id))
-      .catch((e: unknown) => {
+      .catch(async (e: unknown) => {
         this.d.log.error("import conversion failed", { code: "import.internal", importId: id, error: e as Error });
+        if (!this.closed && this.row(id)?.status === "converting")
+          await this.fail(id, "conversion-failed", "The book could not be converted.");
+      })
+      .catch((e: unknown) => {
+        this.d.log.error("import failure not recorded", { code: "import.internal", error: e as Error });
       });
   }
 
+  /**
+   * Convert one import. A file next to the upload counts the times it was started and never finished: a
+   * book that takes the server down with it is given up on, not tried again at every start.
+   */
   private async convert(id: string): Promise<void> {
     if (this.closed) return;
     const row = this.row(id);
     if (!row || (row.status !== "received" && row.status !== "converting")) return;
+    const marker = path.join(this.dir(id), "attempts");
+    const interrupted = Number(await readFile(marker, "utf8").catch(() => "0")) || 0;
+    if (interrupted >= MAX_INTERRUPTIONS)
+      return this.fail(id, "conversion-interrupted", "The server stopped twice while converting this book.");
+    await writeFile(marker, String(interrupted + 1)).catch(() => undefined);
+    try {
+      await this.convertRow(id, row);
+    } finally {
+      await rm(marker, { force: true });
+    }
+  }
+
+  private async convertRow(id: string, row: ImportRow): Promise<void> {
     this.setStatus(id, "converting");
+    try {
+      await this.checkDisk();
+    } catch (e) {
+      if (!(e instanceof ProblemError)) throw e;
+      return this.fail(id, "disk-full", e.detail ?? e.title);
+    }
     const l = this.d.config.library;
     const job: ConvertJob = {
       dir: this.dir(id),
@@ -699,7 +797,12 @@ export class ImportService {
     const rows = this.d.db
       .prepare(`SELECT id, source_ref, title FROM sections WHERE book_id = ? AND content_version = ? ORDER BY ordinal`)
       .all(bookId, version) as { id: string; source_ref: string; title: string | null }[];
-    const vt = this.d.text.versionText(bookId, version);
+    const texts = new Map<string, string[]>();
+    for (const b of this.d.text.versionText(bookId, version).blocks) {
+      const list = texts.get(b.sectionId);
+      if (list) list.push(b.text);
+      else texts.set(b.sectionId, [b.text]);
+    }
     return {
       version,
       sections: {
@@ -707,7 +810,7 @@ export class ImportService {
           const s: PreviousSections["sections"][number] = {
             id: r.id,
             sourceRef: r.source_ref,
-            texts: vt.blocks.filter((b) => b.sectionId === r.id).map((b) => b.text),
+            texts: texts.get(r.id) ?? [],
           };
           if (r.title !== null) s.title = r.title;
           return s;
@@ -935,6 +1038,8 @@ export class ImportService {
       );
     if (revision !== row.report_revision)
       throw refused(409, "import.stale-revision", "The report has changed", "Reload the report and try again.");
+    // The book may have been taken out of this reader's hands since the upload.
+    if (row.target_book_id) this.checkCanReimport(row.target_book_id, userId, role);
     const choices = mergeChoices(JSON.parse(row.choices) as PreflightChoices, edits, role);
     const raw = await this.raw(id);
     if (choices.book?.cover === "source" && !raw.cover)
@@ -991,11 +1096,14 @@ export class ImportService {
     if (revision !== row.report_revision)
       throw refused(409, "import.stale-revision", "The report has changed", "Reload the report and try again.");
     const options = JSON.parse(row.options) as ImportOptions;
-    if (!row.target_book_id) {
-      // Confirms run one at a time, so the quota here counts every book confirmed before this one.
+    // The rules as they are now, with the role the account has now: an import can wait for days.
+    const checkAllowed = (bytes: number): void => {
       const role = (this.d.db.prepare(`SELECT role FROM users WHERE id = ?`).get(userId) as { role: string }).role;
-      this.checkShelf(options.visibility, userId, role, row.size);
-    }
+      if (row.target_book_id) this.checkCanReimport(row.target_book_id, userId, role);
+      // Confirms run one at a time, so the quota here counts every book confirmed before this one.
+      else this.checkShelf(options.visibility, userId, role, bytes);
+    };
+    checkAllowed(row.size);
     const raw = await this.raw(id);
     const choices = JSON.parse(row.choices) as PreflightChoices;
     const { built, prev } = this.build(row, raw, choices);
@@ -1008,6 +1116,9 @@ export class ImportService {
         "The per-unit policy needs units",
         "This text has no essays, poems or entries detected as units. Choose another policy, or keep the units.",
       );
+    // What the book will take once unpacked, as the quota counts it afterwards.
+    const bytes = row.size + storedBytes(built, raw);
+    checkAllowed(bytes);
     const { db, clock } = this.d;
     const now = clock.now().toISOString();
     const bookId = row.target_book_id ?? uuid7(this.d.ids, clock.now());
@@ -1062,6 +1173,7 @@ export class ImportService {
         if (cur.status !== "awaiting-confirmation" || cur.report_revision !== revision) {
           throw refused(409, "import.stale-revision", "The report has changed", "Reload the report and try again.");
         }
+        checkAllowed(bytes);
         if (!prev) {
           db.prepare(
             `INSERT INTO books (id, owner_user_id, created_at, title, language, identifiers, current_content_version, status, well_known)
@@ -1383,8 +1495,7 @@ export class ImportService {
     }
   }
 
-  /** Expire unconfirmed imports and remove their files (LIB-27). Returns how many expired. */
-  /** Expire unconfirmed imports (LIB-27). Runs in the confirm queue, so it never removes files a confirm is reading. */
+  /** Expire unconfirmed imports and remove their files (LIB-27). Returns how many expired. Runs in the confirm queue, so it never removes files a confirm is reading. */
   expire(): Promise<number> {
     const run = this.confirmQueue.then(() => this.expireNow());
     this.confirmQueue = run.catch(() => undefined);
@@ -1408,7 +1519,19 @@ export class ImportService {
       expired++;
       await rm(this.dir(r.id), { recursive: true, force: true });
     }
+    await this.sweepStaging();
     return expired;
+  }
+
+  /** Remove staged files no open import names: an upload cut off by a crash, or a deleted book's re-import. */
+  private async sweepStaging(): Promise<void> {
+    for (const id of await readdir(this.stagingRoot).catch(() => [])) {
+      const status = this.row(id)?.status;
+      if (status && ACTIVE.includes(status)) continue;
+      const made = await stat(this.dir(id)).catch(() => undefined);
+      if (!made || this.d.clock.now().getTime() - made.mtimeMs < STAGING_MAX_AGE_MS) continue;
+      await rm(this.dir(id), { recursive: true, force: true });
+    }
   }
 
   // ---- Reads ----
@@ -1429,6 +1552,8 @@ export class ImportService {
   }
 
   private view(r: ImportRow): ImportRecordView {
+    // The report of a re-import describes the book's text and readers' notes: only while they can open it.
+    const visible = !r.target_book_id || canAccess(this.d.db, r.requested_by, r.target_book_id);
     return {
       id: r.id,
       kind: r.kind,
@@ -1440,7 +1565,8 @@ export class ImportService {
       createdAt: r.created_at,
       expiresAt: r.expires_at,
       error: r.error_code ? { code: r.error_code, message: r.error_message ?? "" } : null,
-      report: r.status === "awaiting-confirmation" && r.report ? (JSON.parse(r.report) as PreflightReport) : null,
+      report:
+        visible && r.status === "awaiting-confirmation" && r.report ? (JSON.parse(r.report) as PreflightReport) : null,
       result:
         r.result_book_id && r.result_content_version
           ? { bookId: r.result_book_id, contentVersion: r.result_content_version }

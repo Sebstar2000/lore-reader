@@ -7,6 +7,7 @@ import { createHash } from "node:crypto";
 import jpeg from "jpeg-js";
 import { GifReader } from "omggif";
 import { PNG } from "pngjs";
+import { imageProblem } from "./image-check.ts";
 import type { CoverSize } from "./types.ts";
 
 /** Standard cover widths in pixels. */
@@ -30,8 +31,9 @@ interface Rgba {
 
 function decode(bytes: Buffer, maxPixels: number): Rgba | string {
   try {
+    const problem = imageProblem(bytes, maxPixels);
+    if (problem) return problem;
     if (bytes.length >= 24 && bytes.readUInt32BE(0) === 0x89504e47) {
-      if (bytes.readUInt32BE(16) * bytes.readUInt32BE(20) > maxPixels) return "the image is larger than the limit";
       const png = PNG.sync.read(bytes);
       return { width: png.width, height: png.height, data: png.data };
     }
@@ -46,7 +48,6 @@ function decode(bytes: Buffer, maxPixels: number): Rgba | string {
     }
     if (bytes.length >= 6 && bytes.toString("latin1", 0, 3) === "GIF") {
       const gif = new GifReader(new Uint8Array(bytes));
-      if (gif.width * gif.height > maxPixels) return "the image is larger than the limit";
       const data = new Uint8Array(gif.width * gif.height * 4);
       gif.decodeAndBlitFrameRGBA(0, data);
       return { width: gif.width, height: gif.height, data };

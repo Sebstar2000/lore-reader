@@ -203,9 +203,11 @@ export class ExtractionKind implements KindHandler {
     const v = this.d.view(bookId, version);
     const steps: StepInfo[] = [];
     // Knowledge passes read counting sections unless the facet opts in to apparatus (ING-23, B6).
+    const inSection = new Map<string, Block[]>(v.sections.map((s) => [s.id, []]));
+    for (const b of v.blocks) if (b.text.trim().length > 0) inSection.get(b.sectionId)?.push(b);
     const sections = v.sections
       .filter((s) => s.counts || m.apparatus)
-      .map((s) => ({ s, blocks: v.blocks.filter((b) => b.sectionId === s.id && b.text.trim().length > 0) }))
+      .map((s) => ({ s, blocks: inSection.get(s.id)! }))
       .filter((x) => x.blocks.length > 0);
     const model = !o.deterministicOnly;
     const regLast = new Map<string, string>();
@@ -280,13 +282,14 @@ export class ExtractionKind implements KindHandler {
           }
         }
       }
+    const sectionAt = new Map(sections.flatMap((x) => x.blocks.map((b) => [b.seq, x] as const)));
     // Unit-scoped snapshot steps: each sees one unit only (PassDecl.unitSnapshots).
     if (model)
       for (const p of m.passes) {
         if (!p.unitSnapshots) continue;
         for (const u of v.units) {
           if (!p.unitSnapshots.includes(u.kind)) continue;
-          const sec = sections.find(({ blocks }) => blocks.some((b) => b.seq === u.startSeq));
+          const sec = sectionAt.get(u.startSeq);
           if (!sec) continue;
           const ub = sec.blocks.filter((b) => b.seq >= u.startSeq && b.seq <= u.endSeq);
           if (!ub.length) continue;

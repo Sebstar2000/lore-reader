@@ -212,6 +212,14 @@ Status rules: 401 when there is no valid session; 403 for a known resource the c
 
 `import.quota-exceeded` (413): adding this private book would go over your storage quota for private books. Checked when the upload starts and again at confirm.
 
+## import-too-many-open
+
+`import.too-many-open` (409): this account has too many imports waiting to be confirmed or cancelled. Finish some of them first.
+
+## import-disk-full
+
+`import.disk-full` (507): the server's disk is nearly full, so it takes no more uploads. An admin can free space or make the disk larger.
+
 ## import-unsupported-format
 
 `import.unsupported-format` (415): the file is not an EPUB or plain-text file. PDF, MOBI, AZW and DOCX are recognised and refused; `detail` names the format when known.
@@ -278,7 +286,7 @@ Status rules: 401 when there is no valid session; 403 for a known resource the c
 
 ## server-busy
 
-`server.busy` (503): too many passwords are being checked at once. Wait for the `Retry-After` seconds.
+`server.busy` (503): too many passwords or cover images are being checked at once. Wait for the `Retry-After` seconds.
 
 ## server-unavailable
 

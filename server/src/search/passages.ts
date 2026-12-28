@@ -89,7 +89,13 @@ function atoms(blocks: Block[]): Atom[] {
   return merged;
 }
 
-export function buildPassages(manifest: Manifest, sectionBlocks: (sectionId: string) => Block[]): BuiltPassage[] {
+/** The parts of a text manifest that passages are built from. */
+export interface PassageSource {
+  sections: Pick<Manifest["sections"][number], "id" | "counts" | "title">[];
+  units: Pick<Manifest["units"][number], "id" | "label">[];
+}
+
+export function buildPassages(manifest: PassageSource, sectionBlocks: (sectionId: string) => Block[]): BuiltPassage[] {
   const unitLabel = new Map(manifest.units.map((u) => [u.id, u.label]));
   const out: BuiltPassage[] = [];
   for (const section of manifest.sections) {

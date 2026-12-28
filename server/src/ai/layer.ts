@@ -371,6 +371,11 @@ export class ProviderLayer {
     const adapter = this.d.cassette ? this.d.cassette.wrap(raw) : raw;
     let apiKey: string | undefined;
     if (t.provider && !this.replaying) {
+      // The target was resolved before the call queued: an admin may have moved, or turned off, its provider
+      // since. What was approved for one address is never sent to another (AI-29, AI-36).
+      const now = this.d.providers.get(t.provider.id);
+      if (!now?.enabled || now.baseUrl !== t.provider.baseUrl)
+        throw new AiError("NotConfigured", "the provider was changed while the call waited", { transient: false });
       try {
         apiKey = this.d.providers.secrets.useSecret(secretPurpose(t.provider.id), (v) => v);
       } catch (e) {
@@ -618,13 +623,19 @@ export class ProviderLayer {
       // Nothing came back and no usage was reported. A request that reached the provider may still be
       // billed, so it counts at its input estimate (D27); only one that never left costs nothing.
       const nothing = usage === undefined && text.length === 0;
+      // A thinking model stopped part-way has been thinking, and is billed for it, without saying how much:
+      // the whole reservation counts, or a reader who keeps pressing Stop could spend past the budget.
+      const hidden =
+        usage === undefined && sent && !notSent && !!model.reasoning?.length && (text.length > 0 || signal.aborted);
       const actual = this.replaying
         ? 0
-        : nothing
-          ? sent && !notSent
-            ? (costMicros(model.prices, { inputTokens: inputEstimate, outputTokens: 0 }) ?? 0)
-            : 0
-          : (costMicros(model.prices, u) ?? worst ?? 0);
+        : hidden
+          ? (worst ?? 0)
+          : nothing
+            ? sent && !notSent
+              ? (costMicros(model.prices, { inputTokens: inputEstimate, outputTokens: 0 }) ?? 0)
+              : 0
+            : (costMicros(model.prices, u) ?? worst ?? 0);
       if (pre.reservation) this.d.budgets.settle(pre.reservation, actual);
       for (const s of ctx.spend ?? []) s.settle(pre.held, actual);
       if (u.exact && !this.replaying) this.d.tokens.calibrate(model.id, partsChars(priced), u.inputTokens);
