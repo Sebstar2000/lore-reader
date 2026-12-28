@@ -310,3 +310,35 @@ export const test = base.extend<Options & { lore: Lore; axe: (page: Page) => Pro
     });
   },
 });
+
+/** Select the first occurrence of `text` on the page on screen, as a reader's drag does. */
+async function select(page: Page, text: string): Promise<void> {
+  const frame = page.frameLocator('iframe[title="Book text"]');
+  await frame.locator("body").evaluate((body, wanted) => {
+    const doc = body.ownerDocument;
+    const walk = doc.createTreeWalker(body, NodeFilter.SHOW_TEXT);
+    for (let n = walk.nextNode(); n; n = walk.nextNode()) {
+      const i = n.textContent!.indexOf(wanted);
+      if (i < 0) continue;
+      const r = doc.createRange();
+      r.setStart(n, i);
+      r.setEnd(n, i + wanted.length);
+      const box = r.getBoundingClientRect();
+      if (box.width === 0 || box.left < 0 || box.left >= doc.defaultView!.innerWidth) continue;
+      const s = doc.getSelection()!;
+      s.removeAllRanges();
+      s.addRange(r);
+      return;
+    }
+    throw new Error(`"${wanted}" is not on the page`);
+  }, text);
+}
+
+/** Select `text` and press a button of its toolbar. Opening or closing a panel lays the page out again, which drops a selection. */
+export async function selectAnd(page: Page, text: string, button: string): Promise<void> {
+  const press = page.getByRole("toolbar").getByRole("button", { name: button });
+  await expect(async () => {
+    await select(page, text);
+    await press.click({ timeout: 1_500 });
+  }).toPass({ timeout: 15_000 });
+}

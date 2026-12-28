@@ -129,6 +129,7 @@ export function policyRoutes(d: {
     ...policy.library(),
     outsideKnowledge: settings.get("conversation.outsideKnowledge"),
     outsideInArguments: settings.get("conversation.outsideInArguments"),
+    outsideInExplanations: settings.get("conversation.outsideInExplanations"),
     crisisResources: settings.get("safety.crisisResources"),
     options: {
       profiles: listProfiles().map((p) => ({ id: p.id, label: p.label })),
@@ -159,9 +160,14 @@ export function policyRoutes(d: {
       operationId: "updateContentPolicy",
       handler: async (ctx) => {
         const b = await object(ctx);
-        const switches = ["livingFirstPerson", "outsideKnowledge", "outsideInArguments"] as const;
+        const switches = [
+          "livingFirstPerson",
+          "outsideKnowledge",
+          "outsideInArguments",
+          "outsideInExplanations",
+        ] as const;
         only(b, [...switches, "disabledProfiles", ...Object.keys(listKeys), "crisisResources"]);
-        const { outsideKnowledge, outsideInArguments, ...living } = flags(b, switches);
+        const { outsideKnowledge, outsideInArguments, outsideInExplanations, ...living } = flags(b, switches);
         const patch: Partial<LibraryPolicy> = {
           ...living,
           ...lists(b, { ...listKeys, disabledProfiles: listProfiles().map((p) => p.id) }),
@@ -176,6 +182,8 @@ export function policyRoutes(d: {
           if (Object.keys(patch).length) policy.setLibrary(patch, by);
           if (outsideKnowledge !== undefined) settings.set("conversation.outsideKnowledge", outsideKnowledge, by);
           if (outsideInArguments !== undefined) settings.set("conversation.outsideInArguments", outsideInArguments, by);
+          if (outsideInExplanations !== undefined)
+            settings.set("conversation.outsideInExplanations", outsideInExplanations, by);
           if (typeof crisis === "string") settings.set("safety.crisisResources", crisis.trim(), by);
           const { options: _a, ...after } = libraryView();
           void _a;

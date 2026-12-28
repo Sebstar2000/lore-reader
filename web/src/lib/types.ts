@@ -410,6 +410,7 @@ export interface ContentPolicy {
   livingFirstPerson: boolean;
   outsideKnowledge: boolean;
   outsideInArguments: boolean;
+  outsideInExplanations: boolean;
   crisisResources: string;
   options: { profiles: { id: string; label: string }[]; identities: string[]; stances: string[] };
 }

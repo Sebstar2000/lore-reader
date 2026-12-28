@@ -4,7 +4,7 @@
 // model may remember a well-known book (FIC-9). The book is the project's own short story, prepared by the
 // scripted extraction in the test server; no request leaves the process.
 import type { Page } from "@playwright/test";
-import { expect, test, testPassword } from "./lore.ts";
+import { expect, selectAnd, test, testPassword } from "./lore.ts";
 
 async function signIn(page: Page): Promise<void> {
   await page.goto("/sign-in");
@@ -23,37 +23,7 @@ async function openReader(page: Page, bookId: string, at?: string): Promise<void
   }
 }
 
-/** Select the first occurrence of `text` on the page on screen, as a reader's drag does. */
-async function select(page: Page, text: string): Promise<void> {
-  const frame = page.frameLocator('iframe[title="Book text"]');
-  await frame.locator("body").evaluate((body, wanted) => {
-    const doc = body.ownerDocument;
-    const walk = doc.createTreeWalker(body, NodeFilter.SHOW_TEXT);
-    for (let n = walk.nextNode(); n; n = walk.nextNode()) {
-      const i = n.textContent!.indexOf(wanted);
-      if (i < 0) continue;
-      const r = doc.createRange();
-      r.setStart(n, i);
-      r.setEnd(n, i + wanted.length);
-      const box = r.getBoundingClientRect();
-      if (box.width === 0 || box.left < 0 || box.left >= doc.defaultView!.innerWidth) continue;
-      const s = doc.getSelection()!;
-      s.removeAllRanges();
-      s.addRange(r);
-      return;
-    }
-    throw new Error(`"${wanted}" is not on the page`);
-  }, text);
-}
-
-/** Select `text` and ask who it is. Opening or closing a panel lays the page out again, which drops a selection. */
-async function askWho(page: Page, text: string): Promise<void> {
-  const ask = page.getByRole("toolbar").getByRole("button", { name: "Who is this?" });
-  await expect(async () => {
-    await select(page, text);
-    await ask.click({ timeout: 1_500 });
-  }).toPass({ timeout: 15_000 });
-}
+const askWho = (page: Page, text: string): Promise<void> => selectAnd(page, text, "Who is this?");
 
 test.describe("characters and coming back (M18)", () => {
   test.beforeEach(({ javaScriptEnabled }) => {

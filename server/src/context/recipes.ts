@@ -50,6 +50,11 @@ export interface Recipe {
   historyFloorTurns: number;
   /** A selection is required (ask about this passage). */
   needsSelection: boolean;
+  /**
+   * The selection is itself what is asked about, a word or a phrase: searches look for it alone, its first
+   * mention is looked up, and an instance's own size for sending all of the text does not raise this one.
+   */
+  term?: boolean;
 }
 
 const base: Omit<Recipe, "id"> = {
@@ -82,6 +87,21 @@ export const recipes = {
     floors: { ...base.floors, page: 0 },
     retrieve: { ...base.retrieve, recent: 2, moment: 2, neighbours: 3 },
     needsSelection: true,
+  },
+  /**
+   * Explain this (CONV-47): what a word or phrase means where it stands. Its paragraph and those beside it
+   * come first, then where it was first and best spoken of, and anyone it names. An explanation is quick and
+   * asked for often, so it is a quarter of the usual size, and earlier ones say nothing about this one.
+   */
+  explain: {
+    ...base,
+    id: "explain",
+    layers: { ...base.layers, history: false },
+    floors: { persona: 500, samples: 0, page: 0, passages: 1500, history: 0, perBook: 0 },
+    retrieve: { vector: 8, lexical: 8, recent: 0, moment: 0, neighbours: 2, facts: 6, recaps: 1 },
+    budget: { ...base.budget, usual: 4_000, whole: 4_000 },
+    needsSelection: true,
+    term: true,
   },
 } satisfies Record<string, Recipe>;
 

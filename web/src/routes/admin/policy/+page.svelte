@@ -73,6 +73,10 @@
       <input type="checkbox" name="outsideInArguments" defaultChecked={p.outsideInArguments} />
       {messages.policyOutsideArguments}
     </label>
+    <label class="check">
+      <input type="checkbox" name="outsideInExplanations" defaultChecked={p.outsideInExplanations} />
+      {messages.policyOutsideExplanations}
+    </label>
 
     <h2>{messages.policyCrisis}</h2>
     <label class="field">

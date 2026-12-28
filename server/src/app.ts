@@ -499,6 +499,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     peoplePolicy: (bookId) => policy.effective(bookId),
     voiceAllowed: (bookId, identity, stance) => voiceAllowed(policy.effective(bookId), identity, stance),
     outsideInArguments: () => instance.settings.get("conversation.outsideInArguments"),
+    outsideInExplanations: () => instance.settings.get("conversation.outsideInExplanations"),
     perpetratorAuthor: (bookId) => policy.perpetratorAuthor(bookId),
     hidesUnreachedTitles: (userId) => {
       const own = sync.byScope(userId, "preferences", "user")?.body?.["hideUnreachedTitles"];

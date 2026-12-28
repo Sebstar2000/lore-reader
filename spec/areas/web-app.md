@@ -368,3 +368,10 @@ Code in `web/src/lib/reader/` (`Reader.svelte`, `Panel.svelte`), `web/src/lib/me
 - **Contents**: a book with units lists them under their section, with "Ask about" on each. A question about a unit carries its title in the transcript by the WEB-21 rule: the server leaves out the title of an unreached unit when the reader hides them. Exports carry only the unit's id.
 - **Outside material is said before sending**: when the chosen way of talking may bring in arguments from outside the book, the panel says so above the message box, with a "From the book only" choice beside it for the next questions.
 - **A voice that has gone** is described neutrally ("can't speak here now"), with "Ask the book" beside it. The page never says why: the reason can be a classification, which can give away the plot or label a person.
+
+### Built at M19: "Explain this" (2026-12-28)
+
+- **WEB-59**: "Explain this" is in the selection toolbar for a selection of up to 300 characters inside one paragraph. One press opens the conversation panel and asks. Browsers give a page no way to open their dictionary, so "dictionary first" is the browser's own: its look-up stays where it is, in the menu or gesture for selected text, and Lore's toolbar does not replace it.
+- Explanations stay apart from the reader's conversations. The panel shows them after a press or from the list ("Explanations"); opened any other way, or with a passage to ask about, it goes on with the latest conversation. Coming back from a cited passage returns to the explanation.
+- An explanation asked for while another answer is being written waits for it, and the panel says so.
+- `/admin/policy` has a switch for outside knowledge in explanations. The selection toolbar wraps on narrow windows, so every action stays within reach.

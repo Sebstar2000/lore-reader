@@ -74,6 +74,14 @@ export const looksLikeName = (text: string): boolean => {
   return t.length > 0 && t.length <= NAME_LENGTH && !/[\n\r]/.test(t);
 };
 
+/** "Explain this" is for a word, a phrase or about a sentence (CONV-47); the server holds to the same length. */
+export const EXPLAIN_LENGTH = 300;
+
+export const explainable = (text: string): boolean => {
+  const t = text.trim();
+  return t.length > 0 && text.length <= EXPLAIN_LENGTH && !/[\n\r]/.test(t);
+};
+
 export const emptyRecap = (r: Recap): boolean => !r.summary && r.since.length === 0 && r.notes.length === 0;
 
 /** Whether to offer the recap: the reader was last in the book at least `days` ago; 0 turns the offer off. */

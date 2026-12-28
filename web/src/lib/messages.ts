@@ -610,6 +610,7 @@ const en = {
   policyOutside: "Knowledge from outside the book",
   policyOutsideGeneral: "Let the book's voice add general knowledge, marked as from outside the book",
   policyOutsideArguments: "Let Steelman and Challenge answers add arguments the book doesn't make, marked the same way",
+  policyOutsideExplanations: "Let “Explain this” say what a word or a reference means, marked the same way",
   policyCrisis: "Crisis support",
   policyCrisisLabel: "What to show a reader who may be in danger",
   policyCrisisHint:
@@ -774,6 +775,8 @@ const en = {
   readerAsk: "Ask",
   readerAskIcon: "💬",
   readerAskPassage: "Ask about this passage",
+  // "Explain this" (M19, WEB-59): a word, a phrase or a sentence.
+  readerExplain: "Explain this",
   // "Who is this?" and "Where was I?" (M18, EXP-18, WEB-58).
   readerWho: "Who is this?",
   viewLoading: "Looking through what you've read…",
@@ -833,6 +836,7 @@ const en = {
   convVoiceGone: "This voice can't speak here now. You can still read the conversation, or ask the book instead.",
   convAskBook: "Ask the book",
   convOutsideOn: "May add arguments from outside the book, marked and dated",
+  convOutsideExplain: "May add general knowledge from outside the book, marked and dated",
   convOutsideOff: "Answers from the book's text only",
   convTextOnly: "From the book only",
   convPassagesOnly: "This book's ideas aren't prepared yet, so the author answers from passages alone.",
@@ -942,6 +946,8 @@ const en = {
   convExportJson: "Export as JSON",
   convPreviewLater: "From later in the book",
   convUntitled: "New conversation",
+  convExplanations: "Explanations",
+  convExplainWait: "Your explanation comes next, once this answer has finished.",
   convBack: "Back to the conversation",
   convNoProvider: "AI isn't set up on this Lore yet, so voices can't answer. Reading and notes still work.",
   convPageClipped: "Part of this page is past where you've read, so answers use only the part before it.",

@@ -30,7 +30,7 @@ export interface ExportInput {
 }
 
 /** The JSON export's format version (D25); its schema is api/export/lore.conversation-1.schema.json. */
-export const CONVERSATION_EXPORT_VERSION = "1.1.0";
+export const CONVERSATION_EXPORT_VERSION = "1.2.0";
 
 export function exportJson(x: ExportInput): unknown {
   return {
@@ -51,7 +51,7 @@ const quote = (s: string): string =>
 
 export function exportMarkdown(x: ExportInput): string {
   const c = x.conversation;
-  const out: string[] = [`# ${c.title || "Conversation"}`, ""];
+  const out: string[] = [`# ${c.title || (c.purpose === "explain" ? "Explanations" : "Conversation")}`, ""];
   const voices = c.participants.map((p) => x.voiceNames[p.id] ?? p.voiceId).join(", ");
   out.push(`Voices: ${voices} (${x.simulationLabel})`, `Started: ${c.createdAt}`, "");
   for (const { turn: t, collapsed, links, units } of x.turns) {

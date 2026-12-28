@@ -321,6 +321,14 @@ function cutBlock(text: string, max: number): string {
   return text.slice(0, i > max / 2 ? i : max).trimEnd();
 }
 
+/** Finds words as they stand in a text, whole and in any case; null when there is nothing to look for. */
+function wholeWords(words: string): RegExp | null {
+  const parts = words.match(/[\p{L}\p{N}'’]+/gu) ?? [];
+  if (!parts.length) return null;
+  const inner = parts.map((w) => w.replace(/['’]/g, "['’]")).join("[^\\p{L}\\p{N}]+");
+  return new RegExp(`(?<![\\p{L}\\p{N}])${inner}(?![\\p{L}\\p{N}])`, "iu");
+}
+
 /** The part of a block that ends at `end`, from a word start at most `max` characters before it. */
 function cutBefore(text: string, end: number, max: number): { from: number; text: string } {
   let from = Math.max(0, end - max);
@@ -648,7 +656,8 @@ export class Assembler {
     const f = recipe.floors;
     const share = Math.max(Math.floor(window * recipe.budget.windowShare), Math.min(window, smallWindow));
     const limit = Math.min(share, userLimit ?? Infinity);
-    const wholeSize = this.d.wholeText?.() ?? recipe.budget.whole;
+    const set = this.d.wholeText?.() ?? recipe.budget.whole;
+    const wholeSize = recipe.term ? Math.min(set, recipe.budget.whole) : set;
     const wholeLimit = Math.min(limit, wholeSize);
     /** Everything the voice may use fits, so all of it is sent. */
     let whole = false;
@@ -742,7 +751,8 @@ export class Assembler {
     // What to search for (BND-35). A follow-up ("why did he do that?") names nothing to look for, so the search is
     // made again with the exchange before it. That exchange has passed the boundary filter just above (B5), and
     // what is found passes the boundary and the voice's horizon like anything else.
-    const asked = selection ? `${input.question}\n${selection.text}` : input.question;
+    const term = recipe.term && selection ? selection.text : null;
+    const asked = term ?? (selection ? `${input.question}\n${selection.text}` : input.question);
     const before = lastExchange(history);
     const named = this.namedEntities(b, before ? `${before.question}\n${asked}` : asked);
     // Asked about someone, a voice that is itself in the story answers first from what concerns the two of them:
@@ -772,7 +782,10 @@ export class Assembler {
 
     // A question about the moment ranks the page on screen with the best search hits. For any other, the page has
     // its floor and what the search found shares the rest, unless the recipe gives the page no floor.
-    const kind = await this.classifier.classify(input.question, turn);
+    const kind: KindResult =
+      term === null
+        ? await this.classifier.classify(input.question, turn)
+        : { kind: "moment", method: "default", score: 0, margin: 0 };
     const pageWeight = kind.kind === "moment" || recipe.floors.page === 0 ? 1 : 0.5;
     const recent = kind.kind === "moment" ? recipe.retrieve.moment : recipe.retrieve.recent;
 
@@ -946,6 +959,15 @@ export class Assembler {
         for (const t of near)
           if (knownBlock(s.bookId, t.seq)) add(s.bookId, t.seq, Math.abs(t.seq - s.start.seq), "neighbour", 2);
       }
+      // Where the words were first used: a person, place or thing is usually introduced there, and a search by
+      // closeness has no reason to put that first.
+      if (term !== null) {
+        const words = wholeWords(term);
+        for (const e of words ? b.books : []) {
+          const first = L.text(b, e.bookId).find((t) => words!.test(t.text) && knownBlock(e.bookId, t.seq));
+          if (first) add(e.bookId, first.seq, 0, "first");
+        }
+      }
       // The unit asked about: its own passages nearest the question, or its opening when none share a word
       // with it, and twice the weight for any of its passages another search found.
       if (focus && unitText.length) {
@@ -1026,11 +1048,17 @@ export class Assembler {
           const x = blocks.get(`${bookId}:${t.seq}`)!;
           // A long block is cut to its start, but one on the page to what the reader has just read.
           const onPage = pageRank.has(`${bookId}:${t.seq}`) && !x.sources.has("neighbour");
+          // The paragraph a selection starts in is cut around it, or the words asked about could be left out.
+          const at = selection?.citations[0]?.start;
+          const holds = !!at && selection!.bookId === bookId && at.seq === t.seq;
+          const upTo = holds ? Math.min(t.text.length, at.offset + Math.floor(recipe.maxBlockChars / 2)) : 0;
           const cut = whole
             ? { from: 0, text: t.text }
-            : onPage && t.text.length > recipe.maxBlockChars
-              ? cutBefore(t.text, readTo(bookId, t.seq, t.text.length), recipe.maxBlockChars)
-              : { from: 0, text: cutBlock(t.text, recipe.maxBlockChars) };
+            : holds && upTo > recipe.maxBlockChars
+              ? cutBefore(t.text, upTo, recipe.maxBlockChars)
+              : onPage && t.text.length > recipe.maxBlockChars
+                ? cutBefore(t.text, readTo(bookId, t.seq, t.text.length), recipe.maxBlockChars)
+                : { from: 0, text: cutBlock(t.text, recipe.maxBlockChars) };
           const shown = cut.text;
           const start = { seq: t.seq, offset: cut.from };
           const end = { seq: t.seq, offset: cut.from + shown.length };
@@ -1366,9 +1394,10 @@ export class Assembler {
     const unitNamed = !!focus && !!input.unitName && nameUnit;
     if (unitNamed) userText = `${headers.focus} ${input.unitName}.\n\n${userText}`;
     // These are the reader's own words, so they stay in the reader's part: the book's part holds book text only.
-    const missing = voice.persona.absentWords
-      ? this.absentWords(b, input.question, focus?.only ? unitText.map((t) => t.text) : null)
-      : [];
+    const missing =
+      voice.persona.absentWords && term === null
+        ? this.absentWords(b, input.question, focus?.only ? unitText.map((t) => t.text) : null)
+        : [];
     if (missing.length) userText += `\n\n${headers.absent}: ${missing.join(", ")}.`;
     parts.push({ kind: "user", text: userText });
     t5.push({

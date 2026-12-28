@@ -82,6 +82,8 @@ export interface EffectivePolicy {
   outsideKnowledge: boolean;
   /** ...and in the book voice's Steelman and Challenge answers (philosophy-and-essays, PD-4). */
   outsideInArguments: boolean;
+  /** ...and in explanations of a word or phrase (CONV-47). */
+  outsideInExplanations: boolean;
   crisisResources: string;
 }
 
@@ -176,6 +178,7 @@ export class ContentPolicy {
       perpetratorEnabled: own.perpetratorEnabled,
       outsideKnowledge: this.settings.get("conversation.outsideKnowledge"),
       outsideInArguments: this.settings.get("conversation.outsideInArguments"),
+      outsideInExplanations: this.settings.get("conversation.outsideInExplanations"),
       crisisResources: this.settings.get("safety.crisisResources"),
     };
   }

@@ -47,6 +47,8 @@ export interface Voice {
 
 export interface Conversation {
   id: string;
+  /** `explain` for the reader's explanations of this book (CONV-47). */
+  purpose: "chat" | "explain";
   participants: { id: string; voiceId: string; identity: { kind: string; ref: string }; stance: string }[];
   scope: { bookIds: string[] };
   boundaryMode: BoundaryMode;
@@ -111,6 +113,8 @@ export interface Turn {
   status: TurnStatus;
   /** The way of talking the reply was made in, or the question asked for (PHIL-8). */
   stance: string | null;
+  /** On the reader's turn: it asked what its selection means, in Lore's words (CONV-47). */
+  explain: boolean;
   unitFocus: { bookId: string; only: boolean; unit: UnitName | null } | null;
   collapsed: boolean;
   text: string | null;
@@ -236,6 +240,14 @@ export const conversationApi = {
       bookIds: [bookId],
       participants: [{ voiceId, stance }],
       boundaryMode: mode,
+      ...(visible ? { position: visible } : {}),
+    }),
+  /** The reader's explanations for a book (CONV-47): the server keeps one and returns it. */
+  explanations: (bookId: string, visible?: Visible | null) =>
+    call<{ conversation: Conversation; header: Header }>("POST", "/api/v1/conversations", {
+      id: newId("c"),
+      bookIds: [bookId],
+      purpose: "explain",
       ...(visible ? { position: visible } : {}),
     }),
   transcript: (id: string, visible?: Visible | null, includeLater = false) => {

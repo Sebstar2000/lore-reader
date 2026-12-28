@@ -39,6 +39,11 @@ export const settingDefaults = {
    * case may need an argument the text does not make (philosophy-and-essays, PD-4). Never in an author's voice.
    */
   "conversation.outsideInArguments": true,
+  /**
+   * "Explain this" may say what a word meant or what an allusion refers to (CONV-47). On, because that is what
+   * a reader asks it for; marked as from outside the book like any other.
+   */
+  "conversation.outsideInExplanations": true,
 } as const;
 
 export type SettingKey = keyof typeof settingDefaults;

@@ -36,6 +36,7 @@ export const actions: Actions = {
       livingFirstPerson: f.get("livingFirstPerson") === "on",
       outsideKnowledge: f.get("outsideKnowledge") === "on",
       outsideInArguments: f.get("outsideInArguments") === "on",
+      outsideInExplanations: f.get("outsideInExplanations") === "on",
       crisisResources: typeof crisis === "string" ? crisis : "",
     });
     return r.ok ? { saved: true } : fail(r.status, { message: problemMessage(r.problem) });

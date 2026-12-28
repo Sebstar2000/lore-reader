@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { describe, expect, it } from "vitest";
-import { emptyRecap, looksLikeName, recapDue } from "./views.ts";
+import { emptyRecap, EXPLAIN_LENGTH, explainable, looksLikeName, recapDue } from "./views.ts";
 
 const day = 86_400_000;
 const now = Date.parse("2026-03-10T12:00:00Z");
@@ -33,5 +33,15 @@ describe("offering 'Who is this?' (EXP-18)", { tags: ["unit"] }, () => {
     expect(looksLikeName("   ")).toBe(false);
     expect(looksLikeName("one line\nand another")).toBe(false);
     expect(looksLikeName("a".repeat(81))).toBe(false);
+  });
+});
+
+describe("offering 'Explain this' (WEB-59)", { tags: ["unit"] }, () => {
+  it("is for a word, a phrase or a sentence inside one paragraph", () => {
+    expect(explainable("forbore")).toBe(true);
+    expect(explainable("a".repeat(EXPLAIN_LENGTH))).toBe(true);
+    expect(explainable("a".repeat(EXPLAIN_LENGTH + 1))).toBe(false);
+    expect(explainable("one line\nand another")).toBe(false);
+    expect(explainable(" ")).toBe(false);
   });
 });

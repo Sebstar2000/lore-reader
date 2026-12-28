@@ -46,6 +46,7 @@
     type Answer,
     emptyRecap,
     getRecap,
+    explainable,
     looksLikeName,
     type Recap,
     recapDue,
@@ -97,6 +98,8 @@
   /** The essay, entry or other unit the reader asks about, until dismissed (philosophy-and-essays §4.1). */
   let askUnit = $state<{ id: string; name: string } | null>(null);
   let askAbout = $state<{ range: { start: Locator; end: Locator }; text: string } | null>(null);
+  /** The words to explain (WEB-59), until the conversation panel takes them. */
+  let explain = $state<{ range: { start: Locator; end: Locator }; text: string } | null>(null);
   /** A conversation to start from a card: its voice (the book when null) and first words. */
   let beginTalk = $state<{ voiceId: string | null; draft: string } | null>(null);
   /** "Who is this?" for the selected words (EXP-18). */
@@ -459,6 +462,14 @@
   function askPassage(): void {
     if (!selection) return;
     askAbout = { range: selection.range, text: selection.text };
+    selection = null;
+    void engine?.clearSelection();
+    panel = "conversation";
+  }
+
+  function explainThis(): void {
+    if (!selection) return;
+    explain = { range: selection.range, text: selection.text };
     selection = null;
     void engine?.clearSelection();
     panel = "conversation";
@@ -1141,6 +1152,9 @@
             {#if looksLikeName(selection.text)}
               <button type="button" onclick={() => void askWho()}>{messages.readerWho}</button>
             {/if}
+            {#if explainable(selection.text)}
+              <button type="button" onclick={explainThis}>{messages.readerExplain}</button>
+            {/if}
             <button type="button" onclick={askPassage}>{messages.readerAskPassage}</button>
           {/if}
           <button type="button" onclick={() => void copySelection()}>
@@ -1360,6 +1374,8 @@
       selection={askAbout}
       onselectionused={() => (askAbout = null)}
       onselectionkept={(s) => (askAbout ??= s)}
+      {explain}
+      onexplaining={() => (explain = null)}
       begin={beginTalk}
       onbegun={() => (beginTalk = null)}
       unit={askUnit}
@@ -1691,8 +1707,11 @@
     inline-size: fit-content;
     max-inline-size: calc(100% - 1.5rem);
     display: flex;
+    /* A phone has no room for every action in one row. */
+    flex-wrap: wrap;
     align-items: center;
-    gap: 0.75rem;
+    justify-content: center;
+    gap: 0.5rem 0.75rem;
     padding: 0.4rem 0.6rem;
     background: var(--surface);
     border: 1px solid var(--border);
