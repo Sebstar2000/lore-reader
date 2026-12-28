@@ -171,4 +171,11 @@ describe("unit detection rules", { tags: ["unit"] }, () => {
     expect(continuesEntry(para("a", "A verse line", "quote"))).toBe(true);
     expect(continuesEntry(para("a", "Remember that the weather in the valley changes every hour."))).toBe(false);
   });
+
+  it("reads a paragraph made of marks or one endless word as quickly as any other", () => {
+    const started = performance.now();
+    for (const text of ['"'.repeat(200_000), "“‘".repeat(100_000) + "x", "Then " + "a ".repeat(100_000)])
+      continuesEntry(para("a", text));
+    expect(performance.now() - started).toBeLessThan(500);
+  });
 });

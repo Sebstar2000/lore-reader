@@ -43,15 +43,18 @@ export function exportJson(x: ExportInput): unknown {
   };
 }
 
+/** Text someone else wrote, so that opening the file never loads a picture or runs HTML from it. */
+const inert = (s: string): string => s.replace(/!\[/g, "!\\[").replace(/<(?=[a-z!/?])/gi, "\\<");
+
 const quote = (s: string): string =>
-  s
+  inert(s)
     .split(/\r?\n/)
     .map((l) => `> ${l}`)
     .join("\n");
 
 export function exportMarkdown(x: ExportInput): string {
   const c = x.conversation;
-  const out: string[] = [`# ${c.title || "Conversation"}`, ""];
+  const out: string[] = [`# ${inert(c.title || "Conversation")}`, ""];
   const voices = c.participants.map((p) => x.voiceNames[p.id] ?? p.voiceId).join(", ");
   out.push(`Voices: ${voices} (${x.simulationLabel})`, `Started: ${c.createdAt}`, "");
   for (const { turn: t, collapsed, links, units } of x.turns) {
@@ -73,17 +76,18 @@ export function exportMarkdown(x: ExportInput): string {
     if (t.author === "voice" && !t.selected) meta.push(`Variant ${t.variantIndex + 1}, not selected`);
     out.push(`_${meta.filter(Boolean).join(" · ")}_`, "");
     if (t.selection) out.push(quote(t.selection.exact), "");
-    if (t.text) out.push(t.text, "");
+    if (t.text) out.push(inert(t.text), "");
     for (const l of t.labels) {
       const span = t.text.slice(l.from, l.to);
-      if (l.kind === "paraphrase") out.push(`- Paraphrase (not an exact quotation): ${span}`);
-      if (l.kind === "outside-knowledge") out.push(`- Outside the book${l.date ? ` (as of ${l.date})` : ""}: ${span}`);
+      if (l.kind === "paraphrase") out.push(`- Paraphrase (not an exact quotation): ${inert(span)}`);
+      if (l.kind === "outside-knowledge")
+        out.push(`- Outside the book${l.date ? ` (as of ${l.date})` : ""}: ${inert(span)}`);
     }
     for (const ct of t.citations) {
       const link = links[ct.handle];
       const tags = ct.labels.length ? ` (${ct.labels.join(", ")})` : "";
       const u = units?.[ct.handle];
-      const place = u?.title || u?.label ? ` ${u.title ?? u.label}` : "";
+      const place = u?.title || u?.label ? ` ${inert(u.title ?? u.label ?? "")}` : "";
       out.push(
         `[${ct.handle}]${place}${tags}${ct.orphaned ? " (passage no longer found)" : ""}${link ? ` ${link}` : ""}`,
         "",

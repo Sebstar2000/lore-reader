@@ -811,6 +811,37 @@ describe("conversation review regressions (M14 review)", { tags: ["integration"]
     }
   });
 
+  it("keeps running when a conversation is deleted, or its reader turned off, while a reply streams", async () => {
+    await freshReader();
+    fake.respond = () => ({
+      text: "A slow answer about the stones that takes quite a while to arrive in full, word by word.",
+      chunkDelayMs: 40,
+    });
+    try {
+      const gone = await newConversation(me2);
+      const first = sse(me2, "POST", `/api/v1/conversations/${gone}/turns`, {
+        clientTurnId: uid("t"),
+        text: "Slowly?",
+      });
+      await activeTurn(gone, me2);
+      expect((await api(me2, "DELETE", `/api/v1/conversations/${gone}`)).status).toBeLessThan(300);
+      await first;
+      const id = await newConversation(me2);
+      const second = sse(me2, "POST", `/api/v1/conversations/${id}/turns`, { clientTurnId: uid("t"), text: "Slowly?" });
+      const turnId = await activeTurn(id, me2);
+      const userId = (
+        app.instance.db.prepare(`SELECT owner_user_id AS id FROM conversations WHERE id = ?`).get(id) as { id: string }
+      ).id;
+      app.accounts.setStatus(userId, "disabled");
+      const r = await second;
+      expect(textOf(r.events)).not.toContain("word by word");
+      await vi.waitFor(() => expect(app.conversationStore.turn(turnId)!.status).not.toBe("complete"));
+      expect((await fetch(`http://127.0.0.1:${app.port()}/healthz`)).status).toBe(200);
+    } finally {
+      fake.respond = grounded;
+    }
+  });
+
   it("lets only the owner stop a turn (P1)", async () => {
     fake.respond = () => slow("A slow answer about the stones that takes a while to arrive in full.");
     const id = await newConversation();

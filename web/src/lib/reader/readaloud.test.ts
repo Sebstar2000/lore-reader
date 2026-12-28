@@ -19,9 +19,9 @@ interface FakeUtterance {
 }
 
 const voices = [
-  { voiceURI: "en-a", lang: "en-GB", name: "A", default: false },
-  { voiceURI: "en-b", lang: "en_US", name: "B", default: true },
-  { voiceURI: "fr-a", lang: "fr-FR", name: "C", default: false },
+  { voiceURI: "en-a", lang: "en-GB", name: "A", default: false, localService: true },
+  { voiceURI: "en-b", lang: "en_US", name: "B", default: true, localService: true },
+  { voiceURI: "fr-a", lang: "fr-FR", name: "C", default: false, localService: true },
 ] as unknown as SpeechSynthesisVoice[];
 
 function block(id: string, sectionId: string, seq: number, text: string, type: Block["type"] = "paragraph"): Block {
@@ -43,7 +43,7 @@ const sections: { id: string; role: SectionRole }[] = [
   { id: "s2", role: "body" },
 ];
 
-function setup(): {
+function setup(installed = voices): {
   ra: ReadAloud;
   spoken: FakeUtterance[];
   painted: { word: TextRange | null; sentence: TextRange | null }[];
@@ -61,7 +61,7 @@ function setup(): {
     synth: {
       speak: (u) => spoken.push(u as unknown as FakeUtterance),
       cancel: () => calls.push("cancel"),
-      getVoices: () => voices,
+      getVoices: () => installed,
     },
     utter: (text) =>
       ({ text, lang: "", rate: 1, voice: null, onstart: null, onboundary: null, onend: null, onerror: null }) as never,
@@ -94,6 +94,16 @@ describe("device read-aloud (AUD-40 to AUD-44)", { tags: ["unit"] }, () => {
     expect(voicesFor(voices, "en").map((v) => v.voiceURI)).toEqual(["en-a", "en-b"]);
     expect(voicesFor(voices, "fr-CA").map((v) => v.voiceURI)).toEqual(["fr-a"]);
     expect(voicesFor(voices, "de")).toEqual([]);
+  });
+
+  it("never uses an online voice, which would send the book's text to the browser's maker (AUD-40)", async () => {
+    const online = voices.map((v) => ({ ...v, localService: false }));
+    expect(voicesFor(online, "en")).toEqual([]);
+    const { ra, spoken } = setup(online);
+    await ra.play({ blockId: "p1", offset: 0 }, "s1");
+    vi.runAllTimers();
+    expect(spoken).toEqual([]);
+    expect([ra.status, ra.error]).toEqual(["stopped", "voice-unavailable"]);
   });
 
   it("speaks sentence by sentence, highlights words through the offset map, and reports what it spoke", async () => {

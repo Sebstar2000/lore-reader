@@ -25,6 +25,12 @@ const conformance = JSON.parse(
   readFileSync(path.resolve(import.meta.dirname, "../../../api/sync/conformance.json"), "utf8"),
 ) as Conformance;
 const testTypes: RecordType[] = Object.entries(conformance.types).map(([name, t]) => ({ ...t, name }));
+testTypes.push({
+  ...testTypes[0]!,
+  name: "longNote",
+  maxBodyBytes: 100_000,
+  fields: { text: { kind: "string", merge: "keep-both", clearable: true, max: 80_000 } },
+});
 
 let t: TestEnv;
 let app: App;
@@ -285,6 +291,63 @@ describe("sync protocol (SYNC-1 to SYNC-12)", { tags: ["integration"] }, () => {
     await push(u, [{ mutationId: "h-00000001", type: "conformanceNote", id: "hint-note-001", op: "create", set: {} }]);
     await until('"changeNumber":1');
     ctrl.abort();
+  });
+
+  it("ends the streams of an account that is signed out or turned off, at once (SRV-24)", async () => {
+    const open = async (u: string): Promise<{ ended: () => Promise<string> }> => {
+      const res = await fetch(`http://127.0.0.1:${app.port()}/api/v1/sync/hints?expectedOwner=${u}`, {
+        headers: cookieFor(app, u),
+        signal: AbortSignal.timeout(5000),
+      });
+      expect(res.status).toBe(200);
+      return { ended: () => res.text() };
+    };
+    const u = await newUser();
+    const a = await open(u);
+    app.accounts.sessions.revokeAll(u);
+    expect(await a.ended()).toContain("signed-out");
+    const b = await open(u);
+    app.accounts.setStatus(u, "disabled");
+    expect(await b.ended()).toContain("signed-out");
+  });
+
+  it("bounds a record's history by size, not only by count", async () => {
+    const u = await newUser();
+    const text = (c: string): string => c.repeat(60_000);
+    const id = "size-note-0001";
+    await push(u, [{ mutationId: "s-00000001", type: "longNote", id, op: "create", set: { text: text("a") } }]);
+    for (let rev = 1; rev <= 4; rev++) {
+      const r = await push(u, [
+        {
+          mutationId: `s-0000001${rev}`,
+          type: "longNote",
+          id,
+          op: "update",
+          baseRevision: rev,
+          rebasedFrom: Math.max(1, rev - 1),
+          set: { text: text(String(rev)) },
+        },
+      ]);
+      expect(r.json.results[0].status).toBe("applied");
+      const kept = (r.json.results[0].record?.history ?? []) as { text: string }[];
+      if (rev > 1) expect(kept.length).toBe(1); // A second entry of 60,000 characters would pass the limit.
+    }
+  });
+
+  it("refuses names every object has, as the unknown fields they are", async () => {
+    const u = await newUser();
+    for (const field of ["constructor", "toString", "hasOwnProperty"]) {
+      const r = await push(u, [
+        {
+          mutationId: `p-${field}-00001`,
+          type: "conformanceNote",
+          id: `proto-${field}`,
+          op: "create",
+          set: { [field]: "x" },
+        },
+      ]);
+      expect([r.status, r.json.results[0].status]).toEqual([200, "rejected"]);
+    }
   });
 });
 

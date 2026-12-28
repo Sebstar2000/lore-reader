@@ -5590,7 +5590,7 @@ components:
         kind: { type: string, description: "passages, terms or extract." }
         bookId: { type: string }
         facet: { type: string }
-        contentVersion: { type: string }
+        contentVersion: { type: ["string", "null"], description: "Null for a private book this admin cannot open." }
         state: { $ref: "#/components/schemas/JobState" }
         options: { type: object }
         estimate: { oneOf: [{ type: "null" }, { $ref: "#/components/schemas/JobEstimate" }] }

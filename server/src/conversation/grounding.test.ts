@@ -149,4 +149,11 @@ describe("an author's answer", { tags: ["unit"] }, () => {
     ])
       expect(needsNoPassage(s), s).toBe(false);
   });
+
+  it("answers in no time for a sentence made to be slow (a run of capitals)", () => {
+    const started = performance.now();
+    needsNoPassage("I am " + "A".repeat(400) + "!x");
+    needsNoPassage("I am " + "Of The ".repeat(200) + "9");
+    expect(performance.now() - started).toBeLessThan(500);
+  });
 });
