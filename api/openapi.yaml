@@ -1302,7 +1302,7 @@ paths:
                 bookId: { type: string }
                 question: { type: string, minLength: 1, maxLength: 4000 }
                 mode: { type: string, enum: [follow, furthest, whole, up-to-here] }
-                recipe: { type: string, enum: [chat, passage] }
+                recipe: { type: string, enum: [chat, passage, explain] }
                 voice: { type: string, description: "A voice descriptor id; default the book voice." }
                 stance: { type: string }
                 rules:
