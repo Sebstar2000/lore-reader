@@ -68,7 +68,7 @@ You can start here and change the address later: your data stays in the `lore-da
 
 [Tailscale](https://tailscale.com/) joins your own devices into a private network and gives Lore an `https` address that only those devices can open. Nothing is opened on your router.
 
-1. Install Tailscale on the computer that runs Lore and on each device you read on, signed in to the same network. Turn on HTTPS certificates for the network if it asks.
+1. Install Tailscale on the computer that runs Lore and on the devices you read on, signed in to your account. Turn on HTTPS certificates for the network if it asks. On Tailscale's Machines page, open the menu beside the computer that runs Lore and choose **Disable Key Expiry**, or it drops off the network after 180 days.
 2. Use the `compose.yaml` from [this computer only](#this-computer-only) with this `environment`. Your computer's full name, ending in `.ts.net`, is in the Tailscale app.
 
    ```yaml
@@ -84,7 +84,9 @@ You can start here and change the address later: your data stays in the `lore-da
    tailscale serve --bg 3000
    ```
 
-Use `tailscale serve`, not `tailscale funnel`: funnel puts the address on the public internet.
+4. Let other people in. On the Machines page, [share](https://tailscale.com/docs/features/sharing) this one computer with each person. They accept with their own free Tailscale account, install the app, and see that computer and nothing else of yours. They then open the same full `.ts.net` address. They still need a [Lore invite](#invite-your-household) to sign in.
+
+Use `tailscale serve`, not `tailscale funnel`: funnel puts the address on the public internet. `tailscale serve reset` turns it off.
 
 ### Your own domain
 
