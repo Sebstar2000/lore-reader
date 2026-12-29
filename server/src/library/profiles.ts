@@ -8,9 +8,10 @@
 // Profiles supply their own detection signals through the profile registry. A profile is proposed only
 // when the book's metadata names its kind of book (subjects or classification codes): structure and
 // sample signals raise or lower the confidence and are shown in the report, but alone they never propose
-// a profile, because without a model tie-break (the `extract` role, M10) they cannot tell a novel from a
-// narrative history, and a wrong `open` policy would spoil the book. With no confident proposal the book
-// has no profile and the safest policy, `progressive` (LIB-21).
+// a profile, because they cannot tell a novel from a narrative history, and a wrong `open` policy would
+// spoil the book. The AI check at import (ai-check.ts) can: a sure answer proposes a profile like the
+// metadata does, or breaks a tie. Where it contradicts the metadata, or there is no confident proposal,
+// the book has no profile and the safest policy, `progressive` (LIB-21).
 import type { RawBook, RawSection } from "./types.ts";
 import type { UnitProposal } from "./units.ts";
 import { wordCount } from "./roles.ts";
@@ -183,8 +184,22 @@ export interface Signal {
   weight: number;
 }
 
+/** The kinds of book the AI check tells apart; only some have a profile yet. */
+export const bookKinds = {
+  fiction: "A novel, novella or stories",
+  drama: "Plays",
+  poetry: "Poems or an epic",
+  philosophy: "Philosophy, politics, religion or essays: the author argues or reflects",
+  science: "Science or natural history",
+  life: "Biography, autobiography, memoir or history",
+  practical: "A practical manual, textbook, cookbook or reference book",
+} as const;
+export type BookKind = keyof typeof bookKinds;
+
 export interface ProfileDefinition {
   id: string;
+  /** The AI check's answer that speaks for this profile. */
+  bookKind?: BookKind;
   label: string;
   facets: string[];
   policy: BoundaryPolicy;
@@ -213,6 +228,7 @@ const subjectMatch = (metadata: RawBook["metadata"], re: RegExp): string | undef
 // Fiction (genres/fiction.md §3).
 registerProfile({
   id: "fiction",
+  bookKind: "fiction",
   label: "Fiction",
   facets: ["prose", "narrative"],
   policy: "progressive",
@@ -239,6 +255,7 @@ registerProfile({
 // Essays, philosophy and politics (genres/philosophy-and-essays.md §3).
 registerProfile({
   id: "philosophy-essays",
+  bookKind: "philosophy",
   label: "Essays, philosophy and politics",
   facets: ["prose", "units", "ideas"],
   policy: "open",
@@ -269,8 +286,8 @@ export interface ProfileProposal {
   policy: BoundaryPolicy;
   confidence: number;
   signals: (Signal & { profileId: string })[];
-  /** Whether a model call was made (LIB-22); none until the provider layer (M10). */
-  modelCall: null;
+  /** What the AI check said the book is (LIB-22), or null when it was not asked. */
+  modelCall: { kind: BookKind; confidence: number } | null;
   note: string;
 }
 
@@ -279,10 +296,21 @@ export const PROFILE_THRESHOLD = 0.6;
 /** And it must lead the runner-up by this much. */
 const PROFILE_MARGIN = 0.15;
 
-export function proposeProfile(raw: RawBook, structure: StructureResult[]): ProfileProposal {
+/** A model answer at least this sure counts (as for sections, ai-check.ts). */
+const KIND_THRESHOLD = 0.8;
+
+export function proposeProfile(
+  raw: RawBook,
+  structure: StructureResult[],
+  kind: ProfileProposal["modelCall"] = null,
+): ProfileProposal {
   const text = textSignals(raw);
+  const read = kind && kind.confidence >= KIND_THRESHOLD ? kind.kind : null;
   const scored = profiles.map((p) => {
-    const signals = p.signals({ metadata: raw.metadata, structure, text }).map((s) => ({ ...s, profileId: p.id }));
+    const own = p.signals({ metadata: raw.metadata, structure, text });
+    if (read && p.bookKind === read)
+      own.push({ name: `the AI check read it as ${bookKinds[read].toLowerCase()}`, kind: "model", weight: 0.65 });
+    const signals = own.map((s) => ({ ...s, profileId: p.id }));
     const score = Math.max(
       0,
       Math.min(
@@ -290,23 +318,41 @@ export function proposeProfile(raw: RawBook, structure: StructureResult[]): Prof
         signals.reduce((n, s) => n + s.weight, 0),
       ),
     );
-    return { p, signals, score, fromMetadata: signals.some((s) => s.kind === "metadata" && s.weight > 0.3) };
+    return { p, signals, score, fromMetadata: fromMetadata(signals), fromModel: !!read && p.bookKind === read };
   });
   scored.sort((a, b) => b.score - a.score);
   const all = scored.flatMap((s) => s.signals);
   const best = scored[0];
   const runnerUp = scored[1]?.score ?? 0;
-  if (best && best.fromMetadata && best.score >= PROFILE_THRESHOLD && best.score - runnerUp >= PROFILE_MARGIN) {
+  // The metadata names one kind of book and the AI check read another: nobody is sure, so nothing is proposed.
+  const named = scored.filter((s) => s.fromMetadata);
+  const contradicted = read !== null && named.length > 0 && !named.some((s) => s.fromModel);
+  if (
+    best &&
+    !contradicted &&
+    (best.fromMetadata || best.fromModel) &&
+    best.score >= PROFILE_THRESHOLD &&
+    best.score - runnerUp >= PROFILE_MARGIN
+  ) {
     return {
       profileId: best.p.id,
       facets: [...best.p.facets],
       policy: best.p.policy,
       confidence: round(best.score),
       signals: all,
-      modelCall: null,
-      note: `Proposed from the book's metadata and text.`,
+      modelCall: kind,
+      note: best.fromModel
+        ? `Proposed from ${best.fromMetadata ? "the book's metadata, its text" : "the book's text"} and the AI check.`
+        : `Proposed from the book's metadata and text.`,
     };
   }
+  const why = contradicted
+    ? "the metadata and the AI check disagree about what kind of book this is."
+    : read && !profiles.some((p) => p.bookKind === read)
+      ? `the AI check read this as ${bookKinds[read].toLowerCase()}, which has no profile yet.`
+      : kind
+        ? "neither the metadata nor the AI check says clearly what kind of book this is."
+        : "the metadata does not say what kind of book this is, and no AI check was made.";
   const leaning = best && best.score > 0 ? ` The text leans towards ${best.p.label.toLowerCase()}.` : "";
   return {
     profileId: null,
@@ -314,11 +360,14 @@ export function proposeProfile(raw: RawBook, structure: StructureResult[]): Prof
     policy: "progressive",
     confidence: round(best?.score ?? 0),
     signals: all,
-    modelCall: null,
-    note:
-      `No profile proposed: the metadata does not say what kind of book this is, and the AI tie-break is not ` +
-      `available yet.${leaning} The book reads normally with the safest spoiler setting; choose a profile if you know it.`,
+    modelCall: kind,
+    note: `No profile proposed: ${why}${leaning} The book reads normally with the safest spoiler setting; choose a profile if you know it.`,
   };
+}
+
+/** Whether the book's metadata names a profile's kind of book, among that profile's signals. */
+export function fromMetadata(signals: readonly Signal[]): boolean {
+  return signals.some((s) => s.kind === "metadata" && s.weight > 0.3);
 }
 
 /** The facets and policy for a profile chosen by the reader. */

@@ -61,14 +61,18 @@ import {
   alikeNames,
   alikeParts,
   alikeSchema,
+  askSame,
   itemEnvelope,
   linkAlike,
   Lint,
   markInvalidItems,
   outputSchema,
   requestParts,
+  samePairs,
+  samePromptVersion,
   validatePass,
   validateRegistry,
+  validateSame,
   validateSpeakers,
   validateVerify,
   type Bundle,
@@ -78,6 +82,7 @@ import {
   type PrevSnapshot,
   type RegistryBundle,
   type RegistryEntry,
+  type SameBundle,
   type SpeakersBundle,
   type StoredFact,
   type StoredQuote,
@@ -96,6 +101,18 @@ const verifyChunk = 40;
  * for each, and a registry step names every mention.
  */
 const defaultMaxOutput = 12_000;
+/**
+ * The same-person check reads about 1,000 words at a time (ING-31): a short passage and a direct question
+ * found the reveals that the registry pass misses while it lists every name of a chapter.
+ */
+const sameChars = 6000;
+const sameMaxOutput = 4_000;
+const sameCost: PassCost["model"] = {
+  callsPer100k: 100,
+  inputTokensPer100k: 150_000,
+  outputTokensPer100k: 0,
+  perCall: { inputTokens: 500, outputTokens: 150 },
+};
 /** The text before a candidate the verifier sees (characters). */
 const verifyBeforeChars = 4000;
 /** Tokens a call carries beyond its text and context lists: rules, instructions, schema, framing. */
@@ -106,7 +123,7 @@ const layerMargin = 1.1;
 
 interface StepInfo {
   key: string;
-  kind: "reg" | "loc" | "prog" | "ver" | "qd" | "spk";
+  kind: "reg" | "same" | "loc" | "prog" | "ver" | "qd" | "spk";
   pass?: PassDecl;
   sectionId: string;
   blocks: Block[];
@@ -229,6 +246,27 @@ export class ExtractionKind implements KindHandler {
           regLast.set(s.id, key);
         });
       }
+    // The same-person check (ING-31), for facets that serve identity reveals. Each step waits for the one
+    // before, so it knows which people are linked already; nothing waits for it.
+    if (m.registry && m.sameAsFact && model) {
+      let prev: string | null = null;
+      for (const { s, blocks } of sections)
+        unitWindows(blocks, Math.min(o.maxChars, sameChars)).forEach((w, i) => {
+          const key = `same:${s.id}:${i}`;
+          steps.push({
+            key,
+            kind: "same",
+            sectionId: s.id,
+            blocks: w,
+            horizon: blockEnd(w[w.length - 1]!),
+            before: notStarted,
+            deps: [...(prev ? [prev] : []), regLast.get(s.id)!],
+            model: true,
+            words: words(w),
+          });
+          prev = key;
+        });
+    }
     const verifies = (p: PassDecl): boolean =>
       p.updates?.verify === true || (p.facts ?? []).some((t) => m.factTypes.find((x) => x.type === t)?.verify === true);
     const addVer = (parent: StepInfo, pass: PassDecl): void => {
@@ -422,21 +460,25 @@ export class ExtractionKind implements KindHandler {
       const name =
         s.kind === "reg"
           ? "registry"
-          : s.kind === "spk"
-            ? "speakers"
-            : s.kind === "ver"
-              ? `verify:${s.pass!.id}`
-              : s.pass!.id;
+          : s.kind === "same"
+            ? "same-person"
+            : s.kind === "spk"
+              ? "speakers"
+              : s.kind === "ver"
+                ? `verify:${s.pass!.id}`
+                : s.pass!.id;
       let c = passCost.get(name);
       if (!c) {
         const model =
           s.kind === "reg"
             ? m.registry!.cost
-            : s.kind === "spk"
-              ? m.quotations!.cost
-              : s.kind === "ver"
-                ? (s.pass!.verifyCost ?? verifyCost(s.pass!.cost))
-                : s.pass!.cost;
+            : s.kind === "same"
+              ? sameCost
+              : s.kind === "spk"
+                ? m.quotations!.cost
+                : s.kind === "ver"
+                  ? (s.pass!.verifyCost ?? verifyCost(s.pass!.cost))
+                  : s.pass!.cost;
         c = { pass: name, role: s.kind === "ver" ? o.verifyRole : "extract", steps: 0, words: 0, model };
         passCost.set(name, c);
       }
@@ -445,7 +487,11 @@ export class ExtractionKind implements KindHandler {
       // the step's horizon, so that text bounds them; a regeneration adds the previous answer. No call
       // can exceed the model's context window (the layer refuses it), so that caps the bound.
       const out =
-        s.kind === "loc" || s.kind === "prog" ? (s.pass!.maxOutputTokens ?? defaultMaxOutput) : defaultMaxOutput;
+        s.kind === "loc" || s.kind === "prog"
+          ? (s.pass!.maxOutputTokens ?? defaultMaxOutput)
+          : s.kind === "same"
+            ? sameMaxOutput
+            : defaultMaxOutput;
       const chars = s.blocks.reduce((n, b) => n + b.text.length + 8, 0);
       const window = s.kind === "ver" ? judgeCtx : ctx;
       const input = Math.min(
@@ -468,7 +514,9 @@ export class ExtractionKind implements KindHandler {
         m.extractionVersion,
         s.key.replace(/:[^:]*$/, ""),
         s.kind,
-        s.pass?.promptVersion ?? m.registry?.promptVersion ?? m.quotations?.promptVersion ?? "",
+        s.kind === "same"
+          ? samePromptVersion
+          : (s.pass?.promptVersion ?? m.registry?.promptVersion ?? m.quotations?.promptVersion ?? ""),
         o.model,
         o.verifyRole,
         this.prefixIds(v, s.horizon),
@@ -689,6 +737,42 @@ export class ExtractionKind implements KindHandler {
             ...(k.payloadSchema ? { payloadSchema: k.payloadSchema } : {}),
             ...(k.people ? { people: true } : {}),
           })),
+        };
+        return b;
+      }
+      case "same": {
+        const people = new Set(m.entityKinds.filter((k) => k.people).map((k) => k.kind));
+        const at = this.boundaryAt(v, s.horizon);
+        const ents = this.registryAt(layer, at, m).filter((e) => people.has(e.kind));
+        const aliases = layer.aliases(
+          at,
+          ents.map((e) => e.id),
+        );
+        const known = ents.map((e) => ({
+          id: e.id,
+          firstSeen: e.firstSeen,
+          names: [
+            { text: e.name, learned: e.firstSeen },
+            ...aliases
+              .filter((a) => a.item.entityId === e.id)
+              .map((a) => ({ text: a.item.text, learned: a.stamp }))
+              .sort((a, c) => comparePoints(a.learned, c.learned) || a.text.localeCompare(c.text)),
+          ],
+        }));
+        const linked = this.linkedBefore(job, s);
+        const claimed = this.claimedIn(job, s);
+        const key = (a: string, c: string): string => [a, c].sort().join("\u0000");
+        const b: SameBundle = {
+          ...base,
+          kind: "same",
+          promptVersion: samePromptVersion,
+          blocks,
+          pairs: samePairs(
+            known,
+            blocks,
+            (a, c) => linked.has(key(a, c)),
+            (a, c) => claimed.has(key(a, c)),
+          ),
         };
         return b;
       }
@@ -914,6 +998,40 @@ export class ExtractionKind implements KindHandler {
     }
   }
 
+  /**
+   * Pairs of people the same-person steps before this one linked. Read from their stored results, so the
+   * input is the same at fetch and at accept whatever else has finished since.
+   */
+  private linkedBefore(job: JobView, s: StepInfo): Set<string> {
+    const root = this.mergeMap(job.bookId, job.facet);
+    const out = new Set<string>();
+    const steps = this.layoutOf(job).steps;
+    for (const x of steps.slice(0, steps.indexOf(s))) {
+      if (x.kind !== "same") continue;
+      const r = this.storedOf(job, x.key) as { ops: RegistryOp[] } | undefined;
+      for (const op of r?.ops ?? []) if (op.op === "same-as") out.add([root(op.a), root(op.b)].sort().join("\u0000"));
+    }
+    return out;
+  }
+
+  /**
+   * Pairs the registry pass said are revealed as one inside this step's text. That pass reads a whole
+   * chapter for names and can point at the wrong person, so its word is a question to ask, not a link.
+   */
+  private claimedIn(job: JobView, s: StepInfo): Set<string> {
+    const root = this.mergeMap(job.bookId, job.facet);
+    const here = new Set(s.blocks.map((b) => b.id));
+    const out = new Set<string>();
+    for (const x of this.layoutOf(job).steps) {
+      if (x.kind !== "reg" || x.sectionId !== s.sectionId) continue;
+      const r = this.storedOf(job, x.key) as { ops: RegistryOp[] } | undefined;
+      for (const op of r?.ops ?? [])
+        if (op.op === "same-as" && here.has(op.at.start.blockId))
+          out.add([root(op.a), root(op.b)].sort().join("\u0000"));
+    }
+    return out;
+  }
+
   /** Facts of the facet's own earlier passes that a pass reads (PassDecl.reads), with handles to cite. */
   private ownFacts(v: TextView, layer: BoundedData, at: Boundary, m: FacetModule, s: StepInfo): DepFact[] {
     const reads = s.pass?.reads ?? [];
@@ -1009,6 +1127,9 @@ export class ExtractionKind implements KindHandler {
       return { hash: hashOf(["qd-1", job.facet, this.lang(job.bookId), blocks]), compute: () => detectQuotes(blocks) };
     }
     const b = this.bundle(job, s);
+    // Fewer than two people to compare: there is nothing to ask a model.
+    if (b.kind === "same" && b.pairs.length === 0)
+      return { hash: hashOf(b), compute: () => ({ ops: [], rejected: [] }) };
     return { hash: hashOf(b), bundle: b };
   }
 
@@ -1050,6 +1171,8 @@ export class ExtractionKind implements KindHandler {
     switch (b.kind) {
       case "registry":
         return finish(validateRegistry(b, raw, { lint: this.lint(job), final, rejectShare: share }));
+      case "same":
+        return finish(validateSame(b, raw));
       case "local":
       case "progressive":
         return finish(
@@ -1166,7 +1289,7 @@ export class ExtractionKind implements KindHandler {
     if (!s) return;
     const run = this.run(job);
     transaction(this.d.db, () => {
-      if (s.kind === "reg") this.applyRegistry(job, run);
+      if (s.kind === "reg" || s.kind === "same") this.applyRegistry(job, run);
       else this.applySection(job, run, s.sectionId);
       this.updateReady(job, run);
     });
@@ -1194,17 +1317,27 @@ export class ExtractionKind implements KindHandler {
     };
   }
 
-  /** Replays every done registry step in order into the run's entities, aliases and same-as links. */
+  /**
+   * Replays every done registry step in order into the run's entities, aliases and same-as links, then the
+   * links the same-person check found between those entities.
+   */
   applyRegistry(job: JobView, run: RunRow): void {
     const stored = this.stored(job);
     const ops: RegistryOp[] = [];
     const payloads: Record<string, unknown> = {};
+    // Where the job has same-person steps, only they link two people: the registry pass's own claims are
+    // questions for them (claimedIn). A job planned before those steps existed keeps its claims.
+    const checked = this.d.db
+      .prepare(`SELECT 1 FROM job_steps WHERE job_id = ? AND step_key LIKE 'same:%' LIMIT 1`)
+      .get(job.id);
     for (const s of this.layoutOf(job).steps)
       if (s.kind === "reg" && stored.has(s.key)) {
         const r = stored.get(s.key) as { ops: RegistryOp[]; payloads: Record<string, unknown> };
-        ops.push(...r.ops);
+        ops.push(...(checked ? r.ops.filter((op) => op.op !== "same-as") : r.ops));
         for (const [k, p] of Object.entries(r.payloads)) if (!(k in payloads)) payloads[k] = p;
       }
+    for (const s of this.layoutOf(job).steps)
+      if (s.kind === "same" && stored.has(s.key)) ops.push(...(stored.get(s.key) as { ops: RegistryOp[] }).ops);
     const lang = this.lang(job.bookId);
     const built = buildRegistry(
       { bookId: job.bookId, facet: job.facet, lang },
@@ -1458,16 +1591,18 @@ export class ExtractionKind implements KindHandler {
   /** The end of the longest prefix of sections whose steps are all done (ING-42). */
   private updateReady(job: JobView, run: RunRow): void {
     const layout = this.layoutOf(job);
-    const done = new Set(
-      (
-        this.d.db.prepare(`SELECT step_key FROM job_steps WHERE job_id = ? AND state = 'done'`).all(job.id) as {
-          step_key: string;
-        }[]
-      ).map((r) => r.step_key),
-    );
+    const rows = this.d.db.prepare(`SELECT step_key, state FROM job_steps WHERE job_id = ?`).all(job.id) as {
+      step_key: string;
+      state: string;
+    }[];
+    // Steps of the job as it was planned: one planned before a kind of step existed never has it.
+    const open = new Set(rows.filter((r) => r.state !== "done").map((r) => r.step_key));
+    const planned = new Set(rows.map((r) => r.step_key));
     let through: number | null = null;
     for (const sec of layout.sections) {
-      const all = layout.steps.filter((s) => s.sectionId === sec.id).every((s) => done.has(s.key));
+      const all = layout.steps
+        .filter((s) => s.sectionId === sec.id)
+        .every((s) => (planned.has(s.key) ? !open.has(s.key) : s.kind === "same"));
       if (!all) break;
       through = sec.lastSeq;
     }
@@ -1655,6 +1790,20 @@ export const extractionExecutor: Executor = {
         out.tokensOut += r.tokensOut;
       }
       return { ...out, raw: { verdicts } };
+    }
+    if (b.kind === "same") {
+      const out: ExecResult = { raw: null, calls: 0, tokensIn: 0, tokensOut: 0 };
+      const raw = await askSame(b, async (parts) => {
+        const r = await ctx.layer.structured<{ pairs: Record<string, unknown>[] }>(
+          { ...ctx.call, role: b.role },
+          { parts, schema: alikeSchema, maxOutputTokens: sameMaxOutput },
+        );
+        out.calls++;
+        out.tokensIn += r.usage.inputTokens;
+        out.tokensOut += r.usage.outputTokens;
+        return r.value.pairs;
+      });
+      return { ...out, raw };
     }
     if (b.kind === "speakers" && ctx.hint?.length) b = { ...b, again: ctx.hint };
     const pairs = b.kind === "registry" ? alikeNames(ctx.hint) : [];

@@ -200,9 +200,10 @@ export async function startApp(opts: AppOptions): Promise<App> {
     text,
     events,
     settings: instance.settings,
+    // Built further down; conversions start once everything is (resume below).
+    layer: () => ai.layer,
     ...(opts.conversionTimeoutMs !== undefined ? { conversionTimeoutMs: opts.conversionTimeoutMs } : {}),
   });
-  imports.resume();
   const library = new LibraryService({
     db: instance.db,
     dataDir: config.paths.data,
@@ -367,6 +368,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
       ? { status: "ok" }
       : { status: "warn", detail: "the bundled embedding model is not installed: books stay readable, not searchable" },
   );
+  imports.resume();
   passages.resume();
   ingestion.resume();
 

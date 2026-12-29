@@ -92,6 +92,7 @@ export function bookRoutes(d: BookRouteDeps): RouteDef[] {
   const { db, library } = d;
   const settingsView = (): Record<string, unknown> => ({
     membersMayAdd: d.settings.get("library.membersMayAdd"),
+    aiCheck: d.settings.get("library.aiCheck"),
     uploadLimitBytes: d.settings.get("library.uploadLimitBytes"),
     maxUploadBytes: d.maxUploadBytes,
     privateQuotaBytes: d.settings.get("library.privateQuotaBytes"),
@@ -413,10 +414,13 @@ export function bookRoutes(d: BookRouteDeps): RouteDef[] {
           return v;
         };
         for (const k of Object.keys(b))
-          if (!["membersMayAdd", "uploadLimitBytes", "privateQuotaBytes", "freeSpaceWarningBytes"].includes(k))
+          if (
+            !["membersMayAdd", "aiCheck", "uploadLimitBytes", "privateQuotaBytes", "freeSpaceWarningBytes"].includes(k)
+          )
             throw problems.validation([{ path: k, code: "unknown" }]);
-        if (b["membersMayAdd"] !== undefined && typeof b["membersMayAdd"] !== "boolean")
-          throw problems.validation([{ path: "membersMayAdd", code: "invalid" }]);
+        for (const k of ["membersMayAdd", "aiCheck"])
+          if (b[k] !== undefined && typeof b[k] !== "boolean")
+            throw problems.validation([{ path: k, code: "invalid" }]);
         const upload = bytes("uploadLimitBytes");
         if (upload !== undefined && upload !== 0 && upload < 1024)
           throw problems.validation(
@@ -428,6 +432,7 @@ export function bookRoutes(d: BookRouteDeps): RouteDef[] {
         const by = me(ctx).userId;
         transaction(db, () => {
           if (typeof b["membersMayAdd"] === "boolean") d.settings.set("library.membersMayAdd", b["membersMayAdd"], by);
+          if (typeof b["aiCheck"] === "boolean") d.settings.set("library.aiCheck", b["aiCheck"], by);
           if (upload !== undefined) d.settings.set("library.uploadLimitBytes", upload, by);
           if (quota !== undefined) d.settings.set("library.privateQuotaBytes", quota, by);
           if (warn !== undefined) d.settings.set("storage.freeSpaceWarningBytes", warn, by);

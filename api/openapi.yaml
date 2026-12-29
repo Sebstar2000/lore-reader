@@ -1916,6 +1916,7 @@ paths:
               additionalProperties: false
               properties:
                 membersMayAdd: { type: boolean }
+                aiCheck: { type: boolean }
                 uploadLimitBytes: { type: integer, minimum: 0 }
                 privateQuotaBytes: { type: integer, minimum: 0 }
                 freeSpaceWarningBytes: { type: integer, minimum: 0 }
@@ -4749,10 +4750,13 @@ components:
         totalBytes: { type: integer }
     LibrarySettings:
       type: object
-      required: [membersMayAdd, uploadLimitBytes, maxUploadBytes, privateQuotaBytes, freeSpaceWarningBytes]
+      required: [membersMayAdd, aiCheck, uploadLimitBytes, maxUploadBytes, privateQuotaBytes, freeSpaceWarningBytes]
       additionalProperties: false
       properties:
         membersMayAdd: { type: boolean, description: Members may add books to the library (SRV-41). }
+        aiCheck:
+          type: boolean
+          description: At import, short samples of a book go to the `extract` model, where one is bound, to check its sections and kind (LIB-22).
         uploadLimitBytes: { type: integer, description: 0 means the configured maximum. }
         maxUploadBytes: { type: integer, description: The configured maximum (read only). }
         privateQuotaBytes: { type: integer, description: Per-user quota for private books; 0 means none. }
@@ -4876,6 +4880,9 @@ components:
               properties:
                 bookId: { type: string }
                 contentVersion: { type: string }
+    BookKind:
+      type: string
+      enum: [fiction, drama, poetry, philosophy, science, life, practical]
     PreflightReport:
       type: object
       description: The import summary to confirm (library-and-import §6.2). Collection memberships arrive with collections (M23).
@@ -4889,6 +4896,7 @@ components:
           profile,
           sections,
           structure,
+          aiCheck,
           txt,
           warnings,
           contentVersion,
@@ -4996,7 +5004,16 @@ components:
                   kind: { type: string, enum: [metadata, structure, sample, model] }
                   weight: { type: number }
                   profileId: { type: string }
-            modelCall: { type: "null", description: No model call is made until the provider layer exists. }
+            modelCall:
+              oneOf:
+                - type: "null"
+                - type: object
+                  description: What the AI check said the book is (LIB-22).
+                  required: [kind, confidence]
+                  additionalProperties: false
+                  properties:
+                    kind: { $ref: "#/components/schemas/BookKind" }
+                    confidence: { type: number }
             note: { type: string }
             chosen:
               type: object
@@ -5029,6 +5046,7 @@ components:
                 proposedRole,
                 confidence,
                 reason,
+                aiCheck,
                 role,
                 words,
                 blocks,
@@ -5047,6 +5065,10 @@ components:
               proposedRole: { type: string, enum: [front, body, part, back, notes] }
               confidence: { type: number }
               reason: { type: string }
+              aiCheck:
+                type: [string, "null"]
+                enum: [agreed, changed, unsure, null]
+                description: What the AI check made of the role the rules gave; null where it was not asked.
               role: { type: string, enum: [front, body, part, back, notes] }
               words: { type: integer }
               blocks: { type: integer }
@@ -5085,6 +5107,21 @@ components:
                   endSeq: { type: integer }
                   text: { type: string, description: The unit's opening words }
             facets: { type: array, items: { $ref: "#/components/schemas/StructureResult" } }
+        aiCheck:
+          oneOf:
+            - type: "null"
+            - type: object
+              description: The AI check made at import (LIB-22); null when no model was asked.
+              required: [model, calls, sections, changed, bookKind, stopped]
+              additionalProperties: false
+              properties:
+                model: { type: string }
+                calls: { type: integer }
+                sections: { type: integer, description: Sections the model answered for. }
+                changed: { type: integer, description: Sections whose role its answer changed. }
+                bookKind: { oneOf: [{ type: "null" }, { $ref: "#/components/schemas/BookKind" }] }
+                stopped:
+                  { type: [string, "null"], description: "Why it stopped early, or why its answers were not used." }
         txt:
           oneOf:
             - type: "null"

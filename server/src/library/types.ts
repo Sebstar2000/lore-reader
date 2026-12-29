@@ -45,8 +45,10 @@ export interface RoleProposal {
   role: SectionRole;
   /** 0 to 1. */
   confidence: number;
-  /** Why: semantic markup, landmarks, title, position. */
+  /** Why: semantic markup, landmarks, title, position, the AI check. */
   reason: string;
+  /** Set where the AI check answered (LIB-22): it agreed, changed the role, or doubted it without changing it. */
+  ai?: "agreed" | "changed" | "unsure";
 }
 
 export interface RawSection {
@@ -135,7 +137,16 @@ export interface RawCover {
 export interface PreflightChoices {
   title?: string;
   /** Per section key: a role override and whether it is excluded. */
-  sections: Record<string, { role?: SectionRole; exclude?: boolean; mergeWithPrevious?: boolean }>;
+  sections: Record<
+    string,
+    {
+      role?: SectionRole;
+      exclude?: boolean;
+      mergeWithPrevious?: boolean;
+      /** The role was settled at an earlier import with an AI check, not chosen by a person (LIB-16). */
+      settled?: true;
+    }
+  >;
   /** Heading block keys at which a section is split. */
   splits: string[];
   /** Units (LIB-23): reject them, or replace their starts with these raw block keys. Shapes the text. */
