@@ -492,7 +492,9 @@ describe("knowledge across the journey (M15 x M04 x M08 x M12)", { tags: ["integ
     expect(done.status, JSON.stringify(done.json)).toBe(200);
     await settle();
     // No paid call without approval (ING-43); the reader's knowledge carried forward by locator (ING-44).
-    expect(fake.chatCalls.length).toBe(calls);
+    // The import's own check of sections (LIB-22) is not a preparation run.
+    const paid = fake.chatCalls.slice(calls).filter((c) => !c.parts[0]?.text.startsWith("What kind of section"));
+    expect(paid).toEqual([]);
     const cap = (await api(member, "GET", `/api/v1/books/${story}/capability`)).json;
     expect(cap.facets.narrative).toMatchObject({ state: "stale", staleReasons: ["content-version-changed"] });
     expect(names()).toEqual(["Mira Sallow", "Orrin Vell"]);

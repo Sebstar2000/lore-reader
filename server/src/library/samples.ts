@@ -79,6 +79,8 @@ export class SampleBooks {
       options: {
         visibility: "library",
         allowDuplicate: false,
+        // A bundled book's structure is known, so nothing is asked (or paid) for it.
+        aiCheck: false,
         preset: {
           rights: {
             label: "public-domain",

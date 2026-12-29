@@ -694,7 +694,7 @@ export class IngestionService {
       .all(...args) as { id: string; facet: string; pinned_bindings: string }[];
     const stepsOf = this.db.prepare(
       `SELECT COUNT(*) AS n FROM job_steps s WHERE s.job_id = ? AND s.model_step = 1 AND s.cached = 0
-         AND s.step_key NOT LIKE 'ver:%'
+         AND s.step_key NOT LIKE 'ver:%' AND s.step_key NOT LIKE 'same:%'
          AND (s.state = 'done' OR (s.state = 'failed' AND EXISTS (
            SELECT 1 FROM ingestion_events e WHERE e.job_id = s.job_id AND e.step_key = s.step_key AND e.kind = 'lint-hit')))`,
     );

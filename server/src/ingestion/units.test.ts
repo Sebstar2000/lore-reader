@@ -11,14 +11,18 @@ import { checkSpeakers, detectQuotes } from "./quotes.ts";
 import {
   Lint,
   alikeNames,
+  askSame,
   itemEnvelope,
   linkAlike,
   markInvalidItems,
   outputSchema,
+  samePairs,
   validatePass,
   validateRegistry,
+  validateSame,
   type PassBundle,
   type RegistryBundle,
+  type SameBundle,
 } from "./steps.ts";
 import { resolveCitation, unitWindows, windows, type StepBlock } from "./text.ts";
 
@@ -95,6 +99,167 @@ const mention = (name: string, seq: number, over: Partial<Mention> = {}): Mentio
   ...over,
 });
 const d = { bookId: "bk", facet: "narrative" };
+
+describe("the same-person check (ING-31)", { tags: ["unit"] }, () => {
+  const person = (id: string, name: string, seq: number, aliases: string[] = []) => ({
+    id,
+    names: [name, ...aliases].map((text) => ({ text, learned: { seq, offset: 0 } })),
+    firstSeen: { seq, offset: 0 },
+  });
+  const text = blocks([
+    "Oren Pike set the lamp down beside the Grey Heron's letter.",
+    "“I wrote it,” he said.",
+    "Tilda Marsh wept. So Oren Pike had been the Grey Heron all along.",
+    "The doctor called at noon.",
+  ]);
+  const oren = person("a", "Oren Pike", 0);
+  const heron = person("b", "the Grey Heron", 0, ["the doctor"]);
+  const tilda = person("c", "Tilda Marsh", 2);
+  const none = (): boolean => false;
+  const bundle = (bs: StepBlock[], people = [oren, heron]): SameBundle => ({
+    v: 1,
+    step: "same:s:0",
+    kind: "same",
+    bookId: "bk",
+    facet: "narrative",
+    facetVersion: "1",
+    promptVersion: "1",
+    model: null,
+    role: "extract",
+    horizon: { seq: 3, offset: 0 },
+    lang: "en",
+    blocks: bs,
+    pairs: samePairs(people, bs, none),
+  });
+  /** A model that says yes with this quote whenever the text it is given has `needs`. */
+  const model = (h: string, quote: string, needs: string) => {
+    const asked: string[] = [];
+    const ask = async (parts: { text: string }[]) => {
+      const t = parts.map((p) => p.text).join("\n");
+      asked.push(t);
+      return [{ pair: "p1", same: t.includes(needs), h, quote }];
+    };
+    return { ask, asked };
+  };
+
+  it("asks about pairs both named in the text, closest first, and not those already linked", () => {
+    const pairs = samePairs([oren, heron, tilda], text, none);
+    expect(pairs.map((x) => [x.a.id, x.b.id])).toEqual([
+      ["a", "b"],
+      ["a", "c"],
+      ["b", "c"],
+    ]);
+    // A description that may be anybody is not a name the text uses for them.
+    expect(pairs[0]!.b.names.map((n) => n.text)).toEqual(["the Grey Heron"]);
+    expect(samePairs([oren, heron], text, (a, b) => a === "a" && b === "b")).toEqual([]);
+    const absent = person("z", "Nobody Here", 0);
+    expect(samePairs([oren, absent], text, none)).toEqual([]);
+    // A pair the registry pass claims is asked about first, even where the text names only one of them.
+    const claimed = samePairs([oren, heron, absent], text, none, (a, b) => a === "a" && b === "z");
+    expect(claimed.map((x) => [x.a.id, x.b.id])).toEqual([
+      ["a", "z"],
+      ["a", "b"],
+    ]);
+    expect(claimed[0]!.b.names.map((n) => n.text)).toEqual(["Nobody Here"]);
+  });
+
+  it("pairs people named in very many short blocks", () => {
+    const many = blocks(Array.from({ length: 3000 }, (_, i) => (i % 2 ? "Oren Pike" : "Tilda Marsh")));
+    expect(samePairs([oren, tilda], many, none).map((x) => [x.a.id, x.b.id])).toEqual([["a", "c"]]);
+  });
+
+  it("learns the link at the quoted block only when the text up to there says so by itself", async () => {
+    const b = bundle(text);
+    const plain = model("b3", "Oren Pike had been the Grey Heron", "all along");
+    const yes = validateSame(b, await askSame(b, plain.ask));
+    expect(yes.stored.ops).toMatchObject([{ op: "same-as", a: "a", b: "b", point: { seq: 2 } }]);
+    // The second question has the text up to the quoted block and nothing after it.
+    expect(plain.asked).toHaveLength(2);
+    expect(plain.asked[1]).toContain("all along");
+    expect(plain.asked[1]).not.toContain("called at noon");
+    // Quoting the hint, which only the third block explains: learned at the end of the text.
+    const hint = model("b1", "beside the Grey Heron's letter", "all along");
+    const late = validateSame(b, await askSame(b, hint.ask));
+    expect(late.stored.ops).toMatchObject([{ point: { seq: 3 }, learned: { blockId: "blk4" } }]);
+  });
+
+  it("does not tell the second question a name learned later (B4)", async () => {
+    const bs = blocks([
+      "The Grey Heron had written again.",
+      "Oren Pike signed the book as Mr Vane.",
+      "Rain fell all day.",
+      "So Mr Vane was the Grey Heron.",
+      "Nobody spoke.",
+    ]);
+    const vane = {
+      ...heron,
+      names: [
+        { text: "the Grey Heron", learned: { seq: 0, offset: 14 } },
+        { text: "Mr Vane", learned: { seq: 3, offset: 29 } },
+      ],
+    };
+    const b = bundle(bs, [oren, vane]);
+    const asked: string[] = [];
+    // A model that says yes to whatever pair it is given, quoting the signature.
+    const answer = await askSame(b, async (parts) => {
+      asked.push(parts.at(-1)!.text);
+      return [
+        {
+          pair: "p1",
+          same: asked.length === 1 || parts.at(-1)!.text.includes("Mr Vane"),
+          h: "b2",
+          quote: "as Mr Vane",
+        },
+      ];
+    });
+    expect(asked[0]).toContain("Mr Vane");
+    expect(asked.slice(1).join()).not.toContain("Mr Vane");
+    expect(validateSame(b, answer).stored.ops).toMatchObject([{ point: { seq: 4 } }]);
+  });
+
+  it("asks once more for a quote that is not in the text, then drops the answer", async () => {
+    const b = bundle(text);
+    const wrong = model("b3", "he was the heron", "all along");
+    const r = validateSame(b, await askSame(b, wrong.ask));
+    expect(wrong.asked[1]).toContain("Copy each quote exactly");
+    expect(r.stored.ops).toEqual([]);
+    expect(r.rejected).toMatchObject([{ rule: "citations" }]);
+  });
+
+  it("never rests a link on another unit's text (D28)", async () => {
+    const units = text.map((x, i) => ({ ...x, unitId: i < 2 ? "u1" : "u2" }));
+    const b = bundle(units);
+    const r = validateSame(b, await askSame(b, model("b1", "the Grey Heron's letter", "all along").ask));
+    expect(r.stored.ops).toEqual([]);
+    expect(r.rejected).toMatchObject([{ rule: "support" }]);
+  });
+
+  it("does not link a person before the registry has met them", () => {
+    const b = bundle(text, [oren, { ...heron, firstSeen: { seq: 3, offset: 5 } }]);
+    const r = validateSame(b, { pairs: [{ pair: "p1", h: "b1", quote: "Oren Pike", confirmed: true }] });
+    expect(r.stored.ops).toMatchObject([{ point: { seq: 3 } }]);
+  });
+
+  it("keeps the earlier of two reveals of one pair", () => {
+    const ops: RegistryOp[] = resolveMentions(d, [], [mention("Oren Pike", 0), mention("The Heron", 1)]).ops;
+    const [a, b] = ops.map((o) => (o as { entityId: string }).entityId) as [string, string];
+    const link = (seq: number): RegistryOp => ({
+      op: "same-as",
+      a,
+      b,
+      at: range(seq, 0, 4),
+      point: { seq, offset: 4 },
+    });
+    for (const order of [
+      [link(9), link(5)],
+      [link(5), link(9)],
+    ]) {
+      const built = buildRegistry(d, [...ops, ...order], []);
+      expect(built.sameAs).toHaveLength(1);
+      expect(built.sameAs[0]!.point.seq).toBe(5);
+    }
+  });
+});
 
 describe("the entity registry (ING-29 to ING-31)", { tags: ["unit"] }, () => {
   it("never merges on a bare surname: it proposes and creates nothing", () => {
