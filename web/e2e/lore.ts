@@ -277,8 +277,23 @@ export const test = base.extend<Options & { lore: Lore; axe: (page: Page) => Pro
       if (javaScriptEnabled === false && r.resourceType() === "script") return;
       if (!/abort|cancel/i.test(failure)) errors.push(`request failed: ${r.url()} ${failure}`);
     });
+    // Firefox names a logged object that is not an Error, such as a cancelled request's DOMException, only as
+    // "JSHandle@object". Its own words are read from the page. Where that page has been left there is nothing
+    // to read, and it is the same cut-off work as the bare "undefined" above.
+    const unread: Promise<void>[] = [];
     page.on("console", (m) => {
-      if (m.type() === "error") report(m.text());
+      if (m.type() !== "error") return;
+      const [thing] = m.args();
+      if (browserName !== "firefox" || m.text() !== "JSHandle@object" || !thing) return report(m.text());
+      unread.push(
+        thing
+          .evaluate((x) => `${String(x)} ${JSON.stringify(x)}`)
+          .then(report, (e: unknown) => {
+            const why = String(e);
+            if (!/context was destroyed|navigat|has been closed|JSHandle is disposed/i.test(why))
+              errors.push(`unreadable console error: ${why}`);
+          }),
+      );
     });
     page.on("pageerror", (e) => report(e.message));
     page.on("response", (r) => {
@@ -287,6 +302,7 @@ export const test = base.extend<Options & { lore: Lore; axe: (page: Page) => Pro
       }
     });
     await use(page);
+    await Promise.all(unread);
     for (const url of importsToCheck) {
       // WebKit's message names no module; a script that is really missing shows as a failed response.
       if (url === undefined) continue;
