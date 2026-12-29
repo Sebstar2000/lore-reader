@@ -8,7 +8,7 @@
   },
   "recipe": "chat",
   "templates": [
-    "system@a05dffd27d7c",
+    "system@7d2a754ec24c",
     "boundary@157b88434ed6",
     "voice-book@ccde15ebca09",
     "stance-steelman@860ac8190042",
@@ -21,7 +21,7 @@
     "kind": "chat",
     "method": "trigram",
     "budget": 16000,
-    "used": 1946,
+    "used": 2020,
     "tokenizer": "estimate"
   },
   "items": [
@@ -29,7 +29,7 @@
       "layer": 1,
       "kind": "rules",
       "ref": "system+boundary+voice-book+stance-steelman+outside-arguments+policy-health+policy-political+policy-dated-views",
-      "tokens": 1092
+      "tokens": 1166
     },
     {
       "layer": 4,
@@ -106,6 +106,6 @@
   "droppedForBudget": 0,
   "lint": [],
   "degraded": [],
-  "tokens": 1946,
-  "textSha": "4db46a00de0046c3"
+  "tokens": 2020,
+  "textSha": "1f9ad48b625ce32f"
 }

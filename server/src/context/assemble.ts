@@ -314,6 +314,11 @@ function labelOf(f: Flags): string {
 /** Said beside a line that shows how the voice speaks, so the model does not take it for a passage about them. */
 const sampleLabel = " (your own words in the book, showing how you speak)";
 
+/** Room for what may follow the context: the framing of its parts, and a request to answer again (BND-27). */
+const closingTokens = 160;
+/** What stands around one passage once written out: its number, its label and the mark for a gap. */
+const framed = (c: { text: string; flags: Flags }): string => `\n\n[…]\n\n[999]${labelOf(c.flags)} ${c.text}`;
+
 /** How much of its paragraph is shown on each side of a selection that is to be explained. */
 const placeChars = 400;
 
@@ -641,7 +646,8 @@ export class Assembler {
     let place: string | null = null;
     if (recipe.term && selection && input.selection) {
       const { bookId, start, end } = input.selection;
-      const text = L.paragraph(b, bookId, start.seq);
+      // The marks are Lore's: a book that has them too could otherwise move where the words seem to be.
+      const text = L.paragraph(b, bookId, start.seq)?.replace(/[⟦⟧]/g, " ") ?? null;
       if (text !== null && start.seq === end.seq && end.offset <= text.length) {
         const from = Math.max(0, start.offset - placeChars);
         const lead =
@@ -674,7 +680,15 @@ export class Assembler {
     const rulesTokens = tok(input.rules.text);
     const questionTokens = tok(input.question);
     const draftTokens = input.draft ? tok(input.draft.text) : 0;
-    const fixed = rulesTokens + questionTokens + draftTokens + (selection ? tok(place ?? selection.text) : 0);
+    const fixed =
+      rulesTokens +
+      questionTokens +
+      draftTokens +
+      (selection ? tok(place ?? selection.text) : 0) +
+      (recipe.term
+        ? tok(`${headers.persona}\n\n${headers.whole}\n\n${headers.words} [999] (${headers.apparatus}):\n""\n\n`) +
+          closingTokens
+        : 0);
     const model = this.d.window?.() ?? null;
     const reservedOutput = Math.min(recipe.budget.maxOutputTokens, model?.maxOutput ?? Infinity);
     const window = (model?.contextWindow ?? recipe.budget.fallbackWindow) - reservedOutput;
@@ -1217,7 +1231,8 @@ export class Assembler {
     pool = clean(pool);
 
     // 4. Budget (BND-37).
-    for (const c of pool) c.tokens = tok(c.text);
+    // An explanation's cap is small and is for the whole request, so each counts as it is written out.
+    for (const c of pool) c.tokens = tok(recipe.term && c.kind !== "turn" ? framed(c) : c.text);
     if (selection) selection.tokens = tok(selection.text);
     const budget = whole ? wholeLimit : Math.min(limit, recipe.budget.usual);
     if (fixed > budget)

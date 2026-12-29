@@ -21,6 +21,10 @@ async function openReader(page: Page, bookId: string, at?: string): Promise<void
   }
 }
 
+/** The words an explanation is asked for, as the model is given them. */
+const selected = (req: ChatRequest): string | undefined =>
+  /⟦(?! and ⟧)([^⟧]+)⟧[^⟦]*What do the selected words mean here\?$/.exec(req.parts.at(-1)!.text)?.[1];
+
 /** A panel beside the text has a button to close it; a sheet over it goes with Escape too. */
 async function close(page: Page): Promise<void> {
   await page.getByRole("button", { name: "Close", exact: true }).click();
@@ -35,8 +39,8 @@ test.describe("explain this (M19)", () => {
 
   test("one press explains the words, apart from the reader's conversations", async ({ page, lore, axe }) => {
     const bookId = await lore.storyBook((req) => ({
-      text: req.parts.at(-1)!.text.includes("meant by “")
-        ? '<outside date="2026">To keep counting is to go on adding things up.</outside> Here it is a warning.'
+      text: selected(req)
+        ? '<outside date="2026">To keep counting is to go on adding things up.</outside> Here it is a warning. [1]'
         : "It has only begun.",
     }));
     const at = await lore.readTo("reader", bookId, "I would keep counting, if I were you");
@@ -80,7 +84,7 @@ test.describe("explain this (M19)", () => {
 
   /** Explains slowly enough for something else to be pressed meanwhile; anything else is answered at once. */
   const slowly = (req: ChatRequest): Scripted => {
-    const words = /meant by “(.+?)” here/.exec(req.parts.at(-1)!.text)?.[1];
+    const words = selected(req);
     return words ? { text: `Meaning of ${words}. [1]`, delayMs: 2500 } : { text: "It has only begun." };
   };
   const quote = "I would keep counting, if I were you";
@@ -128,7 +132,7 @@ test.describe("explain this (M19)", () => {
     test.skip((page.viewportSize()?.width ?? 0) < 1200, "Panels are docked on wide windows only.");
     const asked: string[] = [];
     const bookId = await lore.storyBook((req) => {
-      asked.push(/meant by “(.+?)” here/.exec(req.parts.at(-1)!.text)?.[1] ?? "");
+      asked.push(selected(req) ?? "");
       return { ...slowly(req), delayMs: 12_000 };
     });
     await openReader(page, bookId, await lore.readTo("reader", bookId, quote));
@@ -201,5 +205,26 @@ test.describe("explain this (M19)", () => {
     await expect(page.getByText("It has only begun.")).toBeHidden();
     await expect(page.getByText("Meaning of keep counting.")).toBeHidden();
     await expect(page.locator("li.turn")).toHaveCount(0);
+  });
+
+  test("Stop works from the moment it is shown, before the answer has begun", async ({ page, lore }) => {
+    const bookId = await lore.storyBook((req) => ({ ...slowly(req), delayMs: 0, chunkDelayMs: 2000 }));
+    await openReader(page, bookId, await lore.readTo("reader", bookId, quote));
+    // Held back on the way to the server, so nothing has been named to stop yet.
+    let send = (): void => {};
+    const held = new Promise<void>((done) => (send = done));
+    await page.route("**/turns", async (route) => {
+      await held;
+      await route.continue();
+    });
+    await selectAnd(page, "keep counting", "Explain this");
+    await page.getByRole("button", { name: "Stop", exact: true }).click();
+    await expect(page.getByRole("button", { name: "Stopping…" })).toBeDisabled();
+    send();
+    await expect(page.getByRole("button", { name: "Stopping…" })).toBeHidden({ timeout: 6000 });
+    await expect(page.getByText("Meaning of keep counting.")).toBeHidden();
+    // Nothing more comes: the server stopped too.
+    await page.waitForTimeout(500);
+    await expect(page.getByText("Answering…")).toBeHidden();
   });
 });

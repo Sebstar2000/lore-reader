@@ -894,6 +894,8 @@ const en = {
   convMessageLabel: "Your message",
   convSend: "Send",
   convStop: "Stop",
+  convStopping: "Stopping…",
+  convStopFailed: "The answer couldn't be stopped. Try again.",
   convRetry: "Try again",
   convContinue: "Continue",
   convStreamLost: "The connection dropped before the answer finished. It is shown as far as it was saved.",

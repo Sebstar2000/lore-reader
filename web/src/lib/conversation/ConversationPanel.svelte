@@ -100,6 +100,10 @@
   let draft = $state("");
   let busy = $state(false);
   let streamingId = $state<string | null>(null);
+  /** Stop was pressed: it is sent as soon as the server has said which reply it is writing. */
+  let stopping = $state(false);
+  /** The server has named the reply being written. */
+  let started = false;
   let error = $state("");
   let announcement = $state("");
   let peek = $state<Citation | null>(null);
@@ -409,6 +413,8 @@
           const r = reply();
           r.id = d["turnId"];
           streamingId = r.id;
+          started = true;
+          if (stopping) void sendStop();
           if (typeof d["stance"] === "string") r.stance = d["stance"];
         }
         break;
@@ -458,6 +464,8 @@
     method: "GET" | "POST" = "POST",
   ): Promise<void> {
     busy = true;
+    stopping = false;
+    started = false;
     error = "";
     const id = transcript?.conversation.id ?? "";
     const r = await streamTurn(
@@ -619,7 +627,21 @@
   }
 
   async function stop(): Promise<void> {
-    if (conv && streamingId) await api.stop(conv.id, streamingId);
+    if (stopping) return;
+    stopping = true;
+    if (started) await sendStop();
+  }
+
+  async function sendStop(): Promise<void> {
+    const id = streamingId;
+    if (!conv || !id) return;
+    const r = await api.stop(conv.id, id);
+    if (r.ok && r.data.stopped) return;
+    // Not stopped: it had just ended, which shows in a moment, or it is still being written.
+    await new Promise((done) => setTimeout(done, 1000));
+    if (!busy || streamingId !== id) return;
+    stopping = false;
+    error = messages.convStopFailed;
   }
 
   async function selectVariant(t: Turn): Promise<void> {
@@ -1106,7 +1128,9 @@
           onkeydown={keydown}></textarea>
       </label>
       {#if busy}
-        <button type="button" onclick={() => void stop()}>{messages.convStop}</button>
+        <button type="button" disabled={stopping} onclick={() => void stop()}>
+          {stopping ? messages.convStopping : messages.convStop}
+        </button>
       {:else}
         <button type="submit" class="primary" disabled={!draft.trim() || (transcript ? away : !voice?.available)}>
           {messages.convSend}

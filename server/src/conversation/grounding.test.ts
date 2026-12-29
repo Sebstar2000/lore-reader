@@ -3,7 +3,7 @@
 // again or left out, and what needs no citation. The source stands in for `Release`, whose own rules for a
 // missing or wrong citation number are in release.test.ts: here a number is either announced or absent.
 import { describe, expect, it } from "vitest";
-import { GroundedRelease, needsNoPassage } from "./grounding.ts";
+import { ExplainRelease, GroundedRelease, namesUsed, needsNoPassage } from "./grounding.ts";
 import type { ReleaseEvent, ReleaseStep } from "./release.ts";
 import type { TurnCitation } from "./store.ts";
 
@@ -148,5 +148,118 @@ describe("an author's answer", { tags: ["unit"] }, () => {
       "What is good? Only what I sell.",
     ])
       expect(needsNoPassage(s), s).toBe(false);
+  });
+});
+
+describe("explanations, sentence by sentence (CONV-47, G3, B11)", { tags: ["unit"] }, () => {
+  const names = namesUsed([
+    "Then Tamsin rowed. Tamsin sang, and Tamsin slept at Orford, in Orford.",
+    "He was a very Samson, said Dr. Vell in French.",
+  ]);
+  type Options = Partial<ConstructorParameters<typeof ExplainRelease>[1]>;
+  /** `<<...>>` stands for a marked block. Passage 9 is the selection. */
+  function explain(text: string, o: Options = {}) {
+    const events: ReleaseEvent[] = [];
+    let plain = "";
+    let from = 0;
+    for (const piece of text.split(/(<<|>>)/)) {
+      if (piece === "<<") from = plain.length;
+      else if (piece === ">>")
+        events.push({
+          type: "label",
+          label: {
+            kind: "outside-knowledge",
+            from: (o.prior?.length ?? 0) + from,
+            to: (o.prior?.length ?? 0) + plain.length,
+            date: "2026",
+          },
+        });
+      else plain += piece;
+    }
+    const seen = new Set([...plain.matchAll(/\[(\d)\]/g)].map((m) => Number(m[1])));
+    for (const h of seen) events.push({ type: "citation", citation: citation(h) });
+    events.push({ type: "text", text: plain });
+    const r = new ExplainRelease(
+      { push: () => ({ events: [] }), end: () => ({ events }) },
+      { outsideDate: "2026", names, words: "lamp", supports: (c) => c.handle !== 9, prior: "", ...o },
+    );
+    const s = r.end();
+    const out = s.events.map((e) => (e.type === "text" ? e.text : "")).join("");
+    const labelled = s.events.flatMap((e) =>
+      e.type === "label" ? [out.slice(e.label.from - (o.prior?.length ?? 0), e.label.to - (o.prior?.length ?? 0))] : [],
+    );
+    return { text: out.trim(), labelled, hit: s.hit?.kind };
+  }
+
+  it("knows a book's people from its places and from general words", () => {
+    expect([...names]).toEqual([
+      ["Tamsin", 3],
+      ["Samson", 1],
+      ["Vell", 1],
+    ]);
+  });
+
+  it("joins what is general knowledge into one stretch, and leaves cited sentences as they are", () => {
+    expect(explain("A lamp gives light. <<It burns oil.>> Here it is hers [1].")).toEqual({
+      text: "A lamp gives light. It burns oil. Here it is hers [1].",
+      labelled: ["A lamp gives light. It burns oil."],
+      hit: undefined,
+    });
+  });
+
+  it("needs a passage for what names someone of the book, and drops what goes on from it", () => {
+    expect(explain("A lamp gives light. Tamsin drowns. The weir takes her. It is hers [1].").text).toBe(
+      "A lamp gives light. It is hers [1].",
+    );
+    expect(explain("<<A light. Tamsin drowns with it.>>").hit).toBe("ungrounded");
+    expect(explain("She drowns with it.").hit).toBe("ungrounded");
+    expect(explain("Tamsin holds it [9].").hit).toBe("ungrounded");
+    // Nothing is ahead of a reader who has finished.
+    expect(explain("Tamsin drowns.", { names: null }).labelled).toEqual(["Tamsin drowns."]);
+  });
+
+  it("lets an allusion be explained by its name", () => {
+    expect(explain("<<Samson was a judge of great strength.>>", { words: "a very Samson" }).hit).toBeUndefined();
+  });
+
+  it("does not end a sentence inside a quotation or after a title", () => {
+    expect(explain("Dr. Vell says “A lamp. I am sorry.” of it [2].").text).toBe(
+      "Dr. Vell says “A lamp. I am sorry.” of it [2].",
+    );
+  });
+
+  it("goes on with a sentence that was cut off, but judges every new one", () => {
+    const cut = { prior: "The lamp was a thing of brass and" };
+    expect(explain("glass. Light, in general. Hers too [3].", cut)).toMatchObject({
+      text: "glass. Light, in general. Hers too [3].",
+      labelled: ["Light, in general."],
+    });
+    expect(explain("Tamsin drowns with it.", cut).hit).toBe("ungrounded");
+    expect(explain("A lamp gives light.", { prior: "It is hers. [1] " }).labelled).toEqual(["A lamp gives light."]);
+  });
+
+  it("keeps an unchecked quotation of two sentences whole, with its label", () => {
+    const text = "It says A light. Not hers. [2]";
+    const events: ReleaseEvent[] = [
+      { type: "text", text },
+      { type: "citation", citation: citation(2) },
+      { type: "label", label: { kind: "paraphrase", from: 8, to: 26, handle: 2 } },
+    ];
+    const r = new ExplainRelease(
+      { push: () => ({ events: [] }), end: () => ({ events }) },
+      { outsideDate: "2026", names, words: "lamp", supports: () => true, prior: "" },
+    );
+    expect(r.end().events.filter((e) => e.type === "label")).toEqual([events[2]]);
+  });
+
+  it("takes a rarely named person for the book's, unless the reader selected the name", () => {
+    expect(explain("<<Vell is the murderer.>>").hit).toBe("ungrounded");
+  });
+
+  it("keeps to the book when general knowledge is off", () => {
+    const o = { outsideDate: null };
+    expect(explain("A lamp gives light. Here it is hers [1]. The passages do not say more.", o).text).toBe(
+      "Here it is hers [1]. The passages do not say more.",
+    );
   });
 });

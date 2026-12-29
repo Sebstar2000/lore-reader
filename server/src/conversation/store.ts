@@ -438,6 +438,11 @@ export class ConversationStore {
     return this.get(ownerUserId, id);
   }
 
+  /** The boundary mode set by Lore itself, not by the reader against a revision they saw. */
+  setBoundaryMode(id: string, mode: BoundaryMode): void {
+    this.db.prepare(`UPDATE conversations SET boundary_mode = ?, revision = revision + 1 WHERE id = ?`).run(mode, id);
+  }
+
   /** The stance a participant now speaks in: the one of its latest reply, shown in the header (PHIL-8). */
   setStance(id: string, participantId: string, stance: string): void {
     const r = this.db.prepare(`SELECT participants FROM conversations WHERE id = ?`).get(id) as
