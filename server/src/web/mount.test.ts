@@ -3,9 +3,12 @@
 // what it was given and calls the API through the caller the server hands it.
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { App } from "../app.ts";
 import {
+  askAndLeave,
+  listsOpenFiles,
+  openFiles,
   rawRequest,
   removeTemp,
   startTestApp,
@@ -105,6 +108,15 @@ describe("web app mount (WEB-O1)", { tags: ["integration"] }, () => {
     // The API and health stay the server's.
     expect((await get("/api/v1/nope")).headers.get("content-type")).toBe("application/problem+json");
     expect(await (await get("/healthz")).text()).toBe("ok");
+  });
+
+  it.skipIf(!listsOpenFiles)("closes the file when a visitor leaves early, which would end the server", async () => {
+    const get = await boot();
+    const client = path.join(build!, "client");
+    writeFileSync(path.join(client, "_app", "immutable", "big.js"), Buffer.alloc(400_000, 32));
+    await askAndLeave(app!.port(), "/_app/immutable/big.js");
+    await vi.waitFor(() => expect(openFiles(client)).toEqual([]));
+    expect((await get("/healthz")).status).toBe(200);
   });
 
   it("refuses cross-origin and oversized posts to pages", async () => {

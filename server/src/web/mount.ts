@@ -11,6 +11,7 @@ import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { pathToFileURL } from "node:url";
 import { problems } from "../http/problem.ts";
+import { sendOpenFile } from "../http/send-file.ts";
 import { requestTarget } from "../http/server.ts";
 
 /** What the server tells a page request about itself. */
@@ -149,7 +150,7 @@ export async function loadWebApp(dir: string, publicOrigin: string, maxBodyBytes
           res.end();
           return;
         }
-        await pipeline(fh.createReadStream(), res).catch(() => res.destroy());
+        await sendOpenFile(fh, res);
         return;
       }
       const over = { exceeded: false };

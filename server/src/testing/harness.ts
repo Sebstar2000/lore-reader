@@ -2,7 +2,7 @@
 // Test harness (QA-3, QA-7). Every test that touches storage gets its own data directory in the system
 // temp directory, migrated with the real migrations; the harness refuses any path outside it. Clocks and
 // ids are injected: ids come from a seed that is printed when a test fails.
-import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readlinkSync, realpathSync, rmSync } from "node:fs";
 import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -170,6 +170,34 @@ export function rawRequest(port: number, start: string, headers: string[] = [], 
 }
 
 /** Headers for requests as the given user: a fresh cookie session plus the instance's Origin. */
+/** Ask for a file many times and leave at once each time, before, while and after the server opens it. */
+export async function askAndLeave(port: number, target: string, headers: string[] = [], times = 120): Promise<void> {
+  for (let i = 0; i < times; i++)
+    await new Promise<void>((resolve) => {
+      const s = connect(port, "127.0.0.1", () => {
+        s.write([`GET ${target} HTTP/1.1`, "Host: x", ...headers, "", ""].join("\r\n"));
+        setTimeout(() => s.destroy(), i % 4);
+      });
+      s.on("error", () => undefined);
+      s.on("close", () => resolve());
+    });
+}
+
+/** Whether this system can say which files the process has open (`openFiles`). */
+export const listsOpenFiles = existsSync("/proc/self/fd");
+
+/** The files under `dir` that this process has open. */
+export function openFiles(dir: string): string[] {
+  return readdirSync("/proc/self/fd").flatMap((fd) => {
+    try {
+      const file = readlinkSync(`/proc/self/fd/${fd}`);
+      return file.startsWith(realpathSync(dir)) ? [file] : [];
+    } catch {
+      return []; // Closed since it was listed.
+    }
+  });
+}
+
 export function cookieFor(app: App, userId: string): Record<string, string> {
   const { token } = app.accounts.sessions.create(userId, "cookie");
   return { cookie: `${app.accounts.sessions.cookieName}=${token}`, origin: testOrigin };

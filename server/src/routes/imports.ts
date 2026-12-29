@@ -2,9 +2,9 @@
 // Import and canonical text routes (LIB §6.1, §6.3). Uploads are the raw file as the request body, one
 // file per request (LIB-8: several files are several requests, each with its own import record).
 import { open } from "node:fs/promises";
-import { pipeline } from "node:stream/promises";
 import path from "node:path";
 import { ProblemError, problems } from "../http/problem.ts";
+import { sendOpenFile } from "../http/send-file.ts";
 import type { RouteDef } from "../http/router.ts";
 import type { ImportService } from "../library/imports.ts";
 import { type CanonicalText, TextError } from "../library/text.ts";
@@ -171,8 +171,7 @@ export function importRoutes(d: {
         res.setHeader("x-content-type-options", "nosniff");
         res.setHeader("cache-control", "private, max-age=31536000, immutable");
         res.setHeader("vary", "Cookie"); // Another account in this browser asks again (P7).
-        // pipeline closes the file if the client goes away (a bare pipe leaks it to the garbage collector).
-        void pipeline(file.createReadStream(), res).catch(() => res.destroy());
+        void sendOpenFile(file, res);
         return { streamed: true };
       },
     },
