@@ -51,7 +51,8 @@ import {
 export const explainMaxChars = 300;
 
 /** What an explanation asks, in the reader's place: the words are the book's, so the server writes it (CONV-I2). */
-export const explainQuestion = (words: string): string => `What does “${words.replace(/\s+/g, " ").trim()}” mean here?`;
+export const explainQuestion = (words: string): string =>
+  `Who or what is meant by “${words.replace(/\s+/g, " ").trim()}” here?`;
 
 /** A turn scope with the reply id it was made for and the controller that stops it. */
 type TurnRun = TurnScope & { turnId: string; abort: AbortController };

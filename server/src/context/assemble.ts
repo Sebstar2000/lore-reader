@@ -963,18 +963,26 @@ export class Assembler {
         for (const t of near)
           if (knownBlock(s.bookId, t.seq)) add(s.bookId, t.seq, Math.abs(t.seq - s.start.seq), "neighbour", 2);
       }
-      // Where the words were first used: a person, place or thing is usually introduced there, and a search by
-      // closeness has no reason to put that first.
+      // Where the words were first used, since a person, place or thing is usually introduced there, and where the
+      // text says most about them. A search by closeness puts one short line of talk that has the name above the
+      // paragraph that tells what its owner did.
       const words = term === null ? null : wholeWords(term);
-      const firstAt = new Map<string, number>();
-      for (const e of words ? b.books : [])
-        for (const t of L.text(b, e.bookId)) {
-          const i = t.text.search(words!);
-          if (i < 0 || !knownBlock(e.bookId, t.seq)) continue;
-          add(e.bookId, t.seq, 0, "first");
-          firstAt.set(`${e.bookId}:${t.seq}`, i);
-          break;
-        }
+      const wordsAt = new Map<string, number>();
+      for (const e of words ? b.books : []) {
+        const uses = L.text(b, e.bookId)
+          .filter((t) => knownBlock(e.bookId, t.seq))
+          .map((t) => ({ t, at: t.text.search(words!), n: t.text.split(words!).length - 1 }))
+          .filter((u) => u.at >= 0);
+        const use = (u: (typeof uses)[number], rank: number, source: string): void => {
+          add(e.bookId, u.t.seq, rank, source);
+          wordsAt.set(`${e.bookId}:${u.t.seq}`, u.at);
+        };
+        if (uses[0]) use(uses[0], 0, "first");
+        uses
+          .sort((x, y) => y.n - x.n || y.t.text.length - x.t.text.length)
+          .slice(0, recipe.retrieve.uses)
+          .forEach((u, i) => use(u, i, "uses"));
+      }
       // The unit asked about: its own passages nearest the question, or its opening when none share a word
       // with it, and twice the weight for any of its passages another search found.
       if (focus && unitText.length) {
@@ -1055,11 +1063,11 @@ export class Assembler {
           const x = blocks.get(`${bookId}:${t.seq}`)!;
           // A long block is cut to its start, but one on the page to what the reader has just read.
           const onPage = pageRank.has(`${bookId}:${t.seq}`) && !x.sources.has("neighbour");
-          // The paragraph a selection starts in, or its words were first used in, is cut around them, or they
+          // The paragraph a selection starts in, or one found for its words, is cut around them, or they
           // could be left out.
           const at = selection?.citations[0]?.start;
           const about =
-            at && selection!.bookId === bookId && at.seq === t.seq ? at.offset : firstAt.get(`${bookId}:${t.seq}`);
+            at && selection!.bookId === bookId && at.seq === t.seq ? at.offset : wordsAt.get(`${bookId}:${t.seq}`);
           const upTo = about === undefined ? 0 : Math.min(t.text.length, about + Math.floor(recipe.maxBlockChars / 2));
           const cut = whole
             ? { from: 0, text: t.text }

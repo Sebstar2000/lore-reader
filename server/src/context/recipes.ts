@@ -22,6 +22,8 @@ export interface Recipe {
     moment: number;
     /** Blocks either side of a selection. */
     neighbours: number;
+    /** The blocks that use the selected words most, for a turn that explains them. */
+    uses: number;
     /** Facts about the voice, and facts the search finds, each. */
     facts: number;
     /** Earlier recaps that bear on the question; a broad one has the whole trail to choose from. */
@@ -62,7 +64,7 @@ const base: Omit<Recipe, "id"> = {
   floors: { persona: 800, samples: 400, page: 500, passages: 1200, history: 600, perBook: 300 },
   // The passage that answers a question about an earlier chapter often ranks 9th to 20th by meaning, so the search
   // goes deep and the budget has room for what it finds (BND-37).
-  retrieve: { vector: 24, lexical: 24, recent: 6, moment: 12, neighbours: 0, facts: 12, recaps: 3 },
+  retrieve: { vector: 24, lexical: 24, recent: 6, moment: 12, neighbours: 0, uses: 0, facts: 12, recaps: 3 },
   budget: {
     usual: 16_000,
     whole: 16_000,
@@ -98,7 +100,7 @@ export const recipes = {
     id: "explain",
     layers: { ...base.layers, history: false },
     floors: { persona: 500, samples: 0, page: 0, passages: 1500, history: 0, perBook: 0 },
-    retrieve: { vector: 8, lexical: 8, recent: 0, moment: 0, neighbours: 2, facts: 6, recaps: 1 },
+    retrieve: { vector: 8, lexical: 8, recent: 0, moment: 0, neighbours: 2, uses: 4, facts: 6, recaps: 1 },
     budget: { ...base.budget, usual: 4_000, whole: 4_000 },
     needsSelection: true,
     term: true,

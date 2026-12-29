@@ -35,7 +35,7 @@ test.describe("explain this (M19)", () => {
 
   test("one press explains the words, apart from the reader's conversations", async ({ page, lore, axe }) => {
     const bookId = await lore.storyBook((req) => ({
-      text: req.parts.at(-1)!.text.includes("What does “")
+      text: req.parts.at(-1)!.text.includes("meant by “")
         ? '<outside date="2026">To keep counting is to go on adding things up.</outside> Here it is a warning.'
         : "It has only begun.",
     }));
@@ -50,7 +50,7 @@ test.describe("explain this (M19)", () => {
     // Every action is within reach, on a phone too.
     await selectAnd(page, "keep counting", "Copy");
     await selectAnd(page, "keep counting", "Explain this");
-    await expect(page.getByText("What does “keep counting” mean here?")).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByText("Who or what is meant by “keep counting” here?")).toBeVisible({ timeout: 30_000 });
     await expect(page.getByText("Here it is a warning.")).toBeVisible();
     await expect(page.getByTitle("From outside the book (as of 2026)")).toBeVisible();
     await expect(page.getByText("May add general knowledge from outside the book")).toBeVisible();
@@ -80,7 +80,7 @@ test.describe("explain this (M19)", () => {
 
   /** Explains slowly enough for something else to be pressed meanwhile; anything else is answered at once. */
   const slowly = (req: ChatRequest): Scripted => {
-    const words = /What does “(.+?)” mean/.exec(req.parts.at(-1)!.text)?.[1];
+    const words = /meant by “(.+?)” here/.exec(req.parts.at(-1)!.text)?.[1];
     return words ? { text: `Meaning of ${words}. [1]`, delayMs: 2500 } : { text: "It has only begun." };
   };
   const quote = "I would keep counting, if I were you";
@@ -130,7 +130,7 @@ test.describe("explain this (M19)", () => {
     await openReader(page, bookId, at);
     await selectAnd(page, "keep counting", "Explain this");
     await expect(
-      page.getByText("What does “keep counting” mean here?").or(page.locator("li.turn.reader")),
+      page.getByText("Who or what is meant by “keep counting” here?").or(page.locator("li.turn.reader")),
     ).toBeVisible();
     // Sent, and not yet answered.
     await page.waitForTimeout(500);
