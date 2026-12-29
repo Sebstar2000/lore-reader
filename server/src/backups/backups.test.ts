@@ -7,7 +7,17 @@ import { afterEach, describe, expect, it } from "vitest";
 import { DatabaseLockedError } from "../db/database.ts";
 import { migrations } from "../db/migrations/index.ts";
 import type { Migration } from "../db/migrations.ts";
-import { dump, dumpDatabase, openTestInstance, seedUser, testEnv, type TestEnv } from "../testing/harness.ts";
+import {
+  dump,
+  dumpDatabase,
+  openTestInstance,
+  seedUser,
+  startTestApp,
+  testEnv,
+  testOrigin,
+  testPassword,
+  type TestEnv,
+} from "../testing/harness.ts";
 import { restore, RestoreError, verifyBackup } from "./restore.ts";
 import { pageOf } from "../http/pagination.ts";
 import {
@@ -149,6 +159,42 @@ describe("backups", { tags: ["integration"] }, () => {
     manifest.files = manifest.files.filter((f) => f.path !== databaseFileName);
     writeFileSync(file, JSON.stringify(manifest));
     await expect(restore({ ...common, backup: id })).rejects.toThrow(/does not list its database/);
+  });
+
+  it("lets nothing from the backup back in: every sign-in, invite and reset link is refused (SRV-51)", async () => {
+    const t = env();
+    let app = await startTestApp(t);
+    const call = async (method: string, at: string, headers: Record<string, string>, body?: unknown) =>
+      (
+        await fetch(`http://127.0.0.1:${app.port()}${at}`, {
+          method,
+          headers: { origin: testOrigin, "content-type": "application/json", ...headers },
+          ...(body ? { body: JSON.stringify(body) } : {}),
+        })
+      ).status;
+    const adminId = (app.instance.db.prepare(`SELECT id FROM users WHERE role = 'admin'`).get() as { id: string }).id;
+    const readerId = await seedUser(app.instance.db, t, "reader");
+    const { accounts } = app;
+    const browser = { cookie: `${accounts.sessions.cookieName}=${accounts.sessions.create(readerId, "cookie").token}` };
+    const device = { authorization: `Bearer ${accounts.sessions.create(readerId, "device", "Phone").token}` };
+    const invite = accounts.createInvite(adminId, "member", undefined).token;
+    const reset = accounts.issueResetLink(adminId, readerId).token;
+    for (const who of [browser, device]) expect(await call("GET", "/api/v1/me", who)).toBe(200);
+    const id = await app.instance.backups.backupNow("manual", "in use");
+    await app.stop("test");
+    await restore({ config: t.config, clock: t.clock, ids: t.ids, log: t.logs.log, backup: id });
+    app = await startTestApp(t);
+    try {
+      for (const who of [browser, device]) expect(await call("GET", "/api/v1/me", who)).toBe(401);
+      const password = "a brand new passphrase";
+      const accept = { token: invite, username: "guest", password };
+      expect(await call("POST", "/api/v1/auth/invites/accept", {}, accept)).toBe(404);
+      expect(await call("POST", "/api/v1/auth/reset", {}, { token: reset, password })).toBe(404);
+      const signIn = { identifier: "reader", password: testPassword };
+      expect(await call("POST", "/api/v1/auth/sign-in", {}, signIn)).toBe(200);
+    } finally {
+      await app.stop("test");
+    }
   });
 
   it("restores onto a fresh volume from a backup directory path", async () => {

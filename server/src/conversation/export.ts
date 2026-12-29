@@ -43,18 +43,23 @@ export function exportJson(x: ExportInput): unknown {
   };
 }
 
-/** Text someone else wrote, so that opening the file never loads a picture or runs HTML from it. */
-const inert = (s: string): string => s.replace(/!\[/g, "!\\[").replace(/<(?=[a-z!/?])/gi, "\\<");
+/**
+ * Titles, names and text all come from books, readers and models, so the whole file is made inert: no viewer
+ * loads a picture or runs HTML from it. Every picture starts with `![` and every tag with `<` and one of
+ * these characters, and Lore writes neither itself. The `<` becomes an entity, because a backslash already
+ * in the text would undo one put in front of it.
+ */
+const inert = (s: string): string => s.replace(/!\[/g, "!\\[").replace(/<(?=[a-z!/?])/gi, "&lt;");
 
 const quote = (s: string): string =>
-  inert(s)
+  s
     .split(/\r?\n/)
     .map((l) => `> ${l}`)
     .join("\n");
 
 export function exportMarkdown(x: ExportInput): string {
   const c = x.conversation;
-  const out: string[] = [`# ${inert(c.title || "Conversation")}`, ""];
+  const out: string[] = [`# ${c.title || "Conversation"}`, ""];
   const voices = c.participants.map((p) => x.voiceNames[p.id] ?? p.voiceId).join(", ");
   out.push(`Voices: ${voices} (${x.simulationLabel})`, `Started: ${c.createdAt}`, "");
   for (const { turn: t, collapsed, links, units } of x.turns) {
@@ -76,18 +81,17 @@ export function exportMarkdown(x: ExportInput): string {
     if (t.author === "voice" && !t.selected) meta.push(`Variant ${t.variantIndex + 1}, not selected`);
     out.push(`_${meta.filter(Boolean).join(" · ")}_`, "");
     if (t.selection) out.push(quote(t.selection.exact), "");
-    if (t.text) out.push(inert(t.text), "");
+    if (t.text) out.push(t.text, "");
     for (const l of t.labels) {
       const span = t.text.slice(l.from, l.to);
-      if (l.kind === "paraphrase") out.push(`- Paraphrase (not an exact quotation): ${inert(span)}`);
-      if (l.kind === "outside-knowledge")
-        out.push(`- Outside the book${l.date ? ` (as of ${l.date})` : ""}: ${inert(span)}`);
+      if (l.kind === "paraphrase") out.push(`- Paraphrase (not an exact quotation): ${span}`);
+      if (l.kind === "outside-knowledge") out.push(`- Outside the book${l.date ? ` (as of ${l.date})` : ""}: ${span}`);
     }
     for (const ct of t.citations) {
       const link = links[ct.handle];
       const tags = ct.labels.length ? ` (${ct.labels.join(", ")})` : "";
       const u = units?.[ct.handle];
-      const place = u?.title || u?.label ? ` ${inert(u.title ?? u.label ?? "")}` : "";
+      const place = u?.title || u?.label ? ` ${u.title ?? u.label ?? ""}` : "";
       out.push(
         `[${ct.handle}]${place}${tags}${ct.orphaned ? " (passage no longer found)" : ""}${link ? ` ${link}` : ""}`,
         "",
@@ -95,10 +99,10 @@ export function exportMarkdown(x: ExportInput): string {
       if (ct.text) out.push(quote(ct.text), "");
     }
   }
-  return (
+  return inert(
     out
       .join("\n")
       .replace(/\n{3,}/g, "\n\n")
-      .trimEnd() + "\n"
+      .trimEnd() + "\n",
   );
 }

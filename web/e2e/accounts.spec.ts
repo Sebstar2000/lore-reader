@@ -238,6 +238,20 @@ test.describe("account and users (WEB-40, WEB-43)", () => {
     await expect(page.getByText("Old phone")).toHaveCount(0);
     expect(lore.app.accounts.sessions.isLive(elsewhere.id)).toBe(false);
 
+    // Asked to, it keeps the others: this browser still gets a new session.
+    const spared = lore.app.accounts.sessions.create(id, "device", "Desk");
+    const cookie = async () => (await page.context().cookies()).find((c) => c.httpOnly)?.value;
+    const was = await cookie();
+    await page.getByLabel("Keep my other devices signed in").check();
+    await change("another long passphrase here", "yet another long passphrase");
+    await expect(page.getByText("Desk")).toBeVisible();
+    expect(lore.app.accounts.sessions.isLive(spared.id)).toBe(true);
+    expect(await cookie()).not.toBe(was);
+    const old = await fetch(`http://127.0.0.1:${lore.app.port()}/api/v1/me`, {
+      headers: { cookie: `${lore.app.accounts.sessions.cookieName}=${was}` },
+    });
+    expect(old.status).toBe(401);
+
     lore.app.accounts.sessions.create(id, "device", "Tablet");
     const kept = lore.app.accounts.sessions.create(id, "device", "Laptop");
     await page.reload();

@@ -33,7 +33,8 @@ import {
   type PreviousSections,
   splitSections,
 } from "./build.ts";
-import type { ConvertJob, ConvertResult } from "./convert-worker.ts";
+import { type ConvertJob, type ConvertNeeds, type ConvertResult, diskFullMessage } from "./convert-worker.ts";
+import { DiskRoom } from "./disk-room.ts";
 import { checkDrm, ConversionError, looksLikeEpub, openEpub } from "./epub.ts";
 import { type Anchor, type AnchorStatus, buildRemapTable, remapAnchors, type RemapTable } from "./remap.ts";
 import { wordCount } from "./roles.ts";
@@ -281,10 +282,10 @@ export interface ImportServiceDeps {
   freeBytes?: () => Promise<number>;
 }
 
-/** Uploads and conversions stop while the disk still has room for the database and its backups. */
+/** What imports leave free on the disk, for the database, its backups and small files. */
 export const DISK_RESERVE_BYTES = 256 * 1024 * 1024;
-/** How often a long upload looks at the disk again. */
-const DISK_CHECK_BYTES = 16 * 1024 * 1024;
+/** How much room an upload claims at a time: its size is not known until it ends. */
+const DISK_CLAIM_BYTES = 16 * 1024 * 1024;
 /** Imports one account may have open (converting or waiting for confirmation) at a time. */
 export const MAX_OPEN_IMPORTS = 200;
 /** A conversion that the server went down in this many times is not tried again. */
@@ -335,8 +336,14 @@ export class ImportService {
   /** The import an AI check is running for, so cancelling it stops the questions. */
   private checking: { id: string; stop: AbortController } | null = null;
 
+  private readonly room: DiskRoom;
+
   constructor(d: ImportServiceDeps) {
     this.d = d;
+    this.room = new DiskRoom(
+      () => d.freeBytes?.() ?? diskSpace(this.stagingRoot).then((s) => s.freeBytes),
+      DISK_RESERVE_BYTES,
+    );
   }
 
   get stagingRoot(): string {
@@ -381,30 +388,30 @@ export class ImportService {
     const hash = createHash("sha256");
     const limit = this.uploadLimit();
     let size = 0;
-    let checked = 0;
+    const file = createWriteStream(path.join(dir, "source"));
+    const room = this.room.claim(() => file.bytesWritten);
+    let allowed = 0;
     // A refusal is still answered, so stopping early must not destroy the request.
     const source = body instanceof Readable ? body.iterator({ destroyOnReturn: false }) : body;
-    const checkDisk = (): Promise<void> => this.checkDisk();
     try {
-      await checkDisk();
-      await pipeline(
-        async function* () {
-          for await (const chunk of source as AsyncIterable<Buffer>) {
-            size += chunk.length;
-            if (size > limit) throw problems.bodyTooLarge(limit);
-            if (size - checked > DISK_CHECK_BYTES) {
-              checked = size;
-              await checkDisk();
-            }
-            hash.update(chunk);
-            yield chunk;
+      await pipeline(async function* () {
+        for await (const chunk of source as AsyncIterable<Buffer>) {
+          size += chunk.length;
+          if (size > limit) throw problems.bodyTooLarge(limit);
+          if (size > allowed) {
+            const more = await room.extend(size + DISK_CLAIM_BYTES, size);
+            if (more === null) throw diskFull();
+            allowed = more;
           }
-        },
-        createWriteStream(path.join(dir, "source")),
-      );
+          hash.update(chunk);
+          yield chunk;
+        }
+      }, file);
     } catch (e) {
       await rm(dir, { recursive: true, force: true });
       throw (e as NodeJS.ErrnoException).code === "ENOSPC" ? diskFull() : e;
+    } finally {
+      room.release();
     }
     if (size === 0) {
       await rm(dir, { recursive: true, force: true });
@@ -413,10 +420,15 @@ export class ImportService {
     return { id, size, sha256: hash.digest("hex") };
   }
 
-  /** Refuse when the disk is nearly full: a full disk stops every write on the server, not just imports. */
-  private async checkDisk(): Promise<void> {
-    const free = await (this.d.freeBytes?.() ?? diskSpace(this.stagingRoot).then((s) => s.freeBytes));
-    if (free < DISK_RESERVE_BYTES) throw diskFull();
+  /** Run `write`, which writes `bytes` to the data disk, or refuse when that would leave too little free. */
+  private async withRoom<T>(bytes: number, write: () => Promise<T>): Promise<T> {
+    const room = this.room.claim();
+    try {
+      if ((await room.extend(bytes)) === null) throw diskFull();
+      return await write();
+    } finally {
+      room.release();
+    }
   }
 
   /** The upload size limit: the configured maximum, or an admin's lower limit (SRV-41). */
@@ -719,12 +731,6 @@ export class ImportService {
 
   private async convertRow(id: string, row: ImportRow): Promise<void> {
     this.setStatus(id, "converting");
-    try {
-      await this.checkDisk();
-    } catch (e) {
-      if (!(e instanceof ProblemError)) throw e;
-      return this.fail(id, "disk-full", e.detail ?? e.title);
-    }
     const l = this.d.config.library;
     const job: ConvertJob = {
       dir: this.dir(id),
@@ -801,12 +807,14 @@ export class ImportService {
       });
       this.running.add(worker);
       let settled = false;
+      const room = this.room.claim();
       const done = (r: ConvertResult): void => {
         if (settled) return;
         settled = true;
         clearTimeout(timer);
         this.running.delete(worker);
-        void worker.terminate();
+        // The room is given back once the thread has ended, since it may be writing until then.
+        void worker.terminate().finally(() => room.release());
         resolve(r);
       };
       const timer = setTimeout(
@@ -818,7 +826,14 @@ export class ImportService {
           }),
         timeoutMs,
       );
-      worker.once("message", (m: ConvertResult) => done(m));
+      const full = (): void => done({ ok: false, code: "disk-full", message: diskFullMessage });
+      worker.on("message", (m: ConvertResult | ConvertNeeds) => {
+        if ("ok" in m) return done(m);
+        room.extend(m.needs).then((ok) => {
+          if (ok === null) full();
+          else if (!settled) worker.postMessage("write");
+        }, full);
+      });
       worker.once("error", (e: unknown) => {
         const memory = /memory/i.test((e as Error).message);
         done({
@@ -1220,7 +1235,9 @@ export class ImportService {
     let profileChanged = false;
     const versionExists =
       db.prepare(`SELECT 1 FROM content_versions WHERE book_id = ? AND id = ?`).get(bookId, cv) !== undefined;
+    const room = this.room.claim();
     try {
+      if ((await room.extend(bytes)) === null) throw diskFull();
       // A file already at the final path is kept only if it is this exact source (a crash can leave a
       // truncated copy behind); otherwise it is written to a temporary file and renamed into place.
       const sourcePath = path.join(data, sourceRel);
@@ -1406,6 +1423,8 @@ export class ImportService {
         if (!used) await rm(path.join(data, rel), { force: true });
       }
       throw e;
+    } finally {
+      room.release();
     }
     await rm(this.dir(id), { recursive: true, force: true });
     if (prev) {
@@ -1553,8 +1572,13 @@ export class ImportService {
     const id = uuid7(this.d.ids, this.d.clock.now());
     await mkdir(this.dir(id), { recursive: true });
     const src = path.join(this.d.config.paths.data, v.source_file);
-    await copyFile(src, path.join(this.dir(id), "source"));
     const size = (await stat(src)).size;
+    try {
+      await this.withRoom(size, () => copyFile(src, path.join(this.dir(id), "source")));
+    } catch (e) {
+      await rm(this.dir(id), { recursive: true, force: true });
+      throw e;
+    }
     const base = JSON.parse(v.choices) as PreflightChoices;
     const merged = choices === undefined ? base : mergeChoices(base, choices);
     try {

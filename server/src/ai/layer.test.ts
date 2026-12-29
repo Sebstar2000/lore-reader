@@ -503,18 +503,56 @@ describe("provider layer edge cases (self-review)", { tags: ["unit"] }, () => {
   it("counts a thinking model's stopped answer at its whole reservation, since its thinking is billed unseen", async () => {
     const { ai, fake } = fakeAi(instance, t);
     ai.catalogue.put(chatModel("fake:chat-a", { reasoning: ["low", "high"] }));
-    const ac = new AbortController();
-    fake.script = [{ text: "slow answer", chunkDelayMs: 5 }];
-    const run = (async () => {
-      for await (const e of ai.layer.stream(
-        { role: "chat", purpose: "test", signal: ac.signal },
-        { parts, maxOutputTokens: 500 },
-      ))
-        if (e.type === "delta") ac.abort();
-    })();
-    await expect(run).rejects.toBeInstanceOf(AiError);
-    // At one unit per million tokens, the 500 output tokens alone are 0.0005; the text seen was a few.
-    expect(ai.budgets.instance().spent).toBeGreaterThanOrEqual(0.0005);
+    const micros = (): { spent: number; reserved: number } =>
+      instance.db
+        .prepare(`SELECT spent_micros AS spent, reserved_micros AS reserved FROM budgets WHERE scope = 'instance'`)
+        .get() as { spent: number; reserved: number };
+    /** Ask, stop as told, and return what was held for the call and what it was settled at. */
+    const stopped = async (when: "thinking" | "answering"): Promise<{ held: number; charged: number }> => {
+      const ac = new AbortController();
+      fake.script = [when === "thinking" ? { text: "x", delayMs: 40 } : { text: "slow answer", chunkDelayMs: 5 }];
+      const before = micros();
+      let held = 0;
+      if (when === "thinking")
+        setTimeout(() => {
+          held = micros().reserved - before.reserved;
+          ac.abort();
+        }, 10);
+      const run = (async () => {
+        for await (const e of ai.layer.stream(
+          { role: "chat", purpose: "test", signal: ac.signal },
+          { parts, maxOutputTokens: 500 },
+        ))
+          if (e.type === "delta" && !held) {
+            held = micros().reserved - before.reserved;
+            ac.abort();
+          }
+      })();
+      await expect(run).rejects.toBeInstanceOf(AiError);
+      expect(micros().reserved).toBe(before.reserved);
+      return { held, charged: micros().spent - before.spent };
+    };
+    for (const when of ["answering", "thinking"] as const) {
+      const { held, charged } = await stopped(when);
+      // The input and the whole output allowance: more than the 500 output tokens alone.
+      expect(held, when).toBeGreaterThan(500);
+      expect(charged, when).toBe(held);
+    }
+
+    // An answer that finishes reports its usage, and counts at that.
+    fake.script = [{ text: "done" }];
+    const start = micros().spent;
+    await collect(ai.layer.stream({ role: "chat", purpose: "test" }, { parts, maxOutputTokens: 500 }));
+    expect(micros().spent - start).toBeLessThan(500);
+
+    // What a stopped answer took is gone for the next question.
+    const { held } = await stopped("answering");
+    ai.budgets.setInstance({ limit: (micros().spent + held - 1) / 1_000_000, enabled: true });
+    const calls = fake.chatCalls.length;
+    await expect(
+      collect(ai.layer.stream({ role: "chat", purpose: "test" }, { parts, maxOutputTokens: 500 })),
+    ).rejects.toMatchObject({ code: "BudgetExceeded" });
+    expect(fake.chatCalls).toHaveLength(calls);
   });
 
   it("never sends a queued call or a key to an address the provider was moved to (AI-29)", async () => {

@@ -14,7 +14,8 @@ import { chatModel, FakeAdapter, type Scripted } from "../testing/ai.ts";
 import { cookieFor, seedUser, startTestApp, testEnv, type TestEnv } from "../testing/harness.ts";
 import { api, type Client, importBook, type Json, readingBasis } from "../testing/library.ts";
 import { buildEpub } from "../testing/zip.ts";
-import { ConversationStore } from "./store.ts";
+import { exportMarkdown } from "./export.ts";
+import { type Conversation, ConversationStore, type Turn } from "./store.ts";
 
 const WORDS = "amber basalt cinder drift ember flint garnet harrow ivory jasper kestrel lantern meadow nettle".split(
   " ",
@@ -587,6 +588,52 @@ describe("conversation (M14)", { tags: ["integration"] }, () => {
     expect(reopened.hits(memberId, since)).toBe(app.conversationStore.hits(memberId, since));
     expect(reopened.hits(memberId, since)).toBeGreaterThanOrEqual(500);
     app.instance.db.prepare(`DELETE FROM conversation_rate_hits`).run();
+  });
+
+  it("exports a transcript no viewer can load a picture or run HTML from, whoever wrote the words", async () => {
+    // With and without a backslash in front, which would undo one put there to escape them.
+    const hostile = `![p](https://example.org/p.png) \\![q](https://example.org/q.png) <img src="https://example.org/i"> \\<script src="https://example.org/s"></script> <!-- x -->`;
+    const active = /!\[|<[a-z!/?]/i;
+    fake.respond = () => ({ text: `The stones stood there. ${hostile}` });
+    let text: string;
+    try {
+      const id = await newConversation();
+      await send(id, `What is this? ${hostile}`);
+      const cur = (await api(member, "GET", `/api/v1/conversations/${id}`)).json.conversation;
+      await api(member, "PATCH", `/api/v1/conversations/${id}`, { title: hostile, expectedRevision: cur.revision });
+      const url = `http://127.0.0.1:${app.port()}/api/v1/conversations/${id}/export?format=markdown`;
+      text = await (await fetch(url, { headers: member.headers })).text();
+    } finally {
+      fake.respond = grounded;
+    }
+    expect(text).toContain("What is this?");
+    expect(text.match(/example\.org\/p\.png/g)!.length).toBeGreaterThanOrEqual(2);
+    expect(text).not.toMatch(active);
+
+    // Every other field that carries words from a book or a model.
+    const turn = {
+      author: "voice",
+      participantId: "p",
+      boundaryLabels: { b: hostile },
+      boundaryMode: "follow",
+      status: "complete",
+      selected: true,
+      selection: { exact: hostile },
+      text: hostile,
+      labels: [{ kind: "outside-knowledge", from: 0, to: hostile.length, date: hostile }],
+      citations: [{ handle: 1, labels: [hostile], text: hostile }],
+    } as unknown as Turn;
+    const all = exportMarkdown({
+      conversation: { title: hostile, participants: [{ id: "p" }], createdAt: "2026-01-01" } as unknown as Conversation,
+      voiceNames: { p: hostile },
+      turns: [
+        { turn, collapsed: false, links: { 1: "/read/b?range=a" }, units: { 1: { label: null, title: hostile } } },
+      ],
+      simulationLabel: "AI simulation",
+      exportedAt: "2026-01-01",
+    });
+    expect(all).not.toMatch(active);
+    expect(all).toContain("/read/b?range=a");
   });
 
   it("keeps conversations private, renames, exports and deletes (P1, CONV-14, CONV-15, §7 export)", async () => {

@@ -218,7 +218,7 @@ Status rules: 401 when there is no valid session; 403 for a known resource the c
 
 ## import-disk-full
 
-`import.disk-full` (507): the server's disk is nearly full, so it takes no more uploads. An admin can free space or make the disk larger.
+`import.disk-full` (507): the server's disk is nearly full, so it takes no more uploads or books. An import waiting for confirmation is kept. An admin can free space or make the disk larger.
 
 ## import-unsupported-format
 

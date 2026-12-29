@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Hostile images and imports that are cut short (LIB-6, LIB-11, SRV-75): none may use more memory, time or
 // disk than the server allows, and none may keep the server from starting again.
-import { existsSync, mkdirSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import path from "node:path";
 import { crc32, deflateSync } from "node:zlib";
@@ -16,6 +16,7 @@ import { rehearse } from "./convert-worker.ts";
 import { makeCover } from "./covers.ts";
 import { makeCoverInWorker } from "./cover-worker.ts";
 import { sanitiseImage, sanitiseSvg } from "./images.ts";
+import { DISK_RESERVE_BYTES } from "./imports.ts";
 import { convertTxt } from "./txt.ts";
 
 const maxPixels = 40_000_000;
@@ -102,10 +103,11 @@ describe("imports that are cut short", { tags: ["integration"] }, () => {
   let ann: Client;
   let annId: string;
   let free = Number.MAX_SAFE_INTEGER;
+  let disk: (() => Promise<number>) | null = null;
 
   beforeAll(async () => {
     t = testEnv();
-    app = await startTestApp(t, { freeBytes: () => Promise.resolve(free) });
+    app = await startTestApp(t, { freeBytes: () => disk?.() ?? Promise.resolve(free) });
     const db = app.instance.db;
     const adminId = (db.prepare(`SELECT id FROM users WHERE username = 'admin'`).get() as { id: string }).id;
     annId = await seedUser(db, t, "ann");
@@ -126,6 +128,64 @@ describe("imports that are cut short", { tags: ["integration"] }, () => {
     free = Number.MAX_SAFE_INTEGER;
     expect([r.status, r.json.code]).toEqual([507, "import.disk-full"]);
     expect((await upload(ann, book("full"), "full.epub")).status).toBe(202);
+  });
+
+  it("never takes the free space below the reserve, however many uploads arrive together", async () => {
+    // A disk with room for one of these uploads and part of the other.
+    const mb = 1024 * 1024;
+    const size = 20 * mb;
+    const used = (): number =>
+      readdirSync(app.imports.stagingRoot, { recursive: true, withFileTypes: true })
+        .filter((f) => f.isFile())
+        .reduce((n, f) => n + statSync(path.join(f.parentPath, f.name)).size, 0);
+    const start = used();
+    let lowest = Number.POSITIVE_INFINITY;
+    const look = (): number => {
+      const left = DISK_RESERVE_BYTES + 1.5 * size - (used() - start);
+      lowest = Math.min(lowest, left);
+      return left;
+    };
+    disk = () => Promise.resolve(look());
+    async function* body(): AsyncGenerator<Buffer> {
+      for (let sent = 0; sent < size; sent += mb) {
+        yield Buffer.alloc(mb, 1);
+        await new Promise((r) => setTimeout(r, 1));
+        look();
+      }
+    }
+    const both = await Promise.allSettled([app.imports.receive(body()), app.imports.receive(body())]);
+    look();
+    expect(lowest).toBeGreaterThanOrEqual(DISK_RESERVE_BYTES);
+    const refused = both.filter((r) => r.status === "rejected");
+    expect(refused.length).toBeGreaterThanOrEqual(1);
+    for (const r of refused) expect(r.reason).toMatchObject({ code: "import.disk-full" });
+    for (const r of both) if (r.status === "fulfilled") await app.imports.discard(r.value);
+    // The refused upload's room is given back, so one alone fits.
+    const alone = await app.imports.receive(body());
+    expect(alone.size).toBe(size);
+    expect(lowest).toBeGreaterThanOrEqual(DISK_RESERVE_BYTES);
+    await app.imports.discard(alone);
+    disk = null;
+  });
+
+  it("asks for room before a conversion or a confirmed book is written", async () => {
+    const small = book("room", "word ".repeat(2000));
+    // Room for the upload, which is compressed, and not for the text it unpacks to.
+    let asked = 0;
+    disk = () => Promise.resolve(DISK_RESERVE_BYTES + (asked++ === 0 ? small.length : 1000));
+    const up = await upload(ann, small, "room.epub");
+    expect(asked).toBeGreaterThan(1);
+    expect([up.json.status, up.json.error?.code]).toEqual(["failed", "disk-full"]);
+    disk = null;
+    const again = await upload(ann, small, "room.epub");
+    const at = `/api/v1/imports/${again.json.id}`;
+    const confirm = () => api(ann, "POST", `${at}/confirm`, { revision: again.json.report.revision });
+    free = DISK_RESERVE_BYTES + 1000;
+    const r = await confirm();
+    free = Number.MAX_SAFE_INTEGER;
+    expect([r.status, r.json.code]).toEqual([507, "import.disk-full"]);
+    // Nothing was lost: it confirms once there is room.
+    expect((await confirm()).status).toBe(200);
   });
 
   it("gives up on a conversion that took the server down twice", async () => {

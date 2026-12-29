@@ -559,6 +559,20 @@ describe("accounts", { tags: ["integration"] }, () => {
     await expect(hashPassword("afterwards")).resolves.toMatch(/^\$argon2id/);
   });
 
+  it("keeps the other devices signed in when asked to, and still replaces this browser's session", async () => {
+    const { app, t, api } = await boot();
+    const id = await seedUser(app.instance.db, t, "reader", "member");
+    const mine = cookieFor(app, id).cookie!;
+    const other = cookieFor(app, id).cookie!;
+    const r = await api("PUT", "/api/v1/me/password", {
+      cookie: mine,
+      body: { currentPassword: testPassword, newPassword: "a brand new passphrase", revokeOtherSessions: false },
+    });
+    expect(r.body).toEqual({ revokedSessions: 0 });
+    const status = async (cookie: string) => (await api("GET", "/api/v1/me", { cookie })).status;
+    expect([await status(other), await status(r.cookie!), await status(mine)]).toEqual([200, 200, 401]);
+  });
+
   it("does not hold a busy server's refusals against the reader signing in", async () => {
     const { app, t } = await boot();
     const { accounts } = app;

@@ -23,6 +23,8 @@ export interface ConvertJob {
   limits: ConvertLimits;
 }
 
+export const diskFullMessage = "The server's disk is nearly full. Ask an admin to free some space.";
+
 /** Longest the server's own thread may be held by one step of a book's preparation. */
 const MAX_PREPARE_MS = 30_000;
 
@@ -44,41 +46,71 @@ export function rehearse(raw: RawBook, maxMs = MAX_PREPARE_MS): void {
     throw new ConversionError("conversion-timeout", "The book is too complex for the server to prepare.");
 }
 
+/** Sent before anything is written: how many bytes the files will take. */
+export interface ConvertNeeds {
+  needs: number;
+}
+
 export type ConvertResult = { ok: true } | { ok: false; code: string; message: string };
 
-export function convertStaged(job: ConvertJob): ConvertResult {
+/** The files a conversion will write, held back until the server has found room for them on the disk. */
+interface Converted {
+  files: Map<string, Buffer>;
+  bytes: number;
+}
+
+function convertStaged(job: ConvertJob): Converted | Extract<ConvertResult, { ok: false }> {
+  const files = new Map<string, Buffer>();
   try {
-    const bytes = readFileSync(path.join(job.dir, "source"));
+    const source = readFileSync(path.join(job.dir, "source"));
     if (job.format === "epub") {
-      const { book, assets, cover } = convertEpub(bytes, job.limits);
+      const { book, assets, cover } = convertEpub(source, job.limits);
       let unpacked = 0;
       for (const data of assets.values()) unpacked += data.length;
       // Images are re-encoded, which can make them larger than the archive's own limit allowed for.
       if (unpacked > job.limits.maxTotalBytes)
         throw new ConversionError("archive-limits", "The book's images are larger than the upload limits allow.");
       rehearse(book);
-      mkdirSync(path.join(job.dir, "assets"), { recursive: true });
-      for (const [id, data] of assets) {
-        if (!/^[0-9a-f]{32}$/.test(id)) continue;
-        writeFileSync(path.join(job.dir, "assets", id), data);
-      }
-      if (cover) {
-        mkdirSync(path.join(job.dir, "covers"), { recursive: true });
-        for (const c of cover) writeFileSync(path.join(job.dir, "covers", `${c.size}.jpg`), c.data);
-      }
-      writeFileSync(path.join(job.dir, "raw.json"), JSON.stringify(book));
+      for (const [id, data] of assets) if (/^[0-9a-f]{32}$/.test(id)) files.set(path.join("assets", id), data);
+      for (const c of cover ?? []) files.set(path.join("covers", `${c.size}.jpg`), c.data);
+      files.set("raw.json", Buffer.from(JSON.stringify(book)));
     } else {
-      const book = convertTxt(bytes, job.fileName);
+      const book = convertTxt(source, job.fileName);
       rehearse(book);
-      writeFileSync(path.join(job.dir, "raw.json"), JSON.stringify(book));
+      files.set("raw.json", Buffer.from(JSON.stringify(book)));
     }
-    return { ok: true };
+    let bytes = 0;
+    for (const data of files.values()) bytes += data.length;
+    return { files, bytes };
   } catch (e) {
     if (e instanceof ConversionError) return { ok: false, code: e.code, message: e.message };
     return { ok: false, code: "conversion-failed", message: "The book could not be converted." };
   }
 }
 
+function writeConverted(dir: string, files: Map<string, Buffer>): ConvertResult {
+  try {
+    for (const [rel, data] of files) {
+      const file = path.join(dir, rel);
+      mkdirSync(path.dirname(file), { recursive: true });
+      writeFileSync(file, data);
+    }
+    return { ok: true };
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code === "ENOSPC"
+      ? { ok: false, code: "disk-full", message: diskFullMessage }
+      : { ok: false, code: "conversion-failed", message: "The book could not be converted." };
+  }
+}
+
 if (parentPort && workerData && (workerData as { loreConvert?: boolean }).loreConvert) {
-  parentPort.postMessage(convertStaged((workerData as { job: ConvertJob }).job));
+  const port = parentPort;
+  const { job } = workerData as { job: ConvertJob };
+  const r = convertStaged(job);
+  if ("ok" in r) port.postMessage(r);
+  else {
+    // The server answers when there is room, and ends this thread when there is not.
+    port.once("message", () => port.postMessage(writeConverted(job.dir, r.files)));
+    port.postMessage({ needs: r.bytes } satisfies ConvertNeeds);
+  }
 }

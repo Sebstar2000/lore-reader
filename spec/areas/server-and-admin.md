@@ -427,4 +427,5 @@ A review of the whole codebase before the first instance goes on the public inte
 - **SRV-38 (part)**: the users page (WEB-43) lists users, changes roles, disables and enables, and makes reset links. Deleting a user, and spend and storage per user, stay with M28.
 - **SRV-47**: creating or changing a provider, its key, a model, a role binding or the budget is in the audit log, without the secret.
 - **SRV-49, SRV-71**: Lore creates files readable only by its own user. A backup whose manifest does not list the database is refused at restore.
+- **SRV-53 (part)**: a Markdown export holds words from books, readers and models, so the whole file is written so that no viewer loads a picture or runs HTML from it.
 - **SRV-39**: ingestion lists show admins a private book only by size and owner, without its content version, which would let someone who holds the same file recognise it.
