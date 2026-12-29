@@ -34,7 +34,13 @@ import {
 import { ArchiveError, type ArchiveLimits, ZipReader } from "./zip.ts";
 
 export type ConversionErrorCode =
-  "drm-protected" | "invalid-archive" | "archive-limits" | "invalid-epub" | "empty-book" | "unsupported-format";
+  | "drm-protected"
+  | "invalid-archive"
+  | "archive-limits"
+  | "invalid-epub"
+  | "empty-book"
+  | "unsupported-format"
+  | "conversion-timeout";
 
 /** EPUB 2 guide reference types, as EPUB 3 structural semantics. */
 const GUIDE_TYPES: Record<string, string> = {
@@ -106,7 +112,8 @@ export function checkDrm(zip: ZipReader): void {
 
 /** Is this archive an EPUB? (the `mimetype` entry, or a container file). */
 export function looksLikeEpub(zip: ZipReader): boolean {
-  const mt = guard(() => zip.readText("mimetype"))?.trim();
+  const small = (zip.size("mimetype") ?? 0) <= 1024;
+  const mt = small ? guard(() => zip.readText("mimetype"))?.trim() : undefined;
   return mt === "application/epub+zip" || zip.has("META-INF/container.xml");
 }
 

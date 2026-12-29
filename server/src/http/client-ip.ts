@@ -19,7 +19,7 @@ function normalise(addr: string): { addr: string; family: "ipv4" | "ipv6" } {
   return { addr, family: isIP(addr) === 6 ? "ipv6" : "ipv4" };
 }
 
-function trusted(list: BlockList, addr: string): boolean {
+export function trusted(list: BlockList, addr: string): boolean {
   if (isIP(normalise(addr).addr) === 0) return false;
   const n = normalise(addr);
   return list.check(n.addr, n.family);
@@ -41,4 +41,22 @@ export function clientAddress(peer: string | undefined, forwardedFor: string | u
     if (!trusted(list, hop) || i === 0) return isIP(normalise(hop).addr) ? normalise(hop).addr : socketAddr;
   }
   return socketAddr;
+}
+
+/**
+ * The address limits count by. An IPv6 client usually holds a whole /64 and can send each request from a
+ * new address in it, so the /64 is what is counted; an IPv4 address counts as itself.
+ */
+export function limitAddress(address: string): string {
+  if (isIP(address) !== 6) return address;
+  const [head = "", tail] = address.split("%")[0]!.toLowerCase().split("::") as [string, string?];
+  const left = head.split(":").filter(Boolean);
+  const right = tail?.split(":").filter(Boolean) ?? [];
+  // A dotted IPv4 tail stands for two groups.
+  const width = left.length + right.length + (right.at(-1)?.includes(".") ? 1 : 0);
+  const groups = [...left, ...Array.from({ length: Math.max(0, 8 - width) }, () => "0"), ...right];
+  return `${groups
+    .slice(0, 4)
+    .map((g) => g.replace(/^0+(?=.)/, ""))
+    .join(":")}::/64`;
 }

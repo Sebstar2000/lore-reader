@@ -377,6 +377,19 @@ describe("context assembly (BND-30 to BND-39)", { tags: ["unit"] }, () => {
     expect(["moment", "detail", "broad", "chat", "default"]).toContain(later.trace.budget.kind);
   });
 
+  it("refuses a question that cannot fit before it searches, which would send it to a model (RL3)", async () => {
+    let searches = 0;
+    const passages: PassageSearch = () => {
+      searches++;
+      return Promise.resolve({ status: "ok", contentVersion: "cv-1", hits: [] });
+    };
+    const e = new Assembler({ bounded: layer(passages) });
+    await expect(e.assemble(input(at(end(6)), { userMaxInputTokens: 5, recipe: searched }))).rejects.toMatchObject({
+      code: "budget-refused",
+    });
+    expect(searches).toBe(0);
+  });
+
   it("counts with the provider when it can, cached by content hash (BND-36)", async () => {
     let calls = 0;
     const e = new Assembler({

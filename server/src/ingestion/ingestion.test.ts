@@ -494,6 +494,24 @@ describe("approval, budget, cancel and no provider (ING-11 to ING-15)", { tags: 
     expect(listed.json.items.map((j: { state: string }) => j.state)).toEqual(["cancelled"]);
   });
 
+  it("shows an admin another reader's private book without the fingerprint of its text (SRV-39, P2)", async () => {
+    const w = await world();
+    const annId = await seedUser(w.app.instance.db, w.t, "ann");
+    const ann: Client = { app: w.app, headers: cookieFor(w.app, annId) };
+    const rec = await importBook(ann, demoEpub(demoChapters), "voyage.epub", { visibility: "private" });
+    await w.app.ingestion.runner.idle();
+    const { bookId } = rec.result!;
+    expect(w.app.ingestion.schedule(bookId, "narrative", { by: w.adminId })).not.toBeNull();
+    const list = async () =>
+      (await api(w.admin, "GET", `/api/v1/admin/ingestion/jobs?bookId=${bookId}&kind=extract`)).json.items;
+    expect((await list())[0]).toMatchObject({ bookId, contentVersion: null });
+    // The admin's own books keep it: it says which text the job read.
+    const own = await importDemo(w, demoChapters.slice(0, 2));
+    w.app.ingestion.schedule(own.bookId, "narrative", { by: w.adminId });
+    const mine = await api(w.admin, "GET", `/api/v1/admin/ingestion/jobs?bookId=${own.bookId}&kind=extract`);
+    expect(mine.json.items[0].contentVersion).toBe(own.version);
+  });
+
   it("approves only the reviewed plan, and the preview names where text goes (ING-12, D27)", async () => {
     const w = await world();
     const { bookId } = await importDemo(w);

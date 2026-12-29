@@ -32,16 +32,21 @@ export class SourceError extends Error {
 }
 
 export const fetchTransport: Transport = async (url, init) => {
-  const res = await fetch(url, {
-    headers: init.headers,
-    redirect: "follow",
-    signal: AbortSignal.timeout(init.timeoutMs),
-  });
-  // A redirect may stay on the requested host only (SRV-75): the source cannot send the server elsewhere.
-  const final = new URL(res.url || url);
-  if (!/^https?:$/.test(final.protocol) || final.host !== new URL(url).host) {
+  const signal = AbortSignal.timeout(init.timeoutMs);
+  let at = new URL(url);
+  let res: Response;
+  for (let hops = 0; ; hops++) {
+    res = await fetch(at, { headers: init.headers, redirect: "manual", signal });
+    const location = res.headers.get("location");
+    if (![301, 302, 303, 307, 308].includes(res.status) || location === null) break;
     await res.body?.cancel();
-    throw new SourceError("the source redirected to another host");
+    // A redirect may stay on the requested host only, and never drops to plain HTTP (SRV-75). It is checked
+    // before it is followed, so the source cannot make the server send a request anywhere else.
+    const next = URL.canParse(location, at) ? new URL(location, at) : null;
+    const allowed = next && (next.protocol === at.protocol || next.protocol === "https:") && next.host === at.host;
+    if (!allowed) throw new SourceError("the source redirected to another host");
+    if (hops >= 5) throw new SourceError("the source redirected too many times");
+    at = next;
   }
   const declared = Number(res.headers.get("content-length") ?? "0");
   if (declared > init.maxBytes) {

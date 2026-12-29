@@ -17,7 +17,7 @@ export interface SseStream {
 
 export interface SseOptions {
   heartbeatMs?: number;
-  /** Fires when the server shuts down; the stream ends with a final event saying so. */
+  /** Fires when the server shuts down or the session ends; the stream ends with a final event saying so. */
   shutdown?: AbortSignal;
 }
 
@@ -55,7 +55,10 @@ export function openSse(res: ServerResponse, opts: SseOptions = {}): SseStream {
       return closed;
     },
   };
-  const onShutdown = (): void => stream.end({ reason: "shutdown" });
+  const onShutdown = (): void => {
+    const why: unknown = opts.shutdown?.reason;
+    stream.end({ reason: typeof why === "string" ? why : "shutdown" });
+  };
   opts.shutdown?.addEventListener("abort", onShutdown, { once: true });
   res.on("close", () => {
     closed = true;

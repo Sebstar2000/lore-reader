@@ -87,6 +87,17 @@ describe("passages (ING-38, ING-39)", { tags: ["unit"] }, () => {
     for (let s = 11; s <= 13; s++) expect(holding(s)).toBe(holding(10));
   });
 
+  it("cuts a section of very many small blocks in one unit without going over it again for each", () => {
+    const blocks = Array.from({ length: 40_000 }, (_, i) => block(i, "A line.", { unitId: "u1" }));
+    const started = performance.now();
+    const ps = buildPassages(
+      manifest([{ id: "s1" }], [{ id: "u1", kind: "essay", label: null, title: null, startSeq: 0, endSeq: 39_999 }]),
+      () => blocks,
+    );
+    expect(ps.length).toBeGreaterThan(100);
+    expect(performance.now() - started).toBeLessThan(3000);
+  });
+
   it("keeps a short unit whole and never runs across a unit boundary", () => {
     const blocks: Block[] = [
       block(0, "Poem one, line one.", { unitId: "u1" }),

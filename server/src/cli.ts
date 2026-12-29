@@ -65,6 +65,9 @@ async function main(argv: string[]): Promise<void> {
     return;
   }
 
+  // The database, backups and books are private to the account the server runs as: other users of the
+  // machine cannot read what it creates.
+  process.umask(0o077);
   const config = loadOrExit();
   if (command === "healthcheck") {
     const host = ["0.0.0.0", "::", ""].includes(config.server.host) ? "127.0.0.1" : config.server.host;
@@ -81,6 +84,10 @@ async function main(argv: string[]): Promise<void> {
 
   switch (command) {
     case "serve": {
+      // One failed request or background task must not take the whole site down with it.
+      process.on("unhandledRejection", (e) => {
+        log.error("unhandled rejection", { code: "server.internal", error: e instanceof Error ? e : String(e) });
+      });
       let app;
       try {
         app = await startApp({ ...common, attachSink: (s) => (sink = s) });
@@ -138,6 +145,7 @@ async function main(argv: string[]): Promise<void> {
           `restored ${r.restored.id} (schema ${r.restored.schemaVersion}, now ${r.schemaVersion})` +
             (r.safetyBackupId ? `; the previous state is in backup ${r.safetyBackupId}` : "") +
             (r.movedAside ? `; the unreadable database was moved to ${r.movedAside}` : "") +
+            `; everyone is signed out, and accounts, roles and passwords are as they were on ${r.restored.startedAt}` +
             (r.secretsNeedReentry
               ? "; stored secrets (such as AI provider keys) were encrypted under another instance key and must be entered again"
               : "") +

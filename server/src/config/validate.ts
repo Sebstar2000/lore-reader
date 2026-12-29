@@ -69,6 +69,10 @@ export function validateConfig(config: Config): ConfigProblem[] {
     const okBits = bits === undefined || (/^\d+$/.test(bits) && Number(bits) <= max);
     if (family === 0 || !okBits || rest.length > 0) {
       problems.push(problem("server.trustedProxies", `"${entry}" is not an IP address or CIDR range`));
+    } else if (bits !== undefined && Number(bits) === 0) {
+      problems.push(
+        problem("server.trustedProxies", `"${entry}" trusts everyone, so any visitor could claim any address`),
+      );
     }
   }
 
@@ -192,6 +196,12 @@ export function environmentWarnings(config: Config, mountinfo?: string): string[
   const u = new URL(config.publicUrl);
   if (u.protocol === "http:" && !isLoopbackHost(u.hostname)) {
     warnings.push("the public URL uses http on a non-loopback host; sign-in cookies are not protected by TLS");
+  }
+  // Lore does not serve https itself, so an https public URL means there is a proxy in front.
+  if (u.protocol === "https:" && config.server.trustedProxies.length === 0) {
+    warnings.push(
+      `${envName("server.trustedProxies")} is empty: behind a proxy every visitor then counts as one address, so one stranger's failed sign-ins lock everyone out. Set it to your proxy's address`,
+    );
   }
   return warnings;
 }

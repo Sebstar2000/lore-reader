@@ -9,7 +9,7 @@
 import type { DatabaseSync } from "node:sqlite";
 import { ProblemError, problems } from "../http/problem.ts";
 import type { RequestContext, RouteDef } from "../http/router.ts";
-import { isJobError, type JobState } from "../ingestion/jobs.ts";
+import { isJobError, type JobState, type JobView } from "../ingestion/jobs.ts";
 import type { IngestionService } from "../ingestion/service.ts";
 import type { Tier } from "../search/indexer.ts";
 import { bookNotFound, canAccess } from "../access/books.ts";
@@ -52,6 +52,13 @@ export function ingestionRoutes(d: { ingestion: IngestionService; db: DatabaseSy
     if (!canAccess(d.db, me(ctx).userId, id)) throw bookNotFound();
     return id;
   };
+  // The version id is a fingerprint of the text: for a private book the admin cannot open, it would confirm
+  // a guess at which book it is (P2).
+  const shown = (
+    ctx: RequestContext,
+    j: JobView,
+  ): Omit<JobView, "contentVersion"> & { contentVersion: string | null } =>
+    canAccess(d.db, me(ctx).userId, j.bookId) ? j : { ...j, contentVersion: null };
   const facet = (ctx: RequestContext): string => {
     const f = ctx.params["facet"]!;
     if (!ingestion.facets.has(f)) throw problems.notFound();
@@ -82,12 +89,14 @@ export function ingestionRoutes(d: { ingestion: IngestionService; db: DatabaseSy
         return {
           status: 200,
           json: {
-            items: ingestion.jobs.list({
-              ...(state ? { state } : {}),
-              ...(q.get("bookId") ? { bookId: q.get("bookId")! } : {}),
-              ...(q.get("kind") ? { kind: q.get("kind")! } : {}),
-              limit,
-            }),
+            items: ingestion.jobs
+              .list({
+                ...(state ? { state } : {}),
+                ...(q.get("bookId") ? { bookId: q.get("bookId")! } : {}),
+                ...(q.get("kind") ? { kind: q.get("kind")! } : {}),
+                limit,
+              })
+              .map((j) => shown(ctx, j)),
           },
         };
       },
@@ -97,7 +106,10 @@ export function ingestionRoutes(d: { ingestion: IngestionService; db: DatabaseSy
       path: "/api/v1/admin/ingestion/jobs/{jobId}",
       access: "admin",
       operationId: "getIngestionJob",
-      handler: wrap((ctx) => ({ status: 200, json: ingestion.report(ctx.params["jobId"]!) })),
+      handler: wrap((ctx) => {
+        const r = ingestion.report(ctx.params["jobId"]!);
+        return { status: 200, json: { ...r, job: shown(ctx, r.job) } };
+      }),
     },
     {
       method: "POST",
@@ -114,11 +126,14 @@ export function ingestionRoutes(d: { ingestion: IngestionService; db: DatabaseSy
           throw problems.validation([{ path: "revision", code: "invalid" }]);
         return {
           status: 200,
-          json: ingestion.approve(
-            ctx.params["jobId"]!,
-            me(ctx).userId,
-            ceiling as number | undefined,
-            revision as string | undefined,
+          json: shown(
+            ctx,
+            ingestion.approve(
+              ctx.params["jobId"]!,
+              me(ctx).userId,
+              ceiling as number | undefined,
+              revision as string | undefined,
+            ),
           ),
         };
       }),
@@ -135,14 +150,17 @@ export function ingestionRoutes(d: { ingestion: IngestionService; db: DatabaseSy
       path: "/api/v1/admin/ingestion/jobs/{jobId}/cancel",
       access: "admin",
       operationId: "cancelIngestionJob",
-      handler: wrap((ctx) => ({ status: 200, json: ingestion.cancel(ctx.params["jobId"]!) })),
+      handler: wrap((ctx) => ({ status: 200, json: shown(ctx, ingestion.cancel(ctx.params["jobId"]!)) })),
     },
     {
       method: "GET",
       path: "/api/v1/admin/ingestion/stale",
       access: "admin",
       operationId: "listStaleIngestion",
-      handler: () => ({ status: 200, json: { items: ingestion.stale() } }),
+      handler: (ctx) => ({
+        status: 200,
+        json: { items: ingestion.stale().map((s) => ({ ...s, job: s.job && shown(ctx, s.job) })) },
+      }),
     },
     {
       method: "PUT",

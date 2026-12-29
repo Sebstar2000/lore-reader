@@ -108,7 +108,11 @@ export function accountRoutes(d: AccountDeps): RouteDef[] {
       handler: (ctx) => {
         const p = me(ctx);
         if (p.sessionId) accounts.sessions.revoke(p.userId, p.sessionId);
-        return { status: 204, headers: { "set-cookie": accounts.sessions.clearCookie() } };
+        // Covers and book images are cached for the account that is leaving (P7).
+        return {
+          status: 204,
+          headers: { "set-cookie": accounts.sessions.clearCookie(), "clear-site-data": '"cache"' },
+        };
       },
     },
     {
@@ -160,7 +164,12 @@ export function accountRoutes(d: AccountDeps): RouteDef[] {
       operationId: "changePassword",
       handler: async (ctx) => {
         const p = me(ctx);
-        return { status: 200, json: await accounts.changePassword(p.userId, p.sessionId, await object(ctx)) };
+        const { token, ...done } = await accounts.changePassword(p.userId, p.sessionId, await object(ctx));
+        return {
+          status: 200,
+          json: done,
+          ...(token !== undefined ? { headers: { "set-cookie": accounts.sessions.setCookie(token) } } : {}),
+        };
       },
     },
     {

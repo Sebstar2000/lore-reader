@@ -18,7 +18,8 @@ import { encodeCursor, type PageRequest } from "../http/pagination.ts";
 import { ProblemError, problems } from "../http/problem.ts";
 import type { Logger } from "../log/logger.ts";
 import type { Settings } from "../settings.ts";
-import { generatedCoverSvg, makeCover } from "./covers.ts";
+import { CoverQueueFullError, makeCoverInWorker } from "./cover-worker.ts";
+import { type CoverResult, generatedCoverSvg } from "./covers.ts";
 import { coverFile, type LibraryEvents, parseProfileChoice, parseRights, writeProfile } from "./imports.ts";
 import {
   applyEdit,
@@ -488,8 +489,14 @@ export class LibraryService {
 
   async uploadCover(bookId: string, p: Principal, bytes: Buffer, maxPixels: number): Promise<BookView> {
     this.checkEdit(bookId, p);
-    // Decoding runs on the main thread, so uploaded covers get a lower pixel limit than book images.
-    const r = makeCover(bytes, Math.min(maxPixels, COVER_UPLOAD_MAX_PIXELS));
+    let r: CoverResult;
+    try {
+      r = await makeCoverInWorker(bytes, Math.min(maxPixels, COVER_UPLOAD_MAX_PIXELS));
+    } catch (e) {
+      if (e instanceof CoverQueueFullError)
+        throw problems.busy("Too many covers are being prepared at once. Try again in a moment.");
+      throw e;
+    }
     if (!r.ok) throw new ProblemError(422, "book.cover-invalid", "The image cannot be used as a cover", `${r.reason}.`);
     const { db } = this.d;
     const written: string[] = [];
@@ -596,19 +603,26 @@ export class LibraryService {
    * `orphaned` with its quote selectors and stays in user export (P3, P4).
    */
   async deleteBook(bookId: string, p: Principal): Promise<{ usersWithData: number }> {
-    const v = this.view(bookId, p);
-    if (!v.permissions.delete)
-      throw notAllowed(
-        v.ownedByMe
-          ? "Other readers have reading state or notes on this book; ask an admin to delete it."
-          : "Only the book's owner or an admin can delete it.",
-      );
     const { db } = this.d;
-    const owner = this.book(bookId).owner_user_id;
-    const usersWithData = this.othersWithData(bookId, null);
+    const check = (): BookView => {
+      const v = this.view(bookId, p);
+      if (!v.permissions.delete)
+        throw notAllowed(
+          v.ownedByMe
+            ? "Other readers have reading state or notes on this book; ask an admin to delete it."
+            : "Only the book's owner or an admin can delete it.",
+        );
+      return v;
+    };
+    check();
+    let usersWithData = 0;
     await this.d.backups.backupNow("pre-destructive", `delete book ${bookId}`);
     const now = this.d.clock.now().toISOString();
     transaction(db, () => {
+      // Checked again: the backup takes a while, and another reader may have started the book meanwhile.
+      const v = check();
+      const owner = this.book(bookId).owner_user_id;
+      usersWithData = this.othersWithData(bookId, null);
       const changed = db
         .prepare(
           `UPDATE books SET status = 'deleted', deleted_at = ?, updated_at = ? WHERE id = ? AND status = 'ready'`,
@@ -840,14 +854,15 @@ export class LibraryService {
         n: number;
       }
     ).n;
-    const disk = await diskSpace(dataDir);
+    const { freeBytes, diskBytes } = await diskSpace(dataDir);
     const warn = this.d.settings.get("storage.freeSpaceWarningBytes");
     return {
       totalBytes: all.reduce((n, b) => n + b.totalBytes, 0) + dbFile,
       databaseBytes: dbFile,
-      ...disk,
+      freeBytes,
+      diskBytes,
       warningBelowBytes: warn,
-      lowSpace: disk.freeBytes < warn,
+      lowSpace: freeBytes < warn,
       books,
       users: [...perUser.entries()]
         .map(([id, u]) => ({ id, displayName: users.get(id) ?? "", ...u }))

@@ -20,7 +20,7 @@ Later: [upgrades](#upgrades), [backups](#backups), [restore](#restore), [moving]
 
 - **A computer that stays on**: a home server, an old laptop, a NAS that runs containers, or a small rented server. Two processor cores and 2 GB of memory are enough for a household. Intel, AMD and ARM (Apple silicon, Raspberry Pi 4 or 5 with a 64-bit system) all work.
 - **Docker with Compose**: [Docker Desktop](https://docs.docker.com/desktop/) on a Mac or Windows PC, or [Docker Engine](https://docs.docker.com/engine/install/) on Linux. `docker compose version` should print a version.
-- **About 1 GB of disk** for Lore, plus your books, on a local disk. SQLite does not work reliably on network drives (NFS, SMB), and Lore warns at start if it finds one.
+- **About 1 GB of disk** for Lore, plus your books and backups, on a local disk. Lore tries to keep 256 MB free by stopping imports, but its database and backups still grow, so leave room. SQLite does not work reliably on network drives (NFS, SMB), and Lore warns at start if it finds one.
 - **Optional: a key from an AI provider** to talk with books. Reading, notes, read-aloud and search work without one.
 
 Hosts that only run short-lived functions, with no lasting disk, cannot run Lore: it keeps its database and books in files, and works in the background between visits.
@@ -90,7 +90,7 @@ Use `tailscale serve`, not `tailscale funnel`: funnel puts the address on the pu
 
 ### Your own domain
 
-This suits a rented server, or a home connection where you can forward ports 80 and 443. Anyone on the internet can reach the sign-in page, so read [before you rely on it](#before-you-rely-on-it) first.
+This suits a rented server, or a home connection where you can forward ports 80 and 443. Anyone on the internet can reach the sign-in page, so start on a private network if you can, and read [before you rely on it](#before-you-rely-on-it) first.
 
 1. Point a name such as `lore.example.org` at the machine (an `A` record, and `AAAA` for IPv6), and let ports 80 and 443 through its firewall.
 2. Use this `compose.yaml`, with your name in both places. [Caddy](https://caddyserver.com/) gets and renews the `https` certificate by itself. Lore's own port is not opened at all.
@@ -161,7 +161,7 @@ Lore sends book text to the provider you choose, so choose one you are happy wit
 
 **What it costs.** With the suggested model, our own test runs cost about US$0.08 to prepare a short novel and US$0.17 for a book of philosophy, and well under a cent for an answer. Lore shows an estimate before preparing a book, and its estimates run high on purpose. **Admin**, **AI budget** shows this month's spending.
 
-**What is sent.** A question sends the parts of the book it needs, never past where the reader is unless they have opened the whole book, with the conversation so far. Preparing a book sends its full text, private books included. Once a model is chosen for **Preparing books**, adding any book, private ones included, also sends its title, subjects, section titles and short samples of its text, so Lore can tell chapters from notes and adverts. To stop that, clear **Check new books with AI** under **Admin**, **Library settings**. Search sends nothing: it uses a small model inside Lore. Read-aloud uses the voices your browser offers, and Lore sends nothing for it either, but some browsers include online voices that send the text to the browser's maker. Pick a voice installed on the device if that matters.
+**What is sent.** A question sends the parts of the book it needs, never past where the reader is unless they have opened the whole book, with the conversation so far. Preparing a book sends its full text, private books included. Once a model is chosen for **Preparing books**, adding any book, private ones included, also sends its title, subjects, section titles and short samples of its text, so Lore can tell chapters from notes and adverts. To stop that, clear **Check new books with AI** under **Admin**, **Library settings**. Search sends nothing: it uses a small model inside Lore. Read-aloud sends nothing either: it offers only voices installed on the device.
 
 ### Use a model on your own computer
 
@@ -213,9 +213,10 @@ On a phone, open the address in the browser and use **Add to Home Screen**. Lore
 - [ ] `LORE_PUBLIC_URL` starts with `https`, unless it is `localhost`.
 - [ ] From another device, `http://<machine>:3000` does **not** open. Only the `https` address does.
 - [ ] Admin passwords are long and used nowhere else. There is no second factor or passkey yet, so on a public address the password is the only lock.
-- [ ] The AI budget is on, and the provider's key has its own limit.
+- [ ] The AI budget is on, and the key has its own spending limit at the provider. Lore's limit is its own count; the provider's holds even if the key leaks.
 - [ ] The instance key is saved somewhere safe: `docker compose cp lore:/data/config/instance.key ./lore-instance.key`.
 - [ ] A copy of the data goes to another disk or machine regularly ([backups](#backups)).
+- [ ] You have [restored a backup](#restore) once on this machine, before there was anything to lose, and Lore came back.
 - [ ] You know how to [upgrade](#upgrades), and you watch the repository's releases for security fixes (**Watch**, **Custom**, **Releases**).
 
 ## Upgrades
@@ -258,6 +259,8 @@ docker compose run --rm lore restore <backup-id>
 docker compose start lore
 ```
 
+A restore puts accounts back as they were too. It signs everyone out and withdraws open invite and reset links, a password changed since the backup is the old one again, and someone you disabled or made a member since may be active or an admin again. Check **Admin**, **Users** before you let readers back in.
+
 Restore checks every hash in the backup's manifest and the database's integrity, takes a backup of the current state first, puts the backup in place, then migrates it if it is older than the image. If the current database is damaged and will not open, restore moves it aside (to `lore.db.corrupt-<time>`, kept for inspection) and goes on. `list-backups` only reads the backup directory, so it is safe to run at any time. To restore onto a new machine, copy the backup directory there and pass its path instead of the id (mount it into the container, for example with `-v /path/to/backups:/restore:ro` and `restore /restore/<backup-id>`).
 
 ## Move to another machine
@@ -278,7 +281,9 @@ Then copy your `compose.yaml` across and start it. If the address changes, chang
 
 ## Forgotten passwords
 
-Lore sends no email. Print a reset link for the person and send it to them:
+Lore sends no email. An admin opens **Admin**, **Users**, makes a **Password reset link** for the person and sends it to them privately. It works once, for 24 hours, and signing in with it ends their other sessions.
+
+If you are the only admin and locked out, print a link for yourself from the command line:
 
 ```sh
 docker compose stop lore
@@ -286,22 +291,20 @@ docker compose run --rm lore issue-reset-link <username>
 docker compose start lore
 ```
 
-The link works once, for 24 hours, and signing in with it ends their other sessions. This is also how you get back in if you are the only admin.
-
 ## If something goes wrong
 
 `docker compose ps` shows whether Lore is healthy, and `docker compose logs lore` says why it is not. A line starting `config error` names the setting to fix.
 
-| What you see                                  | What to do                                                                                                                                                           |
-| --------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| "not writable" for `/data`                    | You are using a folder: `sudo chown 1000:1000 <folder>`.                                                                                                             |
-| Signing in does nothing, or a form is refused | `LORE_PUBLIC_URL` differs from the address in the browser. Correct it and run `docker compose up -d`.                                                                |
-| The setup link is refused                     | Lore restarted since. Take the newest line from the log.                                                                                                             |
-| Caddy shows a certificate error               | The name does not point here yet, or ports 80 and 443 are closed. See `docker compose logs caddy`.                                                                   |
-| "Too many" wrong passwords                    | 10 failures for one name, or 50 from one address, close sign-in for up to 15 minutes. If everyone is locked out together, `LORE_SERVER__TRUSTED_PROXIES` is missing. |
-| Answers arrive all at once, or are cut off    | Your proxy holds back streamed responses. See [use your own reverse proxy](#use-your-own-reverse-proxy).                                                             |
-| An AI test fails                              | Check the key, its credit and the address. From a container, a model on the same computer is at `host.docker.internal`, not `localhost`.                             |
-| "another process is using the database"       | Two copies of Lore share the volume. Stop one.                                                                                                                       |
+| What you see                                  | What to do                                                                                                                                       |
+| --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| "not writable" for `/data`                    | You are using a folder: `sudo chown 1000:1000 <folder>`.                                                                                         |
+| Signing in does nothing, or a form is refused | `LORE_PUBLIC_URL` differs from the address in the browser. Correct it and run `docker compose up -d`.                                            |
+| The setup link is refused                     | Lore restarted since. Take the newest line from the log.                                                                                         |
+| Caddy shows a certificate error               | The name does not point here yet, or ports 80 and 443 are closed. See `docker compose logs caddy`.                                               |
+| "Too many" wrong passwords                    | Wait up to 15 minutes. If everyone is locked out together, `LORE_SERVER__TRUSTED_PROXIES` is missing or wrong: the log names the address to add. |
+| Answers arrive all at once, or are cut off    | Your proxy holds back streamed responses. See [use your own reverse proxy](#use-your-own-reverse-proxy).                                         |
+| An AI test fails                              | Check the key, its credit and the address. From a container, a model on the same computer is at `host.docker.internal`, not `localhost`.         |
+| "another process is using the database"       | Two copies of Lore share the volume. Stop one.                                                                                                   |
 
 Otherwise [open an issue](https://github.com/Sebstar2000/lore-reader/issues) with the version from the foot of the page. Leave out book text, names and keys. Report security problems privately, as [SECURITY.md](../../SECURITY.md) describes.
 
@@ -335,7 +338,7 @@ lore.example.org {
 }
 ```
 
-Caddy sets the forwarded headers itself. Set `LORE_SERVER__TRUSTED_PROXIES` to the address Caddy connects from (for example the Docker network's range), or all readers share one limit on requests and wrong passwords.
+Caddy sets the forwarded headers itself. Set `LORE_SERVER__TRUSTED_PROXIES` to the address Caddy connects from (for example the Docker network's range), or all readers share one limit on requests and wrong passwords. If it is missing or wrong, Lore's log says so once and names the address to trust. `/0`, which would trust everyone, is refused.
 
 ### nginx
 
@@ -382,9 +385,10 @@ services:
 ## Accounts and sign-in in detail
 
 - Readers sign in with their username or email address, plus their password. Passwords are hashed with Argon2id. They must be at least 12 characters and not on a list of common passwords; there are no other rules.
-- Browser sessions last 30 days without use, and at most 90 days (see the `sessions.*` options). Readers can see their sessions and sign any of them out.
+- Browser sessions last 30 days without use, and at most 90 days (see the `sessions.*` options). Readers change their password, see where they are signed in and sign any of those out on their account page, opened from their name at the top.
 - To choose the setup token yourself, set `LORE_SETUP_TOKEN` (at least 16 characters); Lore then does not print it.
-- Changing a reader's role or switching off their account has no page yet. Admins do it through the API (`/api/v1/admin/users`, described in [openapi.yaml](../../api/openapi.yaml)), and it takes effect on the reader's next request.
+- Admins change roles, disable accounts and make reset links under **Admin**, **Users**. Changes apply straight away.
+- Repeated wrong passwords are slowed down: 10 failures for one username or email from one address, 50 from one address, or 100 for one username or email from anywhere, within 15 minutes. Sign-in is then refused until the 15 minutes are up.
 - Every page links to the source code of the version the instance runs (AGPL-3.0 section 13). If you run a modified version, publish your changes and set `LORE_SOURCE__URL` to them.
 
 ## Commands

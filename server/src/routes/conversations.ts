@@ -182,8 +182,12 @@ function body(v: unknown): Record<string, unknown> {
 }
 
 /** Writes a turn's events as SSE. The turn goes on if the client leaves (CONV-16). */
-async function stream(ctx: RequestContext, events: AsyncIterable<TurnEvent>): Promise<{ streamed: true }> {
-  const sse = openSse(ctx.res, { shutdown: ctx.shutdown });
+async function stream(
+  ctx: RequestContext,
+  shutdown: AbortSignal,
+  events: AsyncIterable<TurnEvent>,
+): Promise<{ streamed: true }> {
+  const sse = openSse(ctx.res, { shutdown });
   try {
     for await (const e of events) {
       if (sse.closed) break;
@@ -405,6 +409,8 @@ export function conversationRoutes(d: { engine: ConversationEngine }): RouteDef[
         const unitFocus = focusOf(b["unitFocus"]);
         const selection = rangeOf(b["selection"], "selection");
         const position = positionOf(b["position"]);
+        // Before the turn starts: one refused for too many open streams must not run, or be paid for.
+        const shutdown = ctx.streamSignal();
         let r;
         try {
           r = await e.send(me(ctx).userId, ctx.params["conversationId"]!, {
@@ -419,7 +425,7 @@ export function conversationRoutes(d: { engine: ConversationEngine }): RouteDef[
         } catch (err) {
           fail(err);
         }
-        return stream(ctx, r.events);
+        return stream(ctx, shutdown, r.events);
       },
     },
     {
@@ -434,6 +440,7 @@ export function conversationRoutes(d: { engine: ConversationEngine }): RouteDef[
         // Authorized before the stream opens: the owner, the turn in this conversation, the book still
         // theirs and the reply inside where they are now (B5, P1, P2).
         let events;
+        const shutdown = ctx.streamSignal();
         try {
           const visible = visibleOf(ctx.url.searchParams);
           events = e.openTurn(
@@ -446,7 +453,7 @@ export function conversationRoutes(d: { engine: ConversationEngine }): RouteDef[
         } catch (err) {
           fail(err);
         }
-        return stream(ctx, events);
+        return stream(ctx, shutdown, events);
       },
     },
     {
@@ -472,13 +479,14 @@ export function conversationRoutes(d: { engine: ConversationEngine }): RouteDef[
       handler: async (ctx) => {
         const b = body((await ctx.body()) ?? {});
         const position = positionOf(b["position"]);
+        const shutdown = ctx.streamSignal();
         let r;
         try {
           r = await e.regenerate(me(ctx).userId, ctx.params["conversationId"]!, ctx.params["turnId"]!, position);
         } catch (err) {
           fail(err);
         }
-        return stream(ctx, r.events);
+        return stream(ctx, shutdown, r.events);
       },
     },
     {
@@ -489,13 +497,14 @@ export function conversationRoutes(d: { engine: ConversationEngine }): RouteDef[
       handler: async (ctx) => {
         const b = body((await ctx.body()) ?? {});
         const position = positionOf(b["position"]);
+        const shutdown = ctx.streamSignal();
         let r;
         try {
           r = await e.continue(me(ctx).userId, ctx.params["conversationId"]!, ctx.params["turnId"]!, position);
         } catch (err) {
           fail(err);
         }
-        return stream(ctx, r.events);
+        return stream(ctx, shutdown, r.events);
       },
     },
     {

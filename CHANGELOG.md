@@ -16,7 +16,7 @@ The web alpha: the first version meant to be used. One household can run its own
 - **Pick up the thread**: "Who is this?" and "Where was I?", up to your page only.
 - **Search** by words or by meaning, with a small model that runs inside Lore.
 - **Add free public-domain books** from Project Gutenberg.
-- **Run it for a household**: invites, private and shared books, AI keys stored encrypted, a hard monthly spending limit, costs shown before a book is prepared, and daily backups.
+- **Run it for a household**: invites, accounts an admin can manage, private and shared books, AI keys stored encrypted, a hard monthly spending limit, costs shown before a book is prepared, and daily backups.
 
 ### Known limits
 
@@ -24,6 +24,6 @@ The web alpha: the first version meant to be used. One household can run its own
 - A model may remember a well-known story from its training. Lore never sends it what lies ahead, but cannot make it forget.
 - Preparing a book sends its full text to the AI provider you choose. Characters and authors need this; reading and search do not. Once a model is chosen for it, adding a book also sends short samples, unless an admin turns that check off.
 - Sign-in is by password only: no passkeys or second factor yet.
-- There is no offline reading and no app yet, and some admin tasks still need the command line or the API.
+- There is no offline reading and no app yet, and a few admin tasks, such as restoring a backup or adding an AI model Lore doesn't know, need the command line or the API.
 - The interface is in English, and book knowledge has been tested on English books only.
 - No screen-reader pass has been done by hand yet. Automated accessibility checks run on every change.

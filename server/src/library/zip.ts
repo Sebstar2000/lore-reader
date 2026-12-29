@@ -70,6 +70,11 @@ export class ZipReader {
     return this.entries.has(name);
   }
 
+  /** The entry's declared size when unpacked, without unpacking it. */
+  size(name: string): number | undefined {
+    return this.entries.get(name)?.size;
+  }
+
   /** The entry's bytes, or undefined if there is no such entry. */
   read(name: string): Buffer | undefined {
     const e = this.entries.get(name);

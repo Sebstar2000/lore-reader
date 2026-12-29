@@ -134,15 +134,21 @@ interface WireUsage {
   completion_tokens_details?: { reasoning_tokens?: number };
 }
 
+const tokens = (v: unknown): number | undefined =>
+  typeof v === "number" && Number.isSafeInteger(v) && v >= 0 ? v : undefined;
+
 function usageOf(u: WireUsage | undefined): Usage | undefined {
-  if (!u || typeof u.prompt_tokens !== "number") return undefined;
+  // The counts go straight into the budget, so one that makes no sense (negative, not whole) is not used at
+  // all: the call is then settled on Lore's own estimate.
+  const input = tokens(u?.prompt_tokens);
+  const output = tokens(u?.completion_tokens ?? 0);
+  if (input === undefined || output === undefined) return undefined;
+  const reasoning = tokens(u?.completion_tokens_details?.reasoning_tokens);
   return {
-    inputTokens: u.prompt_tokens,
-    cachedTokens: u.prompt_tokens_details?.cached_tokens ?? 0,
-    outputTokens: u.completion_tokens ?? 0,
-    ...(typeof u.completion_tokens_details?.reasoning_tokens === "number"
-      ? { reasoningTokens: u.completion_tokens_details.reasoning_tokens }
-      : {}),
+    inputTokens: input,
+    cachedTokens: Math.min(tokens(u?.prompt_tokens_details?.cached_tokens) ?? 0, input),
+    outputTokens: output,
+    ...(reasoning !== undefined ? { reasoningTokens: reasoning } : {}),
     exact: true,
   };
 }

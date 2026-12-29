@@ -2,17 +2,21 @@
 // The conversation API and turn pipeline (conversation §10, deterministic): a scripted provider, a real
 // book, reading state and boundary. No model calls leave the process.
 import { readFileSync } from "node:fs";
+import type { ServerResponse } from "node:http";
 import path from "node:path";
 import { Ajv2020 } from "ajv/dist/2020.js";
+import { marked } from "marked";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { AiError, capSizes } from "../ai/types.ts";
 import type { App } from "../app.ts";
+import { LiveStreams, maxStreamsPerUser } from "../auth/live.ts";
 import type { ChatRequest } from "../ai/adapters/adapter.ts";
 import { chatModel, FakeAdapter, type Scripted } from "../testing/ai.ts";
 import { cookieFor, seedUser, startTestApp, testEnv, type TestEnv } from "../testing/harness.ts";
 import { api, type Client, importBook, type Json, readingBasis } from "../testing/library.ts";
 import { buildEpub } from "../testing/zip.ts";
-import { ConversationStore } from "./store.ts";
+import { exportMarkdown } from "./export.ts";
+import { type Conversation, ConversationStore, type Turn } from "./store.ts";
 
 const WORDS = "amber basalt cinder drift ember flint garnet harrow ivory jasper kestrel lantern meadow nettle".split(
   " ",
@@ -587,6 +591,65 @@ describe("conversation (M14)", { tags: ["integration"] }, () => {
     app.instance.db.prepare(`DELETE FROM conversation_rate_hits`).run();
   });
 
+  it("exports a transcript no viewer can load a picture or run HTML from, whoever wrote the words", async () => {
+    // With and without a backslash in front, which would undo one put there to escape them.
+    const hostile = `![p](https://example.org/p.png) \\![q](https://example.org/q.png) <img src="https://example.org/i"> \\<script src="https://example.org/s"></script> <!-- x --> <script>1</script>`;
+    const active = /!\[|<[a-z!/?]/i;
+    /** The tags a viewer makes of the file (GitHub's dialect, with HTML let through), which Lore's own words need. */
+    const tags = (markdown: string): string[] => [
+      ...new Set(
+        [...(marked.parse(markdown, { async: false, gfm: true }) as string).matchAll(/<([a-z!][^\s>]*)/gi)].map(
+          (m) => m[1]!,
+        ),
+      ),
+    ];
+    const harmless = ["a", "blockquote", "br", "code", "em", "h1", "h2", "li", "p", "strong", "ul"];
+    // Left as they are, the same words are a picture and a script.
+    expect(tags(hostile)).toEqual(expect.arrayContaining(["img", "script"]));
+    fake.respond = () => ({ text: `The stones stood there. ${hostile}` });
+    let text: string;
+    try {
+      const id = await newConversation();
+      await send(id, `What is this? ${hostile}`);
+      const cur = (await api(member, "GET", `/api/v1/conversations/${id}`)).json.conversation;
+      await api(member, "PATCH", `/api/v1/conversations/${id}`, { title: hostile, expectedRevision: cur.revision });
+      const url = `http://127.0.0.1:${app.port()}/api/v1/conversations/${id}/export?format=markdown`;
+      text = await (await fetch(url, { headers: member.headers })).text();
+    } finally {
+      fake.respond = grounded;
+    }
+    expect(text).toContain("What is this?");
+    expect(text.match(/example\.org\/p\.png/g)!.length).toBeGreaterThanOrEqual(2);
+    expect(text).not.toMatch(active);
+    expect(harmless).toEqual(expect.arrayContaining(tags(text)));
+
+    // Every other field that carries words from a book or a model.
+    const turn = {
+      author: "voice",
+      participantId: "p",
+      boundaryLabels: { b: hostile },
+      boundaryMode: "follow",
+      status: "complete",
+      selected: true,
+      selection: { exact: hostile },
+      text: hostile,
+      labels: [{ kind: "outside-knowledge", from: 0, to: hostile.length, date: hostile }],
+      citations: [{ handle: 1, labels: [hostile], text: hostile }],
+    } as unknown as Turn;
+    const all = exportMarkdown({
+      conversation: { title: hostile, participants: [{ id: "p" }], createdAt: "2026-01-01" } as unknown as Conversation,
+      voiceNames: { p: hostile },
+      turns: [
+        { turn, collapsed: false, links: { 1: "/read/b?range=a" }, units: { 1: { label: null, title: hostile } } },
+      ],
+      simulationLabel: "AI simulation",
+      exportedAt: "2026-01-01",
+    });
+    expect(all).not.toMatch(active);
+    expect(harmless).toEqual(expect.arrayContaining(tags(all)));
+    expect(all).toContain("/read/b?range=a");
+  });
+
   it("keeps conversations private, renames, exports and deletes (P1, CONV-14, CONV-15, §7 export)", async () => {
     fake.respond = grounded;
     const id = await newConversation();
@@ -809,6 +872,62 @@ describe("conversation review regressions (M14 review)", { tags: ["integration"]
     } finally {
       fake.respond = grounded;
     }
+  });
+
+  it("keeps running when a conversation is deleted, or its reader turned off, while a reply streams", async () => {
+    await freshReader();
+    fake.respond = () => ({
+      text: "A slow answer about the stones that takes quite a while to arrive in full, word by word.",
+      chunkDelayMs: 40,
+    });
+    try {
+      const gone = await newConversation(me2);
+      const first = sse(me2, "POST", `/api/v1/conversations/${gone}/turns`, {
+        clientTurnId: uid("t"),
+        text: "Slowly?",
+      });
+      await activeTurn(gone, me2);
+      expect((await api(me2, "DELETE", `/api/v1/conversations/${gone}`)).status).toBeLessThan(300);
+      await first;
+      const id = await newConversation(me2);
+      const second = sse(me2, "POST", `/api/v1/conversations/${id}/turns`, { clientTurnId: uid("t"), text: "Slowly?" });
+      const turnId = await activeTurn(id, me2);
+      const userId = (
+        app.instance.db.prepare(`SELECT owner_user_id AS id FROM conversations WHERE id = ?`).get(id) as { id: string }
+      ).id;
+      app.accounts.setStatus(userId, "disabled");
+      const r = await second;
+      expect(textOf(r.events)).not.toContain("word by word");
+      await vi.waitFor(() => expect(app.conversationStore.turn(turnId)!.status).not.toBe("complete"));
+      expect((await fetch(`http://127.0.0.1:${app.port()}/healthz`)).status).toBe(200);
+    } finally {
+      fake.respond = grounded;
+    }
+  });
+
+  it("refuses a turn before it starts when the reader has too many streams open", async () => {
+    await freshReader();
+    const id = await newConversation(me2);
+    const leave = new AbortController();
+    const hints = () =>
+      fetch(`http://127.0.0.1:${app.port()}/api/v1/sync/hints?expectedOwner=${me2Id}`, {
+        headers: me2.headers,
+        signal: leave.signal,
+      });
+    for (let i = 0; i < maxStreamsPerUser; i++) expect((await hints()).status).toBe(200);
+    const before = fake.chatCalls.length;
+    const send = () =>
+      sse(me2, "POST", `/api/v1/conversations/${id}/turns`, { clientTurnId: uid("t"), text: "What are the stones?" });
+    expect((await send()).status).toBe(429);
+    expect(fake.chatCalls.length).toBe(before);
+    expect((await api(me2, "GET", `/api/v1/conversations/${id}`)).json.turns).toEqual([]);
+    // Leaving frees the places; a client that left before its stream began never takes one.
+    leave.abort();
+    await vi.waitFor(async () => expect((await send()).status).toBe(200));
+    const streams = new LiveStreams();
+    const left = { destroyed: true, closed: true } as ServerResponse;
+    for (let i = 0; i <= maxStreamsPerUser; i++)
+      expect(streams.add({ kind: "user", userId: "u", role: "member", via: "cookie" }, left).aborted).toBe(true);
   });
 
   it("lets only the owner stop a turn (P1)", async () => {
