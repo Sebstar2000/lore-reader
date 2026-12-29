@@ -110,6 +110,49 @@ describe("provider admin routes", { tags: ["integration"] }, () => {
     expect(app.ai.catalogue.get(modelId)).toMatchObject({ source: "admin", prices: { input: 1, output: 5 } });
   });
 
+  it("records every provider, key, binding and budget change in the audit log, never the key (SRV-11)", async () => {
+    t = testEnv();
+    app = await startTestApp(t);
+    const adminId = (app.instance.db.prepare(`SELECT id FROM users WHERE username = 'admin'`).get() as { id: string })
+      .id;
+    const admin: Client = { app, headers: cookieFor(app, adminId) };
+    const at = "/api/v1/admin/ai";
+    const p = await api(admin, "POST", `${at}/providers`, {
+      name: "One",
+      baseUrl: "https://one.example/v1",
+      apiKey: "canary-key-1",
+    });
+    await api(admin, "PUT", `${at}/providers/${p.json.id}/secret`, { value: "canary-key-2" });
+    const moved = await api(admin, "PATCH", `${at}/providers/${p.json.id}`, { baseUrl: "https://two.example/v1" });
+    expect(moved.json.secret.set).toBe(false);
+    await api(admin, "DELETE", `${at}/providers/${p.json.id}/secret`);
+    await api(admin, "PUT", `${at}/bindings/chat`, {
+      providerId: p.json.id,
+      modelId: "openrouter:deepseek/deepseek-v4.1-flash-1214",
+      acknowledgeDataPolicy: true,
+    });
+    await api(admin, "DELETE", `${at}/bindings/chat`);
+    await api(admin, "PATCH", `${at}/budget`, { limit: 3 });
+    const rows = app.instance.db
+      .prepare(`SELECT action, admin_user_id, before, after FROM audit_events WHERE action LIKE 'ai.%' ORDER BY id`)
+      .all() as { action: string; admin_user_id: string; before: string | null; after: string | null }[];
+    expect(rows.map((r) => r.action)).toEqual([
+      "ai.provider-create",
+      "ai.key-set",
+      "ai.provider-update",
+      "ai.key-clear",
+      "ai.binding",
+      "ai.binding",
+      "ai.budget",
+    ]);
+    expect(rows.every((r) => r.admin_user_id === adminId)).toBe(true);
+    expect(rows[2]).toMatchObject({
+      before: expect.stringContaining("one.example") as string,
+      after: expect.stringContaining("two.example") as string,
+    });
+    expect(JSON.stringify(rows)).not.toContain("canary");
+  });
+
   it("suggests DeepSeek Flash for conversations and preparing books, and binds nothing by itself", async () => {
     t = testEnv();
     app = await startTestApp(t);

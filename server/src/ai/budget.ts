@@ -216,7 +216,9 @@ export class Budgets {
   }
 
   /** Settle a reservation to the actual cost (AI-18). Settling twice does nothing. */
-  settle(reservationId: string, actual: number): void {
+  settle(reservationId: string, cost: number): void {
+    // Spending only ever goes up: a bad figure never gives money back.
+    const actual = Number.isFinite(cost) ? Math.max(0, cost) : 0;
     const now = this.clock.now().toISOString();
     transaction(this.db, () => {
       const r = this.db

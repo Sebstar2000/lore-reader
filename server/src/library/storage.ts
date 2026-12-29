@@ -82,7 +82,15 @@ export function privateBytes(db: DatabaseSync, dataDir: string, userId: string):
   );
 }
 
-export async function diskSpace(dir: string): Promise<{ freeBytes: number; diskBytes: number }> {
+/** A disk's usual block. A network disk may report its transfer size instead, so a larger one is capped. */
+export const BLOCK_BYTES = 4096;
+const MAX_BLOCK_BYTES = 64 * 1024;
+
+export async function diskSpace(dir: string): Promise<{ freeBytes: number; diskBytes: number; blockBytes: number }> {
   const s = await statfs(dir);
-  return { freeBytes: s.bavail * s.bsize, diskBytes: s.blocks * s.bsize };
+  return {
+    freeBytes: s.bavail * s.bsize,
+    diskBytes: s.blocks * s.bsize,
+    blockBytes: Math.min(MAX_BLOCK_BYTES, Math.max(BLOCK_BYTES, s.bsize)),
+  };
 }

@@ -10,7 +10,7 @@ import type { App } from "../app.ts";
 import { cookieFor, startTestApp, testEnv, type TestEnv } from "../testing/harness.ts";
 import { api, type Client, importBook, upload } from "../testing/library.ts";
 import { buildEpub, type TestChapter } from "../testing/zip.ts";
-import type { Anchor, AnchorStatus } from "./remap.ts";
+import { type Anchor, type AnchorStatus, buildRemapTable, remapAnchors } from "./remap.ts";
 
 const WORDS = (
   "amber basalt cinder drift ember flint garnet harrow ivory jasper kestrel lantern meadow nettle orchard " +
@@ -272,5 +272,32 @@ describe("remap (LIB-44, LIB-45, LIB-I5)", { tags: ["integration", "deterministi
       seq: firstCounting.firstSeq,
       offset: 0,
     });
+  });
+});
+
+describe("the cost of remapping", { tags: ["unit"] }, () => {
+  it("gives up on fuzzy matching once its work is spent, rather than holding the server", () => {
+    const letters = (n: number): string => ((n * 48_271) % 2_147_483_647).toString(36);
+    const words = (seed: number): string =>
+      Array.from({ length: 100 }, (_, i) => letters(seed * 1000 + i + 1)).join(" ");
+    const version = (id: string, texts: string[]) => ({
+      version: id,
+      blocks: texts.map((text, seq) => ({ id: `${id}-${seq}`, seq, sectionId: "s", text })),
+    });
+    const texts = Array.from({ length: 20 }, (_, i) => words(i));
+    const from = version("a", texts);
+    const to = version(
+      "b",
+      texts.map((t) => t.slice(0, 30) + "~" + t.slice(31)),
+    );
+    const anchors: Anchor[] = from.blocks.map((b) => ({
+      range: { start: { blockId: b.id, offset: 0 }, end: { blockId: b.id, offset: 60 } },
+      selector: { exact: b.text.slice(0, 60) },
+    }));
+    const table = buildRemapTable(from, to);
+    expect(remapAnchors([table], to, anchors).some((r) => r.status === "fuzzy")).toBe(true);
+    const work = { left: 0 };
+    expect(remapAnchors([table], to, anchors, { work }).every((r) => r.status !== "fuzzy")).toBe(true);
+    expect(work.left).toBe(0);
   });
 });

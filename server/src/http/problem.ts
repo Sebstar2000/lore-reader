@@ -63,6 +63,7 @@ export class ProblemError extends Error {
 }
 
 export const problems = {
+  badTarget: () => new ProblemError(400, "route.bad-target", "The request address is not valid"),
   notFound: () => new ProblemError(404, "route.not-found", "Not found"),
   methodNotAllowed: (allow: string[]) =>
     new ProblemError(405, "route.method-not-allowed", "Method not allowed", undefined, undefined, {
@@ -108,6 +109,10 @@ export const problems = {
       "Cross-origin request refused",
       "Unsafe requests must come from this instance's own pages, or carry a bearer token.",
     ),
+  busy: (detail = "Too many sign-ins at once. Try again in a moment.") =>
+    new ProblemError(503, "server.busy", "Busy", detail, undefined, {
+      "retry-after": "5",
+    }),
   internal: () => new ProblemError(500, "server.internal", "Internal error"),
   unavailable: () => new ProblemError(503, "server.unavailable", "Shutting down"),
 };

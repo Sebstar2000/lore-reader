@@ -440,6 +440,9 @@ paths:
       tags: [account]
       x-lore-access: user
       summary: Change your password, optionally ending your other sessions
+      description: >-
+        A browser session is replaced by a new one (`Set-Cookie`), and unused reset links stop working. Ten
+        wrong guesses in 15 minutes answer `rate.limited`.
       requestBody:
         required: true
         content:
@@ -4835,6 +4838,8 @@ components:
                         unsupported-format,
                         conversion-timeout,
                         conversion-failed,
+                        conversion-interrupted,
+                        disk-full,
                         invalid-choices,
                       ],
                   }
@@ -5622,7 +5627,7 @@ components:
         kind: { type: string, description: "passages, terms or extract." }
         bookId: { type: string }
         facet: { type: string }
-        contentVersion: { type: string }
+        contentVersion: { type: ["string", "null"], description: "Null for a private book this admin cannot open." }
         state: { $ref: "#/components/schemas/JobState" }
         options: { type: object }
         estimate: { oneOf: [{ type: "null" }, { $ref: "#/components/schemas/JobEstimate" }] }

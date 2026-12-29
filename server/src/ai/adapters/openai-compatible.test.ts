@@ -147,6 +147,27 @@ describe("OpenAI-compatible adapter (acceptance 5)", { tags: ["unit"] }, () => {
     ]);
   });
 
+  it("ignores token counts that make no sense, so a provider cannot credit the budget", async () => {
+    for (const usage of [
+      { prompt_tokens: -5_000_000, completion_tokens: 7, prompt_tokens_details: { cached_tokens: 0 } },
+      { prompt_tokens: 42, completion_tokens: -1, prompt_tokens_details: { cached_tokens: 0 } },
+      { prompt_tokens: 4.5, completion_tokens: 7, prompt_tokens_details: { cached_tokens: 0 } },
+    ]) {
+      const { events } = await run(recorded.stream(["Hi"], "stop", usage));
+      expect(events.some((e) => (e as { type: string }).type === "usage")).toBe(false);
+    }
+    const { events } = await run(
+      recorded.stream(["Hi"], "stop", {
+        prompt_tokens: 42,
+        completion_tokens: 7,
+        prompt_tokens_details: { cached_tokens: 9000 },
+      }),
+    );
+    expect(events.find((e) => (e as { type: string }).type === "usage")).toMatchObject({
+      usage: { inputTokens: 42, cachedTokens: 42 },
+    });
+  });
+
   it("keeps a thinking model's reasoning tokens apart in the usage (AI-24)", async () => {
     const r = await run(
       recorded.stream(["Hi"], "stop", {

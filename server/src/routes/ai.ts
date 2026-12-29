@@ -4,6 +4,7 @@
 // The admin pages arrive at M28; until then these routes are the admin's interface.
 //
 // Secrets go in and never come out: responses say only whether a key is set and when (AI-29).
+import type { Accounts } from "../accounts/service.ts";
 import type { Ai } from "../ai/service.ts";
 import { needsDataAck } from "../ai/catalogue.ts";
 import type { ModelEntry } from "../ai/catalogue.ts";
@@ -285,8 +286,20 @@ function filterOf(q: URLSearchParams): RecordFilter {
   return f;
 }
 
-export function aiRoutes(d: { ai: Ai; passages: PassageIndex; capability: (bookId: string) => unknown }): RouteDef[] {
+export function aiRoutes(d: {
+  ai: Ai;
+  passages: PassageIndex;
+  accounts: Accounts;
+  capability: (bookId: string) => unknown;
+}): RouteDef[] {
   const { ai, passages } = d;
+  // Every change to where book text and money go is in the audit log (SRV-11), never with the key itself.
+  const audit = (ctx: RequestContext, action: string, target: string[], before?: unknown, after?: unknown): void =>
+    d.accounts.audit(me(ctx).userId, action, target, before, after);
+  const providerFacts = (id: string): unknown => {
+    const p = ai.providers.get(id);
+    return p && { name: p.name, baseUrl: p.baseUrl, noStore: p.noStore, enabled: p.enabled };
+  };
   const providerOr404 = (ctx: RequestContext): string => {
     const id = ctx.params["providerId"]!;
     if (!ai.providers.get(id)) throw problems.notFound();
@@ -332,6 +345,7 @@ export function aiRoutes(d: { ai: Ai; passages: PassageIndex; capability: (bookI
         const apiKey = str(b, "apiKey", { max: 4096, optional: true });
         const p = ai.providers.create({ name, baseUrl: url, ...(noStore !== undefined ? { noStore } : {}) });
         if (apiKey) ai.providers.setSecret(p.id, apiKey);
+        audit(ctx, "ai.provider-create", [p.id], undefined, { ...(providerFacts(p.id) as object), keySet: !!apiKey });
         return { status: 201, json: ai.providers.view(p.id) };
       },
     },
@@ -348,6 +362,7 @@ export function aiRoutes(d: { ai: Ai; passages: PassageIndex; capability: (bookI
         const noStore = bool(b, "noStore");
         const enabled = bool(b, "enabled");
         const ack = bool(b, "acknowledgeDataPolicy");
+        const before = providerFacts(id);
         ai.providers.update(id, {
           ...(name !== undefined ? { name } : {}),
           ...(url !== undefined ? { baseUrl: url } : {}),
@@ -355,6 +370,10 @@ export function aiRoutes(d: { ai: Ai; passages: PassageIndex; capability: (bookI
           ...(enabled !== undefined ? { enabled } : {}),
         });
         if (ack) ai.providers.acknowledgeData(id, me(ctx).userId);
+        audit(ctx, "ai.provider-update", [id], before, {
+          ...(providerFacts(id) as object),
+          ...(ack ? { dataAcknowledged: true } : {}),
+        });
         return { status: 200, json: ai.providers.view(id) };
       },
     },
@@ -367,6 +386,7 @@ export function aiRoutes(d: { ai: Ai; passages: PassageIndex; capability: (bookI
         const id = providerOr404(ctx);
         const value = str(await object(ctx), "value", { max: 4096 })!;
         ai.providers.setSecret(id, value);
+        audit(ctx, "ai.key-set", [id]);
         return { status: 204 };
       },
     },
@@ -376,7 +396,9 @@ export function aiRoutes(d: { ai: Ai; passages: PassageIndex; capability: (bookI
       access: "admin",
       operationId: "clearAiProviderSecret",
       handler: (ctx) => {
-        ai.providers.clearSecret(providerOr404(ctx));
+        const id = providerOr404(ctx);
+        ai.providers.clearSecret(id);
+        audit(ctx, "ai.key-clear", [id]);
         return { status: 204 };
       },
     },
@@ -403,6 +425,10 @@ export function aiRoutes(d: { ai: Ai; passages: PassageIndex; capability: (bookI
           .find((m) => m.id !== id && m.adapter === next.adapter && m.model === next.model);
         if (clash) throw invalid("model", "duplicate");
         const entry = ai.catalogue.put(next);
+        audit(ctx, "ai.model", [id], existing && { prices: existing.prices, data: existing.data }, {
+          prices: entry.prices,
+          data: entry.data,
+        });
         // Changing the bound embedding model's entry (its revision or dimensions) changes the space.
         if (ai.providers.binding("embed")?.modelId === id) ai.providers.onBindingChange?.("embed");
         return { status: existing ? 200 : 201, json: entry };
@@ -448,6 +474,7 @@ export function aiRoutes(d: { ai: Ai; passages: PassageIndex; capability: (bookI
           }
         }
         const enabled = bool(b, "enabled");
+        const before = ai.providers.binding(r);
         const binding = ai.providers.bind(
           {
             role: r,
@@ -459,6 +486,7 @@ export function aiRoutes(d: { ai: Ai; passages: PassageIndex; capability: (bookI
           },
           me(ctx).userId,
         );
+        audit(ctx, "ai.binding", [r], before, binding);
         return { status: 200, json: { binding, warnings: warnings(ai) } };
       },
     },
@@ -468,7 +496,10 @@ export function aiRoutes(d: { ai: Ai; passages: PassageIndex; capability: (bookI
       access: "admin",
       operationId: "deleteAiBinding",
       handler: (ctx) => {
-        ai.providers.unbind(role(ctx.params["role"]));
+        const r = role(ctx.params["role"]);
+        const before = ai.providers.binding(r);
+        ai.providers.unbind(r);
+        audit(ctx, "ai.binding", [r], before, null);
         return { status: 204 };
       },
     },
@@ -500,14 +531,18 @@ export function aiRoutes(d: { ai: Ai; passages: PassageIndex; capability: (bookI
         if (currency !== undefined && (typeof currency !== "string" || !/^[A-Z]{3}$/.test(currency)))
           throw invalid("currency");
         const enabled = bool(b, "enabled");
-        return {
-          status: 200,
-          json: ai.budgets.setInstance({
-            ...(limit !== undefined ? { limit: limit as number } : {}),
-            ...(currency !== undefined ? { currency: currency as string } : {}),
-            ...(enabled !== undefined ? { enabled } : {}),
-          }),
+        const facts = (): unknown => {
+          const { limit, currency, enabled } = ai.budgets.instance();
+          return { limit, currency, enabled };
         };
+        const before = facts();
+        const json = ai.budgets.setInstance({
+          ...(limit !== undefined ? { limit: limit as number } : {}),
+          ...(currency !== undefined ? { currency: currency as string } : {}),
+          ...(enabled !== undefined ? { enabled } : {}),
+        });
+        audit(ctx, "ai.budget", [], before, facts());
+        return { status: 200, json };
       },
     },
     {

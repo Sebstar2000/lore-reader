@@ -91,17 +91,20 @@ function dirOf(p: string): string {
   return i === -1 ? "" : p.slice(0, i);
 }
 
-/** Remove navigation entries for removed files or for the source's header and footer anchors. */
+/**
+ * Remove navigation entries for removed files or for the source's header and footer anchors. Lengths are
+ * bounded, so a page of unclosed tags cannot make the search quadratic.
+ */
 function pruneNav(text: string, isRemoved: (href: string) => boolean): string {
   let out = text;
   for (let i = 0; i < 3; i++) {
     out = out.replace(
-      /[ \t]*<li\b[^>]*>\s*<a\b[^>]*href="([^"]+)"[^>]*>[\s\S]*?<\/a>\s*<\/li>\n?/g,
+      /[ \t]{0,200}<li\b[^>]{0,500}>\s{0,200}<a\b[^>]{0,500}?href="([^"]{1,1000})"[^>]{0,500}>[\s\S]{0,2000}?<\/a>\s{0,200}<\/li>\n?/g,
       (li, href: string) => (isRemoved(href) ? "" : li),
     );
   }
   return out.replace(
-    /[ \t]*<navPoint\b[^>]*>\s*<navLabel>[\s\S]*?<\/navLabel>\s*<content src="([^"]+)"\s*\/>\s*<\/navPoint>\n?/g,
+    /[ \t]{0,200}<navPoint\b[^>]{0,500}>\s{0,200}<navLabel>[\s\S]{0,2000}?<\/navLabel>\s{0,200}<content src="([^"]{1,1000})"\s{0,200}\/>\s{0,200}<\/navPoint>\n?/g,
     (np, src: string) => (isRemoved(src) ? "" : np),
   );
 }

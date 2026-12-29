@@ -78,8 +78,8 @@ export function importerRoutes(d: {
       access: "user",
       operationId: "startImporterJob",
       handler: async (ctx) => {
-        const p = me(ctx);
         const b = await object(ctx);
+        const p = me(ctx);
         only(b, ["sourceBookId", "visibility"]);
         if (typeof b["sourceBookId"] !== "string" || !b["sourceBookId"])
           throw problems.validation([{ path: "sourceBookId", code: "invalid" }]);

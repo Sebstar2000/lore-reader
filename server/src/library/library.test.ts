@@ -305,6 +305,7 @@ describe("preflight and the book record (LIB-23, LIB-31, LIB-33, LIB-34)", { tag
     expect(small.status).toBe(200);
     expect(small.headers.get("content-type")).toBe("image/jpeg");
     expect(small.headers.get("cache-control")).toContain("immutable");
+    expect(small.headers.get("vary")).toBe("Cookie"); // Another account in this browser asks again (P7).
     expect((await small.arrayBuffer()).byteLength).toBeGreaterThan(100);
 
     // Upload a replacement, then go back to the source cover, then to a generated one.

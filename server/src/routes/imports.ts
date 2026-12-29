@@ -2,9 +2,9 @@
 // Import and canonical text routes (LIB §6.1, §6.3). Uploads are the raw file as the request body, one
 // file per request (LIB-8: several files are several requests, each with its own import record).
 import { open } from "node:fs/promises";
-import { pipeline } from "node:stream/promises";
 import path from "node:path";
 import { ProblemError, problems } from "../http/problem.ts";
+import { sendOpenFile } from "../http/send-file.ts";
 import type { RouteDef } from "../http/router.ts";
 import type { ImportService } from "../library/imports.ts";
 import { type CanonicalText, TextError } from "../library/text.ts";
@@ -54,10 +54,16 @@ export function importRoutes(d: {
         const allowDuplicate = q.get("allowDuplicate") === "true";
         const targetBookId = q.get("targetBookId") ?? undefined;
         const staged = await imports.receive(ctx.req);
+        try {
+          await ctx.recheck();
+        } catch (e) {
+          await imports.discard(staged);
+          throw e;
+        }
         const record = await imports.start({
           staged,
           userId: p.userId,
-          role: p.role,
+          role: me(ctx).role,
           fileName,
           ...(targetBookId !== undefined ? { targetBookId } : {}),
           options: { visibility, allowDuplicate },
@@ -112,8 +118,8 @@ export function importRoutes(d: {
       access: "user",
       operationId: "reconvertBook",
       handler: async (ctx) => {
-        const p = me(ctx);
         const body = (await ctx.body()) as { edits?: unknown } | undefined;
+        const p = me(ctx);
         return { status: 202, json: await imports.reconvert(ctx.params["bookId"]!, p.userId, p.role, body?.edits) };
       },
     },
@@ -164,8 +170,8 @@ export function importRoutes(d: {
         res.setHeader("content-security-policy", "default-src 'none'; style-src 'unsafe-inline'; sandbox");
         res.setHeader("x-content-type-options", "nosniff");
         res.setHeader("cache-control", "private, max-age=31536000, immutable");
-        // pipeline closes the file if the client goes away (a bare pipe leaks it to the garbage collector).
-        void pipeline(file.createReadStream(), res).catch(() => res.destroy());
+        res.setHeader("vary", "Cookie"); // Another account in this browser asks again (P7).
+        void sendOpenFile(file, res, ctx.log);
         return { streamed: true };
       },
     },

@@ -70,7 +70,8 @@ export class Registry {
   register(t: RecordType): void {
     if (this.types.has(t.name)) throw new Error(`sync type ${t.name} is registered twice`);
     if (t.bookField && !t.fields[t.bookField]) throw new Error(`sync type ${t.name}: unknown book field`);
-    this.types.set(t.name, t);
+    // Field names come from clients: with no prototype, `constructor` and the like are unknown fields.
+    this.types.set(t.name, { ...t, fields: Object.assign(Object.create(null) as object, t.fields) });
   }
 
   get(name: string): RecordType | undefined {

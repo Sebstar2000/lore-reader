@@ -5,7 +5,6 @@
 //
 // Every route here with `{bookId}` is checked by the HTTP pipeline's access rule before it runs.
 import { open } from "node:fs/promises";
-import { pipeline } from "node:stream/promises";
 import type { DatabaseSync } from "node:sqlite";
 import { bookUserDataQueries } from "../access/books.ts";
 import { libraryShelfId, personalShelfId } from "../accounts/users.ts";
@@ -14,6 +13,7 @@ import { transaction } from "../db/database.ts";
 import type { Clock } from "../determinism.ts";
 import { parsePageRequest } from "../http/pagination.ts";
 import { ProblemError, problems } from "../http/problem.ts";
+import { sendOpenFile } from "../http/send-file.ts";
 import type { RequestContext, RouteDef } from "../http/router.ts";
 import { isSortKey, type ListFilter, type LibraryService } from "../library/library.ts";
 import { listProfiles } from "../library/profiles.ts";
@@ -44,6 +44,7 @@ async function readRaw(ctx: RequestContext, limit: number): Promise<Buffer> {
     if (size > limit) throw problems.bodyTooLarge(limit);
     chunks.push(chunk as Buffer);
   }
+  await ctx.recheck();
   if (size === 0) throw problems.validation([{ path: "body", code: "empty" }], "The upload is empty.");
   return Buffer.concat(chunks);
 }
@@ -75,9 +76,7 @@ async function sendFile(
   for (const [k, v] of Object.entries(headers)) res.setHeader(k, v);
   res.setHeader("content-length", String(size));
   res.setHeader("x-content-type-options", "nosniff");
-  // pipeline closes the file when the client goes away; a bare pipe would leave it to the garbage
-  // collector, which Node treats as a fatal error.
-  void pipeline(fh.createReadStream(), res).catch(() => res.destroy());
+  void sendOpenFile(fh, res, ctx.log);
   return { streamed: true };
 }
 
@@ -146,8 +145,8 @@ export function bookRoutes(d: BookRouteDeps): RouteDef[] {
       access: "user",
       operationId: "setBookVisibility",
       handler: async (ctx) => {
-        const p = me(ctx);
         const visibility = (await object(ctx))["visibility"];
+        const p = me(ctx);
         if (visibility !== "library" && visibility !== "private") {
           throw problems.validation([{ path: "visibility", code: "invalid" }]);
         }
@@ -237,10 +236,11 @@ export function bookRoutes(d: BookRouteDeps): RouteDef[] {
               "content-type": "image/svg+xml",
               "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; sandbox",
               "cache-control": cache,
+              vary: "Cookie",
             },
           };
         }
-        return sendFile(ctx, c.file, { "content-type": c.mediaType, "cache-control": cache });
+        return sendFile(ctx, c.file, { "content-type": c.mediaType, "cache-control": cache, vary: "Cookie" });
       },
     },
     {

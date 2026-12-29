@@ -7,7 +7,7 @@ Lore is still being built. This version serves setup, accounts and invites, the 
 ## Start it
 
 ```
-docker run -d --name lore -p 3000:3000 -v lore-data:/data \
+docker run -d --name lore -p 127.0.0.1:3000:3000 -v lore-data:/data \
   -e LORE_PUBLIC_URL=https://<your-domain> <registry>/lore-reader:<version>
 ```
 
@@ -17,7 +17,7 @@ Or with Compose:
 services:
   lore:
     image: <registry>/lore-reader:<version>
-    ports: ["3000:3000"]
+    ports: ["127.0.0.1:3000:3000"]
     volumes: ["lore-data:/data"]
     environment: { LORE_PUBLIC_URL: "https://<your-domain>" }
     restart: unless-stopped
@@ -45,16 +45,16 @@ Open that URL to create the first admin account (a username, an optional email a
 
 ## Accounts and sign-in
 
-There is no open registration. An admin invites each reader with a link that carries a role (`member` or `admin`) and an expiry (7 days by default), works once, and can be revoked. Accepting it asks for a username and a password. Readers sign in with their username or their email address, plus their password. Passkeys arrive in a later version. Admins create invites through the API for now (`POST /api/v1/admin/invites`); the admin pages arrive in a later version.
+There is no open registration. An admin invites each reader with a link that carries a role (`member` or `admin`) and an expiry (7 days by default), works once, and can be revoked. Accepting it asks for a username and a password. Readers sign in with their username or their email address, plus their password. Passkeys arrive in a later version. Admins create invites under **Admin**, **Invite a reader**, and see and change accounts under **Admin**, **Users**.
 
 Every page links to the source code of the version the instance runs (AGPL-3.0 section 13). Images built from this repository record their revision; if you run a modified version, publish your changes and set `LORE_SOURCE__URL` to them.
 
 - Passwords are hashed with Argon2id. They must be at least 12 characters and not on a list of common passwords; there are no other rules.
-- Repeated wrong passwords are slowed down: 10 failures for one username or email, or 50 from one address, within 15 minutes, and sign-in is refused until the 15 minutes are up. The counters survive a restart.
-- Browser sessions last 30 days without use, and at most 90 days (see the `sessions.*` options). Readers can see their sessions and sign any of them out.
+- Repeated wrong passwords are slowed down: 10 failures for one username or email from one address, 50 from one address, or 100 for one username or email from anywhere, within 15 minutes, and sign-in is refused until the 15 minutes are up. The counters survive a restart.
+- Browser sessions last 30 days without use, and at most 90 days (see the `sessions.*` options). Readers change their password, see where they are signed in and sign any of those out on their account page, opened from their name at the top.
 - Disabling a reader or changing their role takes effect on their next request.
 
-**Forgotten passwords.** Lore sends no email. An admin issues a reset link for the reader from the admin API; it works once, for 24 hours, and signing in with it ends the reader's other sessions. If you are the only admin and locked out, stop the server and print a reset link from the command line:
+**Forgotten passwords.** Lore sends no email. An admin makes a reset link for the reader under **Admin**, **Users**; it works once, for 24 hours, and signing in with it ends the reader's other sessions. If you are the only admin and locked out, stop the server and print a reset link from the command line:
 
 ```
 docker stop lore
@@ -92,7 +92,7 @@ lore.example.org {
 }
 ```
 
-Caddy sets the forwarded headers itself. Set `LORE_SERVER__TRUSTED_PROXIES` to the address Caddy connects from (for example the Docker network's range), or every reader shares one rate-limit bucket.
+Caddy sets the forwarded headers itself. Set `LORE_SERVER__TRUSTED_PROXIES` to the address Caddy connects from (for example the Docker network's range), or every reader shares one rate-limit bucket. If the setting is missing or wrong, Lore's log says so once and names the address to trust. `/0`, which would trust everyone, is refused.
 
 ### nginx
 
@@ -182,7 +182,7 @@ docker run --rm -v lore-data:/data -e LORE_PUBLIC_URL=https://<your-domain> <ima
 docker start lore
 ```
 
-Restore checks every hash in the backup's manifest and the database's integrity, takes a backup of the current state first, puts the backup in place, then migrates it if it is older than the image. If the current database is damaged and will not open, restore moves it aside (to `lore.db.corrupt-<time>`, kept for inspection) and goes on. `list-backups` only reads the backup directory, so it is safe to run at any time. To restore onto a new machine, copy the backup directory there and pass its path instead of the id (mount it into the container, for example with `-v /path/to/backups:/restore:ro` and `restore /restore/<backup-id>`).
+Restore checks every hash in the backup's manifest and the database's integrity, takes a backup of the current state first, puts the backup in place, then migrates it if it is older than the image. If the current database is damaged and will not open, restore moves it aside (to `lore.db.corrupt-<time>`, kept for inspection) and goes on. `list-backups` only reads the backup directory, so it is safe to run at any time. A restore signs everyone out and withdraws open invite and reset links, because the backup may hold ones that were ended since. Accounts go back with everything else: a password changed since the backup is the old one again, and someone you disabled or made a member since may be active or an admin again. Check **Admin**, **Users** before you let readers back in. To restore onto a new machine, copy the backup directory there and pass its path instead of the id (mount it into the container, for example with `-v /path/to/backups:/restore:ro` and `restore /restore/<backup-id>`).
 
 ## Commands
 

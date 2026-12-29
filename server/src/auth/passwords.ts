@@ -7,6 +7,7 @@ import { argon2, randomBytes, timingSafeEqual } from "node:crypto";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import path from "node:path";
+import { problems } from "../http/problem.ts";
 
 /** OWASP's Argon2id baseline: 19 MiB, 2 passes, 1 lane. */
 export const argon2Params = { memory: 19_456, passes: 2, parallelism: 1, tagLength: 32 } as const;
@@ -14,7 +15,30 @@ export const argon2Params = { memory: 19_456, passes: 2, parallelism: 1, tagLeng
 export const minPasswordLength = 12;
 export const maxPasswordLength = 1024;
 
-function derive(
+/**
+ * Password hashes run a few at a time. Each takes a thread of the pool that file reads and DNS also use, so a
+ * flood of sign-ins must wait in line, and past a short line be told to come back, not slow everything down.
+ */
+export const maxHashesAtOnce = 2;
+export const maxHashesWaiting = 40;
+let running = 0;
+const waiting: (() => void)[] = [];
+
+async function derive(...args: Parameters<typeof deriveNow>): Promise<Buffer> {
+  if (running >= maxHashesAtOnce) {
+    if (waiting.length >= maxHashesWaiting) throw problems.busy();
+    await new Promise<void>((resolve) => waiting.push(resolve)); // The finished hash hands its place over.
+  } else running++;
+  try {
+    return await deriveNow(...args);
+  } finally {
+    const next = waiting.shift();
+    if (next) next();
+    else running--;
+  }
+}
+
+function deriveNow(
   password: string,
   salt: Buffer,
   p: { memory: number; passes: number; parallelism: number; tagLength: number },

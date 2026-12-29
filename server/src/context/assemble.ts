@@ -650,6 +650,9 @@ export class Assembler {
     const limit = Math.min(share, userLimit ?? Infinity);
     const wholeSize = this.d.wholeText?.() ?? recipe.budget.whole;
     const wholeLimit = Math.min(limit, wholeSize);
+    // Refused before any search, which would send the text to an embedding model for nothing.
+    if (fixed > Math.max(wholeLimit, Math.min(limit, recipe.budget.usual)))
+      throw new ContextError("budget-refused", "the question and selection do not fit this turn's budget");
     /** Everything the voice may use fits, so all of it is sent. */
     let whole = false;
 

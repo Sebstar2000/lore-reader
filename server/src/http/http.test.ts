@@ -2,12 +2,21 @@
 // The HTTP pipeline: health, meta, the guard, problem shapes, limits, idempotency, pagination, SSE,
 // logging and graceful shutdown (SRV-4, SRV-5, SRV-34, SRV-58 to SRV-66).
 import { statSync } from "node:fs";
+import { connect } from "node:net";
 import { afterEach, describe, expect, it } from "vitest";
 import type { App } from "../app.ts";
 import { migrations } from "../db/migrations/index.ts";
 import { seededIds, uuid7 } from "../determinism.ts";
-import { startTestApp, testEnv, testOrigin as origin, type TestEnv } from "../testing/harness.ts";
-import { clientAddress, trustedProxyList } from "./client-ip.ts";
+import {
+  cookieFor,
+  rawRequest,
+  seedUser,
+  startTestApp,
+  testEnv,
+  testOrigin as origin,
+  type TestEnv,
+} from "../testing/harness.ts";
+import { clientAddress, limitAddress, trustedProxyList } from "./client-ip.ts";
 import { IdempotencyStore } from "./idempotency.ts";
 import { encodeCursor, pageOf, parsePageRequest } from "./pagination.ts";
 import { problems } from "./problem.ts";
@@ -125,6 +134,60 @@ describe("HTTP server", { tags: ["integration"] }, () => {
     expect(JSON.stringify(body)).not.toContain("secret internals");
     expect(t.logs.lines.some((l) => l.includes('"unhandled error"'))).toBe(true);
     expect(app.instance.errors.recent()[0]).toMatchObject({ code: "server.internal", route: "/api/v1/test/boom" });
+  });
+
+  it("answers any request target, and never stops serving", async () => {
+    const { app, url } = await boot();
+    for (const target of ["//", "///", "/\\", "//:80", "//a:99999/", "http://[/healthz", "//x/api/v1/meta", "*"]) {
+      expect(await rawRequest(app.port(), `GET ${target} HTTP/1.1`), target).toMatch(/^HTTP\/1\.1 400 /);
+    }
+    expect(await rawRequest(app.port(), "GET http://any.example/healthz HTTP/1.1")).toMatch(/^HTTP\/1\.1 200 /);
+    expect(await rawRequest(app.port(), "GET /api/v1/books/%E0%A4%A HTTP/1.1")).toMatch(/^HTTP\/1\.1 404 /);
+    const key = `x-lore-internal: ${"\u00e9".repeat(43)}`;
+    expect(await rawRequest(app.port(), "GET /healthz HTTP/1.1", [key])).toMatch(/^HTTP\/1\.1 200 /);
+    expect((await fetch(url("/healthz"))).status).toBe(200);
+  });
+
+  it("checks the caller again once a slow body has arrived (SRV-24)", async () => {
+    const t = testEnv();
+    const app = await startTestApp(t);
+    running.push({ app, t });
+    const eve = await seedUser(app.instance.db, t, "eve", "admin");
+    const body = JSON.stringify({ role: "admin" });
+    const { cookie } = cookieFor(app, eve);
+    const answer = await new Promise<string>((resolve, reject) => {
+      let out = "";
+      const s = connect(app.port(), "127.0.0.1", () => {
+        s.write(
+          `POST /api/v1/admin/invites HTTP/1.1\r\nHost: x\r\nConnection: close\r\nOrigin: ${origin}\r\nCookie: ${cookie}\r\n` +
+            `Content-Type: application/json\r\nContent-Length: ${body.length}\r\n\r\n${body[0]}`,
+        );
+        setTimeout(() => {
+          app.accounts.setRole(eve, "member");
+          s.write(body.slice(1));
+        }, 100);
+      });
+      s.on("data", (d) => (out += d.toString()));
+      s.on("close", () => resolve(out));
+      s.on("error", reject);
+    });
+    expect(answer).toMatch(/^HTTP\/1\.1 403 /);
+  });
+
+  it("sends HSTS only when the public URL is https (SRV-73)", async () => {
+    const { url } = await boot();
+    expect((await fetch(url("/healthz"))).headers.get("strict-transport-security")).toBeNull();
+    const https = await boot({ env: { LORE_PUBLIC_URL: "https://lore.example.org" } });
+    expect((await fetch(https.url("/healthz"))).headers.get("strict-transport-security")).toBe("max-age=31536000");
+  });
+
+  it("says once when a proxy it does not trust forwards addresses (SRV-8)", async () => {
+    const { url, t } = await boot();
+    for (let i = 0; i < 3; i++) await fetch(url("/healthz"), { headers: { "x-forwarded-for": "198.51.100.1" } });
+    expect(t.logs.lines.filter((l) => l.includes("http.untrusted-proxy"))).toHaveLength(1);
+    const trusted = await boot({ env: { LORE_SERVER__TRUSTED_PROXIES: "127.0.0.1" } });
+    await fetch(trusted.url("/healthz"), { headers: { "x-forwarded-for": "198.51.100.1" } });
+    expect(trusted.t.logs.lines.join("\n")).not.toContain("http.untrusted-proxy");
   });
 
   it("refuses an oversized body before reading it (SRV-74) and non-JSON bodies", async () => {
@@ -435,6 +498,16 @@ describe("HTTP building blocks", { tags: ["unit"] }, () => {
     expect(clientAddress("::ffff:10.1.2.3", "198.51.100.1, 10.0.0.5", list)).toBe("198.51.100.1");
     expect(clientAddress("::1", "garbage", list)).toBe("::1");
     expect(clientAddress("10.1.2.3", undefined, list)).toBe("10.1.2.3");
+  });
+
+  it("counts an IPv6 network as one address", () => {
+    expect(limitAddress("198.51.100.1")).toBe("198.51.100.1");
+    expect(limitAddress("2001:db8:1:2:3:4:5:6")).toBe("2001:db8:1:2::/64");
+    expect(limitAddress("2001:0DB8:1:2::9")).toBe("2001:db8:1:2::/64");
+    expect(limitAddress("2001:db8::1")).toBe("2001:db8:0:0::/64");
+    expect(limitAddress("::1")).toBe("0:0:0:0::/64");
+    expect(limitAddress("64:ff9b::192.0.2.1")).toBe("64:ff9b:0:0::/64");
+    expect(limitAddress("unknown")).toBe("unknown");
   });
 
   it("pages over a descending key and survives removals before the cursor", () => {
