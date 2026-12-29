@@ -296,6 +296,7 @@ export const headers = {
     "All of the text you may draw on, in order, each paragraph with its own number (cite them by number; […] marks a gap):",
   empty: "No passages from the book were found for this question.",
   selection: "The reader selected this passage",
+  words: "The reader selected the words between ⟦ and ⟧ here",
   apparatus: "a note or introduction, not the author's own text",
   focus: "The reader is asking about",
   absent:
@@ -312,6 +313,9 @@ function labelOf(f: Flags): string {
 
 /** Said beside a line that shows how the voice speaks, so the model does not take it for a passage about them. */
 const sampleLabel = " (your own words in the book, showing how you speak)";
+
+/** How much of its paragraph is shown on each side of a selection that is to be explained. */
+const placeChars = 400;
 
 /** Cut a long block at a word before `max` characters. */
 function cutBlock(text: string, max: number): string {
@@ -631,6 +635,26 @@ export class Assembler {
       selection = null;
     }
 
+    // Which of the places that use the words was meant: a "bank" by a river and one with money in it are the same
+    // selection without the sentence around it, and nothing else sent says which it was. It is part of the
+    // question, so no budget or ranking can drop it.
+    let place: string | null = null;
+    if (recipe.term && selection && input.selection) {
+      const { bookId, start, end } = input.selection;
+      const text = L.paragraph(b, bookId, start.seq);
+      if (text !== null && start.seq === end.seq && end.offset <= text.length) {
+        const from = Math.max(0, start.offset - placeChars);
+        const lead =
+          from > 0 ? cutBefore(text, start.offset, placeChars) : { from: 0, text: text.slice(0, start.offset) };
+        const tail = cutBlock(text.slice(end.offset), placeChars);
+        const more = end.offset + tail.length < text.trimEnd().length;
+        const around = `${lead.text}${text.slice(start.offset, end.offset)}${tail}`;
+        // A note can name what is still to come beside the words, as well as in them.
+        if (clean([{ id: "place", text: around }]).length)
+          place = `${lead.from > 0 ? "… " : ""}${lead.text}⟦${text.slice(start.offset, end.offset)}⟧${tail}${more ? " …" : ""}`;
+      }
+    }
+
     /** How far back from the reader each block of the page on screen is, 0 the nearest. */
     const pageRank = new Map<string, number>();
     /** Where the reader is in a block of the page: the end of what is on screen, or the end of the block. */
@@ -650,7 +674,7 @@ export class Assembler {
     const rulesTokens = tok(input.rules.text);
     const questionTokens = tok(input.question);
     const draftTokens = input.draft ? tok(input.draft.text) : 0;
-    const fixed = rulesTokens + questionTokens + draftTokens + (selection ? tok(selection.text) : 0);
+    const fixed = rulesTokens + questionTokens + draftTokens + (selection ? tok(place ?? selection.text) : 0);
     const model = this.d.window?.() ?? null;
     const reservedOutput = Math.min(recipe.budget.maxOutputTokens, model?.maxOutput ?? Infinity);
     const window = (model?.contextWindow ?? recipe.budget.fallbackWindow) - reservedOutput;
@@ -1221,6 +1245,15 @@ export class Assembler {
     if (whole) for (const c of pool) if (c.kind === "block" && fits(c)) take(c);
     fill(byScore(pool.filter((c) => c.kind === "snapshot")), f.persona);
     fill(byScore(pool.filter((c) => c.kind === "sample")), f.samples);
+    // The words' own paragraph and those beside it come before other places that use them, however well those score.
+    if (recipe.term && selection) {
+      const at = input.selection!.start.seq;
+      const away = (c: Candidate): number => Math.abs(c.seq! - at);
+      fill(
+        pool.filter((c) => c.sources.includes("neighbour")).sort((x, y) => away(x) - away(y)),
+        f.passages,
+      );
+    }
     const turns = pool.filter((c) => c.kind === "turn");
     fill(turns.slice(-recipe.historyFloorTurns).reverse(), f.history);
     // The page on screen keeps a place whatever the kind, since a question about it is not always classified as
@@ -1391,7 +1424,7 @@ export class Assembler {
       const h = cite(selection);
       t5.push(traceItem(selection, h));
       const note = selection.sources.includes("apparatus") ? ` (${headers.apparatus})` : "";
-      userText = `${headers.selection} [${h}]${note}:\n"${selection.text}"\n\n${input.question}`;
+      userText = `${place === null ? headers.selection : headers.words} [${h}]${note}:\n"${place ?? selection.text}"\n\n${input.question}`;
     }
     // "This essay" means nothing to the model without its name; an unreached one is never named (B3). A title
     // can tell what happens in the piece, so a voice with a horizon is given it only when it was there for

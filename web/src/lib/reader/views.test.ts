@@ -38,10 +38,16 @@ describe("offering 'Who is this?' (EXP-18)", { tags: ["unit"] }, () => {
 
 describe("offering 'Explain this' (WEB-59)", { tags: ["unit"] }, () => {
   it("is for a word, a phrase or a sentence inside one paragraph", () => {
-    expect(explainable("forbore")).toBe(true);
-    expect(explainable("a".repeat(EXPLAIN_LENGTH))).toBe(true);
-    expect(explainable("a".repeat(EXPLAIN_LENGTH + 1))).toBe(false);
-    expect(explainable("one line\nand another")).toBe(false);
-    expect(explainable(" ")).toBe(false);
+    const at = (text: string, endBlock = "b1") => ({
+      text,
+      range: { start: { blockId: "b1", offset: 0 }, end: { blockId: endBlock, offset: 1 } },
+    });
+    expect(explainable(at("forbore"))).toBe(true);
+    expect(explainable(at(` ${"a".repeat(EXPLAIN_LENGTH)} `))).toBe(true);
+    expect(explainable(at("a".repeat(EXPLAIN_LENGTH + 1)))).toBe(false);
+    expect(explainable(at(" "))).toBe(false);
+    // Two paragraphs, however short; and two lines of one verse.
+    expect(explainable(at("end. Start", "b2"))).toBe(false);
+    expect(explainable(at("one line\nand another"))).toBe(true);
   });
 });

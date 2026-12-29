@@ -50,7 +50,7 @@ test.describe("explain this (M19)", () => {
     // Every action is within reach, on a phone too.
     await selectAnd(page, "keep counting", "Copy");
     await selectAnd(page, "keep counting", "Explain this");
-    await expect(page.getByText("Who or what is meant by “keep counting” here?")).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByText("What is meant by “keep counting” here?")).toBeVisible({ timeout: 30_000 });
     await expect(page.getByText("Here it is a warning.")).toBeVisible();
     await expect(page.getByTitle("From outside the book (as of 2026)")).toBeVisible();
     await expect(page.getByText("May add general knowledge from outside the book")).toBeVisible();
@@ -124,13 +124,54 @@ test.describe("explain this (M19)", () => {
     await expect(page.locator(".composer blockquote")).toHaveText("good many things");
   });
 
+  test("words still waiting when the panel closes are not asked about later", async ({ page, lore }) => {
+    test.skip((page.viewportSize()?.width ?? 0) < 1200, "Panels are docked on wide windows only.");
+    const asked: string[] = [];
+    const bookId = await lore.storyBook((req) => {
+      asked.push(/meant by “(.+?)” here/.exec(req.parts.at(-1)!.text)?.[1] ?? "");
+      return { ...slowly(req), delayMs: 12_000 };
+    });
+    await openReader(page, bookId, await lore.readTo("reader", bookId, quote));
+    await selectAnd(page, "keep counting", "Explain this");
+    await expect(page.getByText("Answering…")).toBeVisible();
+    // Two more while it is written: the later one takes the earlier one's place, and closing drops it too.
+    await selectAnd(page, "good many", "Explain this");
+    await selectAnd(page, "good many things", "Explain this");
+    await expect(page.getByText("Your explanation comes next")).toBeVisible();
+    await close(page);
+    // The first is written to its end meanwhile.
+    await page.waitForTimeout(13_000);
+    await page.getByRole("button", { name: "Ask", exact: true }).click();
+    await expect(page.getByLabel("Your message")).toBeVisible();
+    await page.waitForLoadState("networkidle");
+    await page.waitForTimeout(500);
+    expect(asked).toEqual(["keep counting"]);
+  });
+
+  test("focus goes back to the book when the panel closes (WEB-52)", async ({ page, lore }) => {
+    const bookId = await lore.storyBook((req) => ({ ...slowly(req), delayMs: 0 }));
+    await openReader(page, bookId, await lore.readTo("reader", bookId, quote));
+    const focused = () => page.evaluate(() => document.activeElement?.getAttribute("title") ?? "");
+    for (const way of ["Close", "Escape"]) {
+      await selectAnd(page, "keep counting", "Explain this", "Enter");
+      await expect(page.getByText("Meaning of keep counting.").last()).toBeVisible({ timeout: 15_000 });
+      if (way === "Close") await page.getByRole("button", { name: "Close", exact: true }).press("Enter");
+      else await page.keyboard.press("Escape");
+      await expect(page.getByLabel("Your message")).toBeHidden();
+      await expect.poll(focused).toBe("Book text");
+    }
+    // Tab goes on from the book, not from the top of the page.
+    await page.keyboard.press("Shift+Tab");
+    expect(await page.evaluate(() => document.activeElement === document.body)).toBe(false);
+  });
+
   test("an explanation still being written after a reload does not swallow the next one", async ({ page, lore }) => {
     const bookId = await lore.storyBook(slowly);
     const at = await lore.readTo("reader", bookId, quote);
     await openReader(page, bookId, at);
     await selectAnd(page, "keep counting", "Explain this");
     await expect(
-      page.getByText("Who or what is meant by “keep counting” here?").or(page.locator("li.turn.reader")),
+      page.getByText("What is meant by “keep counting” here?").or(page.locator("li.turn.reader")),
     ).toBeVisible();
     // Sent, and not yet answered.
     await page.waitForTimeout(500);

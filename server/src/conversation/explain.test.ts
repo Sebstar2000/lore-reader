@@ -14,6 +14,7 @@ const long = `${"The mist lay on the water and the bell rang twice. ".repeat(130
 const deep = `${"The harbour was empty and the chain lay slack. ".repeat(130)}There hung the gimbal of the first boat. ${"Nobody came. ".repeat(20)}`;
 /** Says what someone did, in a paragraph far longer than the lines of talk that only name them. */
 const told = `Told here. ${filler(300)} ${filler(301)} It was Tamsin who had cut the ferry loose. ${filler(302)}`;
+const banks = "Two banks. She drew her pay at the bank in the square. Then she sat on the bank and watched the eels.";
 const p = (xs: string[]): string => xs.map((x) => `<p>${x}</p>`).join("");
 const epub = buildEpub({
   identifier: "urn:lore-test:explain",
@@ -40,6 +41,9 @@ const epub = buildEpub({
         long,
         ...Array.from({ length: 12 }, (_, i) => `Call ${i}. "Tamsin?" said the keeper.`),
         told,
+        banks,
+        // Longer paragraphs that use the word more often than the one it was selected in.
+        ...Array.from({ length: 5 }, (_, i) => `Bank talk ${i}. The bank, the bank, the old bank. ${filler(400 + i)}`),
         "Stopping place.",
       ])}`,
     },
@@ -145,13 +149,33 @@ describe("explain this (CONV-47)", { tags: ["integration"] }, () => {
     expect(sent()).toContain("It was Tamsin who had cut the ferry loose");
   });
 
+  it("tells the model which of the places that use the words was selected", async () => {
+    const b = block("Two banks");
+    const ask = async (offset: number) => {
+      const s = { bookId: book, start: { blockId: b.id, offset }, end: { blockId: b.id, offset: offset + 4 } };
+      expect((await turn((await explanations()).id, { explain: true, selection: s })).status).toBe(200);
+      return sent("user");
+    };
+    const money = await ask(b.text.indexOf("bank in the square"));
+    const river = await ask(b.text.indexOf("bank and watched"));
+    expect(money).toContain("her pay at the ⟦bank⟧ in the square. Then she sat on the bank and");
+    expect(river).toContain("at the bank in the square. Then she sat on the ⟦bank⟧ and watched");
+    // Its own paragraph is sent before others that use the word more.
+    expect(sent("context")).toContain("Two banks.");
+  });
+
+  it("shows no more of a note than may be known yet", async () => {
+    expect((await explain("Editor's note", "slip")).status).toBe(200);
+    expect(sent()).not.toContain("Halvorine");
+  });
+
   it("gives the model the paragraph, those beside it and the first mention, and no more than it needs", async () => {
     expect((await explain("Asked here", "Orrery Lamp")).status).toBe(200);
     const context = sent("context");
     for (const s of ["Before it.", "Asked here.", "After it.", "Opening. The Orrery Lamp was a brass thing"])
       expect(context).toContain(s);
     expect(sent()).not.toContain("Halvorine");
-    expect(sent("user")).toContain("Who or what is meant by “Orrery Lamp” here?");
+    expect(sent("user")).toContain("What is meant by “Orrery Lamp” here?");
     expect(sent("system")).toContain("Take a tutor stance");
     expect(sent("system")).toContain("The reader selected a word or phrase");
     const last = (await transcript((await explanations()).id)).turns.at(-1);
@@ -221,7 +245,7 @@ describe("explain this (CONV-47)", { tags: ["integration"] }, () => {
     expect(fake.chatCalls.at(-1)!.parts.some((x) => x.kind === "history")).toBe(false);
     const id = (await explanations()).id;
     await turn(id, { text: "And who are they?" });
-    expect(sent("history")).toContain("Who or what is meant by “kin” here?");
+    expect(sent("history")).toContain("What is meant by “kin” here?");
   });
 
   it("asks the same thing again when a reply is regenerated", async () => {
@@ -233,7 +257,7 @@ describe("explain this (CONV-47)", { tags: ["integration"] }, () => {
       headers: { ...reader.headers, "content-type": "application/json" },
       body: "{}",
     }).then((r) => r.text());
-    expect(sent("user")).toContain("Who or what is meant by “forbore” here?");
+    expect(sent("user")).toContain("What is meant by “forbore” here?");
     expect(sent("system")).toContain("The reader selected a word or phrase");
     expect((await transcript(id)).turns.at(-1).variantIndex).toBe(1);
   });
@@ -272,6 +296,16 @@ describe("explain this (CONV-47)", { tags: ["integration"] }, () => {
       selection: { bookId: book, start: { blockId: b.id, offset: 0 }, end: { blockId: b.id, offset: 301 } },
     });
     expect([big.status, big.json.code]).toEqual([400, "conversation.selection-too-long"]);
+    const next = block("Both here");
+    const two = await turn(id, {
+      explain: true,
+      selection: {
+        bookId: book,
+        start: { blockId: block("Before it").id, offset: 40 },
+        end: { blockId: next.id, offset: 4 },
+      },
+    });
+    expect([two.status, two.json.code]).toEqual([400, "conversation.selection-too-long"]);
     expect((await turn(id, { explain: true })).json.code).toBe("conversation.selection-invalid");
     const chat = await api(reader, "POST", "/api/v1/conversations", {
       id: uid("c"),

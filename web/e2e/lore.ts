@@ -334,11 +334,12 @@ async function select(page: Page, text: string): Promise<void> {
   }, text);
 }
 
-/** Select `text` and press a button of its toolbar. Opening or closing a panel lays the page out again, which drops a selection. */
-export async function selectAnd(page: Page, text: string, button: string): Promise<void> {
+/** Select `text` and press a button of its toolbar, with a key when one is given. Opening or closing a panel lays the page out again, which drops a selection. */
+export async function selectAnd(page: Page, text: string, button: string, key?: string): Promise<void> {
   const press = page.getByRole("toolbar").getByRole("button", { name: button });
   await expect(async () => {
     await select(page, text);
-    await press.click({ timeout: 1_500 });
+    if (key) await press.press(key, { timeout: 1_500 });
+    else await press.click({ timeout: 1_500 });
   }).toPass({ timeout: 15_000 });
 }

@@ -52,7 +52,7 @@ export const explainMaxChars = 300;
 
 /** What an explanation asks, in the reader's place: the words are the book's, so the server writes it (CONV-I2). */
 export const explainQuestion = (words: string): string =>
-  `Who or what is meant by “${words.replace(/\s+/g, " ").trim()}” here?`;
+  `What is meant by “${words.replace(/\s+/g, " ").trim()}” here?`;
 
 /** A turn scope with the reply id it was made for and the controller that stops it. */
 type TurnRun = TurnScope & { turnId: string; abort: AbortController };
@@ -1030,6 +1030,11 @@ export class ConversationEngine {
     const { voice, decl, stance } = this.speakerFor(voices, p, input.explain ? "tutor" : input.stance);
     // 6. The selection, re-resolved from canonical text (CONV-17, CONV-18), and the unit asked about.
     const selection = this.selectionOf(b, input.selection, input.explain ? explainMaxChars : Infinity);
+    // A word, a phrase or a sentence stands in one paragraph; more than that is a passage to ask about.
+    if (input.explain && selection && selection.start.seq !== selection.end.seq)
+      throw new ConversationError("selection-too-long", "only words in one paragraph can be explained", {
+        max: explainMaxChars,
+      });
     if (input.explain && !selection && !opts.regenerate)
       throw new ConversationError("selection-invalid", "there is nothing selected to explain");
     const text = input.explain && selection ? explainQuestion(selection.exact) : input.text;

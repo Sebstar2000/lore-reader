@@ -74,12 +74,13 @@ export const looksLikeName = (text: string): boolean => {
   return t.length > 0 && t.length <= NAME_LENGTH && !/[\n\r]/.test(t);
 };
 
-/** "Explain this" is for a word, a phrase or about a sentence (CONV-47); the server holds to the same length. */
+/** "Explain this" is for a word, a phrase or about a sentence (CONV-47); the server holds to the same rule. */
 export const EXPLAIN_LENGTH = 300;
 
-export const explainable = (text: string): boolean => {
-  const t = text.trim();
-  return t.length > 0 && text.length <= EXPLAIN_LENGTH && !/[\n\r]/.test(t);
+/** Words inside one paragraph, by the book's own blocks: a line break in a poem's one block is still one. */
+export const explainable = (s: { text: string; range: { start: Locator; end: Locator } }): boolean => {
+  const n = s.text.trim().length;
+  return n > 0 && n <= EXPLAIN_LENGTH && s.range.start.blockId === s.range.end.blockId;
 };
 
 export const emptyRecap = (r: Recap): boolean => !r.summary && r.since.length === 0 && r.notes.length === 0;

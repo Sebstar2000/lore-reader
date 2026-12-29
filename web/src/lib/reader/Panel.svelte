@@ -18,8 +18,10 @@
     docked?: boolean;
     /** The content ends in its own bar stuck to the bottom edge, so the body leaves no space below it. */
     flush?: boolean;
+    /** Where focus goes on close when what opened the panel is gone (a toolbar that closed as it was pressed). */
+    fallback?: () => HTMLElement | null;
   }
-  let { open, title, id, onclose, children, clear = false, docked = false, flush = false }: Props = $props();
+  let { open, title, id, onclose, children, clear = false, docked = false, flush = false, fallback }: Props = $props();
   let dialog: HTMLDialogElement | undefined = $state();
   /** What had focus when the panel opened, to return to on close (WEB-52). */
   let returnTo: HTMLElement | null = null;
@@ -60,7 +62,10 @@
     shown = false;
     const to = returnTo;
     returnTo = null;
-    if (to?.isConnected) to.focus();
+    const now = document.activeElement;
+    if (to?.isConnected && to !== document.body) to.focus();
+    // Not when another panel has opened in its place and taken focus.
+    else if (!now || now === document.body || dialog?.contains(now)) fallback?.()?.focus();
     onclose();
   }
 
@@ -80,7 +85,12 @@
   class:docked
   aria-labelledby="{id}-title"
   onclose={closed}
-  oncancel={() => queueMicrotask(closed)}
+  oncancel={(e) => {
+    // Closed here and now, not when this event has ended: until it is, nothing outside a modal can take focus.
+    e.preventDefault();
+    dialog?.close();
+    closed();
+  }}
   onkeydown={keydown}
 >
   <div class="head">

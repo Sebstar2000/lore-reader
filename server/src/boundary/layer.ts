@@ -454,6 +454,19 @@ export class BoundedData {
     return null;
   }
 
+  /**
+   * The paragraph a selection stands in: a counting one clipped at the boundary, or a note or introduction as it
+   * is, which the reader may open at any time (B6, CONV-18). It tells which place was selected.
+   */
+  paragraph(b: Boundary, bookId: string, seq: number): string | null {
+    for (const e of this.books(b, [bookId])) {
+      const v = this.viewOf(e);
+      if (!v.blocks[seq]) return null;
+      return v.counts(seq) ? (this.text(b, bookId, { fromSeq: seq, toSeq: seq })[0]?.text ?? null) : v.blocks[seq].text;
+    }
+    return null;
+  }
+
   /** In-bounds counting characters per book: how much a context could draw on (BND-37). */
   inBoundsChars(b: Boundary): Map<string, number> {
     const out = new Map<string, number>();

@@ -385,8 +385,13 @@
     citationTimer = setTimeout(() => void engine?.decorate("citation", []), 4000);
   }
 
+  /** The book's text, where focus goes when what had it is gone, as the selection's toolbar is once pressed. */
+  const bookText = (): HTMLElement | null => stage?.querySelector("iframe") ?? null;
+
   /** A panel closed: nothing is open now, unless another took its place (a card that leads to a conversation). */
   function closed(id: typeof panel): void {
+    // Words not yet asked about go with it: sent later, they would answer a press of "Ask" nobody made for them.
+    if (id === "conversation") explain = null;
     if (panel === id) panel = null;
     // Asked again when next opened, wherever the reader is by then.
     if (id === "who") who = { text: "", answer: null };
@@ -564,7 +569,7 @@
     const hadFocus = !!offerPanel?.contains(document.activeElement);
     markRead = null;
     offer.cancel();
-    if (hadFocus) stage?.querySelector("iframe")?.focus();
+    if (hadFocus) bookText()?.focus();
   }
 
   $effect(() => {
@@ -1152,7 +1157,7 @@
             {#if looksLikeName(selection.text)}
               <button type="button" onclick={() => void askWho()}>{messages.readerWho}</button>
             {/if}
-            {#if explainable(selection.text)}
+            {#if explainable(selection)}
               <button type="button" onclick={explainThis}>{messages.readerExplain}</button>
             {/if}
             <button type="button" onclick={askPassage}>{messages.readerAskPassage}</button>
@@ -1363,6 +1368,7 @@
     open={panel === "conversation"}
     {docked}
     flush
+    fallback={bookText}
     onclose={() => closed("conversation")}
   >
     <ConversationPanel
@@ -1383,7 +1389,14 @@
       ongo={(r) => void goCitation(r)}
     />
   </Panel>
-  <Panel id="who" title={messages.readerWho} open={panel === "who"} {docked} onclose={() => closed("who")}>
+  <Panel
+    id="who"
+    title={messages.readerWho}
+    open={panel === "who"}
+    {docked}
+    fallback={bookText}
+    onclose={() => closed("who")}
+  >
     <WhoPanel
       text={who.text}
       answer={who.answer}

@@ -241,6 +241,8 @@
     laterShown = false;
     const c = await api.explanations(bookId, visible());
     if (run !== opening) return over();
+    // The panel was closed, or other words were chosen since: only the latest request still wanted is sent.
+    if (explain !== what) return;
     if (!c.ok) {
       error = problemMessage(c.problem);
       return over();
@@ -248,6 +250,7 @@
     await openConversation(c.data.conversation.id);
     // The transcript could not be had, or the reader opened another conversation.
     if (conv?.id !== c.data.conversation.id) return over();
+    if (explain !== what) return;
     // An earlier explanation is still being written (the page was reloaded, or another device asked): this one
     // stays asked for, and comes when that has finished.
     if (busy) return;
