@@ -513,6 +513,7 @@ describe("provider layer edge cases (self-review)", { tags: ["unit"] }, () => {
       fake.script = [when === "thinking" ? { text: "x", delayMs: 40 } : { text: "slow answer", chunkDelayMs: 5 }];
       const before = micros();
       let held = 0;
+      let deltas = 0;
       if (when === "thinking")
         setTimeout(() => {
           held = micros().reserved - before.reserved;
@@ -523,12 +524,13 @@ describe("provider layer edge cases (self-review)", { tags: ["unit"] }, () => {
           { role: "chat", purpose: "test", signal: ac.signal },
           { parts, maxOutputTokens: 500 },
         ))
-          if (e.type === "delta" && !held) {
+          if (e.type === "delta" && deltas++ === 0) {
             held = micros().reserved - before.reserved;
             ac.abort();
           }
       })();
       await expect(run).rejects.toBeInstanceOf(AiError);
+      expect(deltas > 0, when).toBe(when === "answering");
       expect(micros().reserved).toBe(before.reserved);
       return { held, charged: micros().spent - before.spent };
     };

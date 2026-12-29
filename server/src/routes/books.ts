@@ -76,7 +76,7 @@ async function sendFile(
   for (const [k, v] of Object.entries(headers)) res.setHeader(k, v);
   res.setHeader("content-length", String(size));
   res.setHeader("x-content-type-options", "nosniff");
-  void sendOpenFile(fh, res);
+  void sendOpenFile(fh, res, ctx.log);
   return { streamed: true };
 }
 

@@ -854,14 +854,15 @@ export class LibraryService {
         n: number;
       }
     ).n;
-    const disk = await diskSpace(dataDir);
+    const { freeBytes, diskBytes } = await diskSpace(dataDir);
     const warn = this.d.settings.get("storage.freeSpaceWarningBytes");
     return {
       totalBytes: all.reduce((n, b) => n + b.totalBytes, 0) + dbFile,
       databaseBytes: dbFile,
-      ...disk,
+      freeBytes,
+      diskBytes,
       warningBelowBytes: warn,
-      lowSpace: disk.freeBytes < warn,
+      lowSpace: freeBytes < warn,
       books,
       users: [...perUser.entries()]
         .map(([id, u]) => ({ id, displayName: users.get(id) ?? "", ...u }))

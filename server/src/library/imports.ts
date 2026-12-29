@@ -39,7 +39,7 @@ import { checkDrm, ConversionError, looksLikeEpub, openEpub } from "./epub.ts";
 import { type Anchor, type AnchorStatus, buildRemapTable, remapAnchors, type RemapTable } from "./remap.ts";
 import { wordCount } from "./roles.ts";
 import type { Settings } from "../settings.ts";
-import { diskSpace, privateBytes } from "./storage.ts";
+import { BLOCK_BYTES, diskSpace, privateBytes } from "./storage.ts";
 import type { CanonicalText } from "./text.ts";
 import { looksLikeText } from "./txt.ts";
 import type { SourceMetadata } from "../importers/adapter.ts";
@@ -282,7 +282,7 @@ export interface ImportServiceDeps {
   freeBytes?: () => Promise<number>;
 }
 
-/** What imports leave free on the disk, for the database, its backups and small files. */
+/** What imports aim to leave free on the disk, for the database, its backups and small files. */
 export const DISK_RESERVE_BYTES = 256 * 1024 * 1024;
 /** How much room an upload claims at a time: its size is not known until it ends. */
 const DISK_CLAIM_BYTES = 16 * 1024 * 1024;
@@ -341,7 +341,8 @@ export class ImportService {
   constructor(d: ImportServiceDeps) {
     this.d = d;
     this.room = new DiskRoom(
-      () => d.freeBytes?.() ?? diskSpace(this.stagingRoot).then((s) => s.freeBytes),
+      async () =>
+        d.freeBytes ? { freeBytes: await d.freeBytes(), blockBytes: BLOCK_BYTES } : await diskSpace(this.stagingRoot),
       DISK_RESERVE_BYTES,
     );
   }
@@ -399,7 +400,7 @@ export class ImportService {
           size += chunk.length;
           if (size > limit) throw problems.bodyTooLarge(limit);
           if (size > allowed) {
-            const more = await room.extend(size + DISK_CLAIM_BYTES, size);
+            const more = await room.extend(size + DISK_CLAIM_BYTES, { min: size });
             if (more === null) throw diskFull();
             allowed = more;
           }
@@ -420,7 +421,7 @@ export class ImportService {
     return { id, size, sha256: hash.digest("hex") };
   }
 
-  /** Run `write`, which writes `bytes` to the data disk, or refuse when that would leave too little free. */
+  /** Run `write`, which writes one file of `bytes` to the data disk, or refuse when that would leave too little free. */
   private async withRoom<T>(bytes: number, write: () => Promise<T>): Promise<T> {
     const room = this.room.claim();
     try {
@@ -829,7 +830,7 @@ export class ImportService {
       const full = (): void => done({ ok: false, code: "disk-full", message: diskFullMessage });
       worker.on("message", (m: ConvertResult | ConvertNeeds) => {
         if ("ok" in m) return done(m);
-        room.extend(m.needs).then((ok) => {
+        room.extend(m.needs, { files: m.files }).then((ok) => {
           if (ok === null) full();
           else if (!settled) worker.postMessage("write");
         }, full);
@@ -1236,8 +1237,9 @@ export class ImportService {
     const versionExists =
       db.prepare(`SELECT 1 FROM content_versions WHERE book_id = ? AND id = ?`).get(bookId, cv) !== undefined;
     const room = this.room.claim();
+    const files = 1 + built.assets.length + (sourceCover?.sizes.length ?? 0);
     try {
-      if ((await room.extend(bytes)) === null) throw diskFull();
+      if ((await room.extend(bytes, { files })) === null) throw diskFull();
       // A file already at the final path is kept only if it is this exact source (a crash can leave a
       // truncated copy behind); otherwise it is written to a temporary file and renamed into place.
       const sourcePath = path.join(data, sourceRel);

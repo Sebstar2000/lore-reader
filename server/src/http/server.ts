@@ -178,7 +178,7 @@ async function handle(opts: HttpOptions, req: IncomingMessage, res: ServerRespon
       if (crossOriginRefused(req, opts.publicOrigin)) throw problems.crossOrigin();
       if (Number(req.headers["content-length"] ?? "0") > opts.maxBodyBytes)
         throw problems.bodyTooLarge(opts.maxBodyBytes);
-      await opts.web.handle(req, res, { clientAddress: address, api: apiCaller(opts, req, address) });
+      await opts.web.handle(req, res, { clientAddress: address, api: apiCaller(opts, req, address), log });
       return;
     }
     const match = opts.router.match(req.method ?? "GET", target.pathname);

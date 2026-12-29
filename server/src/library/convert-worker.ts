@@ -49,6 +49,8 @@ export function rehearse(raw: RawBook, maxMs = MAX_PREPARE_MS): void {
 /** Sent before anything is written: how many bytes the files will take. */
 export interface ConvertNeeds {
   needs: number;
+  /** How many files they are: each takes more of the disk than its length. */
+  files: number;
 }
 
 export type ConvertResult = { ok: true } | { ok: false; code: string; message: string };
@@ -111,6 +113,6 @@ if (parentPort && workerData && (workerData as { loreConvert?: boolean }).loreCo
   else {
     // The server answers when there is room, and ends this thread when there is not.
     port.once("message", () => port.postMessage(writeConverted(job.dir, r.files)));
-    port.postMessage({ needs: r.bytes } satisfies ConvertNeeds);
+    port.postMessage({ needs: r.bytes, files: r.files.size } satisfies ConvertNeeds);
   }
 }

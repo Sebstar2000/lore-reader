@@ -5,6 +5,7 @@ import { readFileSync } from "node:fs";
 import type { ServerResponse } from "node:http";
 import path from "node:path";
 import { Ajv2020 } from "ajv/dist/2020.js";
+import { marked } from "marked";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { AiError, capSizes } from "../ai/types.ts";
 import type { App } from "../app.ts";
@@ -592,8 +593,19 @@ describe("conversation (M14)", { tags: ["integration"] }, () => {
 
   it("exports a transcript no viewer can load a picture or run HTML from, whoever wrote the words", async () => {
     // With and without a backslash in front, which would undo one put there to escape them.
-    const hostile = `![p](https://example.org/p.png) \\![q](https://example.org/q.png) <img src="https://example.org/i"> \\<script src="https://example.org/s"></script> <!-- x -->`;
+    const hostile = `![p](https://example.org/p.png) \\![q](https://example.org/q.png) <img src="https://example.org/i"> \\<script src="https://example.org/s"></script> <!-- x --> <script>1</script>`;
     const active = /!\[|<[a-z!/?]/i;
+    /** The tags a viewer makes of the file (GitHub's dialect, with HTML let through), which Lore's own words need. */
+    const tags = (markdown: string): string[] => [
+      ...new Set(
+        [...(marked.parse(markdown, { async: false, gfm: true }) as string).matchAll(/<([a-z!][^\s>]*)/gi)].map(
+          (m) => m[1]!,
+        ),
+      ),
+    ];
+    const harmless = ["a", "blockquote", "br", "code", "em", "h1", "h2", "li", "p", "strong", "ul"];
+    // Left as they are, the same words are a picture and a script.
+    expect(tags(hostile)).toEqual(expect.arrayContaining(["img", "script"]));
     fake.respond = () => ({ text: `The stones stood there. ${hostile}` });
     let text: string;
     try {
@@ -609,6 +621,7 @@ describe("conversation (M14)", { tags: ["integration"] }, () => {
     expect(text).toContain("What is this?");
     expect(text.match(/example\.org\/p\.png/g)!.length).toBeGreaterThanOrEqual(2);
     expect(text).not.toMatch(active);
+    expect(harmless).toEqual(expect.arrayContaining(tags(text)));
 
     // Every other field that carries words from a book or a model.
     const turn = {
@@ -633,6 +646,7 @@ describe("conversation (M14)", { tags: ["integration"] }, () => {
       exportedAt: "2026-01-01",
     });
     expect(all).not.toMatch(active);
+    expect(harmless).toEqual(expect.arrayContaining(tags(all)));
     expect(all).toContain("/read/b?range=a");
   });
 

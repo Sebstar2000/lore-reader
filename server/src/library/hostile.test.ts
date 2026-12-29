@@ -40,6 +40,13 @@ function header(width: number, height: number): Buffer {
 }
 
 const magic = Buffer.from("89504e470d0a1a0a", "hex");
+
+/** A picture of its own for each `i`, well under one block of a disk. */
+function tinyPng(i: number): Buffer {
+  const png = new PNG({ width: 2, height: 2 });
+  png.data.fill(i + 1);
+  return PNG.sync.write(png);
+}
 const end = chunk("IEND", Buffer.alloc(0));
 
 describe("hostile images (LIB-11)", { tags: ["unit", "deterministic"] }, () => {
@@ -172,7 +179,7 @@ describe("imports that are cut short", { tags: ["integration"] }, () => {
     const small = book("room", "word ".repeat(2000));
     // Room for the upload, which is compressed, and not for the text it unpacks to.
     let asked = 0;
-    disk = () => Promise.resolve(DISK_RESERVE_BYTES + (asked++ === 0 ? small.length : 1000));
+    disk = () => Promise.resolve(DISK_RESERVE_BYTES + (asked++ === 0 ? small.length + 32_768 : 1000));
     const up = await upload(ann, small, "room.epub");
     expect(asked).toBeGreaterThan(1);
     expect([up.json.status, up.json.error?.code]).toEqual(["failed", "disk-full"]);
@@ -186,6 +193,69 @@ describe("imports that are cut short", { tags: ["integration"] }, () => {
     expect([r.status, r.json.code]).toEqual([507, "import.disk-full"]);
     // Nothing was lost: it confirms once there is room.
     expect((await confirm()).status).toBe(200);
+  });
+
+  it("counts the whole blocks that many small files take, not only their length", async () => {
+    const images = Array.from({ length: 40 }, (_, i) => `i${i}.png`);
+    const epub = buildEpub({
+      identifier: "urn:lore-test:blocks",
+      chapters: [
+        {
+          id: "c1",
+          title: "One",
+          body: `<p>Text.</p>${images.map((n) => `<p><img src="${n}" alt="A"/></p>`).join("")}`,
+        },
+      ],
+      extra: images.map((n, i) => ({ name: `OEBPS/${n}`, data: tinyPng(i) })),
+      manifestExtra: images.map((n, i) => `<item id="i${i}" href="${n}" media-type="image/png"/>`).join(""),
+    });
+    // What the files and directories take on a disk with 4 KB blocks, and what they hold.
+    const data = app.instance.config.paths.data;
+    const taken = (): { disk: number; length: number } => {
+      const all = [path.join(data, "imports"), path.join(data, "books")]
+        .filter(existsSync)
+        .flatMap((dir) =>
+          readdirSync(dir, { recursive: true, withFileTypes: true }).map((f) =>
+            f.isFile() ? statSync(path.join(f.parentPath, f.name)).size : -1,
+          ),
+        );
+      return {
+        disk: all.reduce((n, size) => n + (size < 0 ? 4096 : Math.ceil(size / 4096) * 4096), 0),
+        length: all.reduce((n, size) => n + Math.max(0, size), 0),
+      };
+    };
+    let start = taken();
+    let room = 0;
+    let lowest = Number.POSITIVE_INFINITY;
+    const look = (): number => {
+      const left = DISK_RESERVE_BYTES + room - (taken().disk - start.disk);
+      lowest = Math.min(lowest, left);
+      return left;
+    };
+    disk = () => Promise.resolve(look());
+    try {
+      // Room for what the book holds several times over, and not for the blocks its images take.
+      room = 128 * 1024;
+      const refused = await upload(ann, epub, "blocks.epub");
+      look();
+      expect([refused.json.status, refused.json.error?.code]).toEqual(["failed", "disk-full"]);
+
+      disk = null;
+      const up = await upload(ann, epub, "blocks.epub");
+      expect(up.json.status).toBe("awaiting-confirmation");
+      const confirm = () =>
+        api(ann, "POST", `/api/v1/imports/${up.json.id}/confirm`, { revision: up.json.report.revision });
+      disk = () => Promise.resolve(look());
+      start = taken();
+      expect([(await confirm()).status, taken()]).toEqual([507, start]);
+      room = 1024 * 1024;
+      expect((await confirm()).status).toBe(200);
+      look();
+      expect(taken().length - start.length).toBeLessThan(128 * 1024);
+      expect(lowest).toBeGreaterThanOrEqual(DISK_RESERVE_BYTES);
+    } finally {
+      disk = null;
+    }
   });
 
   it("gives up on a conversion that took the server down twice", async () => {

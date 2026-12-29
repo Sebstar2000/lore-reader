@@ -171,7 +171,7 @@ export function importRoutes(d: {
         res.setHeader("x-content-type-options", "nosniff");
         res.setHeader("cache-control", "private, max-age=31536000, immutable");
         res.setHeader("vary", "Cookie"); // Another account in this browser asks again (P7).
-        void sendOpenFile(file, res);
+        void sendOpenFile(file, res, ctx.log);
         return { streamed: true };
       },
     },

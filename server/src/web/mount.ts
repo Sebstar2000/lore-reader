@@ -13,10 +13,12 @@ import { pathToFileURL } from "node:url";
 import { problems } from "../http/problem.ts";
 import { sendOpenFile } from "../http/send-file.ts";
 import { requestTarget } from "../http/server.ts";
+import type { Logger } from "../log/logger.ts";
 
 /** What the server tells a page request about itself. */
 export interface WebRequestInfo {
   clientAddress: string;
+  log: Logger;
   /** Calls the public API as the browser that made this request. */
   api: (path: string, init?: RequestInit) => Promise<Response>;
 }
@@ -150,7 +152,7 @@ export async function loadWebApp(dir: string, publicOrigin: string, maxBodyBytes
           res.end();
           return;
         }
-        await sendOpenFile(fh, res);
+        await sendOpenFile(fh, res, info.log);
         return;
       }
       const over = { exceeded: false };
