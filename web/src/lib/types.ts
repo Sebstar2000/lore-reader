@@ -199,6 +199,7 @@ export interface PreflightSection {
   proposedRole: string;
   confidence: number;
   reason: string;
+  aiCheck: "agreed" | "changed" | "unsure" | null;
   role: string;
   words: number;
   blocks: number;
@@ -245,6 +246,14 @@ export interface PreflightReport {
     list: { startKey: string; kind: string; label: string | null; startSeq: number; endSeq: number; text: string }[];
     facets: { facet: string; applied: boolean; confidence: number; note: string }[];
   };
+  aiCheck: {
+    model: string;
+    calls: number;
+    sections: number;
+    changed: number;
+    bookKind: string | null;
+    stopped: string | null;
+  } | null;
   txt: {
     encoding: string;
     wrapWidth: number;

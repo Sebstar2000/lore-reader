@@ -20,7 +20,7 @@ import { checkSpeakers } from "./quotes.ts";
 import type { KnownByEntry } from "./registry.ts";
 import { isEdtf, payloadStrings, resolveCitation, type ResolvedRange, type StepBlock } from "./text.ts";
 
-export type StepKind = "registry" | "local" | "progressive" | "quotes" | "speakers" | "verify";
+export type StepKind = "registry" | "local" | "progressive" | "quotes" | "speakers" | "verify" | "same";
 
 export interface RegistryEntry {
   h: string;
@@ -154,7 +154,22 @@ export interface VerifyBundle extends Base {
   }[];
 }
 
-export type Bundle = RegistryBundle | PassBundle | SpeakersBundle | VerifyBundle;
+/** One of the two people a same-person question is about, by the names this step's text uses. */
+export interface SamePerson {
+  id: string;
+  names: SameName[];
+  firstSeen: Point;
+}
+
+/** The same-person check (ING-31): which pairs of known people this text shows to be one person. */
+export interface SameBundle extends Base {
+  kind: "same";
+  blocks: StepBlock[];
+  /** Pairs both named in the text and not known to be one person yet, as `p1`, `p2`... */
+  pairs: { p: string; a: SamePerson; b: SamePerson }[];
+}
+
+export type Bundle = RegistryBundle | PassBundle | SpeakersBundle | VerifyBundle | SameBundle;
 
 // ---- Requests (the runner side) -------------------------------------------------------------------
 
@@ -283,6 +298,8 @@ export function markInvalidItems(schema: PortableSchema, value: unknown): unknow
 
 export function outputSchema(b: Bundle): PortableSchema {
   switch (b.kind) {
+    case "same":
+      return alikeSchema;
     case "registry": {
       const props: Record<string, PortableSchema> = {};
       for (const k of b.entityKinds) {
@@ -592,6 +609,213 @@ export function linkAlike(b: RegistryBundle, first: unknown, pairs: readonly Ali
     ]),
   );
   return { ...(first as object), mentions };
+}
+
+/** Changes when the same-person question or how its answer is taken changes. */
+export const samePromptVersion = "same-2";
+/** Pairs one same-person question may ask about; the pairs named closest together go first. */
+const maxSamePairs = 40;
+
+/** A name of a person and where the reader learns that it is theirs. */
+export interface SameName {
+  text: string;
+  learned: Point;
+}
+
+/**
+ * The names a text uses for a person. A description with no name in it ("the doctor") may be somebody else
+ * here, so it counts only for a person who has no other name.
+ */
+function namesIn(names: readonly SameName[], texts: readonly string[]): { names: SameName[]; at: number[] } {
+  const proper = names.filter((n) => /\p{Lu}/u.test(n.text));
+  const used = new Set<SameName>();
+  const at = new Set<number>();
+  for (const n of proper.length ? proper : names) {
+    const t = normaliseTerm(n.text);
+    if (!t) continue;
+    texts.forEach((x, i) => {
+      if (!x.includes(` ${t} `)) return;
+      used.add(n);
+      at.add(i);
+    });
+  }
+  return { names: [...used], at: [...at].sort((a, b) => a - b) };
+}
+
+/** Blocks as namesIn compares them. */
+const nameTexts = (blocks: readonly StepBlock[]): string[] => blocks.map((b) => ` ${normaliseTerm(b.text)} `);
+
+/** The smallest distance between two sorted lists of block positions, in one walk along both. */
+function nearest(a: readonly number[], b: readonly number[]): number {
+  let near = Infinity;
+  for (let i = 0, j = 0; i < a.length && j < b.length && near > 0;) {
+    near = Math.min(near, Math.abs(a[i]! - b[j]!));
+    if (a[i]! < b[j]!) i++;
+    else j++;
+  }
+  return near;
+}
+
+/**
+ * The pairs of people a text names together, closest first, without those already known to be one. A pair
+ * the registry pass `claimed` to be one in this text goes first, even if the text names only one of them.
+ */
+export function samePairs(
+  people: readonly SamePerson[],
+  blocks: readonly StepBlock[],
+  linked: (a: string, b: string) => boolean,
+  claimed: (a: string, b: string) => boolean = () => false,
+): SameBundle["pairs"] {
+  const texts = nameTexts(blocks);
+  const here = people.map((e) => ({ e, ...namesIn(e.names, texts) }));
+  const person = (x: (typeof here)[number]): SamePerson => ({
+    id: x.e.id,
+    names: x.names.length ? x.names : x.e.names,
+    firstSeen: x.e.firstSeen,
+  });
+  const found: { a: (typeof here)[number]; b: (typeof here)[number]; near: number }[] = [];
+  here.forEach((x, i) => {
+    for (const y of here.slice(i + 1)) {
+      if (linked(x.e.id, y.e.id)) continue;
+      const claim = claimed(x.e.id, y.e.id);
+      if (!claim && !(x.names.length && y.names.length)) continue;
+      const near = claim ? -1 : nearest(x.at, y.at);
+      found.push({ a: x, b: y, near });
+    }
+  });
+  return found
+    .sort((x, y) => x.near - y.near)
+    .slice(0, maxSamePairs)
+    .map(({ a, b }, i) => ({ p: `p${i + 1}`, a: person(a), b: person(b) }));
+}
+
+/** The same-person question over some of a step's blocks, each person by the names those blocks use. */
+export function sameParts(blocks: readonly StepBlock[], pairs: SameBundle["pairs"], again = false): Part[] {
+  const texts = nameTexts(blocks);
+  const say = (x: SamePerson): string => {
+    const [first, ...rest] = namesIn(x.names, texts).names.map((n) => n.text);
+    return rest.length ? `${first} (also ${rest.join(", ")})` : (first ?? x.names[0]!.text);
+  };
+  return [
+    {
+      kind: "system",
+      cacheable: true,
+      text:
+        `${rules}\nEach pair below names two people of this passage. For each pair answer: does this passage itself ` +
+        "state or plainly show that they are one and the same person? The passage may show it in steps: it may call " +
+        'somebody only "he" or "the stranger", say who that is in another sentence, or show one of the two turning ' +
+        "into the other. Put its sentences together before you answer. A suspicion, a hint, a likeness or a " +
+        "connection between two people is not enough. For a yes, give the block where the passage first makes it " +
+        "plain and quote the exact words there that show it. Answer every pair.",
+    },
+    { kind: "user", text: textPart(blocks) },
+    { kind: "user", text: pairs.map((x) => `${x.p}: ${say(x.a)} | ${say(x.b)}`).join("\n") },
+    ...(again
+      ? [
+          {
+            kind: "user" as const,
+            text: "Your previous answer quoted words that are not in the block it named. Copy each quote exactly.",
+          },
+        ]
+      : []),
+  ];
+}
+
+/** A same-person answer: the pair, its evidence, and whether the text up to that evidence alone says so. */
+export interface SameAnswer {
+  pair: string;
+  h: string;
+  quote: string;
+  confirmed: boolean;
+}
+
+/**
+ * Asks the same-person question, then checks where the answer is learned (B4): a yes is asked again with
+ * the text cut off after the block it quotes, so a link is never placed on words that only a later
+ * paragraph explains. `ask` makes one call and returns the pairs' answers.
+ */
+export async function askSame(
+  b: SameBundle,
+  ask: (parts: Part[]) => Promise<Record<string, unknown>[]>,
+): Promise<{ pairs: SameAnswer[] }> {
+  const yes = (list: readonly Record<string, unknown>[], pairs: SameBundle["pairs"]): Record<string, unknown>[] =>
+    pairs.flatMap((x) => list.filter((a) => a["pair"] === x.p && a["same"] === true).slice(0, 1));
+  const resolves = (a: Record<string, unknown>): boolean =>
+    !("error" in resolveCitation(b.blocks, { h: str(a["h"]), quote: str(a["quote"]) }));
+  let said = yes(await ask(sameParts(b.blocks, b.pairs)), b.pairs);
+  const misquoted = b.pairs.filter((x) => said.some((a) => a["pair"] === x.p && !resolves(a)));
+  if (misquoted.length) {
+    const second = yes(await ask(sameParts(b.blocks, misquoted, true)), misquoted);
+    said = [...said.filter(resolves), ...second];
+  }
+  const out: SameAnswer[] = [];
+  const byBlock = new Map<string, Record<string, unknown>[]>();
+  for (const a of said) byBlock.set(str(a["h"]), [...(byBlock.get(str(a["h"])) ?? []), a]);
+  for (const [h, answers] of byBlock) {
+    const at = b.blocks.findIndex((x) => x.h === h);
+    const block = b.blocks[at];
+    // What a reader who has got this far has read; of its own unit only, where the text has units (D28).
+    const upTo = b.blocks.slice(0, at + 1).filter((x) => x.unitId === block?.unitId);
+    // Each person only by names already learned as theirs there: a name the text gives them later would
+    // tell the model what this question is meant to find out.
+    const end: Point = { seq: block?.seq ?? -1, offset: block?.text.length ?? 0 };
+    const then = (x: SamePerson): SamePerson => ({
+      ...x,
+      names: x.names.filter((n) => comparePoints(n.learned, end) <= 0),
+    });
+    const read = nameTexts(upTo);
+    const known = (x: SamePerson): boolean => namesIn(x.names, read).names.length > 0;
+    const pairs = b.pairs
+      .filter((x) => answers.some((a) => a["pair"] === x.p))
+      .map((x) => ({ p: x.p, a: then(x.a), b: then(x.b) }))
+      .filter((x) => known(x.a) && known(x.b));
+    const whole = upTo.length === b.blocks.length;
+    const held = whole || !pairs.length ? [] : yes(await ask(sameParts(upTo, pairs)), pairs);
+    for (const a of answers)
+      out.push({
+        pair: str(a["pair"]),
+        h,
+        quote: str(a["quote"]),
+        confirmed: whole || held.some((x) => x["pair"] === a["pair"]),
+      });
+  }
+  return { pairs: out };
+}
+
+/**
+ * Same-as links from the answer (ING-31). A yes needs a quote found in its block. It is learned there when
+ * the text up to that block says so by itself, otherwise at the end of the step's text: later is safe,
+ * earlier would give the reveal away. An unconfirmed yes from text of several units is dropped, since it
+ * may rest on a unit the reader has not reached.
+ */
+export function validateSame(b: SameBundle, raw: unknown): Outcome<{ ops: RegistryOp[]; rejected: Rejection[] }> {
+  const list = (raw as { pairs?: unknown } | null)?.pairs;
+  const ops: RegistryOp[] = [];
+  const rejected: Rejection[] = [];
+  const last = b.blocks.at(-1)!;
+  for (const a of Array.isArray(list) ? (list as Record<string, unknown>[]) : []) {
+    const pair = b.pairs.find((x) => x.p === a?.["pair"]);
+    if (!pair) continue;
+    const r = resolveCitation(b.blocks, { h: str(a["h"]), quote: str(a["quote"]) });
+    if ("error" in r) {
+      rejected.push({ item: pair.p, rule: "citations", detail: r.error });
+      continue;
+    }
+    const block = b.blocks.find((x) => x.blockId === r.end.blockId)!;
+    const end: Point = { seq: block.seq, offset: block.text.length };
+    const met = [pair.a, pair.b].every((x) => comparePoints(x.firstSeen, end) <= 0);
+    const link = { op: "same-as" as const, a: pair.a.id, b: pair.b.id, at: rangeOf(r) };
+    if (a["confirmed"] === true && met) ops.push({ ...link, point: r.endPoint });
+    else if (b.blocks.some((x) => x.unitId !== block.unitId))
+      rejected.push({ item: pair.p, rule: "support", detail: "may rest on text in another unit" });
+    else
+      ops.push({
+        ...link,
+        learned: { blockId: last.blockId, offset: last.text.length },
+        point: { seq: last.seq, offset: last.text.length },
+      });
+  }
+  return { status: "accepted", stored: { ops, rejected }, rejected, hint: [] };
 }
 
 /** The request parts for a bundle: stable rules and instructions first (cacheable), then the text. */

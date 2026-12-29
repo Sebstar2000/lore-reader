@@ -57,7 +57,8 @@ export type RegistryOp =
       unitId: string | null;
     }
   | { op: "alias"; entityId: string; text: string; at: TextRange; point: Point; unitId: string | null; by: "model" }
-  | { op: "same-as"; a: string; b: string; at: TextRange; point: Point }
+  /** `at` is the evidence; `learned` is where the reader knows it, when that is after the evidence. */
+  | { op: "same-as"; a: string; b: string; at: TextRange; point: Point; learned?: Locator }
   | {
       op: "proposal";
       name: string;
@@ -305,8 +306,14 @@ export function buildRegistry(
     } else if (op.op === "same-as") {
       const [a, b] = [root(op.a), root(op.b)].sort() as [string, string];
       if (a === b || !ents.has(a) || !ents.has(b)) continue;
-      if (out.sameAs.some((s) => s.a === a && s.b === b)) continue;
-      out.sameAs.push({ a, b, learned: op.at.end, point: op.point, citations: [op.at] });
+      const link = { a, b, learned: op.learned ?? op.at.end, point: op.point, citations: [op.at] };
+      const had = out.sameAs.findIndex((s) => s.a === a && s.b === b);
+      if (had >= 0) {
+        // Found twice (the registry pass and the same-person check, ING-31): the earlier reveal stands.
+        if (earlier(op.point, out.sameAs[had]!.point)) out.sameAs[had] = link;
+        continue;
+      }
+      out.sameAs.push(link);
       out.events.push({ kind: "same-as", entities: [a, b], evidence: { at: op.at }, decidedBy: "model" });
     } else {
       const key = `${op.kind}\u0000${normaliseName(op.name, d.lang)}`;

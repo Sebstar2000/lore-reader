@@ -199,6 +199,14 @@
     <fieldset>
       <legend>{messages.preflightSections}</legend>
       <p class="hint">{messages.sectionsHint}</p>
+      {#if report.aiCheck}
+        <p class="hint">
+          {#if report.aiCheck.sections > 0}
+            {messages.aiCheckDone(report.aiCheck.sections, report.aiCheck.changed)}
+          {/if}
+          {#if report.aiCheck.stopped}{messages.aiCheckStopped(report.aiCheck.stopped)}{/if}
+        </p>
+      {/if}
       <ol class="sections">
         {#each report.sections as s (s.key)}
           <li class:excluded={s.excluded}>
@@ -206,6 +214,9 @@
               {s.title ?? `#${s.ordinal + 1}`} <span class="hint">{messages.sectionWords(s.words)}</span>
             </p>
             {#if s.preselectedExclusion}<p class="hint">{s.preselectedExclusion}</p>{/if}
+            {#if s.aiCheck === "changed" || s.aiCheck === "unsure"}
+              <p class="hint">{messages.sectionAi(s.reason)}</p>
+            {/if}
             <div class="controls">
               <label>
                 {messages.sectionRole}
