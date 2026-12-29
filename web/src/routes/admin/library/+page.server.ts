@@ -9,6 +9,7 @@ import type { Actions, PageServerLoad } from "./$types";
 
 interface LibrarySettings {
   membersMayAdd: boolean;
+  aiCheck: boolean;
   uploadLimitBytes: number;
   maxUploadBytes: number;
   privateQuotaBytes: number;
@@ -35,6 +36,7 @@ export const load: PageServerLoad = async (event) => {
   return {
     settings: {
       membersMayAdd: s.membersMayAdd,
+      aiCheck: s.aiCheck,
       maxUploadBytes: s.maxUploadBytes,
       uploadLimitMb: Math.round(s.uploadLimitBytes / MB),
       privateQuotaMb: Math.round(s.privateQuotaBytes / MB),
@@ -61,6 +63,7 @@ export const actions: Actions = {
     if (upload === null || quota === null || warn === null) return fail(400, { message: messages.settingsInvalid });
     const r = await api(event, "PUT", "/api/v1/admin/library-settings", {
       membersMayAdd: f.get("membersMayAdd") === "on",
+      aiCheck: f.get("aiCheck") === "on",
       uploadLimitBytes: Math.round(upload * MB),
       privateQuotaBytes: Math.round(quota * MB),
       freeSpaceWarningBytes: Math.round(warn * GB),

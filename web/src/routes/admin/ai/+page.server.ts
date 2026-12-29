@@ -14,12 +14,14 @@ import type { Actions, PageServerLoad } from "./$types";
 const pageRoles: AiRole[] = ["chat", "extract", "embed", "judge"];
 
 export const load: PageServerLoad = async (event) => {
-  const [settings, models] = await Promise.all([
+  const [settings, models, library] = await Promise.all([
     api<AiSettings>(event, "GET", "/api/v1/admin/ai"),
     api<{ items: AiModel[] }>(event, "GET", "/api/v1/admin/ai/models"),
+    api<{ aiCheck: boolean }>(event, "GET", "/api/v1/admin/library-settings"),
   ]);
   if (!settings.ok) error(settings.status, problemMessage(settings.problem));
   if (!models.ok) error(models.status, problemMessage(models.problem));
+  if (!library.ok) error(library.status, problemMessage(library.problem));
   const s = settings.data;
   return {
     providers: s.providers,
@@ -29,6 +31,8 @@ export const load: PageServerLoad = async (event) => {
     available: s.roles,
     suggested: s.suggested,
     warnings: s.warnings,
+    // Whether samples of every added book go to the `extract` model (LIB-22).
+    aiCheck: library.data.aiCheck,
     currency: s.budget.currency,
     roles: pageRoles,
     models: models.data.items.map((m) => ({

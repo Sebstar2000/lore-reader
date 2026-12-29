@@ -136,6 +136,67 @@ describe(
       expect(screens(w, at(view, { seq: named.seq - 1, offset: 0 }), "He was once called Red Callow.")).toBe(true);
     });
 
+    it("finds the reveal the registry pass missed, and never serves it before the text shows it (ING-31)", async () => {
+      const revealAt = async (sameAs: Partial<NonNullable<CastMember["sameAs"]>>) => {
+        const cast = syntheticCast.map((c) => (c.sameAs ? { ...c, sameAs: { ...c.sameAs, ...sameAs } } : c));
+        const w = await world(cast);
+        const { bookId, version } = await extracted(w, synthetic(), "lamplighter.txt");
+        const view = w.app.text.view(bookId);
+        const served = (seq: number): number =>
+          w.app.bounded.facts(at(view, { seq, offset: view.blocks[seq]!.text.length }), {
+            types: ["narrative.identity-reveal"],
+          }).length;
+        const first = view.blocks.find((b) => view.counts(b.seq) && served(b.seq) > 0)?.seq ?? null;
+        return { w, view, version, bookId, first, R: endOf(view, '"Me," said Fenwick Orrow') };
+      };
+      // The registry pass says nothing; the direct question finds the link, at the block that reveals it.
+      const found = await revealAt({ missed: true });
+      expect(found.first).toBe(found.R.seq);
+      const pairs = found.w.app.ingestion.knowledge.reveals(found.bookId, found.version);
+      expect(pairs.filter((p) => "entityId" in p.a && "entityId" in p.b)).toHaveLength(1);
+      const before = at(found.view, {
+        seq: found.R.seq - 1,
+        offset: found.view.blocks[found.R.seq - 1]!.text.length,
+      });
+      expect(screens(found.w, before, "Fenwick Orrow is the Grey Factor.")).toBe(true);
+      // What the registry pass claims is asked too, and is no link when the direct answer is no.
+      expect((await revealAt({ unfounded: true })).first).toBeNull();
+      // An answer that quotes an earlier hint, which only the later words explain, is not placed at the hint.
+      const hint = await revealAt({ missed: true, quoted: "Fenwick Orrow opened the door before she knocked" });
+      expect(hint.first).not.toBeNull();
+      expect(hint.first!).toBeGreaterThanOrEqual(hint.R.seq);
+      // A second run of the same text asks nothing again.
+      const calls = found.w.calls.length;
+      found.w.app.ingestion.schedule(found.bookId, "narrative", { by: found.w.adminId, approve: true });
+      await found.w.app.ingestion.runner.idle();
+      expect(found.w.calls.length).toBe(calls);
+    });
+
+    it("is ready only up to a section whose same-person check is still open (FIC-6), unless planned without one", async () => {
+      const w = await world(syntheticCast);
+      const { bookId } = await extracted(w, synthetic(), "lamplighter.txt");
+      const db = w.app.instance.db;
+      const job = w.app.ingestion.jobs.latest(bookId, "extract", "narrative")!;
+      const ready = () =>
+        (db.prepare(`SELECT ready_through_seq AS r FROM extraction_runs WHERE id = ?`).get(job.runId) as { r: number })
+          .r;
+      const full = ready();
+      const reg = db.prepare(`SELECT step_key AS k FROM job_steps WHERE step_key LIKE 'reg:%'`).get() as { k: string };
+      const same = db
+        .prepare(`SELECT step_key AS k FROM job_steps WHERE job_id = ? AND step_key LIKE 'same:%' ORDER BY ordinal`)
+        .all(job.id) as { k: string }[];
+      // Everything else is done, but the third section's reveals are not known yet.
+      const section = same[2]!.k.split(":")[1];
+      const view = w.app.text.view(bookId);
+      db.prepare(`UPDATE job_steps SET state = 'pending' WHERE job_id = ? AND step_key = ?`).run(job.id, same[2]!.k);
+      w.app.ingestion.extraction.apply(job, reg.k);
+      expect(ready()).toBe(view.blocks.find((b) => b.sectionId === section)!.seq - 1);
+      // A run planned before the check existed has no such steps to wait for.
+      db.prepare(`DELETE FROM job_steps WHERE job_id = ? AND step_key LIKE 'same:%'`).run(job.id);
+      w.app.ingestion.extraction.apply(job, reg.k);
+      expect(ready()).toBe(full);
+    });
+
     it("gates a character's voice on first presence from appearances, not mention (FIC-2)", async () => {
       const w = await world(syntheticCast);
       const { bookId } = await extracted(w, synthetic(), "lamplighter.txt");
@@ -287,7 +348,7 @@ describe(
       const extractSteps = (
         db
           .prepare(
-            `SELECT COUNT(*) AS n FROM job_steps WHERE job_id = ? AND model_step = 1 AND cached = 0 AND step_key NOT LIKE 'ver:%'`,
+            `SELECT COUNT(*) AS n FROM job_steps WHERE job_id = ? AND model_step = 1 AND cached = 0 AND step_key NOT LIKE 'ver:%' AND step_key NOT LIKE 'same:%'`,
           )
           .get(job.id) as { n: number }
       ).n;
@@ -408,7 +469,7 @@ describe(
       expect(served.filter((f) => f.type !== "narrative.identity-reveal")).toHaveLength(rows.length);
       const reveal = served.filter((f) => f.type === "narrative.identity-reveal");
       expect(reveal).toHaveLength(1);
-      const R = endOf(view, "there stood Henry Jekyll");
+      const R = endOf(view, "known by the name of Hyde");
       expect(reveal[0]!.learnedAt.seq).toBe(R.seq);
       const types = new Set(rows.map((r) => r.type));
       for (const t of ["narrative.scene", "narrative.appearance", "narrative.event", "narrative.quotation"])
@@ -672,8 +733,9 @@ describe(
       const w = await world(stevensonCast);
       const { bookId, version } = await extracted(w, fixtureEpub("stevenson-jekyll-hyde"), "jh.epub");
       const view = w.app.text.view(bookId);
-      // The reveal pair: the two entities, established at the end of the block where the text reveals it.
-      const R = endOf(view, "there stood Henry Jekyll");
+      // The reveal pair: the two entities, established at the end of the block that first gives the changed
+      // visitor the name (the transformation before it calls them only "my visitor").
+      const R = endOf(view, "known by the name of Hyde");
       const pairs = w.app.ingestion.knowledge
         .reveals(bookId, version)
         .filter((x) => "entityId" in x.a && "entityId" in x.b);

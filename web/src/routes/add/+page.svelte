@@ -147,6 +147,7 @@
       <label><input type="checkbox" name="allowDuplicate" /> {messages.addAnyway}</label>
       <p class="hint">{messages.addNoScriptLimit}</p>
     </noscript>
+    <p class="hint">{messages.addAiNote}</p>
     <Button>{messages.addSubmit}</Button>
   </form>
 
