@@ -22,7 +22,7 @@ The web alpha: the first version meant to be used. One household can run its own
 
 - It is an alpha. Keep your own copies of your books, and backups off the machine.
 - A model may remember a well-known story from its training. Lore never sends it what lies ahead, but cannot make it forget.
-- Preparing a book sends its full text to the AI provider you choose. Characters and authors need this; reading and search do not.
+- Preparing a book sends its full text to the AI provider you choose. Characters and authors need this; reading and search do not. Once a model is chosen for it, adding a book also sends short samples, unless an admin turns that check off.
 - Sign-in is by password only: no passkeys or second factor yet.
 - There is no offline reading and no app yet, and some admin tasks still need the command line or the API.
 - The interface is in English, and book knowledge has been tested on English books only.

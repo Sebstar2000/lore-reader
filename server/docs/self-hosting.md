@@ -154,12 +154,12 @@ Lore sends book text to the provider you choose, so choose one you are happy wit
 1. At OpenRouter, add a little credit, create a key, and give the key its own spending limit. In its privacy settings, turn off providers that may train on what they are sent.
 2. In Lore, open **Admin**, then **AI providers**. Under **Add a provider**, enter a name, the API address `https://openrouter.ai/api/v1` and the key. Lore encrypts the key and never shows it again.
 3. Under **Conversations**, keep the suggested model and choose **Use this model**. Read the data notes, tick the box and choose it again. This lets readers talk with books.
-4. Do the same under **Preparing books**. This is the model that reads a whole book once, to learn its characters or ideas.
+4. Do the same under **Preparing books**. This is the model that reads a whole book once, to learn its characters or ideas. Choosing one also turns on a small check of every new book, described below.
 5. Choose **Test** beside each. A test costs a fraction of a cent and sends no book text.
 
 **What it costs.** With the suggested model, our own test runs cost about US$0.08 to prepare a short novel and US$0.17 for a book of philosophy, and well under a cent for an answer. Lore shows an estimate before preparing a book, and its estimates run high on purpose. **Admin**, **AI budget** shows this month's spending.
 
-**What is sent.** A question sends the parts of the book it needs, never past where the reader is unless they have opened the whole book, with the conversation so far. Preparing a book sends its full text, private books included. Search sends nothing: it uses a small model inside Lore. Read-aloud uses the voices your browser offers, and Lore sends nothing for it either, but some browsers include online voices that send the text to the browser's maker. Pick a voice installed on the device if that matters.
+**What is sent.** A question sends the parts of the book it needs, never past where the reader is unless they have opened the whole book, with the conversation so far. Preparing a book sends its full text, private books included. Once a model is chosen for **Preparing books**, adding any book, private ones included, also sends its title, subjects, section titles and short samples of its text, so Lore can tell chapters from notes and adverts. To stop that, clear **Check new books with AI** under **Admin**, **Library settings**. Search sends nothing: it uses a small model inside Lore. Read-aloud uses the voices your browser offers, and Lore sends nothing for it either, but some browsers include online voices that send the text to the browser's maker. Pick a voice installed on the device if that matters.
 
 ### Use a model on your own computer
 
