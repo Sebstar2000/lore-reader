@@ -57,6 +57,10 @@ services:
 volumes:
   lore-data:
     name: lore-data
+networks:
+  default:
+    ipam:
+      config: [{ subnet: 172.30.90.0/24 }]
 ```
 
 ```sh
@@ -65,6 +69,8 @@ docker compose ps
 ```
 
 Lore is ready when `ps` says `healthy`, usually within a minute. If it does not, `docker compose logs lore` says why.
+
+The `networks` part gives Lore a small Docker network with known addresses, which the other setups use. If Docker says the range overlaps another network, change `172.30.90` to other numbers wherever it appears.
 
 `127.0.0.1` in `ports` matters. Without it, Docker opens the port to your whole network, past most firewalls.
 
@@ -80,8 +86,10 @@ You can start here and change the address later: your data stays in the `lore-da
    ```yaml
    environment:
      LORE_PUBLIC_URL: https://<computer>.<network>.ts.net
-     LORE_SERVER__TRUSTED_PROXIES: 172.16.0.0/12,192.168.0.0/16
+     LORE_SERVER__TRUSTED_PROXIES: 172.30.90.1
    ```
+
+   The second line lets Lore see which device each request comes from, which its limits on wrong passwords need. It names Docker's own end of Lore's network, where Tailscale's requests arrive. Docker Desktop may use another address: once you have opened Lore from a second device, run `docker compose logs lore | grep TRUSTED_PROXIES`. If it prints a line, put the address from that line here instead.
 
 3. Start Lore, then have Tailscale pass the address on to it. It keeps doing so in the background:
 
@@ -115,7 +123,7 @@ This suits a rented server, or a home connection where you can forward ports 80 
        restart: unless-stopped
        environment:
          LORE_PUBLIC_URL: https://lore.example.org
-         LORE_SERVER__TRUSTED_PROXIES: 172.16.0.0/12,192.168.0.0/16
+         LORE_SERVER__TRUSTED_PROXIES: 172.30.90.0/24
        volumes: ["lore-data:/data"]
        read_only: true
        tmpfs: [/tmp]
@@ -129,11 +137,15 @@ This suits a rented server, or a home connection where you can forward ports 80 
      lore-data:
        name: lore-data
      caddy-data:
+   networks:
+     default:
+       ipam:
+         config: [{ subnet: 172.30.90.0/24 }]
    ```
 
 4. Start both with `docker compose up -d`, then open the address from outside your home, such as a phone with Wi-Fi off. `docker compose logs caddy` explains a certificate that does not arrive.
 
-`LORE_SERVER__TRUSTED_PROXIES` lets Lore see each reader's real address, which its limits on wrong passwords need. The ranges are the ones Docker uses for its own networks; Lore ignores the header from anyone else.
+`LORE_SERVER__TRUSTED_PROXIES` lets Lore see each reader's real address, which its limits on wrong passwords need. The range is the network that only Lore and Caddy share. Caddy throws away any address a visitor claims to have, and Lore ignores the header from anyone else, so add nothing else to this `compose.yaml` that readers could reach Lore through.
 
 ### Other ways
 
@@ -241,7 +253,12 @@ How long it takes depends on the model and provider. **Admin** also has the sett
 
 There is no open registration. Open **Admin**, **Invite a reader**, create a link and send it to one person. It works once, for 7 days unless you change that, and you can revoke it. They choose their own username and password.
 
-Members see the shared library, and their own notes, highlights and conversations. An admin cannot read those in Lore, but can see which books were added and how much each person reads. Make someone an admin only if they should also manage books, keys and spending.
+Members see the shared library, and their own notes, highlights and conversations. Nothing in Lore shows an admin another person's notes or conversations, though it does show which books were added and how much each person reads. That is a courtesy, not a wall:
+
+- An admin can make a password reset link for anyone, and could use it to sign in as them. The person would notice: their old password stops working and they are signed out everywhere.
+- Whoever runs the computer can read everything in the data and its backups.
+
+Tell your readers this, and make someone an admin only if they should have that reach, as well as books, keys and spending.
 
 On a phone, open the address in the browser and use **Add to Home Screen**. Lore needs a connection: there is no offline reading or app yet.
 
@@ -344,13 +361,17 @@ Make [a full copy](#keep-a-full-copy-somewhere-else) first, so that nothing you 
 docker compose stop lore
 docker compose run --rm lore list-backups
 docker compose run --rm lore restore <backup-id>
-docker compose start lore
-docker compose ps
 ```
 
-To practise, run `docker compose run --rm lore backup practice` after the `stop`, then restore the backup it names. Sign in afterwards, and check that a book opens and your notes are there.
+To practise, run `docker compose run --rm lore backup practice` after the `stop`, restore the backup it names, and run `docker compose start lore`. Sign in afterwards, and check that a book opens and your notes are there.
 
-A restore puts accounts back as they were too. It signs everyone out and withdraws open invite and reset links, a password changed since the backup is the old one again, and someone you disabled or made a member since may be active or an admin again. Check **Admin**, **Users** before you let readers back in.
+A restore puts accounts back as they were too. It signs everyone out and withdraws open invite and reset links, a password changed since the backup is the old one again, and someone you disabled or made a member since may be active or an admin again. If none of that has changed since the backup, run `docker compose start lore`. Otherwise look at the accounts before readers can reach Lore again, by first opening it to this computer alone, on port 3001:
+
+```sh
+docker compose run --rm -p 127.0.0.1:3001:3000 -e LORE_PUBLIC_URL=http://localhost:3001 lore
+```
+
+Open `http://localhost:3001` and sign in with your password from the time of the backup. (For a rented server, run `ssh -L 3001:localhost:3001 <server>` on your own computer first.) Change your password if you have changed it since. Under **Admin**, **Users**, disable anyone who should not be there and correct roles. If someone's password was changed because another person knew it, disable that account until you can send them a reset link. Then press Ctrl+C, and run `docker compose start lore`.
 
 Restore checks every hash in the backup's manifest, the book files it names and the database's integrity, takes a backup of the current state first, puts the backup in place, then migrates it if it is older than the image. It stops, changing nothing, if a book file the backup needs is missing. If the current database is damaged and will not open, restore moves it aside (to `lore.db.corrupt-<time>`, kept for inspection) and goes on. `list-backups` only reads the backup directory, so it is safe to run at any time.
 
@@ -406,11 +427,9 @@ If you already run a proxy, use it instead of the Caddy container in [your own d
 - not buffer `text/event-stream` responses, and allow long idle times on them (answers stream as server-sent events, with a heartbeat every 15 seconds);
 - allow request bodies a little larger than your upload limit, which is 209,715,200 bytes (200 MiB) unless you change it.
 
-Tell Lore which proxies to trust, so it reads the real client address from `X-Forwarded-For` (used for rate limits and logs). Headers from any other address are ignored:
+- replace any `X-Forwarded-For` a visitor sends, not add to it, unless it sits behind another proxy of yours.
 
-```
-LORE_SERVER__TRUSTED_PROXIES=172.16.0.0/12
-```
+Tell Lore which address the proxy's requests come from, in `LORE_SERVER__TRUSTED_PROXIES`, so it reads the real client address from `X-Forwarded-For` (used for the limits on wrong passwords, and logs). Name that one address, or a Docker network that only your proxies share. Don't name a range that readers' own devices are in, such as `192.168.0.0/16`: a device in it could pretend to be any address and get round the limits. Headers from any other address are ignored. If the setting is missing or wrong, Lore's log says so once and names the address to trust. `/0`, which would trust everyone, is refused.
 
 ### Caddy
 
@@ -428,7 +447,7 @@ lore.example.org {
 }
 ```
 
-Caddy sets the forwarded headers itself. Set `LORE_SERVER__TRUSTED_PROXIES` to the address Caddy connects from (for example the Docker network's range), or all readers share one limit on requests and wrong passwords. If it is missing or wrong, Lore's log says so once and names the address to trust. `/0`, which would trust everyone, is refused.
+Caddy sets the forwarded headers itself, and replaces any that a visitor sends.
 
 ### nginx
 
@@ -444,7 +463,7 @@ server {
         proxy_pass http://127.0.0.1:3000;
         proxy_http_version 1.1;
         proxy_set_header Host $host;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-For $remote_addr;
         proxy_set_header X-Forwarded-Proto $scheme;
         proxy_buffering off;
         proxy_read_timeout 1h;
@@ -452,7 +471,7 @@ server {
 }
 ```
 
-With nginx on the same machine and Lore in Docker, set `LORE_SERVER__TRUSTED_PROXIES=172.16.0.0/12,192.168.0.0/16` and publish Lore's port as `127.0.0.1:3000:3000`: nginx's requests reach Lore from Docker's own network. If Lore runs outside Docker, use `127.0.0.1`.
+With nginx on the same machine and Lore in Docker, use the `compose.yaml` from [this computer only](#this-computer-only) with your address and `LORE_SERVER__TRUSTED_PROXIES: 172.30.90.1`: nginx's requests reach Lore from Docker's own end of that network. If Lore runs outside Docker, use `127.0.0.1`.
 
 ### Traefik
 
@@ -467,7 +486,7 @@ services:
     tmpfs: [/tmp]
     environment:
       LORE_PUBLIC_URL: "https://lore.example.org"
-      LORE_SERVER__TRUSTED_PROXIES: "172.16.0.0/12,192.168.0.0/16"
+      LORE_SERVER__TRUSTED_PROXIES: "<subnet of the proxy network>"
     labels:
       - traefik.enable=true
       - traefik.docker.network=proxy
@@ -484,14 +503,14 @@ networks:
     external: true
 ```
 
-`proxy`, `websecure` and `letsencrypt` stand for the Docker network Traefik shares with your services, its HTTPS entry point and its certificate resolver: use the names from your own Traefik setup.
+`proxy`, `websecure` and `letsencrypt` stand for the Docker network Traefik shares with your services, its HTTPS entry point and its certificate resolver: use the names from your own Traefik setup. `docker network inspect proxy` shows the network's subnet. Every container on that network is trusted to say who is calling, so keep it to Traefik and the services behind it.
 
 ## Accounts and sign-in in detail
 
 - Readers sign in with their username or email address, plus their password. Passwords are hashed with Argon2id. They must be 12 to 1,024 characters and not on a list of common passwords; there are no other rules.
 - Browser sessions last 30 days without use, and at most 90 days (see the `sessions.*` options). Readers change their password, see where they are signed in and sign any of those out on their account page, opened from their name at the top.
 - To choose the setup token yourself, set `LORE_SETUP_TOKEN` (at least 16 characters); Lore then does not print it.
-- Admins change roles, disable accounts and make reset links under **Admin**, **Users**. Changes apply straight away.
+- Admins change roles, disable accounts and make reset links under **Admin**, **Users**. Changes apply straight away. A disabled account cannot be given a reset link until it is turned back on.
 - Repeated wrong passwords are slowed down: 10 failures for one username or email from one address, 50 from one address, or 100 for one username or email from anywhere, within 15 minutes. Sign-in is then refused until the 15 minutes are up.
 - Every page links to the source code of the version the instance runs (AGPL-3.0 section 13). If you run a modified version, publish your changes and set `LORE_SOURCE__URL` to them.
 

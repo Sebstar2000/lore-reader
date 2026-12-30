@@ -287,8 +287,11 @@ export class Accounts {
   }
 
   issueResetLink(adminId: string | null, userId: string): { invite: InviteView; token: string } {
-    if (!getUser(this.db, userId)) throw userErrors.notFound();
     return transaction(this.db, () => {
+      const user = getUser(this.db, userId);
+      if (!user) throw userErrors.notFound();
+      // A link made now would start working if the account were turned back on (SRV-26).
+      if (user.status === "disabled") throw userErrors.disabled();
       // One live reset link per user: a new one revokes the old.
       this.db
         .prepare(

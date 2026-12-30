@@ -3,10 +3,12 @@
 //  1. Find the backup and verify every hash in its manifest, and the database's integrity.
 //  2. Refuse a backup whose schema is newer than this server.
 //  3. Take the database lock (fails while the server runs) and back up the current state.
-//  4. Replace the database and config file with the backup's.
-//  5. Open the instance normally, which migrates if the backup is older (with its own backup first).
-//  6. Sign everyone out and cancel open invites and reset links: the backup brings back accounts as they
-//     were, so a session, link or device that was ended since then must not come back to life with them.
+//  4. Copy the backup's database beside the current one, and there sign everyone out and cancel open invites
+//     and reset links: the backup brings back accounts as they were, so a session, link or device that was
+//     ended since then must not come back to life with them.
+//  5. Replace the database and config file. A restore cut short anywhere leaves the old database or the
+//     prepared one in place, never one with old sign-ins.
+//  6. Open the instance normally, which migrates if the backup is older (with its own backup first).
 //  7. If stored secrets exist and the instance key is absent or different, mark them for re-entry.
 import { existsSync } from "node:fs";
 import { copyFile, mkdir, rename, rm } from "node:fs/promises";
@@ -90,6 +92,20 @@ export async function verifyBackup(dir: string, supportedSchema: number): Promis
     db.close();
   }
   return manifest;
+}
+
+/** End every session and cancel every open invite and reset link in a database that is not in use yet. */
+function withdrawSignIns(file: string, now: string): void {
+  const db = new DatabaseSync(file);
+  try {
+    transaction(db, () => {
+      if (tableExists(db, "sessions")) db.exec(`DELETE FROM sessions`);
+      if (tableExists(db, "invites"))
+        db.prepare(`UPDATE invites SET revoked_at = ? WHERE used_at IS NULL AND revoked_at IS NULL`).run(now);
+    });
+  } finally {
+    db.close();
+  }
 }
 
 export async function restore(opts: RestoreOptions): Promise<RestoreResult> {
@@ -177,29 +193,29 @@ export async function restore(opts: RestoreOptions): Promise<RestoreResult> {
     }
   }
 
-  // Swap the database in: copy the backup beside it, rename the current files aside, rename the copy in.
+  // Prepare the backup's database beside the current one, then swap it in.
   const stamp = clock
     .now()
     .toISOString()
     .replace(/[-:]/g, "")
     .replace(/\.\d+Z$/, "Z");
-  const aside = `${target}.${corrupt ? "corrupt" : "replaced"}-${stamp}`;
+  const aside = `${target}.corrupt-${stamp}`;
   const staging = target + ".restoring";
+  for (const suffix of ["", "-wal", "-shm"]) await rm(staging + suffix, { force: true });
   await copyFile(path.join(dir, databaseFileName), staging);
-  const moved: string[] = [];
-  for (const suffix of ["", "-wal", "-shm"]) {
-    if (existsSync(target + suffix)) {
-      await rename(target + suffix, aside + suffix);
-      moved.push(aside + suffix);
-    }
-  }
-  await rename(staging, target);
+  withdrawSignIns(staging, clock.now().toISOString());
   if (corrupt) {
+    for (const suffix of ["", "-wal", "-shm"]) {
+      if (existsSync(target + suffix)) await rename(target + suffix, aside + suffix);
+    }
     log.warn("the unreadable database was kept for inspection", { path: aside });
   } else {
-    // The replaced state is in the safety backup.
-    for (const f of moved) await rm(f, { force: true });
+    // The replaced state is in the safety backup, and its write-ahead log was emptied above. One left beside
+    // the new database would be read as part of it.
+    for (const suffix of ["-wal", "-shm"]) await rm(target + suffix, { force: true });
   }
+  // One step, so the instance is never without a database when the current one was sound.
+  await rename(staging, target);
   if (manifest.files.some((f) => f.path === "config/lore.toml")) {
     await mkdir(path.dirname(config.paths.configFile), { recursive: true });
     await copyFile(path.join(dir, "config", "lore.toml"), config.paths.configFile);
@@ -208,12 +224,6 @@ export async function restore(opts: RestoreOptions): Promise<RestoreResult> {
   // Open normally: migrates if the backup is older, taking a pre-migration backup first.
   // Secrets encrypted under another instance key (or with the key absent) are marked for re-entry (SRV-51).
   const instance = await openInstance({ config, clock, ids, log, migrations: migrationList, restoring: true });
-  transaction(instance.db, () => {
-    instance.db.exec(`DELETE FROM sessions`);
-    instance.db
-      .prepare(`UPDATE invites SET revoked_at = ? WHERE used_at IS NULL AND revoked_at IS NULL`)
-      .run(clock.now().toISOString());
-  });
   const secretsNeedReentry = instance.secretsMarkedForReentry > 0;
   const instanceKeyCreated = instance.instanceKeyCreated;
   instance.close();

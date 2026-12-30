@@ -166,6 +166,8 @@ async function main(argv: string[]): Promise<void> {
       await withStoppedServer(common, (instance) => {
         const user = findByIdentifier(instance.db, name);
         if (!user) fail([`error: nobody has the username or email "${name}"`]);
+        if (user.status === "disabled")
+          fail([`error: the account "${name}" is disabled; an admin can turn it back on under Admin, Users`]);
         const accounts = new Accounts({
           db: instance.db,
           sessions: new Sessions(instance.db, systemClock, randomIds, config),

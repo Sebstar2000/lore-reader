@@ -68,6 +68,13 @@ export const userErrors = {
       "The last admin must stay",
       "An instance always keeps at least one active admin.",
     ),
+  disabled: () =>
+    new ProblemError(
+      409,
+      "users.disabled",
+      "This account is disabled",
+      "Turn the account back on before making a reset link for it.",
+    ),
   notFound: () => new ProblemError(404, "users.not-found", "User not found"),
 };
 

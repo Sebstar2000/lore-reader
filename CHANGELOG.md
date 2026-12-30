@@ -26,6 +26,7 @@ The web alpha: the first version meant to be used. One household can run its own
 - The spending limit is counted from Lore's own estimates, so a provider's bill can differ. Set a limit at the provider too.
 - Lore's own backups do not contain the book files. The setup guide has a way to keep a full copy off the machine.
 - Models running on your own computer, and the guide's Tailscale steps, have not been tested with this version.
+- Lore does not show admins other people's notes or conversations, but an admin can reset anyone's password, and whoever runs the computer can read its data.
 - Sign-in is by password only: no passkeys or second factor yet.
 - There is no offline reading and no app yet, and a few admin tasks, such as restoring a backup or adding an AI model Lore doesn't know, need the command line or the API.
 - The interface is in English, and book knowledge has been tested on English books only.
