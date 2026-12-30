@@ -65,10 +65,13 @@ interface LoadedSection {
   seq: Map<string, number>;
 }
 
-/** Voices for a language: those whose tag shares its primary subtag. */
+/**
+ * Voices for a language: those whose tag shares its primary subtag. Only voices installed on the device:
+ * some browsers also list online ones, which send the text they read to the browser's maker (AUD-40).
+ */
 export function voicesFor(all: SpeechSynthesisVoice[], language: string | null): SpeechSynthesisVoice[] {
   const primary = (language || "en").toLowerCase().split("-")[0];
-  return all.filter((v) => v.lang.toLowerCase().replace("_", "-").split("-")[0] === primary);
+  return all.filter((v) => v.localService && v.lang.toLowerCase().replace("_", "-").split("-")[0] === primary);
 }
 
 export class ReadAloud {
@@ -326,6 +329,13 @@ export class ReadAloud {
       void this.nextSection();
       return;
     }
+    const voice = this.voice();
+    if (!voice) {
+      // Without one the browser would choose, and it may choose an online voice (AUD-40).
+      this.error = "voice-unavailable";
+      this.stop();
+      return;
+    }
     const token = this.token;
     const base = this.char;
     const text = utt.text.slice(base);
@@ -334,8 +344,7 @@ export class ReadAloud {
     const u = this.d.utter(text);
     u.lang = this.d.language ?? "";
     u.rate = this.rate;
-    const voice = this.voice();
-    if (voice) u.voice = voice;
+    u.voice = voice;
     this.d.synth.resume?.();
     u.onstart = () => {
       if (token === this.token) this.d.speak({ word: null, sentence });

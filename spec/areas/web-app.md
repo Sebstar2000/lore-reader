@@ -377,3 +377,8 @@ Code in `web/src/lib/reader/` (`Reader.svelte`, `Panel.svelte`), `web/src/lib/me
 - Stop works from the moment it is shown. Pressed before the server has named the reply, it is sent as soon as it has; the button says "Stopping…" until the answer has ended, and the panel says so if it could not be stopped.
 - **WEB-52**: a panel opened from the selection's toolbar, which goes away as it is pressed, gives focus back to the book's text when it closes, by its button or Escape.
 - `/admin/policy` has a switch for outside knowledge in explanations. The selection toolbar wraps on narrow windows, so every action stays within reach.
+
+### Built at M19: account and users pages (2026-12-28)
+
+- **WEB-40 (part)**: `/account`, opened from the name in the header, changes the password (other devices are signed out unless the reader ticks to keep them), lists where the account is signed in, and signs out one or all of the others. It works without scripts. Display name, passkeys and OIDC links stay with M28.
+- **WEB-43 (part)**: `/admin/users` lists accounts, changes a role, disables and enables, and makes a password reset link that is shown once. An admin's own row has no controls, so nobody locks themselves out by a slip.

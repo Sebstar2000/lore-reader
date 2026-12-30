@@ -130,6 +130,16 @@ describe("boot validation (SRV-13, acceptance 8)", { tags: ["unit"] }, () => {
     expect(validateConfig(c)).toHaveLength(2);
   });
 
+  it("refuses to trust every address as a proxy, and warns when https has no proxy named", () => {
+    const https = { LORE_PUBLIC_URL: "https://lore.example" };
+    expect(keys(cfg({ ...https, LORE_SERVER__TRUSTED_PROXIES: "0.0.0.0/0" }))).toHaveLength(1);
+    expect(keys(cfg({ ...https, LORE_SERVER__TRUSTED_PROXIES: "::/0" }))).toHaveLength(1);
+    const warned = (c: Config): boolean => environmentWarnings(c).some((w) => w.includes("TRUSTED_PROXIES"));
+    expect(warned(cfg(https))).toBe(true);
+    expect(warned(cfg({ ...https, LORE_SERVER__TRUSTED_PROXIES: "10.0.0.2" }))).toBe(false);
+    expect(warned(cfg({ LORE_PUBLIC_URL: "http://localhost:3000" }))).toBe(false);
+  });
+
   it("refuses an unwritable data directory", () => {
     if (process.getuid?.() === 0) return; // root can write anywhere; the container runs as non-root
     const d = dir();

@@ -5,9 +5,18 @@
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { App } from "../app.ts";
-import { cookieFor, seedUser, startTestApp, testEnv, type TestEnv } from "../testing/harness.ts";
+import {
+  askAndLeave,
+  cookieFor,
+  listsOpenFiles,
+  openFiles,
+  seedUser,
+  startTestApp,
+  testEnv,
+  type TestEnv,
+} from "../testing/harness.ts";
 import { api, type Client, fixtureEpub, fixturesDir, importBook, upload } from "../testing/library.ts";
 import { buildEpub } from "../testing/zip.ts";
 import { PNG } from "pngjs";
@@ -302,6 +311,14 @@ describe("import (M04)", { tags: ["integration"] }, () => {
       id: string;
       file: string;
     };
+    // A reader who leaves while a file is opened leaves none open: one left behind would end the server.
+    if (listsOpenFiles) {
+      const books = path.join(app.instance.config.paths.data, "books", bookId);
+      const cookie = [`Cookie: ${alice.headers["cookie"]!}`];
+      for (const file of [`assets/${asset.id}`, "source"])
+        await askAndLeave(app.port(), `/api/v1/books/${bookId}/${file}`, cookie, 60);
+      await vi.waitFor(() => expect(openFiles(books)).toEqual([]));
+    }
     rmSync(path.join(app.instance.config.paths.data, asset.file));
     const r = await api(alice, "GET", `/api/v1/books/${bookId}/assets/${asset.id}`);
     expect(r.status).toBe(500);

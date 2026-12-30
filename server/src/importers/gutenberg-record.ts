@@ -39,7 +39,7 @@ const clean = (s: string): string => s.replace(/\s+/g, " ").trim();
  * Parenthesised full forms ("Wells, H. G. (Herbert George)") are dropped.
  */
 export function readingName(catalogueName: string): string {
-  const name = clean(catalogueName.replace(/\([^)]*\)/g, ""));
+  const name = clean(catalogueName.slice(0, 1000).replace(/\([^)]*\)/g, ""));
   const parts = name.split(/\s*,\s*/).filter(Boolean);
   if (parts.length < 2) return name;
   if (TITLE.test(parts[1]!)) return name;
@@ -74,7 +74,11 @@ export function parseGutenbergRecord(rdf: string): RecordMetadata | null {
       const raw = clean(textContent(findAll(agent, "name")[0] ?? agent));
       if (!raw || seen.has(`${role}:${raw}`)) continue;
       seen.add(`${role}:${raw}`);
-      contributors.push({ name: readingName(raw), role, sortName: clean(raw.replace(/\([^)]*\)/g, "")) });
+      contributors.push({
+        name: readingName(raw),
+        role,
+        sortName: clean(raw.slice(0, 1000).replace(/\([^)]*\)/g, "")),
+      });
     }
   }
   const direct = (name: string): string | null => {

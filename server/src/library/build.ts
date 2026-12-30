@@ -58,12 +58,11 @@ const ROLES: readonly SectionRole[] = ["front", "body", "part", "back", "notes"]
 export function applyChoices(raw: RawBook, choices: PreflightChoices): (RawSection & { role: SectionRole })[] {
   const splits = new Set(choices.splits);
   const keys = new Set(raw.sections.map((s) => s.key));
-  const blockSection = new Map<string, RawSection>();
-  for (const s of raw.sections) for (const b of s.blocks) blockSection.set(b.key, s);
+  const blocks = new Map<string, RawBlock>();
+  for (const s of raw.sections) for (const b of s.blocks) blocks.set(b.key, b);
   for (const k of splits) {
-    const s = blockSection.get(k);
-    const b = s?.blocks.find((x) => x.key === k);
-    if (!s || !b) throw new InvalidChoiceError(`splits`, `no block ${k}`);
+    const b = blocks.get(k);
+    if (!b) throw new InvalidChoiceError(`splits`, `no block ${k}`);
     if (b.type !== "heading") throw new InvalidChoiceError(`splits`, `block ${k} is not a heading`);
   }
 

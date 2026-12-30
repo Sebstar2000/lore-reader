@@ -3,17 +3,22 @@
 // Page requests go to the built SvelteKit app; its own server code reaches the data only through the public
 // API, over loopback HTTP, with the browser's cookie and origin forwarded (WEB-1). Static assets are served
 // from the build's client directory.
-import { createReadStream, existsSync, statSync } from "node:fs";
+import { existsSync, statSync } from "node:fs";
+import { open } from "node:fs/promises";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import path from "node:path";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { pathToFileURL } from "node:url";
 import { problems } from "../http/problem.ts";
+import { sendOpenFile } from "../http/send-file.ts";
+import { requestTarget } from "../http/server.ts";
+import type { Logger } from "../log/logger.ts";
 
 /** What the server tells a page request about itself. */
 export interface WebRequestInfo {
   clientAddress: string;
+  log: Logger;
   /** Calls the public API as the browser that made this request. */
   api: (path: string, init?: RequestInit) => Promise<Response>;
 }
@@ -48,6 +53,14 @@ function limited(limit: number, over: { exceeded: boolean }): Transform {
   });
 }
 
+/** The requested page's address. The server let through only targets that name a path (`requestTarget`). */
+function pageUrl(req: IncomingMessage, origin: string): URL {
+  const { pathname, search } = requestTarget(req.url);
+  return new URL(origin + pathname + search);
+}
+
+const pageMethods = new Set(["GET", "HEAD", "POST", "OPTIONS", "PUT", "PATCH", "DELETE"]);
+
 /** The Node request as a fetch `Request`. */
 function toRequest(req: IncomingMessage, origin: string, maxBodyBytes: number, over: { exceeded: boolean }): Request {
   const headers = new Headers();
@@ -57,7 +70,7 @@ function toRequest(req: IncomingMessage, origin: string, maxBodyBytes: number, o
   }
   const method = req.method ?? "GET";
   const hasBody = method !== "GET" && method !== "HEAD";
-  return new Request(new URL(req.url ?? "/", origin), {
+  return new Request(pageUrl(req, origin), {
     method,
     headers,
     ...(hasBody
@@ -111,9 +124,9 @@ export async function loadWebApp(dir: string, publicOrigin: string, maxBodyBytes
 
   const staticFile = (pathname: string): string | null => {
     if (!pathname.startsWith(appPrefix) && !manifest.assets.has(pathname.slice(1))) return null;
-    const file = path.join(clientDir, decodeURIComponent(pathname));
-    if (!file.startsWith(clientDir + path.sep)) return null;
     try {
+      const file = path.join(clientDir, decodeURIComponent(pathname));
+      if (!file.startsWith(clientDir + path.sep)) return null;
       return statSync(file).isFile() ? file : null;
     } catch {
       return null;
@@ -123,20 +136,23 @@ export async function loadWebApp(dir: string, publicOrigin: string, maxBodyBytes
   return {
     owns: (pathname) => pathname !== "/healthz" && pathname !== "/api" && !pathname.startsWith("/api/"),
     async handle(req, res, info) {
-      const url = new URL(req.url ?? "/", publicOrigin);
+      if (!pageMethods.has(req.method ?? "GET")) throw problems.methodNotAllowed([...pageMethods]);
+      const url = pageUrl(req, publicOrigin);
       const file = req.method === "GET" || req.method === "HEAD" ? staticFile(url.pathname) : null;
       if (file) {
+        // Opened before answering, so a file that cannot be opened is a server error, not a crash.
+        const fh = req.method === "HEAD" ? null : await open(file);
         res.statusCode = 200;
         res.setHeader("content-type", mimeTypes[path.extname(file)] ?? "application/octet-stream");
         res.setHeader(
           "cache-control",
           url.pathname.startsWith(`${appPrefix}immutable/`) ? "public, max-age=31536000, immutable" : "no-cache",
         );
-        if (req.method === "HEAD") {
+        if (!fh) {
           res.end();
           return;
         }
-        createReadStream(file).pipe(res);
+        await sendOpenFile(fh, res, info.log);
         return;
       }
       const over = { exceeded: false };

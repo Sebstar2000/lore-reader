@@ -43,6 +43,9 @@ export function optional(v: string | undefined): string | undefined {
 
 /** A same-site path to return to after sign-in; anything else goes to the library. */
 export function safeNext(next: string | null): string {
-  if (!next || !next.startsWith("/") || next.startsWith("//") || next.startsWith("/\\")) return "/";
-  return next;
+  if (!next?.startsWith("/")) return "/";
+  // Browsers drop tabs and newlines and read `\` as `/`, so ask the URL parser where the path really goes.
+  const here = "http://lore.invalid";
+  const url = URL.parse(next, here);
+  return url?.origin === here && !url.pathname.startsWith("//") ? url.pathname + url.search + url.hash : "/";
 }

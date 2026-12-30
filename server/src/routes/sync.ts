@@ -90,7 +90,7 @@ export function syncRoutes(d: {
       handler: (ctx) => {
         const w = writer(db, ctx, ctx.url.searchParams.get("expectedOwner"));
         // The stream carries only the latest change number; clients pull (SYNC-42).
-        const stream = openSse(ctx.res, { shutdown: ctx.shutdown });
+        const stream = openSse(ctx.res, { shutdown: ctx.streamSignal() });
         stream.send("changes", { changeNumber: sync.lastChange(w.userId) });
         const off = sync.onChange(w.userId, (n) => stream.send("changes", { changeNumber: n }));
         ctx.res.on("close", off);

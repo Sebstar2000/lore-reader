@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // The HTTP pipeline: request id, client address, rate limit, security headers, route match, the guard,
 // body limits, the handler, problem-shaped errors and one structured log line per request.
-import { timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { BlockList } from "node:net";
 import type { Clock, Ids } from "../determinism.ts";
 import type { Logger } from "../log/logger.ts";
 import { bookNotFound } from "../access/books.ts";
-import { clientAddress } from "./client-ip.ts";
+import type { LiveStreams } from "../auth/live.ts";
+import { sameSecret } from "../auth/tokens.ts";
+import { clientAddress, limitAddress, trusted as isTrusted } from "./client-ip.ts";
 import { ProblemError, problems } from "./problem.ts";
 import type { RateLimiter } from "./rate-limit.ts";
 import type { WebApp, WebRequestInfo } from "../web/mount.ts";
@@ -31,6 +32,10 @@ export interface HttpOptions {
   /** The public URL's origin, which unsafe browser requests must come from (SRV-27). */
   publicOrigin: string;
   shutdown: AbortSignal;
+  /** Called once, when a forwarded address arrives from a peer that is not a trusted proxy. */
+  onUntrustedProxy?: (peer: string) => void;
+  /** Open streams, so they end with their session. */
+  streams: LiveStreams;
   /** The built web app, mounted for every path outside the API (WEB-O1). Absent in API-only tests. */
   web?: WebApp | null;
   /**
@@ -64,6 +69,25 @@ export function crossOriginRefused(req: IncomingMessage, publicOrigin: string): 
   return req.headers["sec-fetch-site"] !== "same-origin";
 }
 
+/** Sent when the public URL is https (SRV-73). This host only: the parent domain may not be Lore's. */
+const hsts = "max-age=31536000";
+
+/**
+ * The request's path and query. Only a plain path is served: a target the URL parser refuses, or one that
+ * names a host (`//host/path`, which rules at a proxy would read differently), is not.
+ */
+export function requestTarget(target: string | undefined): URL {
+  const raw = target ?? "/";
+  let url: URL;
+  try {
+    url = new URL(raw.startsWith("/") ? `http://placeholder${raw}` : raw);
+  } catch {
+    throw problems.badTarget();
+  }
+  if (!/^https?:$/.test(url.protocol) || url.pathname.startsWith("//")) throw problems.badTarget();
+  return url;
+}
+
 /** Security headers on every response (SRV-73). No inline scripts; frames only from the instance. */
 export const securityHeaders: Record<string, string> = {
   "content-security-policy":
@@ -81,27 +105,51 @@ export const securityHeaders: Record<string, string> = {
 const quietPaths = new Set(["/healthz"]);
 
 export function createHttpServer(opts: HttpOptions): Server {
+  const warn = proxyWarning(opts);
   const server = createServer((req, res) => {
-    void handle(opts, req, res);
+    warn(req);
+    // The last resort: a request may fail, but never as an unhandled rejection, which would end the process.
+    handle(opts, req, res).catch((e: unknown) => {
+      opts.log.error("request failed", { code: "server.internal", error: e as Error });
+      res.destroy();
+    });
   });
+  // Below common open-file limits in containers, so idle connections cannot use up every descriptor.
+  server.maxConnections = 4000;
   server.keepAliveTimeout = 65_000; // longer than common proxy idle timeouts
   server.headersTimeout = 66_000;
   return server;
 }
 
+/**
+ * Says once when a proxy that is not trusted sends forwarded addresses (SRV-8): every visitor then counts as
+ * one address, so one stranger's failed sign-ins would lock everyone out.
+ */
+function proxyWarning(opts: HttpOptions): (req: IncomingMessage) => void {
+  let said = false;
+  return (req) => {
+    if (said || req.headers["x-forwarded-for"] === undefined) return;
+    const peer = clientAddress(req.socket.remoteAddress, undefined, opts.trustedProxies);
+    if (isTrusted(opts.trustedProxies, peer)) return;
+    said = true;
+    opts.onUntrustedProxy?.(peer);
+  };
+}
+
 async function handle(opts: HttpOptions, req: IncomingMessage, res: ServerResponse): Promise<void> {
   const started = process.hrtime.bigint();
   const requestId = opts.ids.hex(8);
-  const url = new URL(req.url ?? "/", "http://placeholder");
-  const internal =
-    opts.internalKey !== undefined && sameKey(headerValue(req.headers[internalKeyHeader]), opts.internalKey);
+  const givenKey = headerValue(req.headers[internalKeyHeader]);
+  const internal = opts.internalKey !== undefined && givenKey !== undefined && sameSecret(givenKey, opts.internalKey);
   const address = internal
     ? (headerValue(req.headers[internalAddressHeader]) ?? "unknown")
     : clientAddress(req.socket.remoteAddress, headerValue(req.headers["x-forwarded-for"]), opts.trustedProxies);
+  let url: URL | undefined;
   let routePattern = "(unmatched)";
   let principal: Principal | null = null;
   const log = opts.log.child({ requestId });
   for (const [k, v] of Object.entries(securityHeaders)) res.setHeader(k, v);
+  if (opts.publicOrigin.startsWith("https:")) res.setHeader("strict-transport-security", hsts);
   res.setHeader("x-request-id", requestId);
 
   res.on("finish", () => {
@@ -113,26 +161,27 @@ async function handle(opts: HttpOptions, req: IncomingMessage, res: ServerRespon
       durationMs: Math.round(durationMs * 10) / 10,
       userId: principal?.kind === "user" ? principal.userId : null,
     };
-    if (quietPaths.has(url.pathname)) log.debug("request", fields);
+    if (url !== undefined && quietPaths.has(url.pathname)) log.debug("request", fields);
     else log.info("request", fields);
   });
 
   try {
     if (opts.shutdown.aborted) throw problems.unavailable();
+    const target = (url = requestTarget(req.url));
     // The web app's own API calls were counted when the page request came in.
-    if (!quietPaths.has(url.pathname) && !internal) {
-      const wait = opts.rateLimiter.hit(`addr:${address}`, opts.limits.perAddressPerMinute);
+    if (!quietPaths.has(target.pathname) && !internal) {
+      const wait = opts.rateLimiter.hit(`addr:${limitAddress(address)}`, opts.limits.perAddressPerMinute);
       if (wait > 0) throw problems.rateLimited(wait);
     }
-    if (opts.web?.owns(url.pathname)) {
+    if (opts.web?.owns(target.pathname)) {
       routePattern = "(web)";
       if (crossOriginRefused(req, opts.publicOrigin)) throw problems.crossOrigin();
       if (Number(req.headers["content-length"] ?? "0") > opts.maxBodyBytes)
         throw problems.bodyTooLarge(opts.maxBodyBytes);
-      await opts.web.handle(req, res, { clientAddress: address, api: apiCaller(opts, req, address) });
+      await opts.web.handle(req, res, { clientAddress: address, api: apiCaller(opts, req, address), log });
       return;
     }
-    const match = opts.router.match(req.method ?? "GET", url.pathname);
+    const match = opts.router.match(req.method ?? "GET", target.pathname);
     if (!match) throw problems.notFound();
     if ("allow" in match) throw problems.methodNotAllowed(match.allow);
     const { route, params } = match;
@@ -144,9 +193,12 @@ async function handle(opts: HttpOptions, req: IncomingMessage, res: ServerRespon
     principal = await opts.authenticate(req);
     authorize(route.access, principal);
     // Book-scoped routes: a book the user cannot access does not exist for them (SRV-37, P2).
-    if (params["bookId"] !== undefined && principal?.kind === "user") {
-      if (!opts.canAccessBook(principal.userId, params["bookId"])) throw bookNotFound();
-    }
+    const checkBook = (who: Principal | null): void => {
+      if (params["bookId"] !== undefined && who?.kind === "user") {
+        if (!opts.canAccessBook(who.userId, params["bookId"])) throw bookNotFound();
+      }
+    };
+    checkBook(principal);
     if (principal?.kind === "user") {
       const wait = opts.rateLimiter.hit(`user:${principal.userId}`, opts.limits.perUserPerMinute);
       if (wait > 0) throw problems.rateLimited(wait);
@@ -157,14 +209,29 @@ async function handle(opts: HttpOptions, req: IncomingMessage, res: ServerRespon
     const ctx: RequestContext = {
       req,
       res,
-      url,
+      url: target,
       params,
       requestId,
       clientAddress: address,
       principal,
       route: route.path,
       log: log.child({ route: route.path }),
-      body: () => (bodyPromise ??= readJsonBody(req, limit)),
+      body: () =>
+        (bodyPromise ??= readJsonBody(req, limit).then(async (v) => {
+          await ctx.recheck();
+          return v;
+        })),
+      recheck: async () => {
+        if (route.access === "public") return;
+        const now = await opts.authenticate(req);
+        authorize(route.access, now);
+        checkBook(now);
+        ctx.principal = now;
+      },
+      streamSignal: () =>
+        ctx.principal?.kind === "user"
+          ? AbortSignal.any([opts.shutdown, opts.streams.add(ctx.principal, res)])
+          : opts.shutdown,
       shutdown: opts.shutdown,
     };
     // Refuse an oversized body before reading it (SRV-74).
@@ -175,6 +242,11 @@ async function handle(opts: HttpOptions, req: IncomingMessage, res: ServerRespon
     if (!("streamed" in reply)) send(res, reply, req.method === "HEAD");
   } catch (e) {
     const problem = e instanceof ProblemError ? e : problems.internal();
+    if (!(e instanceof ProblemError) && res.destroyed) {
+      // The client went away mid-request: nothing failed here, and strangers must not fill the error log.
+      log.debug("request aborted", { route: routePattern });
+      return;
+    }
     if (!(e instanceof ProblemError)) {
       log.error("unhandled error", { code: "server.internal", route: routePattern, error: e as Error });
     }
@@ -184,7 +256,7 @@ async function handle(opts: HttpOptions, req: IncomingMessage, res: ServerRespon
     }
     for (const [k, v] of Object.entries(problem.headers)) res.setHeader(k, v);
     // A refused body is left unread: close the connection rather than keep a half-sent upload alive.
-    if (problem.status === 413) res.setHeader("connection", "close");
+    if (problem.status === 413 || problem.status === 507) res.setHeader("connection", "close");
     res.statusCode = problem.status;
     res.setHeader("content-type", "application/problem+json");
     res.setHeader("cache-control", "no-store");
@@ -234,11 +306,6 @@ function apiCaller(opts: HttpOptions, req: IncomingMessage, address: string): We
     }
     return fetch(new URL(path, opts.apiOrigin?.() ?? opts.publicOrigin), { ...init, headers, redirect: "manual" });
   };
-}
-
-function sameKey(given: string | undefined, key: string): boolean {
-  if (given === undefined || given.length !== key.length) return false;
-  return timingSafeEqual(Buffer.from(given), Buffer.from(key));
 }
 
 function headerValue(v: string | string[] | undefined): string | undefined {

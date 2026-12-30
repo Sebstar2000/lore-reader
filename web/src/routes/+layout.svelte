@@ -34,7 +34,9 @@
           {/if}
         </nav>
         <form method="POST" action="/sign-out" class="account">
-          <span class="who">{messages.signedInAs(data.user.displayName)}</span>
+          <a class="who" href="/account" aria-current={page.url.pathname === "/account" ? "page" : undefined}>
+            {messages.signedInAs(data.user.displayName)}
+          </a>
           <button type="submit">{messages.signOut}</button>
         </form>
       {/if}
@@ -106,6 +108,9 @@
     gap: 0.75rem;
   }
   .who {
+    min-block-size: 2.75rem;
+    display: inline-flex;
+    align-items: center;
     color: var(--muted);
   }
   .account button {

@@ -940,7 +940,7 @@ export class ConversationEngine {
    * Admits one turn into a conversation (CONV-11, CONV-43): claims the conversation and takes a rate-limit
    * slot before anything asynchronous, so overlapping sends cannot both pass. The database's one-streaming
    * index backs the claim. `release` drops the claim once the reply is stored (or the turn is refused);
-   * `refund` gives the slot back when the turn never starts.
+   * `refund` gives the slot back when the turn never starts, unless it already made model calls: those cost.
    */
   private admit(userId: string, conversationId: string): { release: () => void; refund: () => void } {
     if (this.claims.has(conversationId) || this.d.store.inProgress(conversationId))
@@ -1194,10 +1194,10 @@ export class ConversationEngine {
     if (input.explain && found.purpose !== "explain")
       throw new ConversationError("conflict", "explanations have a conversation of their own");
     const slot = this.admit(userId, found.id);
+    const turn = this.turnOf(userId);
     try {
       // Only once nothing else is being written there: a change of boundary takes an answer in progress back.
       const c = input.explain ? this.followAgain(found) : found;
-      const turn = this.turnOf(userId);
       const prep = await this.prepare(userId, c, input, { turn });
       return this.d.store.atomically(() => {
         const reader = this.d.store.addTurn(c.id, {
@@ -1219,7 +1219,7 @@ export class ConversationEngine {
         return this.startReply(userId, c, reader, prep, { variant: 0 }, turn);
       });
     } catch (e) {
-      slot.refund();
+      if (!turn.caps?.some((x) => x.used > 0)) slot.refund();
       throw e;
     } finally {
       slot.release();
@@ -1279,8 +1279,8 @@ export class ConversationEngine {
         : {}),
     };
     const slot = this.admit(userId, c.id);
+    const turn = this.turnOf(userId, how === "continue" ? target.id : undefined);
     try {
-      const turn = this.turnOf(userId, how === "continue" ? target.id : undefined);
       // The reader turn and the reply are re-sent to the model: both must be inside the boundary now (B5).
       const prep = await this.prepare(userId, c, input, {
         regenerate: true,
@@ -1296,7 +1296,7 @@ export class ConversationEngine {
         return this.startReply(userId, c, ex.reader, prep, { variant }, turn);
       });
     } catch (e) {
-      slot.refund();
+      if (!turn.caps?.some((x) => x.used > 0)) slot.refund();
       throw e;
     } finally {
       slot.release();
@@ -1516,6 +1516,9 @@ export class ConversationEngine {
             { id: reply.id, status: "failed" },
           ],
         });
+      })
+      .catch((e: unknown) => {
+        this.d.log.error("a failed turn could not be recorded", { turnId: reply.id, error: (e as Error).message });
       })
       .finally(() => {
         this.active.delete(reply.id);

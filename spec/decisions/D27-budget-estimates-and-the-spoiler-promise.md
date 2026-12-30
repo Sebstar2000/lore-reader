@@ -10,7 +10,7 @@ D19's promise, "Lore never gives the AI what you have not read", is true for ans
 ## Decision
 **Budgets.**
 - The hard stop is enforced on Lore's conservative estimate of what is sent: the caller's parts plus any framing the adapter adds (schema instructions, or the schema itself when it travels as a response format), with the maximum output, at catalogue prices. The provider's invoice can differ slightly from Lore's accounting; reader-facing and admin text says so.
-- A call that reached the provider and failed without reporting usage counts at its input estimate. Only a call that never left (no connection made, or refused before sending) costs nothing.
+- A call that reached the provider and failed without reporting usage counts at its input estimate. Only a call that never left (no connection made, or refused before sending) costs nothing. Since 2026-12-28 (M19), a call to a thinking model that is stopped part-way counts at its whole reservation: such a model is billed for thinking it has not reported, and a reader who kept pressing Stop could otherwise spend past the budget. This errs high.
 - Every call a conversation turn makes (question classification, retrieval, generation, repair, regeneration) carries the turn's payer, caps and cancel signal, and a question is embedded once per embedding space per turn (since 2026-12-27 with its follow-up searches, in the same call: AI-19).
 - No strict mode that refuses models without a guaranteed upper bound: it is overkill for a household instance. It can be added later as an admin option.
 

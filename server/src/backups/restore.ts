@@ -5,13 +5,15 @@
 //  3. Take the database lock (fails while the server runs) and back up the current state.
 //  4. Replace the database and config file with the backup's.
 //  5. Open the instance normally, which migrates if the backup is older (with its own backup first).
-//  6. If stored secrets exist and the instance key is absent or different, mark them for re-entry.
+//  6. Sign everyone out and cancel open invites and reset links: the backup brings back accounts as they
+//     were, so a session, link or device that was ended since then must not come back to life with them.
+//  7. If stored secrets exist and the instance key is absent or different, mark them for re-entry.
 import { existsSync } from "node:fs";
 import { copyFile, mkdir, rename, rm } from "node:fs/promises";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { Config } from "../config/load.ts";
-import { checkpoint, DatabaseLockedError, openDatabase, tableExists } from "../db/database.ts";
+import { checkpoint, DatabaseLockedError, openDatabase, tableExists, transaction } from "../db/database.ts";
 import type { Migration } from "../db/migrations.ts";
 import { migrations as allMigrations } from "../db/migrations/index.ts";
 import type { Clock, Ids } from "../determinism.ts";
@@ -68,6 +70,9 @@ export async function verifyBackup(dir: string, supportedSchema: number): Promis
       `backup ${manifest.id} has schema version ${manifest.schemaVersion}, newer than this server supports (${supportedSchema}); restore it with version ${manifest.appVersion} or later`,
     );
   }
+  // Without its hash there, a damaged or swapped database would pass as verified.
+  if (!manifest.files.some((f) => f.path === databaseFileName))
+    throw new RestoreError(`backup ${manifest.id} does not list its database`);
   for (const f of manifest.files) {
     const abs = path.join(dir, f.path);
     if (!existsSync(abs)) throw new RestoreError(`backup ${manifest.id} is missing ${f.path}`);
@@ -190,6 +195,12 @@ export async function restore(opts: RestoreOptions): Promise<RestoreResult> {
   // Open normally: migrates if the backup is older, taking a pre-migration backup first.
   // Secrets encrypted under another instance key (or with the key absent) are marked for re-entry (SRV-51).
   const instance = await openInstance({ config, clock, ids, log, migrations: migrationList, restoring: true });
+  transaction(instance.db, () => {
+    instance.db.exec(`DELETE FROM sessions`);
+    instance.db
+      .prepare(`UPDATE invites SET revoked_at = ? WHERE used_at IS NULL AND revoked_at IS NULL`)
+      .run(clock.now().toISOString());
+  });
   const secretsNeedReentry = instance.secretsMarkedForReentry > 0;
   const instanceKeyCreated = instance.instanceKeyCreated;
   instance.close();

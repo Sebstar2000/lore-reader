@@ -49,7 +49,8 @@ const other = [
   /^(?:I|this (?:is|voice|answer))\b.*\bsimulat(?:ion|ed)\b/i,
   /^(?:hello|hi|greetings|welcome|good (?:morning|day|evening)|thank you|thanks)(?=$|[,.!—]| (?:to you|friend|reader|there|for)\b)/i,
   /^(?:ask|tell) me\b/i,
-  /^I(?: am|['’]m) (?:(?:\p{Lu}[\p{L}.'’-]*|of|the|de|van|von)[\s,.!]*)+$/u,
+  // Every word needs a space or stop before it: without that a run of capitals takes exponential time.
+  /^I(?: am|['’]m)(?:[\s,.!]+(?:\p{Lu}[\p{L}'’-]*|of|the|de|van|von))+[\s,.!]*$/u,
 ];
 
 /** Whether a stretch of an answer states nothing that would need a passage behind it. */

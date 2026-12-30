@@ -7,6 +7,7 @@ import { createHash } from "node:crypto";
 import jpeg from "jpeg-js";
 import { GifReader } from "omggif";
 import { PNG } from "pngjs";
+import { imageProblem } from "./image-check.ts";
 import { type Element, isTag, isText, parseXml } from "./xml.ts";
 
 export interface ImageLimits {
@@ -32,11 +33,10 @@ function sniff(bytes: Buffer): "png" | "jpeg" | "gif" | "svg" | undefined {
 export function sanitiseImage(bytes: Buffer, limits: ImageLimits): SanitisedImage {
   const kind = sniff(bytes);
   try {
+    const problem = imageProblem(bytes, limits.maxPixels);
+    if (problem) return { ok: false, reason: problem };
     switch (kind) {
       case "png": {
-        const w = bytes.readUInt32BE(16);
-        const h = bytes.readUInt32BE(20);
-        if (w * h > limits.maxPixels) return { ok: false, reason: "the image is larger than the limit" };
         const png = PNG.sync.read(bytes);
         const out = PNG.sync.write(png, { colorType: 6 });
         return { ok: true, bytes: out, mediaType: "image/png", width: png.width, height: png.height, id: assetId(out) };
@@ -60,8 +60,6 @@ export function sanitiseImage(bytes: Buffer, limits: ImageLimits): SanitisedImag
       }
       case "gif": {
         const gif = new GifReader(new Uint8Array(bytes));
-        if (gif.width * gif.height > limits.maxPixels)
-          return { ok: false, reason: "the image is larger than the limit" };
         const png = new PNG({ width: gif.width, height: gif.height });
         gif.decodeAndBlitFrameRGBA(0, png.data as unknown as Uint8Array);
         const out = PNG.sync.write(png, { colorType: 6 });
@@ -163,12 +161,47 @@ const SVG_ATTRIBUTES = new Set([
   "display",
 ]);
 
+/** Most elements an SVG may draw once every `use`, pattern, mask and clip path is followed. */
+const MAX_SVG_EXPANSION = 100_000;
+
+/**
+ * How many elements a renderer draws: a few nested `use` elements can multiply into billions and freeze
+ * the reader's browser. References that lead back to themselves count as infinite.
+ */
+function expandedSize(root: Element): number {
+  const byId = new Map<string, Element>();
+  const index = (el: Element): void => {
+    const id = el.attribs["id"];
+    if (id && !byId.has(id)) byId.set(id, el);
+    for (const c of el.children) if (isTag(c)) index(c);
+  };
+  index(root);
+  const sizes = new Map<Element, number>();
+  const size = (el: Element): number => {
+    const known = sizes.get(el);
+    if (known !== undefined) return known;
+    sizes.set(el, Number.POSITIVE_INFINITY); // Until it is known: a reference back to here is a cycle.
+    let n = 1;
+    for (const [k, v] of Object.entries(el.attribs)) {
+      const key = k.toLowerCase();
+      const ref = key === "href" || key === "xlink:href" ? /^#(.+)$/.exec(v) : /url\s*\(\s*['"]?#([^'")]+)/i.exec(v);
+      const target = ref ? byId.get(ref[1]!.trim()) : undefined;
+      if (target) n += size(target);
+    }
+    for (const c of el.children) if (isTag(c)) n += size(c);
+    sizes.set(el, n);
+    return n;
+  };
+  return size(root);
+}
+
 /** Keep an SVG only if all of it is on the allowlist; unknown presentation attributes are removed. */
 export function sanitiseSvg(text: string): { ok: true; text: string } | { ok: false; reason: string } {
   const doc = parseXml(text);
   const root = doc.children.find(isTag);
   if (!root || root.name.toLowerCase() !== "svg") return { ok: false, reason: "the SVG has no svg root" };
   const problems: string[] = [];
+  if (expandedSize(root) > MAX_SVG_EXPANSION) problems.push("too many repeated parts");
   const serialise = (el: Element): string => {
     const name = el.name.toLowerCase();
     if (!SVG_ELEMENTS.has(name)) {
@@ -187,6 +220,8 @@ export function sanitiseSvg(text: string): { ok: true; text: string } | { ok: fa
       }
       if (/url\s*\(\s*(?!['"]?#)/i.test(v)) problems.push("external reference");
       if (!SVG_ATTRIBUTES.has(key)) continue;
+      // A CSS escape can spell url() in a way the check above does not see.
+      if (v.includes("\\")) problems.push("escaped characters in an attribute");
       out += ` ${k}="${escapeXml(v)}"`;
     }
     out += ">";

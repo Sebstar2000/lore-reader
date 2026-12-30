@@ -43,6 +43,14 @@ export function exportJson(x: ExportInput): unknown {
   };
 }
 
+/**
+ * Titles, names and text all come from books, readers and models, so the whole file is made inert: no viewer
+ * loads a picture or runs HTML from it. Every picture starts with `![` and every tag with `<` and one of
+ * these characters, and Lore writes neither itself. The `<` becomes an entity, because a backslash already
+ * in the text would undo one put in front of it.
+ */
+const inert = (s: string): string => s.replace(/!\[/g, "!\\[").replace(/<(?=[a-z!/?])/gi, "&lt;");
+
 const quote = (s: string): string =>
   s
     .split(/\r?\n/)
@@ -83,7 +91,7 @@ export function exportMarkdown(x: ExportInput): string {
       const link = links[ct.handle];
       const tags = ct.labels.length ? ` (${ct.labels.join(", ")})` : "";
       const u = units?.[ct.handle];
-      const place = u?.title || u?.label ? ` ${u.title ?? u.label}` : "";
+      const place = u?.title || u?.label ? ` ${u.title ?? u.label ?? ""}` : "";
       out.push(
         `[${ct.handle}]${place}${tags}${ct.orphaned ? " (passage no longer found)" : ""}${link ? ` ${link}` : ""}`,
         "",
@@ -91,10 +99,10 @@ export function exportMarkdown(x: ExportInput): string {
       if (ct.text) out.push(quote(ct.text), "");
     }
   }
-  return (
+  return inert(
     out
       .join("\n")
       .replace(/\n{3,}/g, "\n\n")
-      .trimEnd() + "\n"
+      .trimEnd() + "\n",
   );
 }

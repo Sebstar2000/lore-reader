@@ -3,17 +3,21 @@
 // database, so a restart does not reset them. The identifier key is the case-folded identifier as typed,
 // whether or not an account has it, so a throttled answer never reveals that an account exists.
 //
-// Numbers (fixed at M02): 10 failures per identifier or 50 per address within 15 minutes; then refused
-// until the window ends. Each attempt is counted before the password is checked, so concurrent attempts
-// cannot slip past the limit while a hash is computed; a successful attempt then clears the identifier's
-// count and takes its one back from the address.
+// Numbers: 10 failures per identifier from one address, 50 per address, and 100 per identifier from
+// everywhere, within 15 minutes; then refused until the window ends. The tight limit is per address so that
+// a stranger who knows a username cannot keep its owner out; the wide one bounds a guess spread over many
+// addresses. Each attempt is counted before the password is checked, so concurrent attempts cannot slip past
+// the limit while a hash is computed; a successful attempt then clears its own count and takes its one back
+// from the shared ones. An IPv6 client counts as its /64.
 import type { DatabaseSync } from "node:sqlite";
+import { limitAddress } from "../http/client-ip.ts";
 import type { Clock } from "../determinism.ts";
 import { problems } from "../http/problem.ts";
 
 export const throttleWindowMs = 15 * 60 * 1000;
 export const maxFailuresPerIdentifier = 10;
 export const maxFailuresPerAddress = 50;
+export const maxFailuresPerIdentifierAnywhere = 100;
 
 export class SignInThrottle {
   private readonly db: DatabaseSync;
@@ -77,4 +81,8 @@ export class SignInThrottle {
 }
 
 export const identifierKey = (identifier: string): string => `id:${identifier.trim().normalize("NFKC").toLowerCase()}`;
-export const addressKey = (address: string): string => `addr:${address}`;
+export const addressKey = (address: string): string => `addr:${limitAddress(address)}`;
+export const pairKey = (identifier: string, address: string): string =>
+  `${identifierKey(identifier)} ${addressKey(address)}`;
+/** Guesses at the current password from inside a session. */
+export const ownPasswordKey = (userId: string): string => `own:${userId}`;

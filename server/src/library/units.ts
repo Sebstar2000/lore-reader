@@ -90,6 +90,8 @@ const NUMBERED = /^\s*(\d{1,3}|[IVXLC]{1,7})\.\s+\S/;
 const CONTINUES =
   /^\W*(and|but|or|nor|for|so|then|thus|hence|therefore|again|also|besides|moreover|further|furthermore|second|secondly|third|thirdly|fourth|fifth|sixth|seventh|eighth|ninth|tenth|lastly|finally|like this|like these|in the same way|in like manner)\b/i;
 const POINTS_BACK = /^\W*(\S+\s+){0,3}(then|also|these)\b/i;
+/** The opening those two are tried on: leading marks and four words fit, and a wall of marks costs nothing. */
+const OPENING = 200;
 const QUOTE_SPAN = /[“"‘][^“”"‘’]{2,}[”"’]/;
 
 const words = (blocks: readonly RawBlock[]): number =>
@@ -152,7 +154,8 @@ export function continuesEntry(b: RawBlock): boolean {
   if (b.type !== "paragraph") return true;
   const t = b.text.trim();
   if (!t || /^\p{Ll}/u.test(t)) return true;
-  if (CONTINUES.test(t) || POINTS_BACK.test(t)) return true;
+  const opening = t.slice(0, OPENING);
+  if (CONTINUES.test(opening) || POINTS_BACK.test(opening)) return true;
   return t.split(/\s+/).length <= 6;
 }
 
@@ -207,7 +210,9 @@ export function detectUnits(input: { sections: readonly UnitSection[]; metadata:
     if (s.role !== "body" || found.has(s.key) || !bodyBlocks(s).length) continue;
     const p = parentOf.get(s.key);
     const g = `${p?.key ?? ""}\u0000${s.level}`;
-    groups.set(g, [...(groups.get(g) ?? []), s]);
+    const group = groups.get(g);
+    if (group) group.push(s);
+    else groups.set(g, [s]);
   }
   for (const group of groups.values()) {
     const pieces = group.filter((s) => !NOT_A_PIECE.test((s.title ?? "").trim()));
@@ -224,7 +229,8 @@ export function detectUnits(input: { sections: readonly UnitSection[]; metadata:
     // "Book IV", "Part 2": containers that group pieces, not pieces themselves. The named-kind exception
     // applies here too ("Letters" with sections "Book I" to "Book IV" that hold no sections of their own),
     // but never to a container that holds sections: its children are the pieces.
-    const holdsSections = pieces.some((p) => sections.some((x) => parentOf.get(x.key)?.key === p.key));
+    const parents = new Set([...parentOf.values()].map((p) => p?.key));
+    const holdsSections = pieces.some((p) => parents.has(p.key));
     if (titles.filter((t) => CONTAINER_TITLE.test(t)).length / pieces.length >= 0.5 && (!named || holdsSections))
       continue;
     // A novel's titled chapters are not pieces: dialogue density rules them out unless the book or the
@@ -350,9 +356,10 @@ export function detectUnits(input: { sections: readonly UnitSection[]; metadata:
 /** Entries from their start keys: each runs to the block before the next start, within its section. */
 function entryUnits(s: UnitSection, starts: string[], labels: string[]): UnitProposal[] {
   const keys = s.blocks.filter((b) => b.text.trim()).map((b) => b.key);
+  const at = new Map(keys.map((k, i) => [k, i]));
   return starts.map((k, i) => {
-    const from = keys.indexOf(k);
-    const to = i + 1 < starts.length ? keys.indexOf(starts[i + 1]!) - 1 : keys.length - 1;
+    const from = at.get(k) ?? -1;
+    const to = i + 1 < starts.length ? (at.get(starts[i + 1]!) ?? -1) - 1 : keys.length - 1;
     return { startKey: k, endKey: keys[Math.max(from, to)]!, kind: "entry", label: labels[i]! };
   });
 }
@@ -376,16 +383,18 @@ export function unitsFromStarts(
     const at = new Map(keys.map((k, i) => [k, i]));
     // The detected unit a moved start falls in: a moved essay start stays an essay (and keeps its unit
     // summary's kind), it does not silently become an entry.
-    const around = (k: string): UnitProposal | undefined =>
-      detected.find((d) => {
-        const a = at.get(d.startKey);
-        const b = at.get(d.endKey);
-        const i = at.get(k)!;
-        return a !== undefined && b !== undefined && a <= i && i <= b;
-      });
+    const inSection = detected.flatMap((d) => {
+      const a = at.get(d.startKey);
+      const b = at.get(d.endKey);
+      return a !== undefined && b !== undefined ? [{ d, a, b }] : [];
+    });
+    const around = (k: string): UnitProposal | undefined => {
+      const i = at.get(k)!;
+      return inSection.find((x) => x.a <= i && i <= x.b)?.d;
+    };
     const here = keys.filter((k) => want.has(k));
     here.forEach((k, i) => {
-      const end = i + 1 < here.length ? keys[keys.indexOf(here[i + 1]!) - 1]! : keys[keys.length - 1]!;
+      const end = i + 1 < here.length ? keys[at.get(here[i + 1]!)! - 1]! : keys[keys.length - 1]!;
       const d = byStart.get(k);
       const u: UnitProposal = { startKey: k, endKey: end, kind: d?.kind ?? around(k)?.kind ?? "entry" };
       if (d?.label) u.label = d.label;

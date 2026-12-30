@@ -203,3 +203,102 @@ test.describe("every page (WEB-4)", () => {
     );
   });
 });
+
+test.describe("account and users (WEB-40, WEB-43)", () => {
+  const signIn = async (page: import("@playwright/test").Page, name: string, password = testPassword) => {
+    await page.goto("/sign-in");
+    await page.getByLabel("Username or email").fill(name);
+    await page.getByLabel("Password", { exact: true }).fill(password);
+    await page.getByRole("button", { name: "Sign in" }).click();
+    await expect(page).toHaveURL(/\/$/);
+  };
+
+  test("a reader changes their password, which signs their other devices out", async ({ page, lore, axe }) => {
+    const db = lore.app.instance.db;
+    const { id } = db.prepare(`SELECT id FROM users WHERE username = 'reader'`).get() as { id: string };
+    const elsewhere = lore.app.accounts.sessions.create(id, "device", "Old phone");
+    await signIn(page, "reader");
+    await page.getByRole("link", { name: "Signed in as reader" }).click();
+    await expect(page.getByRole("heading", { level: 1, name: "Your account" })).toBeVisible();
+    await expect(page.getByText("Old phone")).toBeVisible();
+    await axe(page);
+
+    const change = async (current: string, next: string) => {
+      await page.getByLabel("Current password").fill(current);
+      await page.getByLabel("New password").fill(next);
+      await page.getByRole("button", { name: "Change password" }).click();
+    };
+    await change("not my password", "another long passphrase here");
+    await expect(page.getByText("That isn't your current password.")).toBeVisible();
+    await axe(page);
+    await change(testPassword, "another long passphrase here");
+    await expect(page.getByRole("status")).toHaveText("Your password is changed.");
+    // Still signed in here, on a new session; the other device is gone.
+    await expect(page.getByText("This device")).toBeVisible();
+    await expect(page.getByText("Old phone")).toHaveCount(0);
+    expect(lore.app.accounts.sessions.isLive(elsewhere.id)).toBe(false);
+
+    // Asked to, it keeps the others: this browser still gets a new session.
+    const spared = lore.app.accounts.sessions.create(id, "device", "Desk");
+    const cookie = async () => (await page.context().cookies()).find((c) => c.httpOnly)?.value;
+    const was = await cookie();
+    await page.getByLabel("Keep my other devices signed in").check();
+    await change("another long passphrase here", "yet another long passphrase");
+    await expect(page.getByText("Desk")).toBeVisible();
+    expect(lore.app.accounts.sessions.isLive(spared.id)).toBe(true);
+    expect(await cookie()).not.toBe(was);
+    const old = await fetch(`http://127.0.0.1:${lore.app.port()}/api/v1/me`, {
+      headers: { cookie: `${lore.app.accounts.sessions.cookieName}=${was}` },
+    });
+    expect(old.status).toBe(401);
+
+    lore.app.accounts.sessions.create(id, "device", "Tablet");
+    const kept = lore.app.accounts.sessions.create(id, "device", "Laptop");
+    await page.reload();
+    await page.getByRole("button", { name: /^Sign out: Tablet/ }).click();
+    await expect(page.getByText("Tablet")).toHaveCount(0);
+    expect(lore.app.accounts.sessions.isLive(kept.id)).toBe(true);
+    await page.getByRole("button", { name: "Sign out everywhere else" }).click();
+    await expect(page.getByText("Laptop")).toHaveCount(0);
+    expect(lore.app.accounts.sessions.isLive(kept.id)).toBe(false);
+  });
+
+  test("an admin makes a reset link, changes a role, and disables and enables a reader", async ({
+    page,
+    lore,
+    axe,
+  }) => {
+    const db = lore.app.instance.db;
+    const reader = () =>
+      db.prepare(`SELECT id, role, status FROM users WHERE username = 'reader'`).get() as Record<string, string>;
+    const session = lore.app.accounts.sessions.create(reader()["id"]!, "cookie");
+    await signIn(page, "admin");
+    await page.goto("/admin/users");
+    await axe(page);
+    // Nobody can lock themselves out by a slip: their own row has no controls.
+    await expect(page.getByRole("button", { name: /: admin$/ })).toHaveCount(0);
+
+    await page.getByRole("button", { name: "Password reset link: reader" }).click();
+    await expect(page.getByLabel("Reset link", { exact: true })).toHaveValue(/\/reset\?token=/);
+    await axe(page);
+
+    await page.getByRole("button", { name: "Make admin: reader" }).click();
+    await expect(page.getByRole("status")).toHaveText("Saved the change to reader.");
+    expect(reader()["role"]).toBe("admin");
+    await page.getByRole("button", { name: "Make member: reader" }).click();
+    await expect(page.getByRole("button", { name: "Make admin: reader" })).toBeVisible();
+
+    await page.getByRole("button", { name: "Disable: reader" }).click();
+    await expect(page.getByRole("button", { name: "Enable: reader" })).toBeVisible();
+    expect(lore.app.accounts.sessions.isLive(session.id)).toBe(false);
+    await page.getByRole("button", { name: "Enable: reader" }).click();
+    await expect(page.getByRole("button", { name: "Disable: reader" })).toBeVisible();
+    expect(reader()["status"]).toBe("active");
+  });
+
+  test("the users page is for admins only", async ({ page }) => {
+    await signIn(page, "reader");
+    const r = await page.goto("/admin/users");
+    expect(r!.status()).toBe(403);
+  });
+});

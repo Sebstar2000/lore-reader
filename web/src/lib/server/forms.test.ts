@@ -6,7 +6,17 @@ import { safeNext } from "./forms.ts";
 describe("form helpers", { tags: ["unit"] }, () => {
   it("returns only to same-site paths after sign-in", () => {
     expect(safeNext("/books/1?x=2")).toBe("/books/1?x=2");
-    for (const bad of [null, "", "https://evil.example/", "//evil.example/", "/\\evil.example", "books"]) {
+    for (const bad of [
+      null,
+      "",
+      "https://evil.example/",
+      "//evil.example/",
+      "/\\evil.example",
+      "/\t/evil.example",
+      "/\n\\evil.example",
+      "/.//evil.example",
+      "books",
+    ]) {
       expect(safeNext(bad)).toBe("/");
     }
   });

@@ -43,7 +43,11 @@ export function buildRemapTable(from: VersionText, to: VersionText): RemapTable 
   const blocks = from.blocks.map((b): [string, string, 0 | 1] => [b.id, b.sectionId, newIds.has(b.id) ? 1 : 0]);
   const listOf = (v: VersionText): Map<string, string[]> => {
     const m = new Map<string, string[]>();
-    for (const b of v.blocks) m.set(b.sectionId, [...(m.get(b.sectionId) ?? []), b.id]);
+    for (const b of v.blocks) {
+      const list = m.get(b.sectionId);
+      if (list) list.push(b.id);
+      else m.set(b.sectionId, [b.id]);
+    }
     return m;
   };
   const oldS = listOf(from);
@@ -232,7 +236,15 @@ export interface RemapOptions {
   threshold?: number;
   /** ... and beat the runner-up by this much (default 0.05). */
   margin?: number;
+  /**
+   * What the fuzzy step may still spend, in character comparisons (about 80 million a second), shared by
+   * the anchors of a call or of several. An anchor that would take more is orphaned: shown to the reader to
+   * place again, never guessed.
+   */
+  work?: { left: number };
 }
+
+export const defaultFuzzyWork = 1_000_000_000;
 
 interface SectionText {
   id: string;
@@ -339,7 +351,11 @@ function exactCandidates(sections: SectionText[], exact: string): { s: SectionTe
   const out: { s: SectionText; start: number }[] = [];
   if (!exact) return out;
   for (const s of sections) {
-    for (let i = s.text.indexOf(exact); i >= 0; i = s.text.indexOf(exact, i + 1)) out.push({ s, start: i });
+    for (let i = s.text.indexOf(exact); i >= 0; i = s.text.indexOf(exact, i + 1)) {
+      out.push({ s, start: i });
+      // A long quote found this often (a book of one repeated letter) is ambiguous already.
+      if (out.length * exact.length > 5_000_000) return out;
+    }
   }
   return out;
 }
@@ -405,6 +421,7 @@ export function remapAnchors(
 ): AnchorResult[] {
   const threshold = opts.threshold ?? 0.85;
   const margin = opts.margin ?? 0.05;
+  const work = opts.work ?? { left: defaultFuzzyWork };
   const index = new TextIndex(target);
   const firstIndex = chain[0] ? indexOf(chain[0]) : undefined;
   const sectionWords = new Map(index.sections.map((s) => [s.id, words(s.text)]));
@@ -477,6 +494,9 @@ export function remapAnchors(
           for (const w of want) if (have.has(w)) shared++;
           if (shared / want.size < 0.3) continue;
         }
+        const cost = exact.length * s.text.length;
+        if (cost > work.left) return { status: "orphaned", score: 0 };
+        work.left -= cost;
         for (const h of approximate(exact, s.text, maxDist))
           hits.push({ s, start: h.start, end: h.end, score: 1 - h.dist / exact.length });
       }
