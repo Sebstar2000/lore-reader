@@ -12,7 +12,7 @@ The web alpha: the first version meant to be used. One household can run its own
 - **Mark and write**: highlights, notes, bookmarks and a notebook you can export.
 - **Talk with a book** as you read. Answers quote the text and link to the passage, and Lore gives the AI nothing past where you are.
 - **Talk to a character**, who knows only what they know by your page, or **to the author**, whose positions come from the text.
-- **Select a word or phrase and choose "Explain this"** for a short explanation of what it means there.
+- **Select a word, phrase or sentence and choose "Explain this"** for a short explanation of what it means there. General knowledge from outside the book is marked, and an admin can turn it off.
 - **Pick up the thread**: "Who is this?" and "Where was I?", up to your page only.
 - **Search** by words or by meaning, with a small model that runs inside Lore.
 - **Add free public-domain books** from Project Gutenberg.

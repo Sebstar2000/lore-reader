@@ -198,7 +198,7 @@ To let readers talk with characters or the author, prepare the book:
 2. Open **Admin**, **Book knowledge**, and choose **Plan a run**.
 3. Open **AI jobs and approvals**. Check the estimate and who receives the text, set a cap if you like, and choose **Approve**. A short novel takes from a few minutes to an hour, and carries on after a restart.
 
-Until then, readers can still ask the book itself. **Admin** also has the settings for voices and content, which suit a look before children or sensitive books are involved.
+Until then, readers can still ask the book itself, and select words to have them explained. **Admin** also has the settings for voices and content, which suit a look before children or sensitive books are involved.
 
 ## Invite your household
 

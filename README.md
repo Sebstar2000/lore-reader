@@ -21,7 +21,7 @@ Open the address in the last line. Reading, notes and search need no AI provider
 ## What works
 
 - **Reading**: EPUB and TXT, paged or scrolling, on phone and desktop, with read-aloud, highlights, notes, bookmarks and sync between devices.
-- **Conversation**: the book, its characters or its author, held to the page you have reached, with every answer linked to its passages.
+- **Conversation**: the book, its characters or its author, held to the page you have reached, with answers linked to their passages and anything from outside the book marked.
 - **Help as you read**: "Explain this", "Who is this?" and "Where was I?".
 - **A household library**: invites, private and shared books, Project Gutenberg, a hard monthly AI limit and daily backups.
 
