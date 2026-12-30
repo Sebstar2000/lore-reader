@@ -1,6 +1,6 @@
 {
   "name": "@lore/evals",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "private": true,
   "description": "Lore Reader eval scenarios and harness.",
   "license": "AGPL-3.0-only",

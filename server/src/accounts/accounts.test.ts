@@ -525,6 +525,7 @@ describe("accounts", { tags: ["integration"] }, () => {
     const reader = await seedUser(app.instance.db, t, "reader", "member");
     const own = accounts.issueResetLink(null, reader).token;
     accounts.setStatus(reader, "disabled");
+    expect(() => accounts.issueResetLink(null, reader)).toThrow(expect.objectContaining({ code: "users.disabled" }));
     accounts.setStatus(reader, "active");
     await expect(accounts.acceptReset({ token: own, password: "back in by the side door" })).rejects.toMatchObject({
       code: "invite.invalid",

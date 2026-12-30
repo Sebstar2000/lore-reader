@@ -3,6 +3,7 @@
 // "restores exactly" test below.
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it } from "vitest";
 import { DatabaseLockedError } from "../db/database.ts";
 import { migrations } from "../db/migrations/index.ts";
@@ -159,6 +160,50 @@ describe("backups", { tags: ["integration"] }, () => {
     manifest.files = manifest.files.filter((f) => f.path !== databaseFileName);
     writeFileSync(file, JSON.stringify(manifest));
     await expect(restore({ ...common, backup: id })).rejects.toThrow(/does not list its database/);
+  });
+
+  it("leaves no old sign-in usable when a restore is cut short after the swap (SRV-51)", async () => {
+    const t = env();
+    const inst = await openTestInstance(t);
+    const userId = await seedUser(inst.db, t, "old-device");
+    const later = "2999-01-01T00:00:00.000Z";
+    inst.db
+      .prepare(
+        `INSERT INTO sessions (id, user_id, kind, token_hash, created_at, last_seen_at, idle_expires_at, absolute_expires_at)
+         VALUES ('s', ?, 'cookie', 'h', '', '', ?, ?)`,
+      )
+      .run(userId, later, later);
+    inst.db
+      .prepare(
+        `INSERT INTO invites (id, kind, token_hash, target_user_id, created_at, expires_at) VALUES ('i', 'reset', 'h', ?, '', ?)`,
+      )
+      .run(userId, later);
+    const id = await inst.backups.backupNow("manual", "sessions");
+    inst.db.exec(`UPDATE users SET username = 'renamed since'`);
+    inst.close();
+    // The first thing to happen after the swap fails: opening the restored database, which migrates it.
+    const broken: Migration = {
+      version: migrations.length + 1,
+      name: "test-broken",
+      up: () => {
+        throw new Error("cut short");
+      },
+    };
+    await expect(
+      restore({
+        config: t.config,
+        clock: t.clock,
+        ids: t.ids,
+        log: t.logs.log,
+        backup: id,
+        migrations: [...migrations, broken],
+      }),
+    ).rejects.toThrow();
+    const db = new DatabaseSync(t.config.paths.database, { readOnly: true });
+    expect(db.prepare(`SELECT username FROM users WHERE id = ?`).get(userId)).toEqual({ username: "old-device" });
+    expect(db.prepare(`SELECT COUNT(*) AS n FROM sessions`).get()).toEqual({ n: 0 });
+    expect(db.prepare(`SELECT COUNT(*) AS n FROM invites WHERE revoked_at IS NULL`).get()).toEqual({ n: 0 });
+    db.close();
   });
 
   it("lets nothing from the backup back in: every sign-in, invite and reset link is refused (SRV-51)", async () => {

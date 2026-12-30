@@ -108,6 +108,10 @@ Status rules: 401 when there is no valid session; 403 for a known resource the c
 
 `users.last-admin` (409): the change would leave the instance with no active admin.
 
+## users-disabled
+
+`users.disabled` (409): the account is disabled, so no reset link can be made for it. Turn it back on first.
+
 ## users-not-found
 
 `users.not-found` (404): there is no user with this id.

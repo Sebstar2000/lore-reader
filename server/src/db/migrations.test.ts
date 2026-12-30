@@ -4,6 +4,7 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { databaseFileName } from "../backups/service.ts";
 import { dumpDatabase, openTestInstance, testEnv, type TestEnv } from "../testing/harness.ts";
+import { serverVersion } from "../version.ts";
 import { DatabaseLockedError } from "./database.ts";
 import {
   checkMigrationList,
@@ -55,7 +56,7 @@ describe("migrations", { tags: ["integration"] }, () => {
         version: m.version,
         name: m.name,
         applied_at: "2026-03-02T10:00:00.000Z",
-        app_version: "0.0.0",
+        app_version: serverVersion,
       })),
     );
     inst.close();

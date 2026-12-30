@@ -16,4 +16,4 @@ Out of scope: instances run by other people (report to their admin), third-party
 
 ## Supported versions
 
-Until Release 1, only the latest commit on `main` is supported.
+Until Release 1, only the newest [release](CHANGELOG.md) and the latest commit on `main` are supported. Security fixes come as a new release, not as patches to older ones.

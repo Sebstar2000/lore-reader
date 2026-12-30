@@ -16,6 +16,9 @@ if (!announcerStyle) throw new Error("vite.config: SvelteKit's announcer style w
 const announcerHash: `sha256-${string}` = `sha256-${createHash("sha256").update(announcerStyle).digest("base64")}`;
 
 export default defineConfig({
+  // Copyright and permission notices of every package bundled into the build, served beside the scripts
+  // and linked from the licences page.
+  build: { license: { fileName: "_app/third-party-licences.txt" } },
   plugins: [
     sveltekit({
       // The pseudo-locale build (WEB-54) goes to its own directory, beside the real one.
