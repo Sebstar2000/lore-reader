@@ -296,6 +296,7 @@ export const headers = {
     "All of the text you may draw on, in order, each paragraph with its own number (cite them by number; […] marks a gap):",
   empty: "No passages from the book were found for this question.",
   selection: "The reader selected this passage",
+  words: "The reader selected the words between ⟦ and ⟧ here",
   apparatus: "a note or introduction, not the author's own text",
   focus: "The reader is asking about",
   absent:
@@ -313,12 +314,28 @@ function labelOf(f: Flags): string {
 /** Said beside a line that shows how the voice speaks, so the model does not take it for a passage about them. */
 const sampleLabel = " (your own words in the book, showing how you speak)";
 
+/** Room for what may follow the context: the framing of its parts, and a request to answer again (BND-27). */
+const closingTokens = 160;
+/** What stands around one passage once written out: its number, its label and the mark for a gap. */
+const framed = (c: { text: string; flags: Flags }): string => `\n\n[…]\n\n[999]${labelOf(c.flags)} ${c.text}`;
+
+/** How much of its paragraph is shown on each side of a selection that is to be explained. */
+const placeChars = 400;
+
 /** Cut a long block at a word before `max` characters. */
 function cutBlock(text: string, max: number): string {
   if (text.length <= max) return text;
   let i = max;
   while (i > 0 && /[\p{L}\p{N}'’]/u.test(text[i]!)) i--;
   return text.slice(0, i > max / 2 ? i : max).trimEnd();
+}
+
+/** Finds words as they stand in a text, whole and in any case; null when there is nothing to look for. */
+function wholeWords(words: string): RegExp | null {
+  const parts = words.match(/[\p{L}\p{N}'’]+/gu) ?? [];
+  if (!parts.length) return null;
+  const inner = parts.map((w) => w.replace(/['’]/g, "['’]")).join("[^\\p{L}\\p{N}]+");
+  return new RegExp(`(?<![\\p{L}\\p{N}])${inner}(?![\\p{L}\\p{N}])`, "iu");
 }
 
 /** The part of a block that ends at `end`, from a word start at most `max` characters before it. */
@@ -617,7 +634,32 @@ export class Assembler {
       early.push(...r.dropped);
       return r.kept;
     };
-    if (selection && !clean([selection]).length) selection = null;
+    if (selection && !clean([selection]).length) {
+      // Its words are also the question here, so there is nothing left to ask: a note can name what is to come.
+      if (recipe.term) throw new ContextError("selection-outside-boundary", "the selection names something from later");
+      selection = null;
+    }
+
+    // Which of the places that use the words was meant: a "bank" by a river and one with money in it are the same
+    // selection without the sentence around it, and nothing else sent says which it was. It is part of the
+    // question, so no budget or ranking can drop it.
+    let place: string | null = null;
+    if (recipe.term && selection && input.selection) {
+      const { bookId, start, end } = input.selection;
+      // The marks are Lore's: a book that has them too could otherwise move where the words seem to be.
+      const text = L.paragraph(b, bookId, start.seq)?.replace(/[⟦⟧]/g, " ") ?? null;
+      if (text !== null && start.seq === end.seq && end.offset <= text.length) {
+        const from = Math.max(0, start.offset - placeChars);
+        const lead =
+          from > 0 ? cutBefore(text, start.offset, placeChars) : { from: 0, text: text.slice(0, start.offset) };
+        const tail = cutBlock(text.slice(end.offset), placeChars);
+        const more = end.offset + tail.length < text.trimEnd().length;
+        const around = `${lead.text}${text.slice(start.offset, end.offset)}${tail}`;
+        // A note can name what is still to come beside the words, as well as in them.
+        if (clean([{ id: "place", text: around }]).length)
+          place = `${lead.from > 0 ? "… " : ""}${lead.text}⟦${text.slice(start.offset, end.offset)}⟧${tail}${more ? " …" : ""}`;
+      }
+    }
 
     /** How far back from the reader each block of the page on screen is, 0 the nearest. */
     const pageRank = new Map<string, number>();
@@ -638,7 +680,15 @@ export class Assembler {
     const rulesTokens = tok(input.rules.text);
     const questionTokens = tok(input.question);
     const draftTokens = input.draft ? tok(input.draft.text) : 0;
-    const fixed = rulesTokens + questionTokens + draftTokens + (selection ? tok(selection.text) : 0);
+    const fixed =
+      rulesTokens +
+      questionTokens +
+      draftTokens +
+      (selection ? tok(place ?? selection.text) : 0) +
+      (recipe.term
+        ? tok(`${headers.persona}\n\n${headers.whole}\n\n${headers.words} [999] (${headers.apparatus}):\n""\n\n`) +
+          closingTokens
+        : 0);
     const model = this.d.window?.() ?? null;
     const reservedOutput = Math.min(recipe.budget.maxOutputTokens, model?.maxOutput ?? Infinity);
     const window = (model?.contextWindow ?? recipe.budget.fallbackWindow) - reservedOutput;
@@ -648,7 +698,8 @@ export class Assembler {
     const f = recipe.floors;
     const share = Math.max(Math.floor(window * recipe.budget.windowShare), Math.min(window, smallWindow));
     const limit = Math.min(share, userLimit ?? Infinity);
-    const wholeSize = this.d.wholeText?.() ?? recipe.budget.whole;
+    const set = this.d.wholeText?.() ?? recipe.budget.whole;
+    const wholeSize = recipe.term ? Math.min(set, recipe.budget.whole) : set;
     const wholeLimit = Math.min(limit, wholeSize);
     // Refused before any search, which would send the text to an embedding model for nothing.
     if (fixed > Math.max(wholeLimit, Math.min(limit, recipe.budget.usual)))
@@ -745,7 +796,8 @@ export class Assembler {
     // What to search for (BND-35). A follow-up ("why did he do that?") names nothing to look for, so the search is
     // made again with the exchange before it. That exchange has passed the boundary filter just above (B5), and
     // what is found passes the boundary and the voice's horizon like anything else.
-    const asked = selection ? `${input.question}\n${selection.text}` : input.question;
+    const term = recipe.term && selection ? selection.text : null;
+    const asked = term ?? (selection ? `${input.question}\n${selection.text}` : input.question);
     const before = lastExchange(history);
     const named = this.namedEntities(b, before ? `${before.question}\n${asked}` : asked);
     // Asked about someone, a voice that is itself in the story answers first from what concerns the two of them:
@@ -775,7 +827,10 @@ export class Assembler {
 
     // A question about the moment ranks the page on screen with the best search hits. For any other, the page has
     // its floor and what the search found shares the rest, unless the recipe gives the page no floor.
-    const kind = await this.classifier.classify(input.question, turn);
+    const kind: KindResult =
+      term === null
+        ? await this.classifier.classify(input.question, turn)
+        : { kind: "moment", method: "default", score: 0, margin: 0 };
     const pageWeight = kind.kind === "moment" || recipe.floors.page === 0 ? 1 : 0.5;
     const recent = kind.kind === "moment" ? recipe.retrieve.moment : recipe.retrieve.recent;
 
@@ -949,6 +1004,26 @@ export class Assembler {
         for (const t of near)
           if (knownBlock(s.bookId, t.seq)) add(s.bookId, t.seq, Math.abs(t.seq - s.start.seq), "neighbour", 2);
       }
+      // Where the words were first used, since a person, place or thing is usually introduced there, and where the
+      // text says most about them. A search by closeness puts one short line of talk that has the name above the
+      // paragraph that tells what its owner did.
+      const words = term === null ? null : wholeWords(term);
+      const wordsAt = new Map<string, number>();
+      for (const e of words ? b.books : []) {
+        const uses = L.text(b, e.bookId)
+          .filter((t) => knownBlock(e.bookId, t.seq))
+          .map((t) => ({ t, at: t.text.search(words!), n: t.text.split(words!).length - 1 }))
+          .filter((u) => u.at >= 0);
+        const use = (u: (typeof uses)[number], rank: number, source: string): void => {
+          add(e.bookId, u.t.seq, rank, source);
+          wordsAt.set(`${e.bookId}:${u.t.seq}`, u.at);
+        };
+        if (uses[0]) use(uses[0], 0, "first");
+        uses
+          .sort((x, y) => y.n - x.n || y.t.text.length - x.t.text.length)
+          .slice(0, recipe.retrieve.uses)
+          .forEach((u, i) => use(u, i, "uses"));
+      }
       // The unit asked about: its own passages nearest the question, or its opening when none share a word
       // with it, and twice the weight for any of its passages another search found.
       if (focus && unitText.length) {
@@ -1029,11 +1104,19 @@ export class Assembler {
           const x = blocks.get(`${bookId}:${t.seq}`)!;
           // A long block is cut to its start, but one on the page to what the reader has just read.
           const onPage = pageRank.has(`${bookId}:${t.seq}`) && !x.sources.has("neighbour");
+          // The paragraph a selection starts in, or one found for its words, is cut around them, or they
+          // could be left out.
+          const at = selection?.citations[0]?.start;
+          const about =
+            at && selection!.bookId === bookId && at.seq === t.seq ? at.offset : wordsAt.get(`${bookId}:${t.seq}`);
+          const upTo = about === undefined ? 0 : Math.min(t.text.length, about + Math.floor(recipe.maxBlockChars / 2));
           const cut = whole
             ? { from: 0, text: t.text }
-            : onPage && t.text.length > recipe.maxBlockChars
-              ? cutBefore(t.text, readTo(bookId, t.seq, t.text.length), recipe.maxBlockChars)
-              : { from: 0, text: cutBlock(t.text, recipe.maxBlockChars) };
+            : upTo > recipe.maxBlockChars
+              ? cutBefore(t.text, upTo, recipe.maxBlockChars)
+              : onPage && t.text.length > recipe.maxBlockChars
+                ? cutBefore(t.text, readTo(bookId, t.seq, t.text.length), recipe.maxBlockChars)
+                : { from: 0, text: cutBlock(t.text, recipe.maxBlockChars) };
           const shown = cut.text;
           const start = { seq: t.seq, offset: cut.from };
           const end = { seq: t.seq, offset: cut.from + shown.length };
@@ -1151,7 +1234,8 @@ export class Assembler {
     pool = clean(pool);
 
     // 4. Budget (BND-37).
-    for (const c of pool) c.tokens = tok(c.text);
+    // An explanation's cap is small and is for the whole request, so each counts as it is written out.
+    for (const c of pool) c.tokens = tok(recipe.term && c.kind !== "turn" ? framed(c) : c.text);
     if (selection) selection.tokens = tok(selection.text);
     const budget = whole ? wholeLimit : Math.min(limit, recipe.budget.usual);
     if (fixed > budget)
@@ -1179,6 +1263,15 @@ export class Assembler {
     if (whole) for (const c of pool) if (c.kind === "block" && fits(c)) take(c);
     fill(byScore(pool.filter((c) => c.kind === "snapshot")), f.persona);
     fill(byScore(pool.filter((c) => c.kind === "sample")), f.samples);
+    // The words' own paragraph and those beside it come before other places that use them, however well those score.
+    if (recipe.term && selection) {
+      const at = input.selection!.start.seq;
+      const away = (c: Candidate): number => Math.abs(c.seq! - at);
+      fill(
+        pool.filter((c) => c.sources.includes("neighbour")).sort((x, y) => away(x) - away(y)),
+        f.passages,
+      );
+    }
     const turns = pool.filter((c) => c.kind === "turn");
     fill(turns.slice(-recipe.historyFloorTurns).reverse(), f.history);
     // The page on screen keeps a place whatever the kind, since a question about it is not always classified as
@@ -1349,7 +1442,7 @@ export class Assembler {
       const h = cite(selection);
       t5.push(traceItem(selection, h));
       const note = selection.sources.includes("apparatus") ? ` (${headers.apparatus})` : "";
-      userText = `${headers.selection} [${h}]${note}:\n"${selection.text}"\n\n${input.question}`;
+      userText = `${place === null ? headers.selection : headers.words} [${h}]${note}:\n"${place ?? selection.text}"\n\n${input.question}`;
     }
     // "This essay" means nothing to the model without its name; an unreached one is never named (B3). A title
     // can tell what happens in the piece, so a voice with a horizon is given it only when it was there for
@@ -1369,9 +1462,10 @@ export class Assembler {
     const unitNamed = !!focus && !!input.unitName && nameUnit;
     if (unitNamed) userText = `${headers.focus} ${input.unitName}.\n\n${userText}`;
     // These are the reader's own words, so they stay in the reader's part: the book's part holds book text only.
-    const missing = voice.persona.absentWords
-      ? this.absentWords(b, input.question, focus?.only ? unitText.map((t) => t.text) : null)
-      : [];
+    const missing =
+      voice.persona.absentWords && term === null
+        ? this.absentWords(b, input.question, focus?.only ? unitText.map((t) => t.text) : null)
+        : [];
     if (missing.length) userText += `\n\n${headers.absent}: ${missing.join(", ")}.`;
     parts.push({ kind: "user", text: userText });
     t5.push({

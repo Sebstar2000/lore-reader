@@ -277,8 +277,23 @@ export const test = base.extend<Options & { lore: Lore; axe: (page: Page) => Pro
       if (javaScriptEnabled === false && r.resourceType() === "script") return;
       if (!/abort|cancel/i.test(failure)) errors.push(`request failed: ${r.url()} ${failure}`);
     });
+    // Firefox names a logged object that is not an Error, such as a cancelled request's DOMException, only as
+    // "JSHandle@object". Its own words are read from the page. Where that page has been left there is nothing
+    // to read, and it is the same cut-off work as the bare "undefined" above.
+    const unread: Promise<void>[] = [];
     page.on("console", (m) => {
-      if (m.type() === "error") report(m.text());
+      if (m.type() !== "error") return;
+      const [thing] = m.args();
+      if (browserName !== "firefox" || m.text() !== "JSHandle@object" || !thing) return report(m.text());
+      unread.push(
+        thing
+          .evaluate((x) => `${String(x)} ${JSON.stringify(x)}`)
+          .then(report, (e: unknown) => {
+            const why = String(e);
+            if (!/context was destroyed|navigat|has been closed|JSHandle is disposed/i.test(why))
+              errors.push(`unreadable console error: ${why}`);
+          }),
+      );
     });
     page.on("pageerror", (e) => report(e.message));
     page.on("response", (r) => {
@@ -287,6 +302,7 @@ export const test = base.extend<Options & { lore: Lore; axe: (page: Page) => Pro
       }
     });
     await use(page);
+    await Promise.all(unread);
     for (const url of importsToCheck) {
       // WebKit's message names no module; a script that is really missing shows as a failed response.
       if (url === undefined) continue;
@@ -310,3 +326,36 @@ export const test = base.extend<Options & { lore: Lore; axe: (page: Page) => Pro
     });
   },
 });
+
+/** Select the first occurrence of `text` on the page on screen, as a reader's drag does. */
+async function select(page: Page, text: string): Promise<void> {
+  const frame = page.frameLocator('iframe[title="Book text"]');
+  await frame.locator("body").evaluate((body, wanted) => {
+    const doc = body.ownerDocument;
+    const walk = doc.createTreeWalker(body, NodeFilter.SHOW_TEXT);
+    for (let n = walk.nextNode(); n; n = walk.nextNode()) {
+      const i = n.textContent!.indexOf(wanted);
+      if (i < 0) continue;
+      const r = doc.createRange();
+      r.setStart(n, i);
+      r.setEnd(n, i + wanted.length);
+      const box = r.getBoundingClientRect();
+      if (box.width === 0 || box.left < 0 || box.left >= doc.defaultView!.innerWidth) continue;
+      const s = doc.getSelection()!;
+      s.removeAllRanges();
+      s.addRange(r);
+      return;
+    }
+    throw new Error(`"${wanted}" is not on the page`);
+  }, text);
+}
+
+/** Select `text` and press a button of its toolbar, with a key when one is given. Opening or closing a panel lays the page out again, which drops a selection. */
+export async function selectAnd(page: Page, text: string, button: string, key?: string): Promise<void> {
+  const press = page.getByRole("toolbar").getByRole("button", { name: button });
+  await expect(async () => {
+    await select(page, text);
+    if (key) await press.press(key, { timeout: 1_500 });
+    else await press.click({ timeout: 1_500 });
+  }).toPass({ timeout: 15_000 });
+}

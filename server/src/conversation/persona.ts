@@ -69,6 +69,8 @@ export interface PersonaInput {
   title: string;
   /** The stance: picks `stance-<stance>-<identity>`, or `stance-<stance>`, when that template exists. */
   stance: string;
+  /** The reader wants a word or phrase explained (CONV-47): adds `explain`. */
+  explain?: boolean;
   /**
    * What the reader has read, in reader terms ("up to chapter 7"), or null when the boundary is whole for
    * every book: then there is no boundary statement.
@@ -125,6 +127,7 @@ export function composePersona(t: Templates, p: PersonaInput): Rules {
     p.phrasing === "third" ? `stance-${p.stance}-${p.identity}-third` : `stance-${p.stance}-${p.identity}`,
     `stance-${p.stance}`,
   );
+  if (p.explain) parts.push(t.render("explain", vars));
   const pol = p.policies ?? {};
   if (pol.outsideKnowledge) parts.push(t.render("outside", vars));
   if (pol.outsideArguments) parts.push(t.render("outside-arguments", vars));

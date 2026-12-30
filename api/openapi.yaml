@@ -1305,7 +1305,7 @@ paths:
                 bookId: { type: string }
                 question: { type: string, minLength: 1, maxLength: 4000 }
                 mode: { type: string, enum: [follow, furthest, whole, up-to-here] }
-                recipe: { type: string, enum: [chat, passage] }
+                recipe: { type: string, enum: [chat, passage, explain] }
                 voice: { type: string, description: "A voice descriptor id; default the book voice." }
                 stance: { type: string }
                 rules:
@@ -1551,7 +1551,7 @@ paths:
           application/json:
             schema:
               type: object
-              required: [id, bookIds, participants]
+              required: [id, bookIds]
               properties:
                 id: { type: string, pattern: "^[A-Za-z0-9_-]{8,64}$" }
                 bookIds:
@@ -1564,6 +1564,7 @@ paths:
                   }
                 participants:
                   type: array
+                  description: Required unless `purpose` is `explain`.
                   items:
                     type: object
                     required: [voiceId]
@@ -1571,6 +1572,12 @@ paths:
                       voiceId: { type: string }
                       stance: { type: string }
                 boundaryMode: { $ref: "#/components/schemas/BoundaryMode" }
+                purpose:
+                  type: string
+                  enum: [chat, explain]
+                  description: >-
+                    `explain` is for "Explain this" (CONV-47): the book as a tutor, so `participants` is not used.
+                    Each reader has one per book, so when there is one already it is returned as it is, with its own id.
                 position: { $ref: "#/components/schemas/PositionHint" }
       responses:
         "201":
@@ -1721,10 +1728,15 @@ paths:
           application/json:
             schema:
               type: object
-              required: [clientTurnId, text]
+              required: [clientTurnId]
               properties:
                 clientTurnId: { type: string, pattern: "^[A-Za-z0-9_-]{8,64}$" }
-                text: { type: string }
+                text: { type: string, description: Required unless `explain` is set. }
+                explain:
+                  type: boolean
+                  description: >-
+                    Explain the selection, a word, a phrase or a sentence of up to 300 characters (CONV-47). The server
+                    writes the question. Only in a conversation whose purpose is `explain`.
                 stance: { type: string, maxLength: 40 }
                 unitFocus:
                   type: object
@@ -2009,6 +2021,7 @@ paths:
                 livingFirstPerson: { type: boolean }
                 outsideKnowledge: { type: boolean }
                 outsideInArguments: { type: boolean }
+                outsideInExplanations: { type: boolean }
                 crisisResources: { type: string, maxLength: 2000 }
       responses:
         "200":
@@ -3862,6 +3875,7 @@ components:
         [
           id,
           kind,
+          purpose,
           participants,
           scope,
           boundaryMode,
@@ -3875,6 +3889,10 @@ components:
       properties:
         id: { type: string }
         kind: { type: string, enum: [single, compare, ensemble] }
+        purpose:
+          type: string
+          enum: [chat, explain]
+          description: "`explain` for the reader's explanations of this book (CONV-47)."
         participants:
           type: array
           items:
@@ -3953,6 +3971,7 @@ components:
           livingFirstPerson,
           outsideKnowledge,
           outsideInArguments,
+          outsideInExplanations,
           crisisResources,
           options,
         ]
@@ -3967,6 +3986,9 @@ components:
             type: boolean,
             description: "...and in the book's Steelman and Challenge answers, whatever the setting above.",
           }
+        outsideInExplanations:
+          type: boolean
+          description: "...and in explanations of a word or phrase (CONV-47)."
         crisisResources: { type: string }
         options:
           type: object
@@ -4017,6 +4039,7 @@ components:
               perpetratorEnabled,
               outsideKnowledge,
               outsideInArguments,
+              outsideInExplanations,
             ]
           properties:
             profileDisabled: { type: boolean }
@@ -4027,6 +4050,7 @@ components:
             perpetratorEnabled: { type: boolean }
             outsideKnowledge: { type: boolean }
             outsideInArguments: { type: boolean }
+            outsideInExplanations: { type: boolean }
     TurnCitation:
       type: object
       required: [handle, bookId, range, unit, labels, text, orphaned]
@@ -4063,6 +4087,7 @@ components:
           selected,
           status,
           stance,
+          explain,
           unitFocus,
           collapsed,
           text,
@@ -4087,6 +4112,9 @@ components:
           description: >-
             The stance of a reply, and on a reader turn the one it asked for (PHIL-8). Null on turns made before
             stances were kept.
+        explain:
+          type: boolean
+          description: On a reader turn, it asked what its selection means, and the text is Lore's wording (CONV-47).
         unitFocus:
           oneOf:
             - type: "null"

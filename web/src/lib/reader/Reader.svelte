@@ -46,6 +46,7 @@
     type Answer,
     emptyRecap,
     getRecap,
+    explainable,
     looksLikeName,
     type Recap,
     recapDue,
@@ -97,6 +98,8 @@
   /** The essay, entry or other unit the reader asks about, until dismissed (philosophy-and-essays §4.1). */
   let askUnit = $state<{ id: string; name: string } | null>(null);
   let askAbout = $state<{ range: { start: Locator; end: Locator }; text: string } | null>(null);
+  /** The words to explain (WEB-59), until the conversation panel takes them. */
+  let explain = $state<{ range: { start: Locator; end: Locator }; text: string } | null>(null);
   /** A conversation to start from a card: its voice (the book when null) and first words. */
   let beginTalk = $state<{ voiceId: string | null; draft: string } | null>(null);
   /** "Who is this?" for the selected words (EXP-18). */
@@ -382,8 +385,13 @@
     citationTimer = setTimeout(() => void engine?.decorate("citation", []), 4000);
   }
 
+  /** The book's text, where focus goes when what had it is gone, as the selection's toolbar is once pressed. */
+  const bookText = (): HTMLElement | null => stage?.querySelector("iframe") ?? null;
+
   /** A panel closed: nothing is open now, unless another took its place (a card that leads to a conversation). */
   function closed(id: typeof panel): void {
+    // Words not yet asked about go with it: sent later, they would answer a press of "Ask" nobody made for them.
+    if (id === "conversation") explain = null;
     if (panel === id) panel = null;
     // Asked again when next opened, wherever the reader is by then.
     if (id === "who") who = { text: "", answer: null };
@@ -459,6 +467,14 @@
   function askPassage(): void {
     if (!selection) return;
     askAbout = { range: selection.range, text: selection.text };
+    selection = null;
+    void engine?.clearSelection();
+    panel = "conversation";
+  }
+
+  function explainThis(): void {
+    if (!selection) return;
+    explain = { range: selection.range, text: selection.text };
     selection = null;
     void engine?.clearSelection();
     panel = "conversation";
@@ -553,7 +569,7 @@
     const hadFocus = !!offerPanel?.contains(document.activeElement);
     markRead = null;
     offer.cancel();
-    if (hadFocus) stage?.querySelector("iframe")?.focus();
+    if (hadFocus) bookText()?.focus();
   }
 
   $effect(() => {
@@ -1141,6 +1157,9 @@
             {#if looksLikeName(selection.text)}
               <button type="button" onclick={() => void askWho()}>{messages.readerWho}</button>
             {/if}
+            {#if explainable(selection)}
+              <button type="button" onclick={explainThis}>{messages.readerExplain}</button>
+            {/if}
             <button type="button" onclick={askPassage}>{messages.readerAskPassage}</button>
           {/if}
           <button type="button" onclick={() => void copySelection()}>
@@ -1349,6 +1368,7 @@
     open={panel === "conversation"}
     {docked}
     flush
+    fallback={bookText}
     onclose={() => closed("conversation")}
   >
     <ConversationPanel
@@ -1360,6 +1380,8 @@
       selection={askAbout}
       onselectionused={() => (askAbout = null)}
       onselectionkept={(s) => (askAbout ??= s)}
+      {explain}
+      onexplaining={() => (explain = null)}
       begin={beginTalk}
       onbegun={() => (beginTalk = null)}
       unit={askUnit}
@@ -1367,7 +1389,14 @@
       ongo={(r) => void goCitation(r)}
     />
   </Panel>
-  <Panel id="who" title={messages.readerWho} open={panel === "who"} {docked} onclose={() => closed("who")}>
+  <Panel
+    id="who"
+    title={messages.readerWho}
+    open={panel === "who"}
+    {docked}
+    fallback={bookText}
+    onclose={() => closed("who")}
+  >
     <WhoPanel
       text={who.text}
       answer={who.answer}
@@ -1691,8 +1720,11 @@
     inline-size: fit-content;
     max-inline-size: calc(100% - 1.5rem);
     display: flex;
+    /* A phone has no room for every action in one row. */
+    flex-wrap: wrap;
     align-items: center;
-    gap: 0.75rem;
+    justify-content: center;
+    gap: 0.5rem 0.75rem;
     padding: 0.4rem 0.6rem;
     background: var(--surface);
     border: 1px solid var(--border);

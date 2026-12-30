@@ -33,7 +33,14 @@ import { defaultPeopleSettings, personRule, type PeopleSettings } from "./people
 import { bookVoiceDeclaration, type VoiceDeclaration } from "./voices.ts";
 import { composePersona, templateVersion, type Templates } from "./persona.ts";
 import { exportJson, exportMarkdown } from "./export.ts";
-import { GroundedRelease, groundingInstruction, ungroundedMessage } from "./grounding.ts";
+import {
+  ExplainRelease,
+  explainGroundingInstruction,
+  GroundedRelease,
+  groundingInstruction,
+  namesUsed,
+  ungroundedMessage,
+} from "./grounding.ts";
 import { Release, type ReleaseEvent, type ReleaseHit } from "./release.ts";
 import {
   type CheckEvent,
@@ -46,6 +53,16 @@ import {
   type TurnLabel,
   type TurnStatus,
 } from "./store.ts";
+
+/** "Explain this" is for a word, a phrase or about a sentence (CONV-47); more is a passage to ask about. */
+export const explainMaxChars = 300;
+
+/** What an explanation asks, in the reader's place: the words are the book's, so the server writes it (CONV-I2). */
+export const explainQuestion = (words: string): string =>
+  `What is meant by “${words.replace(/\s+/g, " ").trim()}” here?`;
+
+/** The same, as the model is asked it. */
+export const explainAsk = "What do the selected words mean here?";
 
 /** A turn scope with the reply id it was made for and the controller that stops it. */
 type TurnRun = TurnScope & { turnId: string; abort: AbortController };
@@ -69,6 +86,7 @@ export type ConversationErrorCode =
   | "selection-outside-horizon"
   | "selection-outside-scope"
   | "selection-invalid"
+  | "selection-too-long"
   | "capability-missing"
   | "budget-refused"
   | "draft-outdated"
@@ -233,6 +251,8 @@ export interface SendInput {
   unitFocus?: UnitFocus;
   /** Answer from the text alone, whatever the voice and the settings would allow (G3). */
   textOnly?: boolean;
+  /** "Explain this" (CONV-47): the question is the selection itself, and `text` is not used. */
+  explain?: boolean;
 }
 
 /** A unit as it is named to readers. */
@@ -281,6 +301,8 @@ export interface EngineDeps {
   voiceAllowed?: (bookId: string, identity: string, stance?: string) => boolean;
   /** Whether outside considerations may be offered in a stance that argues a case (G3, PD-4). */
   outsideInArguments?: () => boolean;
+  /** Whether explanations may add labelled general knowledge: what a word meant, what an allusion is to (CONV-47, G3). */
+  outsideInExplanations?: () => boolean;
   /** Whether an admin recorded that an author of the book did serious harm (S3). */
   perpetratorAuthor?: (bookId: string) => boolean;
   /** The reader's own "hide chapter titles I have not reached" (WEB-21); null follows the book's policy. */
@@ -414,12 +436,34 @@ export class ConversationEngine {
     );
   }
 
-  /** The stances in which this voice may add arguments from outside the book now (CONV-41, G3, PD-4). */
-  private outsideStances(decl: VoiceDeclaration): string[] {
-    // Only the book's voice can argue past the text without putting words in anyone's mouth.
-    if (decl.identity !== "book") return [];
-    const on = this.d.outsideInArguments?.() || (!!decl.policies.outsideKnowledge && this.d.outsideKnowledge());
-    return on ? (decl.outsideStances ?? []).filter((s) => decl.stances.includes(s)) : [];
+  /**
+   * The stances in which the reader is told that this voice may go outside the book (CONV-41, G3, PD-4): any of
+   * them for an explanation, and in a chat those that argue a case.
+   */
+  private outsideStances(decl: VoiceDeclaration, purpose: Conversation["purpose"] = "chat"): string[] {
+    return decl.stances.filter((s) => {
+      const o = this.outsideFor(decl, s, purpose);
+      return (o.general || o.argument) && (purpose === "explain" || !!decl.outsideStances?.includes(s));
+    });
+  }
+
+  /**
+   * What may come from outside the book in this stance (G3): the one rule the prompt, the release and what the
+   * reader is told are all made from. The explanations follow their own switch alone, on or off, whatever the
+   * others say. Only the book's voice can go past the text without putting words in anyone's mouth (CONV-41).
+   */
+  private outsideFor(
+    decl: VoiceDeclaration,
+    stance: string,
+    purpose: Conversation["purpose"],
+  ): { general: boolean; argument: boolean } {
+    if (decl.identity !== "book") return { general: false, argument: false };
+    const explain = purpose === "explain";
+    const own = this.d.outsideInExplanations?.() ?? false;
+    return {
+      general: !!decl.policies.outsideKnowledge && (explain ? own : this.d.outsideKnowledge()),
+      argument: !!decl.outsideStances?.includes(stance) && (explain ? own : (this.d.outsideInArguments?.() ?? false)),
+    };
   }
 
   /** Whether the book tells, so far, of a perpetrator: the book voice then speaks as a historian (S3). */
@@ -528,6 +572,8 @@ export class ConversationEngine {
       boundaryMode: BoundaryMode;
       /** The page on screen, as `send` takes it. */
       position?: PositionHint;
+      /** The book's explanations (CONV-47): one for each reader and book, so an existing one is returned. */
+      purpose?: Conversation["purpose"];
     },
   ): { conversation: Conversation; header: Header } {
     const existing = this.d.store.exists(input.id);
@@ -537,6 +583,12 @@ export class ConversationEngine {
       if (!mine) throw new ConversationError("conflict", "that id is taken");
       const b = this.resolve(userId, mine, input.position);
       return { conversation: this.titledAt(b, mine), header: headerOf(b) };
+    }
+    const kept = input.purpose === "explain" ? this.d.store.explanations(userId, input.bookIds[0]!) : null;
+    if (kept) {
+      this.authorize(userId, kept.id);
+      const c = this.d.store.inProgress(kept.id) ? kept : this.followAgain(kept);
+      return { conversation: c, header: headerOf(this.resolve(userId, c, input.position)) };
     }
     if (input.participants.length === 0 || input.participants.length > this.d.limits.maxParticipants)
       throw new ConversationError("too-many-participants", "too many voices for one conversation", {
@@ -565,8 +617,24 @@ export class ConversationEngine {
         ...(v.kind === "author" ? { name: v.name } : {}),
       };
     });
-    const conversation = this.d.store.create(userId, { id: input.id, kind: "single", participants, ...c });
+    const conversation = this.d.store.create(userId, {
+      id: input.id,
+      kind: "single",
+      purpose: input.purpose ?? "chat",
+      participants,
+      ...c,
+    });
     return { conversation, header: headerOf(b) };
+  }
+
+  /**
+   * Every explanation starts from where the reader is. "Whole book" chosen for an earlier one was for that one:
+   * the next is a single press on the page, with nothing said first about going further (B8).
+   */
+  private followAgain(c: Conversation): Conversation {
+    if (c.boundaryMode === "follow") return c;
+    this.d.store.setBoundaryMode(c.id, "follow");
+    return { ...c, boundaryMode: "follow", revision: c.revision + 1 };
   }
 
   get(userId: string, id: string): Conversation {
@@ -618,7 +686,7 @@ export class ConversationEngine {
         voiceId: p.voiceId,
         displayName: v && decl ? this.nameOf(v) : null,
         recordedName: p.name ?? null,
-        outsideStances: decl ? this.outsideStances(decl) : [],
+        outsideStances: decl ? this.outsideStances(decl, c.purpose) : [],
         stance: decl && !decl.stances.includes(p.stance) ? decl.defaultStance : p.stance,
         stances: decl?.stances ?? [],
         translators: v?.kind === "author" && decl ? (this.d.translators?.(v.bookId) ?? []) : [],
@@ -670,6 +738,7 @@ export class ConversationEngine {
       selected: t.selected,
       status: t.status,
       stance: t.stance,
+      explain: t.explain,
       unitFocus:
         hideText || !t.unitFocus
           ? null
@@ -922,7 +991,7 @@ export class ConversationEngine {
     return Math.max(0, Math.floor(leftMicros / p.input));
   }
 
-  private selectionOf(b: Boundary, s: SendInput["selection"]): Selection | null {
+  private selectionOf(b: Boundary, s: SendInput["selection"], max = Infinity): Selection | null {
     if (!s) return null;
     if (!b.books.some((e) => e.bookId === s.bookId))
       throw new ConversationError("selection-invalid", "that passage is not in this conversation's books");
@@ -937,6 +1006,8 @@ export class ConversationEngine {
     const r = this.d.bounded.selection(b, s.bookId, { start, end });
     if (!r) throw new ConversationError("selection-outside-boundary", "that passage is past where you've read");
     if (!r.text) throw new ConversationError("selection-invalid", "that passage is empty");
+    if (r.text.length > max)
+      throw new ConversationError("selection-too-long", "that is too long to explain; ask about it instead", { max });
     return { bookId: s.bookId, contentVersion: r.contentVersion, start, end, exact: r.text.slice(0, 2000) };
   }
 
@@ -970,12 +1041,13 @@ export class ConversationEngine {
   ) {
     // 2. Input cap and budget pre-check (CONV-44, CONV-45, RL3); one turn at a time and the rate limit
     // were claimed by `admit` before this.
-    if (!opts.regenerate && (input.text.length > this.d.limits.maxInputChars || !input.text.trim()))
+    if (!opts.regenerate && !input.explain && (input.text.length > this.d.limits.maxInputChars || !input.text.trim()))
       throw new ConversationError("input-too-long", "that message is empty or too long", {
         max: this.d.limits.maxInputChars,
       });
     // 3. The input safety screen comes before any model call (S4).
-    const crisis = crisisMatch(input.text);
+    // The words of an explanation are the book's, not something the reader says of themselves.
+    const crisis = !input.explain && crisisMatch(input.text);
     // 4. The boundary per book in scope (B1, B2, B7, B12).
     const b = this.resolve(userId, c, input.position);
     // A regeneration or continuation re-sends earlier turns: each must be inside the boundary now (B5).
@@ -990,30 +1062,35 @@ export class ConversationEngine {
         crisis: true as const,
         b,
         p,
+        text: input.text,
         stance: p.stance,
         selection: null,
         unitFocus: null,
         position: input.position,
       };
     const voices = this.d.bounded.voices(b);
-    const { voice, decl, stance } = this.speakerFor(voices, p, input.stance);
+    const { voice, decl, stance } = this.speakerFor(voices, p, input.explain ? "tutor" : input.stance);
     // 6. The selection, re-resolved from canonical text (CONV-17, CONV-18), and the unit asked about.
-    const selection = this.selectionOf(b, input.selection);
+    const selection = this.selectionOf(b, input.selection, input.explain ? explainMaxChars : Infinity);
+    // A word, a phrase or a sentence stands in one paragraph; more than that is a passage to ask about.
+    if (input.explain && selection && selection.start.seq !== selection.end.seq)
+      throw new ConversationError("selection-too-long", "only words in one paragraph can be explained", {
+        max: explainMaxChars,
+      });
+    // Asked again too: without its words, which a new edition can lose, there is nothing left to explain.
+    if (input.explain && !selection)
+      throw new ConversationError("selection-invalid", "there is nothing selected to explain");
+    const text = input.explain && selection ? explainQuestion(selection.exact) : input.text;
     const unitFocus = this.focusOf(b, input.unitFocus, opts.regenerate === true);
     if (decl.needsSearch && !this.d.searchable(voice.bookId))
       throw new ConversationError("capability-missing", "that voice needs the book to be searchable");
     const userMaxInputTokens = this.budgetCheck();
     // 7 to 9. Persona instructions, then history and context through the one assembly engine (B3, B5, B10).
     const title = this.d.bookTitle(voice.bookId);
-    const outsideAllowed = !input.textOnly && !!decl.policies.outsideKnowledge && this.d.outsideKnowledge();
-    // A case for or against may go past the text, labelled (PD-4): only in the book's voice, which can argue
-    // without putting words in anyone's mouth.
-    const outsideInCase =
-      !input.textOnly &&
-      decl.identity === "book" &&
-      !!decl.outsideStances?.includes(stance) &&
-      (this.d.outsideInArguments?.() ?? false);
-    const keepOutside = (outsideAllowed && decl.identity === "book") || outsideInCase;
+    const outside = this.outsideFor(decl, stance, c.purpose);
+    const outsideAllowed = !input.textOnly && outside.general;
+    const outsideInCase = !input.textOnly && outside.argument;
+    const keepOutside = outsideAllowed || outsideInCase;
     const translators = voice.kind === "author" ? (this.d.translators?.(voice.bookId) ?? []) : [];
     const rules: Rules = composePersona(this.d.templates, {
       identity: decl.identity,
@@ -1025,6 +1102,7 @@ export class ConversationEngine {
             : `${voice.name}, from ${title}`,
       title,
       stance,
+      ...(input.explain ? { explain: true } : {}),
       // A section title can say what this voice was not there for ("The Boathouse"), so a voice with a
       // horizon is told only that there is more (BND-22).
       progress: decl.horizon && progressOf(b) !== null ? "only part of the book" : progressOf(b),
@@ -1044,14 +1122,15 @@ export class ConversationEngine {
         voice: this.voiceInput(b, voice, decl, stance),
         rules,
         boundary: b,
-        question: input.text,
+        // The book's own words stay among the book's material, marked: only the reader's go in as the question.
+        question: input.explain ? explainAsk : text,
         ...(selection ? { selection: { bookId: selection.bookId, start: selection.start, end: selection.end } } : {}),
         ...(unitFocus ? { unitFocus, unitName: this.unitName(unitFocus) } : {}),
         outside: keepOutside,
         conversationId: c.id,
         ...(opts.askedIn ? { askedIn: opts.askedIn } : {}),
         ...(opts.draft ? { draft: { text: draftText(opts.draft.text), evidence: opts.draft.evidence } } : {}),
-        recipe: selection ? recipes.passage : recipes.chat,
+        recipe: selection ? (input.explain ? recipes.explain : recipes.passage) : recipes.chat,
         ...(userMaxInputTokens !== undefined ? { userMaxInputTokens } : {}),
         turn: opts.turn,
       });
@@ -1064,6 +1143,7 @@ export class ConversationEngine {
       crisis: false as const,
       b,
       p,
+      text,
       voice,
       stance,
       selection,
@@ -1103,27 +1183,32 @@ export class ConversationEngine {
     conversationId: string,
     input: SendInput,
   ): Promise<{ turnId: string; events: AsyncIterable<TurnEvent> }> {
-    const { c } = this.authorize(userId, conversationId);
-    const again = this.d.store.byClientId(c.id, input.clientTurnId);
+    const { c: found } = this.authorize(userId, conversationId);
+    const again = this.d.store.byClientId(found.id, input.clientTurnId);
     if (again) {
       // An idempotent retry: the reply's stream again, under the same checks as resuming it (CONV-11).
-      const reply = this.d.store.turns(c.id).find((t) => t.replyTo === again.id && t.selected);
+      const reply = this.d.store.turns(found.id).find((t) => t.replyTo === again.id && t.selected);
       if (!reply) throw new ConversationError("conflict", "that turn was already sent");
-      return { turnId: reply.id, events: this.openTurn(userId, c.id, reply.id, 0, input.position) };
+      return { turnId: reply.id, events: this.openTurn(userId, found.id, reply.id, 0, input.position) };
     }
-    const slot = this.admit(userId, c.id);
+    if (input.explain && found.purpose !== "explain")
+      throw new ConversationError("conflict", "explanations have a conversation of their own");
+    const slot = this.admit(userId, found.id);
     const turn = this.turnOf(userId);
     try {
+      // Only once nothing else is being written there: a change of boundary takes an answer in progress back.
+      const c = input.explain ? this.followAgain(found) : found;
       const prep = await this.prepare(userId, c, input, { turn });
       return this.d.store.atomically(() => {
         const reader = this.d.store.addTurn(c.id, {
           author: "reader",
           clientTurnId: input.clientTurnId,
-          text: input.text,
+          text: prep.text,
           selection: prep.selection,
           stance: prep.stance,
           unitFocus: prep.unitFocus,
           textOnly: input.textOnly === true,
+          explain: input.explain === true,
           boundaryAt: stampOf(prep.b),
           boundaryMode: c.boundaryMode,
           status: "complete",
@@ -1182,6 +1267,7 @@ export class ConversationEngine {
       ...(ex.reader.stance ? { stance: ex.reader.stance } : {}),
       ...(ex.reader.unitFocus ? { unitFocus: ex.reader.unitFocus } : {}),
       ...(ex.reader.textOnly ? { textOnly: true } : {}),
+      ...(ex.reader.explain ? { explain: true } : {}),
       ...(position ? { position } : {}),
       ...(ex.reader.selection && !ex.reader.selection.orphaned
         ? (() => {
@@ -1525,6 +1611,10 @@ export class ConversationEngine {
     let model: string | null = prior?.model ?? null;
     let lost: "access" | "boundary" | null = null;
     let again: ReleaseHit["kind"] | null = null;
+    const names =
+      reader.explain && this.d.bounded.screened(prep.b)
+        ? namesUsed(c.scope.bookIds.flatMap((id) => this.d.bounded.text(prep.b, id).map((x) => x.text)))
+        : null;
     for (const attempt of [0, 1] as const) {
       lost = this.stillInBounds(userId, c, prep) ?? (this.stillKnown(userId, c, prep) ? null : "boundary");
       if (lost) {
@@ -1550,7 +1640,20 @@ export class ConversationEngine {
                 this.d.bounded.selection(prep.b, x.bookId, { start: x.start, end: x.end })?.apparatus === false,
               ...(prior ? { prior: start.text } : {}),
             })
-          : release;
+          : reader.explain
+            ? new ExplainRelease(release, {
+                outsideDate: prep.keepOutside ? String(this.d.clock.now().getUTCFullYear()) : null,
+                names,
+                words: reader.selection?.exact ?? "",
+                // The selection alone shows that the words are there, not what they mean.
+                supports: (x) =>
+                  assembly.citationMap.some(
+                    // A continuation's numbers go on from the ones already shown.
+                    (m) => m.handle + (prior ? lastHandle : 0) === x.handle && m.kind !== "selection",
+                  ),
+                prior: start.text,
+              })
+            : release;
       citations = [...start.citations];
       labels = [...start.labels];
       const parts: Part[] = [
@@ -1567,7 +1670,17 @@ export class ConversationEngine {
           : []),
         ...(attempt === 0
           ? []
-          : [{ kind: "system" as const, text: again === "ungrounded" ? groundingInstruction : regenerateInstruction }]),
+          : [
+              {
+                kind: "system" as const,
+                text:
+                  again !== "ungrounded"
+                    ? regenerateInstruction
+                    : reader.explain
+                      ? explainGroundingInstruction
+                      : groundingInstruction,
+              },
+            ]),
       ];
       const onEvents = (evs: ReleaseEvent[]): void => {
         // Nothing more is released once the reader has lost a book in scope or the boundary moved under

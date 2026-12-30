@@ -692,7 +692,7 @@ describe("conversation (M14)", { tags: ["integration"] }, () => {
     ajv.addFormat("date-time", (x: string) => !Number.isNaN(Date.parse(x)));
     const validate = ajv.compile(schema);
     expect(validate(js), JSON.stringify(validate.errors)).toBe(true);
-    expect(js.formatVersion).toBe("1.1.0");
+    expect(js.formatVersion).toBe("1.2.0");
     // Durable links carry the content version (WEB-29).
     expect(text).toMatch(/\/read\/.+\?range=.+&version=/);
     expect((await api(member, "DELETE", `/api/v1/conversations/${id}`)).status).toBe(204);
@@ -914,7 +914,10 @@ describe("conversation review regressions (M14 review)", { tags: ["integration"]
         headers: me2.headers,
         signal: leave.signal,
       });
-    for (let i = 0; i < maxStreamsPerUser; i++) expect((await hints()).status).toBe(200);
+    // Kept, because a response that nothing holds is closed when memory is collected, which frees its place.
+    const open: Response[] = [];
+    for (let i = 0; i < maxStreamsPerUser; i++) open.push(await hints());
+    expect(open.map((r) => r.status)).toEqual(open.map(() => 200));
     const before = fake.chatCalls.length;
     const send = () =>
       sse(me2, "POST", `/api/v1/conversations/${id}/turns`, { clientTurnId: uid("t"), text: "What are the stones?" });
@@ -922,6 +925,7 @@ describe("conversation review regressions (M14 review)", { tags: ["integration"]
     expect(fake.chatCalls.length).toBe(before);
     expect((await api(me2, "GET", `/api/v1/conversations/${id}`)).json.turns).toEqual([]);
     // Leaving frees the places; a client that left before its stream began never takes one.
+    expect(open).toHaveLength(maxStreamsPerUser);
     leave.abort();
     await vi.waitFor(async () => expect((await send()).status).toBe(200));
     const streams = new LiveStreams();
