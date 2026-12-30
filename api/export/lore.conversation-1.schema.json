@@ -15,6 +15,10 @@
       "properties": {
         "id": { "type": "string" },
         "kind": { "type": "string" },
+        "purpose": {
+          "enum": ["chat", "explain"],
+          "description": "From 1.2: explain for the reader's explanations of words and phrases in one book."
+        },
         "participants": {
           "type": "array",
           "items": {
@@ -83,6 +87,10 @@
           "textOnly": {
             "type": "boolean",
             "description": "From 1.1: the reader asked for the text alone, with nothing from outside the book."
+          },
+          "explain": {
+            "type": "boolean",
+            "description": "From 1.2: the reader asked what the selection means; the question was written by Lore."
           },
           "unitFocus": {
             "description": "From 1.1: the unit the reader asked about; with only, the answer drew on nothing else.",

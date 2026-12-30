@@ -51,6 +51,9 @@
     onunitdone?: () => void;
     /** Nothing was sent: the passage goes back to the message it was attached to. */
     onselectionkept: (s: { range: { start: Locator; end: Locator }; text: string }) => void;
+    /** Words to explain at once, in the book's own conversation of explanations (CONV-47, WEB-59). */
+    explain?: { range: { start: Locator; end: Locator }; text: string } | null;
+    onexplaining?: () => void;
     /** Start a new conversation with this voice (the book when left out) and these words, once. */
     begin: { voiceId: string | null; draft: string } | null;
     onbegun: () => void;
@@ -68,6 +71,8 @@
     onselectionkept,
     unit = null,
     onunitdone,
+    explain = null,
+    onexplaining,
     begin,
     onbegun,
     ongo,
@@ -95,6 +100,10 @@
   let draft = $state("");
   let busy = $state(false);
   let streamingId = $state<string | null>(null);
+  /** Stop was pressed: it is sent as soon as the server has said which reply it is writing. */
+  let stopping = $state(false);
+  /** The server has named the reply being written. */
+  let started = false;
   let error = $state("");
   let announcement = $state("");
   let peek = $state<Citation | null>(null);
@@ -147,7 +156,9 @@
     wasOpen = open;
     if (!open) return;
     // Opened again: the reader may have met someone, or gone back, since (CONV-7).
-    if (loaded) void untrack(() => refresh());
+    const same = leftToPassage;
+    leftToPassage = false;
+    if (loaded) void untrack(() => (same ? refresh() : comeBack()));
     else void untrack(() => load());
   });
   let wentBack = 0;
@@ -168,6 +179,18 @@
     if (open && begin && ready) untrack(() => void beginWith(begin));
   });
   $effect(() => {
+    // One reply at a time here: an explanation asked for while another is written waits for it.
+    if (open && explain && ready && !busy) untrack(() => void explainNow(explain));
+  });
+  let lastSelection: typeof selection = null;
+  $effect(() => {
+    // One chosen while an answer is being written is dealt with once it has finished.
+    if (busy || !ready || selection === lastSelection) return;
+    lastSelection = selection;
+    // A passage to ask about belongs in a conversation, not among the explanations.
+    if (selection) untrack(() => void leaveExplanations());
+  });
+  $effect(() => {
     // Another voice may not talk the way the last one did.
     if (!transcript && voice && !voice.stances.includes(stance)) stance = voice.defaultStance;
   });
@@ -181,8 +204,68 @@
   async function load(): Promise<void> {
     loaded = true;
     await Promise.all([refreshVoices(), refreshList()]);
-    if (conversations[0] && !begin) await openConversation(conversations[0].id);
+    if (!begin && !explain) await openLatest();
     ready = true;
+  }
+
+  /** The latest conversation, never the explanations: a word looked up does not take a talk's place. */
+  async function openLatest(): Promise<void> {
+    const latest = conversations.find((c) => c.purpose === "chat");
+    if (latest) await openConversation(latest.id);
+  }
+
+  /** The reader went from here to a passage: what was open is what they come back to. */
+  let leftToPassage = false;
+  async function comeBack(): Promise<void> {
+    if (!explain && (await leaveExplanations())) return;
+    await refresh();
+  }
+
+  /** From the explanations to the latest conversation, or a new one; false when something else was open. */
+  async function leaveExplanations(): Promise<boolean> {
+    if (busy || conv?.purpose !== "explain") return false;
+    startNew();
+    const run = opening;
+    await refreshList();
+    // Something else may have been opened meanwhile: a card's conversation, or an explanation.
+    if (run === opening && !begin && !explain) await openLatest();
+    return true;
+  }
+
+  /** Explains the words in one press: the question is the words themselves, and the server writes it. */
+  async function explainNow(what: NonNullable<typeof explain>): Promise<void> {
+    /** The request is over: asked, refused, or left for something else the reader opened. */
+    const over = (): void => {
+      if (explain === what) onexplaining?.();
+    };
+    const run = ++opening;
+    view = "chat";
+    error = "";
+    transcript = null;
+    laterShown = false;
+    const c = await api.explanations(bookId, visible());
+    if (run !== opening) return over();
+    // The panel was closed, or other words were chosen since: only the latest request still wanted is sent.
+    if (explain !== what) return;
+    if (!c.ok) {
+      error = problemMessage(c.problem);
+      return over();
+    }
+    await openConversation(c.data.conversation.id);
+    // The transcript could not be had, or the reader opened another conversation.
+    if (conv?.id !== c.data.conversation.id) return over();
+    if (explain !== what) return;
+    // An earlier explanation is still being written (the page was reloaded, or another device asked): this one
+    // stays asked for, and comes when that has finished.
+    if (busy) return;
+    over();
+    const range = { bookId, start: what.range.start, end: what.range.end };
+    const reader = optimistic("reader", "", {
+      explain: true,
+      stance: "tutor",
+      selection: { bookId, range: what.range, exact: what.text, orphaned: false },
+    });
+    await deliver(reader, "tutor", { explain: true, selection: range });
   }
 
   /** Only the latest answer counts: one from a page already left must not land over a newer one (B5). */
@@ -330,6 +413,8 @@
           const r = reply();
           r.id = d["turnId"];
           streamingId = r.id;
+          started = true;
+          if (stopping) void sendStop();
           if (typeof d["stance"] === "string") r.stance = d["stance"];
         }
         break;
@@ -379,6 +464,8 @@
     method: "GET" | "POST" = "POST",
   ): Promise<void> {
     busy = true;
+    stopping = false;
+    started = false;
     error = "";
     const id = transcript?.conversation.id ?? "";
     const r = await streamTurn(
@@ -394,7 +481,7 @@
       error = problemMessage(r.problem);
       // Nothing was stored: take the optimistic turns away and give the words back.
       if (transcript) transcript.turns = transcript.turns.filter((t) => t !== pending.reader && t !== pending.reply);
-      if (pending.reader) {
+      if (pending.reader && !pending.reader.explain) {
         draft = pending.reader.text ?? "";
         const s = pending.reader.selection;
         if (s?.range) onselectionkept({ range: s.range, text: s.exact });
@@ -436,6 +523,7 @@
       selected: true,
       status: author === "reader" ? "complete" : "streaming",
       stance,
+      explain: false,
       unitFocus: null,
       collapsed: false,
       text,
@@ -490,24 +578,28 @@
         ? { unitFocus: { bookId, only, unit: { id: about.id, kind: "part", label: null, title: about.name } } }
         : {}),
     });
-    const reply = optimistic("voice", "");
-    transcript.turns = [...transcript.turns, reader, reply];
-    streamingId = reply.id;
     draft = "";
     if (sel) onselectionused();
+    await deliver(reader, stance, {
+      text,
+      stance,
+      ...(about ? { unitFocus: { bookId, unitId: about.id, only } } : {}),
+      ...(sel ? { selection: { bookId, start: sel.range.start, end: sel.range.end } } : {}),
+    });
+  }
+
+  /** Sends one turn into the open conversation and follows its reply. */
+  async function deliver(reader: Turn, as: string, body: Record<string, unknown>): Promise<void> {
+    if (!transcript) return;
+    const reply = optimistic("voice", "", { stance: as });
+    transcript.turns = [...transcript.turns, reader, reply];
+    streamingId = reply.id;
+    busy = true;
     const placed = await showLatest(null);
     const v = visible();
     await run(
       turnPath(transcript.conversation.id),
-      {
-        clientTurnId: newId("t"),
-        text,
-        stance,
-        ...(about ? { unitFocus: { bookId, unitId: about.id, only } } : {}),
-        ...(textOnly ? { textOnly } : {}),
-        ...(sel ? { selection: { bookId, start: sel.range.start, end: sel.range.end } } : {}),
-        ...(v ? { position: v } : {}),
-      },
+      { clientTurnId: newId("t"), ...body, ...(textOnly ? { textOnly } : {}), ...(v ? { position: v } : {}) },
       { reader, reply },
     );
     await showLatest(placed);
@@ -535,7 +627,21 @@
   }
 
   async function stop(): Promise<void> {
-    if (conv && streamingId) await api.stop(conv.id, streamingId);
+    if (stopping) return;
+    stopping = true;
+    if (started) await sendStop();
+  }
+
+  async function sendStop(): Promise<void> {
+    const id = streamingId;
+    if (!conv || !id) return;
+    const r = await api.stop(conv.id, id);
+    if (r.ok && r.data.stopped) return;
+    // Not stopped: it had just ended, which shows in a moment, or it is still being written.
+    await new Promise((done) => setTimeout(done, 1000));
+    if (!busy || streamingId !== id) return;
+    stopping = false;
+    error = messages.convStopFailed;
   }
 
   async function selectVariant(t: Turn): Promise<void> {
@@ -635,6 +741,13 @@
       .find((t) => t.author === "voice" && t.selected && t.replyTo === latestReader?.id) ?? null,
   );
 
+  /** An explanation that was refused leaves its conversation empty: nothing to open, so it is not listed. */
+  const listed = $derived(
+    conversations.filter((c) => c.purpose === "chat" || c.preview?.later || c.preview?.text != null),
+  );
+  const titleOf = (c: Conversation): string =>
+    c.title || (c.purpose === "explain" ? messages.convExplanations : messages.convUntitled);
+
   function cite(t: Turn, handle: number): Citation | undefined {
     return t.citations.find((c) => c.handle === handle);
   }
@@ -698,11 +811,11 @@
       <button type="button" onclick={() => (view = "chat")}>{messages.convBack}</button>
       <button type="button" onclick={startNew}>{messages.convNew}</button>
     </div>
-    {#if conversations.length === 0}
+    {#if listed.length === 0}
       <p class="muted">{messages.convEmptyList}</p>
     {:else}
       <ul class="list">
-        {#each conversations as c (c.id)}
+        {#each listed as c (c.id)}
           <li>
             {#if renaming === c.id}
               <form
@@ -720,7 +833,7 @@
               </form>
             {:else}
               <button type="button" class="open" onclick={() => void openConversation(c.id)}>
-                <span class="name">{c.title || messages.convUntitled}</span>
+                <span class="name">{titleOf(c)}</span>
                 <span class="preview" {...c.preview?.later ? {} : textLang}>
                   {c.preview?.later ? messages.convPreviewLater : (c.preview?.text ?? "")}
                 </span>
@@ -730,7 +843,7 @@
                   type="button"
                   onclick={() => {
                     renaming = c.id;
-                    renameText = c.title;
+                    renameText = c.title || (c.purpose === "explain" ? messages.convExplanations : "");
                   }}
                 >
                   {messages.convRename}
@@ -871,7 +984,7 @@
                     : messages.convAboutUnit(unitTitle(t.unitFocus.unit))}
                 </p>
               {/if}
-              {#if t.selection}
+              {#if t.selection && !(t.explain && t.text)}
                 <blockquote class="quote" {...textLang} aria-label={messages.convAboutPassage}>
                   {t.selection.exact}
                 </blockquote>
@@ -941,6 +1054,7 @@
     {/if}
 
     {#if error}<p class="error" role="alert">{error}</p>{/if}
+    {#if explain && busy}<p class="muted" role="status">{messages.convExplainWait}</p>{/if}
 
     <form
       class="composer"
@@ -991,7 +1105,13 @@
       {/if}
       {#if mayGoOutside}
         <div class="outside">
-          <p class="muted hint">{textOnly ? messages.convOutsideOff : messages.convOutsideOn}</p>
+          <p class="muted hint">
+            {textOnly
+              ? messages.convOutsideOff
+              : conv?.purpose === "explain"
+                ? messages.convOutsideExplain
+                : messages.convOutsideOn}
+          </p>
           <label class="only">
             <input type="checkbox" bind:checked={textOnly} disabled={busy} />
             {messages.convTextOnly}
@@ -1008,7 +1128,9 @@
           onkeydown={keydown}></textarea>
       </label>
       {#if busy}
-        <button type="button" onclick={() => void stop()}>{messages.convStop}</button>
+        <button type="button" disabled={stopping} onclick={() => void stop()}>
+          {stopping ? messages.convStopping : messages.convStop}
+        </button>
       {:else}
         <button type="submit" class="primary" disabled={!draft.trim() || (transcript ? away : !voice?.available)}>
           {messages.convSend}
@@ -1060,6 +1182,8 @@
           onclick={() => {
             peekDialog?.close();
             ongo(range);
+            // Beside the text the panel stays open, and nothing was left.
+            leftToPassage = !open;
           }}
         >
           {messages.convGoToPassage}

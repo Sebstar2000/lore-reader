@@ -8,7 +8,7 @@
   },
   "recipe": "chat",
   "templates": [
-    "system@a05dffd27d7c",
+    "system@7d2a754ec24c",
     "boundary@157b88434ed6",
     "voice-author@c624fbf57c48",
     "stance-conversation-author@fd50b1b82ea9",
@@ -22,7 +22,7 @@
     "kind": "moment",
     "method": "trigram",
     "budget": 16000,
-    "used": 7247,
+    "used": 7321,
     "tokenizer": "estimate"
   },
   "items": [
@@ -30,7 +30,7 @@
       "layer": 1,
       "kind": "rules",
       "ref": "system+boundary+voice-author+stance-conversation-author+no-outside+policy-health+policy-political+policy-dated-views+policy-real-person-author",
-      "tokens": 1295
+      "tokens": 1369
     },
     {
       "layer": 4,
@@ -282,6 +282,6 @@
   "droppedForBudget": 0,
   "lint": [],
   "degraded": [],
-  "tokens": 7247,
-  "textSha": "7fe8996c09c3e02c"
+  "tokens": 7321,
+  "textSha": "bf23c335885150d4"
 }

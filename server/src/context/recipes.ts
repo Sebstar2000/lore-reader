@@ -22,6 +22,8 @@ export interface Recipe {
     moment: number;
     /** Blocks either side of a selection. */
     neighbours: number;
+    /** The blocks that use the selected words most, for a turn that explains them. */
+    uses: number;
     /** Facts about the voice, and facts the search finds, each. */
     facts: number;
     /** Earlier recaps that bear on the question; a broad one has the whole trail to choose from. */
@@ -50,6 +52,11 @@ export interface Recipe {
   historyFloorTurns: number;
   /** A selection is required (ask about this passage). */
   needsSelection: boolean;
+  /**
+   * The selection is itself what is asked about, a word or a phrase: searches look for it alone, its first
+   * mention is looked up, and an instance's own size for sending all of the text does not raise this one.
+   */
+  term?: boolean;
 }
 
 const base: Omit<Recipe, "id"> = {
@@ -57,7 +64,7 @@ const base: Omit<Recipe, "id"> = {
   floors: { persona: 800, samples: 400, page: 500, passages: 1200, history: 600, perBook: 300 },
   // The passage that answers a question about an earlier chapter often ranks 9th to 20th by meaning, so the search
   // goes deep and the budget has room for what it finds (BND-37).
-  retrieve: { vector: 24, lexical: 24, recent: 6, moment: 12, neighbours: 0, facts: 12, recaps: 3 },
+  retrieve: { vector: 24, lexical: 24, recent: 6, moment: 12, neighbours: 0, uses: 0, facts: 12, recaps: 3 },
   budget: {
     usual: 16_000,
     whole: 16_000,
@@ -82,6 +89,21 @@ export const recipes = {
     floors: { ...base.floors, page: 0 },
     retrieve: { ...base.retrieve, recent: 2, moment: 2, neighbours: 3 },
     needsSelection: true,
+  },
+  /**
+   * Explain this (CONV-47): what a word or phrase means where it stands. Its paragraph and those beside it
+   * come first, then where it was first and best spoken of, and anyone it names. An explanation is quick and
+   * asked for often, so it is a quarter of the usual size, and earlier ones say nothing about this one.
+   */
+  explain: {
+    ...base,
+    id: "explain",
+    layers: { ...base.layers, history: false },
+    floors: { persona: 500, samples: 0, page: 0, passages: 1500, history: 0, perBook: 0 },
+    retrieve: { vector: 8, lexical: 8, recent: 0, moment: 0, neighbours: 2, uses: 4, facts: 6, recaps: 1 },
+    budget: { ...base.budget, usual: 4_000, whole: 4_000 },
+    needsSelection: true,
+    term: true,
   },
 } satisfies Record<string, Recipe>;
 

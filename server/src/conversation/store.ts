@@ -13,6 +13,9 @@ import { uuid7, type Clock, type Ids } from "../determinism.ts";
 
 export type ConversationKind = "single" | "compare" | "ensemble";
 
+/** `explain` is the reader's one conversation of explanations for a book (CONV-47); any other is `chat`. */
+export type ConversationPurpose = "chat" | "explain";
+
 export interface Participant {
   /** Stable within the conversation (`p1`, `p2`...). */
   id: string;
@@ -27,6 +30,7 @@ export interface Participant {
 export interface Conversation {
   id: string;
   kind: ConversationKind;
+  purpose: ConversationPurpose;
   participants: Participant[];
   scope: { bookIds: string[] };
   boundaryMode: BoundaryMode;
@@ -129,6 +133,8 @@ export interface Turn {
   unitFocus: UnitFocus | null;
   /** The reader asked for the text alone, on the reader turn: nothing from outside the book (G3). */
   textOnly: boolean;
+  /** On the reader turn: it asked what its selection means (CONV-47), in words the server wrote. */
+  explain: boolean;
   templateVersion: string | null;
   contextTraceId: string | null;
   usage: { inputTokens: number; outputTokens: number; cost: number | null; finishReason: string | null } | null;
@@ -140,6 +146,7 @@ export interface Turn {
 interface ConversationRow {
   id: string;
   kind: string;
+  purpose: string;
   participants: string;
   scope: string;
   boundary_mode: string;
@@ -175,6 +182,7 @@ interface TurnRow {
   stance: string | null;
   unit_focus: string | null;
   text_only: number;
+  explain: number;
   template_version: string | null;
   context_trace_id: string | null;
   usage: string | null;
@@ -187,6 +195,7 @@ function conversationOf(r: ConversationRow): Conversation {
   return {
     id: r.id,
     kind: r.kind as ConversationKind,
+    purpose: r.purpose === "explain" ? "explain" : "chat",
     participants: JSON.parse(r.participants) as Participant[],
     scope: JSON.parse(r.scope) as Conversation["scope"],
     boundaryMode: r.boundary_mode as BoundaryMode,
@@ -224,6 +233,7 @@ function turnOf(r: TurnRow): Turn {
     stance: r.stance,
     unitFocus: r.unit_focus ? (JSON.parse(r.unit_focus) as UnitFocus) : null,
     textOnly: r.text_only === 1,
+    explain: r.explain === 1,
     templateVersion: r.template_version,
     contextTraceId: r.context_trace_id,
     usage: r.usage ? (JSON.parse(r.usage) as Turn["usage"]) : null,
@@ -268,6 +278,7 @@ export interface NewTurn {
   stance?: string | null;
   unitFocus?: UnitFocus | null;
   textOnly?: boolean;
+  explain?: boolean;
   templateVersion?: string | null;
 }
 
@@ -332,20 +343,24 @@ export class ConversationStore {
 
   create(
     ownerUserId: string,
-    c: Omit<Conversation, "title" | "titleCustom" | "revision" | "createdAt" | "lastActivityAt"> & { title?: string },
+    c: Omit<Conversation, "purpose" | "title" | "titleCustom" | "revision" | "createdAt" | "lastActivityAt"> & {
+      purpose?: ConversationPurpose;
+      title?: string;
+    },
   ): Conversation {
     const now = this.clock.now().toISOString();
     transaction(this.db, () => {
       this.db
         .prepare(
-          `INSERT INTO conversations (id, owner_user_id, kind, participants, scope, boundary_mode, unstarted_members,
-             title, title_custom, revision, created_at, last_activity_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
+          `INSERT INTO conversations (id, owner_user_id, kind, purpose, participants, scope, boundary_mode,
+             unstarted_members, title, title_custom, revision, created_at, last_activity_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
         )
         .run(
           c.id,
           ownerUserId,
           c.kind,
+          c.purpose ?? "chat",
           JSON.stringify(c.participants),
           JSON.stringify(c.scope),
           c.boundaryMode,
@@ -359,6 +374,18 @@ export class ConversationStore {
       for (const b of new Set(c.scope.bookIds)) ins.run(c.id, b);
     });
     return this.get(ownerUserId, c.id)!;
+  }
+
+  /** The reader's explanations for a book (CONV-47), or null before the first. */
+  explanations(ownerUserId: string, bookId: string): Conversation | null {
+    const r = this.db
+      .prepare(
+        `SELECT c.* FROM conversations c JOIN conversation_books b ON b.conversation_id = c.id
+         WHERE c.owner_user_id = ? AND b.book_id = ? AND c.purpose = 'explain' AND c.deleted_at IS NULL
+         ORDER BY c.created_at LIMIT 1`,
+      )
+      .get(ownerUserId, bookId) as ConversationRow | undefined;
+    return r ? conversationOf(r) : null;
   }
 
   list(
@@ -411,6 +438,11 @@ export class ConversationStore {
     return this.get(ownerUserId, id);
   }
 
+  /** The boundary mode set by Lore itself, not by the reader against a revision they saw. */
+  setBoundaryMode(id: string, mode: BoundaryMode): void {
+    this.db.prepare(`UPDATE conversations SET boundary_mode = ?, revision = revision + 1 WHERE id = ?`).run(mode, id);
+  }
+
   /** The stance a participant now speaks in: the one of its latest reply, shown in the header (PHIL-8). */
   setStance(id: string, participantId: string, stance: string): void {
     const r = this.db.prepare(`SELECT participants FROM conversations WHERE id = ?`).get(id) as
@@ -442,7 +474,9 @@ export class ConversationStore {
     this.db.prepare(`UPDATE conversations SET last_activity_at = ? WHERE id = ?`).run(now, id);
     if (firstText !== undefined)
       this.db
-        .prepare(`UPDATE conversations SET title = ? WHERE id = ? AND title_custom = 0 AND title = ''`)
+        .prepare(
+          `UPDATE conversations SET title = ? WHERE id = ? AND title_custom = 0 AND title = '' AND purpose = 'chat'`,
+        )
         .run(titleFrom(firstText), id);
   }
 
@@ -464,8 +498,8 @@ export class ConversationStore {
         .prepare(
           `INSERT INTO turns (id, conversation_id, seq, client_turn_id, author, participant_id, reply_to, variant_index,
              selected, text, selection, boundary_at, boundary_mode, boundary_labels, status, stance, unit_focus,
-             text_only, template_version, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+             text_only, explain, template_version, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
           id,
@@ -485,6 +519,7 @@ export class ConversationStore {
           t.stance ?? null,
           t.unitFocus ? JSON.stringify(t.unitFocus) : null,
           t.textOnly ? 1 : 0,
+          t.explain ? 1 : 0,
           t.templateVersion ?? null,
           now,
         );

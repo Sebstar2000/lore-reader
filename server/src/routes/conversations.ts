@@ -66,6 +66,13 @@ export function conversationProblem(e: unknown): ProblemError | null {
       return p(400, "too-many-participants", "Too many voices", "A conversation has one voice for now.");
     case "selection-invalid":
       return p(400, "selection-invalid", "That passage can't be used", "Select the passage again and retry.");
+    case "selection-too-long":
+      return p(
+        400,
+        "selection-too-long",
+        "Too long to explain",
+        "Select a word, a phrase or a sentence, or ask about the passage instead.",
+      );
     case "position-unresolvable":
       return p(
         409,
@@ -263,7 +270,12 @@ export function conversationRoutes(d: { engine: ConversationEngine }): RouteDef[
           bookIds.some((x) => typeof x !== "string")
         )
           throw problems.validation([{ path: "bookIds", code: "invalid" }]);
-        const participants = b["participants"];
+        const purpose = b["purpose"] ?? "chat";
+        if (purpose !== "chat" && purpose !== "explain")
+          throw problems.validation([{ path: "purpose", code: "invalid" }]);
+        // Explanations always come from the book, as a tutor (CONV-47).
+        const participants =
+          purpose === "explain" ? [{ voiceId: `book:${bookIds[0]}`, stance: "tutor" }] : b["participants"];
         if (
           !Array.isArray(participants) ||
           participants.some(
@@ -282,6 +294,7 @@ export function conversationRoutes(d: { engine: ConversationEngine }): RouteDef[
             bookIds: bookIds as string[],
             participants: participants as { voiceId: string; stance?: string }[],
             boundaryMode: modeOf(b["boundaryMode"] ?? "follow"),
+            purpose,
             ...(position ? { position } : {}),
           });
           return { status: 201, json: r };
@@ -399,7 +412,11 @@ export function conversationRoutes(d: { engine: ConversationEngine }): RouteDef[
         const clientTurnId = b["clientTurnId"];
         if (typeof clientTurnId !== "string" || !idPattern.test(clientTurnId))
           throw problems.validation([{ path: "clientTurnId", code: "invalid" }]);
-        if (typeof b["text"] !== "string") throw problems.validation([{ path: "text", code: "required" }]);
+        const explain = b["explain"];
+        if (explain !== undefined && typeof explain !== "boolean")
+          throw problems.validation([{ path: "explain", code: "invalid" }]);
+        const text = explain ? "" : b["text"];
+        if (typeof text !== "string") throw problems.validation([{ path: "text", code: "required" }]);
         const stance = b["stance"];
         if (stance !== undefined && (typeof stance !== "string" || !stance || stance.length > 40))
           throw problems.validation([{ path: "stance", code: "invalid" }]);
@@ -415,7 +432,8 @@ export function conversationRoutes(d: { engine: ConversationEngine }): RouteDef[
         try {
           r = await e.send(me(ctx).userId, ctx.params["conversationId"]!, {
             clientTurnId,
-            text: b["text"],
+            text,
+            ...(explain ? { explain } : {}),
             ...(stance !== undefined ? { stance } : {}),
             ...(unitFocus ? { unitFocus } : {}),
             ...(textOnly ? { textOnly } : {}),
