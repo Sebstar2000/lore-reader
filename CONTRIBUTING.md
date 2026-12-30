@@ -40,8 +40,8 @@ CI runs in two parts to save compute. The quick gates in `ci.yml` (everything `p
 Only the owner releases. Below 1.0.0, a roadmap stage raises the middle number and fixes raise the last.
 
 1. In a pull request, set the version in the five `package.json` files (`server`, `web`, `engine`, `api`, `evals`), the image tags in [README.md](README.md) and the [setup guide](server/docs/self-hosting.md), and add the version's section to [CHANGELOG.md](CHANGELOG.md). `pnpm test tools/release` checks that they agree.
-2. Merge it, then run the **Release** workflow on `main` (Actions, Release, Run workflow). It runs the container smoke test, publishes the image for amd64 and arm64, tags the commit and creates the GitHub release from the changelog section. If it stops part-way, use **Re-run failed jobs** on that same run; to publish anything newer, raise the version.
-3. The first time only, make the package public: open it from the repository page, then Package settings, Change visibility.
+2. Merge it, then run the **Release** workflow on `main` (Actions, Release, Run workflow). It builds the image for amd64 and arm64, runs the container smoke test on that exact image on both, and only then tags the commit, names the image and creates the GitHub release from the changelog section. If it stops part-way, use **Re-run failed jobs** on that same run; to publish anything newer, raise the version.
+3. The first time only, it stops at "Anyone can pull it", because a new package starts private. Make it public (repository page, Packages, Package settings, Change visibility), then use **Re-run failed jobs**.
 
 ## Rules for changes
 

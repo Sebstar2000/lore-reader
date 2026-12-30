@@ -18,6 +18,7 @@ import type { Migration } from "../db/migrations.ts";
 import { migrations as allMigrations } from "../db/migrations/index.ts";
 import type { Clock, Ids } from "../determinism.ts";
 import { openInstance } from "../instance.ts";
+import { libraryDataFiles } from "../library/files.ts";
 import type { Logger } from "../log/logger.ts";
 import { databaseFileName, readManifest, sha256File, type BackupManifest, BackupService } from "./service.ts";
 import { serverVersion } from "../version.ts";
@@ -153,6 +154,18 @@ export async function restore(opts: RestoreOptions): Promise<RestoreResult> {
             appVersion: serverVersion,
             schemaVersion: () => schema,
             instanceId: () => instanceId,
+            // Naming its book files keeps them from the garbage pass while this backup is retained. A file
+            // that is already gone may be why someone restores, so it is reported and does not stop them.
+            dataFiles: (copy) => {
+              const names = tableExists(copy, "content_versions") ? libraryDataFiles(copy) : [];
+              const missing = names.filter((f) => !existsSync(path.join(config.paths.data, f)));
+              if (missing.length > 0)
+                log.warn(`${missing.length} book files were already missing before this restore`, {
+                  code: "restore.missing-files",
+                  files: missing.slice(0, 20),
+                });
+              return names.filter((f) => !missing.includes(f));
+            },
           });
           // If this backup fails, nothing is replaced (RL6).
           safetyBackupId = await backups.backupNow("pre-destructive", `before restoring ${manifest.id}`);

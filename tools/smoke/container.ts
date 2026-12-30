@@ -90,6 +90,8 @@ async function main(): Promise<void> {
   }
   const asset = /href="\.?(\/_app\/immutable\/[^"]+\.js)"/.exec(setupHtml)?.[1];
   check(asset !== undefined && (await fetch(`${base}${asset}`)).status === 200, "serves the web app's scripts");
+  const notices = await fetch(`${base}/_app/third-party-licences.txt`);
+  check(notices.status === 200 && (await notices.text()).includes("## svelte - "), "serves its third-party notices");
   const setupLine = run(["logs", first])
     .out.split("\n")
     .find((l) => l.includes("first-run setup: open"));

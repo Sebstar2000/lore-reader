@@ -2,12 +2,13 @@
 // M05 checks through the HTTP API: metadata and identifiers from the file, contributors as shared
 // records, covers, rights labels, profile detection, preflight edits that never make a content version,
 // browsing and search, deleting a book and downloading its source, storage, settings and sample books.
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync } from "node:fs";
 import path from "node:path";
 import { PNG } from "pngjs";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { App } from "../app.ts";
 import { cookieFor, seedUser, startTestApp, testEnv, type TestEnv } from "../testing/harness.ts";
+import { restore } from "../backups/restore.ts";
 import { api, type Client, fixtureEpub, importBook, type Json, upload } from "../testing/library.ts";
 import { buildEpub } from "../testing/zip.ts";
 import { generatedCoverSvg, makeCover } from "./covers.ts";
@@ -627,6 +628,43 @@ describe("delete a book and download its source (LIB-39, LIB-40, SRV-42)", { tag
     );
     expect(gc.removed).not.toContain(cover.file);
     expect(existsSync(path.join(t.config.paths.data, cover.file))).toBe(true);
+  });
+
+  it("keeps the books of the state a restore replaced, so its safety backup can be restored (SRV-51, SRV-O1 b)", async () => {
+    const own = testEnv(unlimited);
+    try {
+      const start = async (): Promise<{ app: App; client: Client }> => {
+        const a = await startTestApp(own);
+        const u = a.instance.db.prepare(`SELECT id FROM users WHERE username = 'admin'`).get() as { id: string };
+        return { app: a, client: { app: a, headers: cookieFor(a, u.id) } };
+      };
+      const common = { config: own.config, clock: own.clock, ids: own.ids, log: own.logs.log };
+      const first = await start();
+      const empty = await first.app.instance.backups.backupNow("manual", "before any book");
+      const id = (await importBook(first.client, epub({ title: "Added Since" }), "since.epub")).result!.bookId;
+      const files = libraryDataFiles(first.app.instance.db);
+      await first.app.stop("test");
+
+      const { safetyBackupId } = await restore({ ...common, backup: empty });
+      const second = await start();
+      expect(second.app.instance.db.prepare(`SELECT COUNT(*) AS n FROM books`).get()).toEqual({ n: 0 });
+      const later = new Date(Date.now() + 2 * 3600_000);
+      const dirs = { dataDir: own.config.paths.data, backupsDir: own.config.paths.backups };
+      expect((await collectBookFiles({ db: second.app.instance.db, ...dirs, now: later })).removed).toEqual([]);
+      await second.app.stop("test");
+
+      await restore({ ...common, backup: safetyBackupId! });
+      const third = await start();
+      expect((await api(third.client, "GET", `/api/v1/books/${id}`)).status).toBe(200);
+      for (const f of files) expect(existsSync(path.join(own.config.paths.data, f)), f).toBe(true);
+      await third.app.stop("test");
+
+      // A book file that is already lost is a reason to restore, so it does not stop one.
+      rmSync(path.join(own.config.paths.data, files[0]!));
+      await expect(restore({ ...common, backup: empty })).resolves.toMatchObject({ restored: { id: empty } });
+    } finally {
+      own.cleanup();
+    }
   });
 
   it("never runs garbage collection between a backup's snapshot and its manifest", async () => {

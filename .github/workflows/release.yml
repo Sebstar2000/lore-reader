@@ -3,7 +3,8 @@
 # maintainer starts it by hand on main (Actions, "Release", Run workflow). CONTRIBUTING.md has the steps.
 #
 # The version is the one in server/package.json, and its notes are that version's section of CHANGELOG.md.
-# Nothing is published until the image has passed the container smoke test, and a version is never replaced.
+# The image is built once and pushed without a tag. Those exact bytes are then started and tested on amd64 and
+# on arm64, and only then get the version's name, so nobody can install an image that was not tested.
 name: Release
 
 on:
@@ -16,15 +17,21 @@ concurrency:
   group: release
   cancel-in-progress: false
 
+env:
+  REGISTRY_IMAGE: ghcr.io/sebstar2000/lore-reader
+
 jobs:
-  release:
-    name: Test, publish the image, tag and release
+  build:
+    name: Build the image
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
-      contents: write # the tag and the release
-      packages: write # the image
+      contents: read
+      packages: write # the untagged image
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      digest: ${{ steps.build.outputs.digest }}
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
@@ -33,57 +40,114 @@ jobs:
         with:
           node-version-file: .nvmrc
       - name: Version and notes
+        id: version
         run: |
           version="$(node -p 'require("./server/package.json").version')"
-          node tools/release/notes.ts "$version" > "$RUNNER_TEMP/notes.md"
-          # Refuse a version that is out. A tag on this same commit with no release is a run that stopped
-          # part-way, which "Re-run failed jobs" finishes. Exit code 2 is "no such tag"; anything else stops.
+          node tools/release/notes.ts "$version" > /dev/null
+          # Refuse a version that is out. Exit code 2 is "no such tag"; anything else stops.
           code=0
-          tagged="$(git ls-remote --exit-code origin "refs/tags/v$version")" || code=$?
-          if [ "$code" != 0 ] && [ "$code" != 2 ]; then exit "$code"; fi
-          tagged="${tagged%%[[:space:]]*}"
-          if [ -n "$tagged" ] && { [ "$tagged" != "$GITHUB_SHA" ] || gh release view "v$version" > /dev/null 2>&1; }; then
+          git ls-remote --exit-code origin "refs/tags/v$version" || code=$?
+          if [ "$code" = 0 ]; then
             echo "::error::v$version is already taken. Raise the version in the package.json files first."
             exit 1
           fi
-          {
-            echo "VERSION=$version"
-            echo "IMAGE=ghcr.io/$(echo "$GITHUB_REPOSITORY" | tr '[:upper:]' '[:lower:]'):$version"
-          } >> "$GITHUB_ENV"
+          if [ "$code" != 2 ]; then exit "$code"; fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
       # The bundled embedding model from the cache ci.yml keeps (same key). The build checks every checksum.
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: models
           key: embed-model-${{ hashFiles('server/src/ai/embed/model.json') }}
       - run: node tools/models/fetch.ts
-      - name: Container smoke test
-        run: node tools/smoke/container.ts
-        env:
-          SMOKE_BUILD_FLAGS: --build-context model-cache=models
-      # The tag comes before the image, so no other commit can ever publish this version.
-      - name: Tag
-        run: |
-          git tag "v$VERSION" "$GITHUB_SHA"
-          git push origin "refs/tags/v$VERSION"
       - name: Enable arm64 emulation
         run: docker run --privileged --rm tonistiigi/binfmt@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0 --install arm64
-      - name: Build and publish for amd64 and arm64 (SRV-3)
+      - name: Build for amd64 and arm64 (SRV-3), and push by digest
+        id: build
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
         run: |
           echo "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
           docker buildx create --use
-          docker buildx build --platform linux/amd64,linux/arm64 --push \
+          docker buildx build --platform linux/amd64,linux/arm64 \
+            --output "type=image,name=$REGISTRY_IMAGE,push-by-digest=true,name-canonical=true,push=true" \
+            --metadata-file "$RUNNER_TEMP/build.json" \
             --build-context model-cache=models \
             --build-arg SOURCE_REVISION="$GITHUB_SHA" \
             --label org.opencontainers.image.source="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
             --label org.opencontainers.image.revision="$GITHUB_SHA" \
-            --label org.opencontainers.image.version="$VERSION" \
-            --tag "$IMAGE" .
+            --label org.opencontainers.image.version="$VERSION" .
+          echo "digest=$(jq -er '."containerimage.digest"' "$RUNNER_TEMP/build.json")" >> "$GITHUB_OUTPUT"
+
+  test:
+    name: Test the image (${{ matrix.arch }})
+    needs: build
+    strategy:
+      matrix:
+        include:
+          - { arch: amd64, runner: ubuntu-latest }
+          - { arch: arm64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      SMOKE_IMAGE: ghcr.io/sebstar2000/lore-reader@${{ needs.build.outputs.digest }}
+      ARCH: ${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+      - run: |
+          echo "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          docker pull "$SMOKE_IMAGE"
+          test "$(docker image inspect --format '{{.Architecture}}' "$SMOKE_IMAGE")" = "$ARCH"
+      - name: Container smoke test
+        run: node tools/smoke/container.ts
+
+  # Every step here can run again, so a run that stops part-way is finished with "Re-run failed jobs".
+  publish:
+    name: Tag, name the image and release
+    needs: [build, test]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write # the tag and the release
+      packages: write # the image's name
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VERSION: ${{ needs.build.outputs.version }}
+      DIGEST: ${{ needs.build.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+      # The tag comes first and is never moved, so no other commit can ever publish this version.
+      - name: Tag the commit
+        run: |
+          git tag "v$VERSION" "$GITHUB_SHA"
+          git push origin "refs/tags/v$VERSION"
+      - name: Name the tested image
+        run: |
+          echo "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          docker buildx imagetools create --tag "$REGISTRY_IMAGE:$VERSION" "$REGISTRY_IMAGE@$DIGEST"
+      # A new package starts private. Nothing is announced until anyone can pull it, without signing in.
+      - name: Anyone can pull it
+        run: |
+          mkdir "$RUNNER_TEMP/anonymous"
+          if ! DOCKER_CONFIG="$RUNNER_TEMP/anonymous" docker manifest inspect "$REGISTRY_IMAGE:$VERSION" > /dev/null; then
+            echo "::error::The image cannot be pulled without signing in. Make the package public (repository page, Packages, Package settings, Change visibility), then use Re-run failed jobs."
+            exit 1
+          fi
       # Versions below 1.0.0 are marked as pre-releases.
       - name: Release
         run: |
+          node tools/release/notes.ts "$VERSION" > "$RUNNER_TEMP/notes.md"
           pre=()
           case "$VERSION" in 0.*) pre=(--prerelease) ;; esac
           gh release create "v$VERSION" --verify-tag --title "Lore Reader $VERSION" \
             --notes-file "$RUNNER_TEMP/notes.md" "${pre[@]}"
-          echo "Published \`$IMAGE\`." >> "$GITHUB_STEP_SUMMARY"
-          echo "First release only: make the package public (repository page, Packages, Package settings, Change visibility), or nobody can pull it." >> "$GITHUB_STEP_SUMMARY"
+          echo "Published \`$REGISTRY_IMAGE:$VERSION\` (\`$DIGEST\`)." >> "$GITHUB_STEP_SUMMARY"

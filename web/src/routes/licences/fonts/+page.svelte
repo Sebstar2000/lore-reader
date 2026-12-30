@@ -10,6 +10,7 @@
 
 <h1>{messages.settingsFontLicences}</h1>
 <p>{messages.fontLicencesIntro}</p>
+<p><a href="/_app/third-party-licences.txt" data-sveltekit-reload>{messages.thirdPartyLicences}</a></p>
 {#each data.fonts as f (f.id)}
   <section aria-labelledby="font-{f.id}">
     <h2 id="font-{f.id}">{f.label}</h2>

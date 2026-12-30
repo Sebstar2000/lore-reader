@@ -377,6 +377,7 @@ const en = {
   settingsRecapNever: "Never",
   settingsFontLicences: "Font licences",
   fontLicencesIntro: "The reader's fonts are free software under the SIL Open Font License 1.1.",
+  thirdPartyLicences: "Licences of the other software in this app",
   settingsSynced: "Settings are saved to your account and used on all your devices.",
   settingsStep: {
     compact: "Compact",
